@@ -195,6 +195,11 @@ func (g *TokenResponseGenerator) handleRefreshTokenRequest(ctx context.Context, 
 	}
 	request.ValidatedRequest.RefreshToken.SetAccessToken(accessToken, request.ValidatedRequest.RequestedResourceGap)
 
+	idToken, err := g.CreateIdTokenFromRefreshTokenRequest(ctx, request.ValidatedRequest, accessTokenString)
+	if err != nil {
+		return nil, err
+	}
+
 	handle, err := g.refreshTokenService.UpdateRefreshToken(
 		ctx,
 		&responses_models.RefreshTokenUpdateRequest{
@@ -210,11 +215,6 @@ func (g *TokenResponseGenerator) handleRefreshTokenRequest(ctx context.Context, 
 		if errors.Is(err, storage.ErrVersionConflict) {
 			return nil, fmt.Errorf("%w: %w", wicket.TokenErrorsInvalidGrant, err)
 		}
-		return nil, err
-	}
-
-	idToken, err := g.CreateIdTokenFromRefreshTokenRequest(ctx, request.ValidatedRequest, accessTokenString)
-	if err != nil {
 		return nil, err
 	}
 
