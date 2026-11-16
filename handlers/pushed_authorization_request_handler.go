@@ -14,9 +14,12 @@ import (
 
 	"github.com/gonewx/wicket"
 	"github.com/gonewx/wicket/clientassertion"
+	"github.com/gonewx/wicket/dpop"
 	"github.com/gonewx/wicket/extensions"
 	"github.com/gonewx/wicket/handlers/results"
 	"github.com/gonewx/wicket/pushedauth"
+	"github.com/gonewx/wicket/replay"
+	"github.com/gonewx/wicket/services"
 	storage_models "github.com/gonewx/wicket/storage/models"
 	"github.com/gonewx/wicket/validators"
 )
@@ -39,6 +42,10 @@ var pushedClientAuthenticationParameters = []string{
 	"client_assertion_type",
 }
 
+// pushedDPoPKeyMismatchDescription answers a push whose dpop_jkt names
+// another key than its DPoP proof.
+const pushedDPoPKeyMismatchDescription = "dpop_jkt does not match the DPoP proof"
+
 // pushedAuthorizationServerErrorBody is the whole body of a push that failed
 // for an infrastructure reason.
 const pushedAuthorizationServerErrorBody = "Internal Server Error\n"
@@ -52,6 +59,9 @@ type PushedAuthorizationRequestHandler struct {
 	requestValidator validators.AuthorizeRequestValidator
 	pusher           PushedAuthorizationPusher
 	logger           *slog.Logger
+
+	// dpop is set by SetDPoP; nil leaves the DPoP header unread.
+	dpop *dpopAcceptance
 }
 
 // NewPushedAuthorizationRequestHandler builds the handler. clientValidator is
@@ -70,6 +80,29 @@ func NewPushedAuthorizationRequestHandler(
 	}
 }
 
+// SetDPoP makes the endpoint accept a DPoP proof in the DPoP header (RFC
+// 9449 section 10.1): the proof is checked as at the token endpoint, its key
+// binds the authorization code when the push carries no dpop_jkt, and a
+// dpop_jkt naming another key is refused. Without it the handler never
+// reads the DPoP header. The registry records proof identifiers, in the
+// same space as the token endpoint; it is only called for a push that
+// passed every other check.
+func (h *PushedAuthorizationRequestHandler) SetDPoP(verifier *dpop.Verifier, registry replay.Registry, options dpop.Options, clock services.SystemClock) {
+	h.dpop = newDPoPAcceptance(verifier, registry, options, clock)
+}
+
+// SetDPoPNonces makes the endpoint demand a server nonce (RFC 9449 section
+// 8) in every DPoP proof, issued and checked by sealer on the surface the
+// token endpoint uses, so the nonces of either endpoint are accepted by the
+// other. Every response to a push carrying a DPoP header then carries a
+// fresh nonce in the DPoP-Nonce header. It must follow SetDPoP.
+func (h *PushedAuthorizationRequestHandler) SetDPoPNonces(sealer *dpop.NonceSealer) {
+	if h.dpop == nil {
+		panic("SetDPoPNonces requires SetDPoP")
+	}
+	h.dpop.nonces = sealer
+}
+
 func (h *PushedAuthorizationRequestHandler) Process(w http.ResponseWriter, r *http.Request) error {
 	if r.Method != http.MethodPost {
 		return results.NewStatusCodeResult(http.StatusMethodNotAllowed).Execute(w, r)
@@ -79,6 +112,17 @@ func (h *PushedAuthorizationRequestHandler) Process(w http.ResponseWriter, r *ht
 	}
 	if err := r.ParseForm(); err != nil {
 		return writePushedAuthorizationError(w, wicket.AuthorizeErrorsInvalidRequest, "")
+	}
+
+	// Every stateless DPoP stage, the server nonce challenge included, runs
+	// before client authentication, as at the token endpoint.
+	var proof *dpop.Proof
+	if h.dpop != nil {
+		v := h.dpop.statelessStages(r)
+		if written, err := h.answerDPoP(w, v); written || err != nil {
+			return err
+		}
+		proof = v.proof
 	}
 
 	clientResult := h.clientValidator.Validate(r)
@@ -108,6 +152,13 @@ func (h *PushedAuthorizationRequestHandler) Process(w http.ResponseWriter, r *ht
 	for _, name := range pushedClientAuthenticationParameters {
 		delete(parameters, name)
 	}
+	// The key of the proof binds the authorization code as if it had been
+	// pushed as dpop_jkt; a pushed dpop_jkt is kept and compared below.
+	if proof != nil {
+		if _, present := parameters[wicket.AuthorizeRequestDPoPJkt]; !present {
+			parameters.Set(wicket.AuthorizeRequestDPoPJkt, proof.Thumbprint)
+		}
+	}
 
 	working := make(url.Values, len(parameters))
 	for key, list := range parameters {
@@ -127,6 +178,23 @@ func (h *PushedAuthorizationRequestHandler) Process(w http.ResponseWriter, r *ht
 		return writePushedAuthorizationError(w, validation.Error, validation.Description)
 	}
 
+	// The effective dpop_jkt, a request object merged in, has to name the
+	// key of the proof; the proof identifier is registered only once the
+	// push is otherwise accepted.
+	if proof != nil {
+		if validation.ValidatedRequest == nil {
+			writePushedAuthorizationServerError(w)
+			return nil
+		}
+		if validation.ValidatedRequest.DPoPKeyThumbprint != proof.Thumbprint {
+			h.debug("pushed authorization request rejected", slog.String("clientId", client.ClientId), slog.String("error", pushedDPoPKeyMismatchDescription))
+			return writePushedAuthorizationError(w, wicket.AuthorizeErrorsInvalidRequest, pushedDPoPKeyMismatchDescription)
+		}
+		if written, err := h.answerDPoP(w, h.dpop.register(r, *proof)); written || err != nil {
+			return err
+		}
+	}
+
 	requestURI, expiresIn, err := h.pusher.Push(r.Context(), client, parameters)
 	if err != nil {
 		if h.logger != nil {
@@ -144,6 +212,26 @@ func (h *PushedAuthorizationRequestHandler) Process(w http.ResponseWriter, r *ht
 		RequestUri string `json:"request_uri"`
 		ExpiresIn  int    `json:"expires_in"`
 	}{RequestUri: requestURI, ExpiresIn: expiresIn})
+}
+
+// answerDPoP writes the response a DPoP verdict calls for. The fresh server
+// nonce goes into the response header whatever follows. written reports
+// that a response was written.
+func (h *PushedAuthorizationRequestHandler) answerDPoP(w http.ResponseWriter, v dpopVerdict) (written bool, err error) {
+	if v.nonce != "" {
+		w.Header().Set(wicket.DPoPNonceHeaderName, v.nonce)
+	}
+	v.log(h.logger)
+	switch v.outcome {
+	case dpopProofInvalid:
+		return true, writePushedAuthorizationError(w, wicket.TokenErrorsInvalidDPoPProof, "")
+	case dpopNonceRequired:
+		return true, writePushedAuthorizationError(w, wicket.TokenErrorsUseDPoPNonce, dpopNonceRequiredDescription)
+	case dpopUnavailable:
+		writeClientAuthenticationUnavailable(w)
+		return true, nil
+	}
+	return false, nil
 }
 
 func (h *PushedAuthorizationRequestHandler) debug(msg string, args ...any) {

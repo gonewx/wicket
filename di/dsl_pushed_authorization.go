@@ -64,13 +64,19 @@ func pushedAuthorizationMtlsEndpointHandler(p godi.Provider) (hosting.EndpointHa
 	return godi.GetRequired[*handlers.PushedAuthorizationRequestHandler](p), nil
 }
 
+// newPushedAuthorizationRequestHandlerFromProvider builds the handler of
+// both routes. While DPoP is enabled it reads the DPoP header of a push
+// (RFC 9449 section 10.1) with the verifier, replay registry and server
+// nonces of the token endpoint.
 func newPushedAuthorizationRequestHandlerFromProvider(p godi.Provider) *handlers.PushedAuthorizationRequestHandler {
-	return handlers.NewPushedAuthorizationRequestHandler(
+	handler := handlers.NewPushedAuthorizationRequestHandler(
 		clientAuthenticatorFromProvider(p),
 		godi.GetRequired[validators.AuthorizeRequestValidator](p),
 		pushedAuthorizationFromProvider(p),
 		godi.GetRequired[*slog.Logger](p),
 	)
+	acceptDPoPProofs(p, handler)
+	return handler
 }
 
 // pushedAuthorization is what the enabled feature hands to the validator,

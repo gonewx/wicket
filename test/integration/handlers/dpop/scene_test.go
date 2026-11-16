@@ -57,6 +57,10 @@ const (
 	requiredBrowserClientId = "dpop.required.browser"
 	// certificateClientId asks for certificate bound access tokens.
 	certificateClientId = "dpop.certificate"
+	// requestObjectClientId also signs request objects, with the scene's
+	// request object key registered under requestObjectKeyId.
+	requestObjectClientId = "dpop.request.object"
+	requestObjectKeyId    = "ro"
 
 	sharedSecret = "secret"
 	apiName      = "api1"
@@ -176,6 +180,8 @@ type scene struct {
 	referenceTokens *storage_impl.ReferenceTokenStore
 	registry        *countingRegistry
 	certificate     *x509.Certificate
+	// requestObjectKey signs the request objects of requestObjectClientId.
+	requestObjectKey proofKey
 }
 
 type sceneOptions struct {
@@ -253,7 +259,7 @@ func selfSignedCertificate(t *testing.T) *x509.Certificate {
 
 func newScene(t *testing.T, o sceneOptions) *scene {
 	t.Helper()
-	s := &scene{t: t, pipeline: integration_common.NewWicketPipeline(), registry: newCountingRegistry()}
+	s := &scene{t: t, pipeline: integration_common.NewWicketPipeline(), registry: newCountingRegistry(), requestObjectKey: newProofKey(t)}
 
 	s.referenceTokens = storage_impl.NewReferenceTokenStore()
 	s.pipeline.Root.ServerConfig().SetReferenceTokenStore(s.referenceTokens)
@@ -274,7 +280,17 @@ func newScene(t *testing.T, o sceneOptions) *scene {
 	certificate := client(certificateClientId)
 	certificate.TlsClientCertificateBoundAccessTokens = true
 
-	s.pipeline.Clients = append(s.pipeline.Clients, client(secretClientId), reference, public, required, requiredBrowser, certificate)
+	requestObject := client(requestObjectClientId)
+	requestObjectJwk := s.requestObjectKey.jwk()
+	requestObjectJwk["kid"] = requestObjectKeyId
+	rawRequestObjectJwk, err := json.Marshal(requestObjectJwk)
+	require.NoError(t, err)
+	requestObjectSecret := storage_models.NewSecret()
+	requestObjectSecret.Type = wicket.SecretTypesJsonWebKey
+	requestObjectSecret.Value = string(rawRequestObjectJwk)
+	requestObject.ClientSecrets = append(requestObject.ClientSecrets, requestObjectSecret)
+
+	s.pipeline.Clients = append(s.pipeline.Clients, client(secretClientId), reference, public, required, requiredBrowser, certificate, requestObject)
 
 	s.pipeline.IdentityScopes = append(s.pipeline.IdentityScopes, storage_models.IdentityResourcesOpenId())
 	api := storage_models.NewApiResource()

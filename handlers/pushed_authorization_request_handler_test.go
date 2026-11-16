@@ -5,6 +5,9 @@ package handlers
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -12,10 +15,12 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gonewx/wicket"
 	"github.com/gonewx/wicket/claims"
 	"github.com/gonewx/wicket/clientassertion"
+	"github.com/gonewx/wicket/dpop"
 	storage_models "github.com/gonewx/wicket/storage/models"
 	"github.com/gonewx/wicket/validators"
 	validators_models "github.com/gonewx/wicket/validators/models"
@@ -184,5 +189,89 @@ func TestPushedAuthorizationRequestHandler(t *testing.T) {
 				t.Errorf("stored parameters = %v", stored)
 			}
 		})
+	}
+}
+
+// TestPushedAuthorizationRequestHandlerNonceSurfaceUnavailable pushes with a
+// DPoP header while server nonces are required and the issuer cannot be
+// determined: the fixed server error answers before client authentication,
+// without a nonce.
+func TestPushedAuthorizationRequestHandlerNonceSurfaceUnavailable(t *testing.T) {
+	t.Parallel()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clients := &countingClientValidator{}
+	registry := &countingProofRegistry{}
+	pusher := &pushRecorder{}
+	handler := NewPushedAuthorizationRequestHandler(clients, &pushRequestValidator{}, pusher, nil)
+	options := dpop.Options{RequireNonce: true, ProofLifetime: time.Minute, ClockSkew: 10 * time.Second, NonceLifetime: 5 * time.Minute}
+	handler.SetDPoP(dpop.NewVerifier(options), registry, options, fixedClock{now: nonceTestNow})
+	handler.SetDPoPNonces(dpop.NewNonceSealer(nonceTestKeys(t), options))
+	// The surface is the production one; without a request scope the issuer
+	// cannot be determined.
+
+	request := httptest.NewRequest(http.MethodPost, "/connect/pushedauthorization",
+		strings.NewReader("client_secret="+pushTestSecret+"&response_type=code&redirect_uri=https%3A%2F%2Frp%2Fcb&scope=openid"))
+	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	request.Header.Set(wicket.DPoPHeaderName, nonceProof(t, key, ""))
+	recorder := httptest.NewRecorder()
+	if err := handler.Process(recorder, request); err != nil {
+		t.Fatalf("Process error = %v", err)
+	}
+	if recorder.Code != http.StatusInternalServerError || recorder.Body.String() != "Internal Server Error\n" {
+		t.Fatalf("status %d body %q", recorder.Code, recorder.Body.String())
+	}
+	if recorder.Header().Get("Cache-Control") != "no-store" || !strings.HasPrefix(recorder.Header().Get("Content-Type"), "text/plain") {
+		t.Fatalf("headers %v", recorder.Header())
+	}
+	if recorder.Header().Get(wicket.DPoPNonceHeaderName) != "" {
+		t.Fatal("nonce sent")
+	}
+	if clients.calls.Load() != 0 || registry.calls.Load() != 0 || pusher.parameters != nil {
+		t.Fatalf("client authentications %d, registrations %d, stored %v", clients.calls.Load(), registry.calls.Load(), pusher.parameters)
+	}
+}
+
+// incompleteRequestValidator answers with neither an error nor a validated
+// request.
+type incompleteRequestValidator struct{}
+
+func (incompleteRequestValidator) Validate(context.Context, url.Values, *claims.ClaimsPrincipal, validators.AuthorizeRequestPhase) *validators_models.AuthorizeRequestValidationResult {
+	return validators_models.NewAuthorizeRequestValidationResult(nil)
+}
+
+// TestPushedAuthorizationRequestHandlerDPoPWithoutValidatedRequest pushes a
+// valid DPoP proof while the validator returns no validated request: the
+// fixed server error answers, the proof is not registered and nothing is
+// stored.
+func TestPushedAuthorizationRequestHandlerDPoPWithoutValidatedRequest(t *testing.T) {
+	t.Parallel()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	registry := &countingProofRegistry{}
+	pusher := &pushRecorder{}
+	handler := NewPushedAuthorizationRequestHandler(pushClientValidator{}, incompleteRequestValidator{}, pusher, nil)
+	options := dpop.Options{ProofLifetime: time.Minute, ClockSkew: 10 * time.Second}
+	handler.SetDPoP(dpop.NewVerifier(options), registry, options, fixedClock{now: nonceTestNow})
+
+	// The proof names the URL the request is sent to; the handler does not
+	// look at the path.
+	request := httptest.NewRequest(http.MethodPost, "https://wicket.test"+wicket.ProtocolRoutePathsToken,
+		strings.NewReader("client_secret="+pushTestSecret+"&response_type=code&redirect_uri=https%3A%2F%2Frp%2Fcb&scope=openid"))
+	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	request.Header.Set(wicket.DPoPHeaderName, nonceProof(t, key, ""))
+	recorder := httptest.NewRecorder()
+	if err := handler.Process(recorder, request); err != nil {
+		t.Fatalf("Process error = %v", err)
+	}
+	if recorder.Code != http.StatusInternalServerError || recorder.Body.String() != "Internal Server Error\n" {
+		t.Fatalf("status %d body %q", recorder.Code, recorder.Body.String())
+	}
+	if registry.calls.Load() != 0 || pusher.parameters != nil {
+		t.Fatalf("registrations %d, stored %v", registry.calls.Load(), pusher.parameters)
 	}
 }

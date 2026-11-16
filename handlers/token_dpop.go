@@ -34,8 +34,9 @@ const dpopNonceRequiredDescription = "DPoP proof must carry the server nonce"
 // the authorization server are issued for.
 const nonceSurfacePrefix = "authorization-server "
 
-// tokenDPoP holds what the token endpoint needs to accept DPoP proofs.
-type tokenDPoP struct {
+// dpopAcceptance holds what an endpoint needs to accept DPoP proofs: the
+// token endpoint and the pushed authorization request endpoint.
+type dpopAcceptance struct {
 	verifier *dpop.Verifier
 	registry replay.Registry
 	options  dpop.Options
@@ -47,12 +48,16 @@ type tokenDPoP struct {
 	surface func(*http.Request) (string, bool)
 }
 
+func newDPoPAcceptance(verifier *dpop.Verifier, registry replay.Registry, options dpop.Options, clock services.SystemClock) *dpopAcceptance {
+	return &dpopAcceptance{verifier: verifier, registry: registry, options: options, clock: clock, surface: authorizationServerNonceSurface}
+}
+
 // SetDPoP makes the token endpoint accept DPoP proofs (RFC 9449). Without
 // it the handler never reads the DPoP header. The registry records proof
 // identifiers; it is only called for a proof that passed every stateless
 // check and whose client authenticated.
 func (h *TokenHandler) SetDPoP(verifier *dpop.Verifier, registry replay.Registry, options dpop.Options, clock services.SystemClock) {
-	h.dpop = &tokenDPoP{verifier: verifier, registry: registry, options: options, clock: clock, surface: authorizationServerNonceSurface}
+	h.dpop = newDPoPAcceptance(verifier, registry, options, clock)
 }
 
 // SetDPoPNonces makes the token endpoint demand a server nonce (RFC 9449
@@ -90,58 +95,140 @@ func authorizationServerNonceSurface(r *http.Request) (string, bool) {
 	return nonceSurfacePrefix + issuer, true
 }
 
-// dpopStatelessStages runs the DPoP stages that change no state, in order:
-// a fresh server nonce is issued into the response header, the proof is
-// verified, and its server nonce is checked. It returns the accepted proof,
-// or nil when r carries none. written reports that a response was already
-// written.
-func (h *TokenHandler) dpopStatelessStages(w http.ResponseWriter, r *http.Request) (proof *dpop.Proof, written bool, err error) {
-	d := h.dpop
+// dpopOutcome is the verdict of a DPoP stage.
+type dpopOutcome int
+
+const (
+	// dpopAccepted lets the request go on, with the accepted proof or
+	// without one when the request carries none.
+	dpopAccepted dpopOutcome = iota
+	// dpopProofInvalid refuses a proof that is invalid or was replayed.
+	dpopProofInvalid
+	// dpopNonceRequired refuses a proof without an accepted server nonce.
+	dpopNonceRequired
+	// dpopUnavailable ends the request because a backing seam failed.
+	dpopUnavailable
+)
+
+// dpopVerdict is what a DPoP stage decided. It writes nothing; every
+// endpoint answers it in its own way.
+type dpopVerdict struct {
+	outcome dpopOutcome
+	// proof is the accepted proof, nil when the request carries none.
+	proof *dpop.Proof
+	// nonce is the fresh server nonce the response has to carry in the
+	// DPoP-Nonce header, empty when none is to be sent.
+	nonce string
+	// reason says why a proof was refused.
+	reason string
+	// cause is the failure of the backing seam.
+	cause error
+	// registering reports that cause arose registering the proof.
+	registering bool
+}
+
+// statelessStages runs the DPoP stages that change no state, in order: a
+// fresh server nonce is issued, the proof is verified, and its server
+// nonce is checked.
+func (d *dpopAcceptance) statelessStages(r *http.Request) dpopVerdict {
 	nonces := d.nonces != nil && len(r.Header.Values(wicket.DPoPHeaderName)) > 0
-	var surface string
+	var surface, nonce string
 	if nonces {
 		var ok bool
 		if surface, ok = d.surface(r); !ok {
-			h.logNonceUnavailable(errors.New("issuer unavailable"))
-			writeClientAuthenticationUnavailable(w)
-			return nil, true, nil
+			return dpopVerdict{outcome: dpopUnavailable, cause: errors.New("issuer unavailable")}
 		}
-		nonce, err := d.nonces.Issue(surface, d.clock.Now())
-		if err != nil {
-			h.logNonceUnavailable(err)
-			writeClientAuthenticationUnavailable(w)
-			return nil, true, nil
+		var err error
+		if nonce, err = d.nonces.Issue(surface, d.clock.Now()); err != nil {
+			return dpopVerdict{outcome: dpopUnavailable, cause: err}
 		}
-		w.Header().Set(wicket.DPoPNonceHeaderName, nonce)
 	}
 
-	proof, err = d.verifyProof(r)
+	proof, err := d.verifyProof(r)
 	if err != nil {
-		h.logProofRejection(err.Error())
-		return nil, true, writeInvalidDPoPProof(w, r)
+		return dpopVerdict{outcome: dpopProofInvalid, nonce: nonce, reason: err.Error()}
 	}
 	if proof == nil || !nonces {
-		return proof, false, nil
+		return dpopVerdict{outcome: dpopAccepted, proof: proof, nonce: nonce}
 	}
 
 	if proof.Nonce == "" {
-		h.logProofRejection("nonce missing")
-		return nil, true, writeUseDPoPNonce(w, r)
+		return dpopVerdict{outcome: dpopNonceRequired, nonce: nonce, reason: "nonce missing"}
 	}
 	deadline, err := d.nonces.Check(proof.Nonce, surface, d.clock.Now())
 	switch {
 	case err == nil:
 		proof.NonceDeadline = deadline
-		return proof, false, nil
+		return dpopVerdict{outcome: dpopAccepted, proof: proof, nonce: nonce}
 	case errors.Is(err, dpop.ErrInvalidNonce):
-		h.logProofRejection(err.Error())
-		return nil, true, writeUseDPoPNonce(w, r)
+		return dpopVerdict{outcome: dpopNonceRequired, nonce: nonce, reason: err.Error()}
 	default:
-		h.logNonceUnavailable(err)
-		w.Header().Del(wicket.DPoPNonceHeaderName)
+		// No nonce is sent when the nonces cannot be checked.
+		return dpopVerdict{outcome: dpopUnavailable, cause: err}
+	}
+}
+
+// register records the identifier of proof, which passed every stateless
+// stage. A replayed identifier makes the proof invalid; any other failure
+// of the registry makes the request unavailable.
+func (d *dpopAcceptance) register(r *http.Request, proof dpop.Proof) dpopVerdict {
+	err := dpop.Register(r.Context(), d.registry, proof, d.options, d.clock.Now())
+	switch {
+	case err == nil:
+		return dpopVerdict{outcome: dpopAccepted, proof: &proof}
+	case errors.Is(err, dpop.ErrReplayedProof):
+		return dpopVerdict{outcome: dpopProofInvalid, reason: "replay"}
+	default:
+		return dpopVerdict{outcome: dpopUnavailable, cause: err, registering: true}
+	}
+}
+
+// log records a refusal or a failure of v; an acceptance is not recorded.
+// The proof and its identifier are never part of the record.
+func (v dpopVerdict) log(logger *slog.Logger) {
+	if logger == nil {
+		return
+	}
+	switch v.outcome {
+	case dpopProofInvalid, dpopNonceRequired:
+		logger.Warn("DPoP proof rejected", slog.String("reason", v.reason))
+	case dpopUnavailable:
+		if v.registering {
+			// The text of the underlying error may carry the registry key,
+			// so only its type is recorded.
+			logger.Error("DPoP proof could not be registered",
+				slog.String("error_type", fmt.Sprintf("%T", registrationCause(v.cause))))
+			return
+		}
+		// The key source error may carry anything, so only the type of
+		// the innermost cause is recorded.
+		cause := v.cause
+		for next := errors.Unwrap(cause); next != nil; next = errors.Unwrap(cause) {
+			cause = next
+		}
+		logger.Error("DPoP server nonce unavailable", slog.String("error_type", fmt.Sprintf("%T", cause)))
+	}
+}
+
+// dpopStatelessStages runs the stateless DPoP stages for the token
+// endpoint. It returns the accepted proof, or nil when r carries none.
+// written reports that a response was already written.
+func (h *TokenHandler) dpopStatelessStages(w http.ResponseWriter, r *http.Request) (proof *dpop.Proof, written bool, err error) {
+	v := h.dpop.statelessStages(r)
+	if v.nonce != "" {
+		w.Header().Set(wicket.DPoPNonceHeaderName, v.nonce)
+	}
+	v.log(h.logger)
+	switch v.outcome {
+	case dpopProofInvalid:
+		return nil, true, writeInvalidDPoPProof(w, r)
+	case dpopNonceRequired:
+		return nil, true, writeUseDPoPNonce(w, r)
+	case dpopUnavailable:
 		writeClientAuthenticationUnavailable(w)
 		return nil, true, nil
 	}
+	return v.proof, false, nil
 }
 
 // writeUseDPoPNonce answers a proof without an accepted server nonce. The
@@ -153,23 +240,9 @@ func writeUseDPoPNonce(w http.ResponseWriter, r *http.Request) error {
 	return results.NewTokenErrorResult(response).Execute(w, r)
 }
 
-// logNonceUnavailable records that server nonces could not be issued or
-// checked. The key source error may carry anything, so only the type of
-// the innermost cause is recorded.
-func (h *TokenHandler) logNonceUnavailable(err error) {
-	if h.logger == nil {
-		return
-	}
-	cause := err
-	for next := errors.Unwrap(cause); next != nil; next = errors.Unwrap(cause) {
-		cause = next
-	}
-	h.logger.Error("DPoP server nonce unavailable", slog.String("error_type", fmt.Sprintf("%T", cause)))
-}
-
 // verifyProof runs the stateless checks of the DPoP proof of r. It returns
 // the accepted proof, or nil when r carries none.
-func (d *tokenDPoP) verifyProof(r *http.Request) (*dpop.Proof, error) {
+func (d *dpopAcceptance) verifyProof(r *http.Request) (*dpop.Proof, error) {
 	values := r.Header.Values(wicket.DPoPHeaderName)
 	if len(values) == 0 {
 		return nil, nil
@@ -220,23 +293,16 @@ func (h *TokenHandler) enforceAndRegister(w http.ResponseWriter, r *http.Request
 		}
 		return false, nil
 	}
-	err = dpop.Register(r.Context(), h.dpop.registry, *proof, h.dpop.options, h.dpop.clock.Now())
-	switch {
-	case err == nil:
-		return false, nil
-	case errors.Is(err, dpop.ErrReplayedProof):
-		h.logProofRejection("replay")
+	v := h.dpop.register(r, *proof)
+	v.log(h.logger)
+	switch v.outcome {
+	case dpopProofInvalid:
 		return true, writeInvalidDPoPProof(w, r)
-	default:
-		// The text of the underlying error may carry the registry key, so
-		// only its type is recorded.
-		if h.logger != nil {
-			h.logger.Error("DPoP proof could not be registered",
-				slog.String("error_type", fmt.Sprintf("%T", registrationCause(err))))
-		}
+	case dpopUnavailable:
 		writeClientAuthenticationUnavailable(w)
 		return true, nil
 	}
+	return false, nil
 }
 
 // registrationCause returns the registry failure a registration error wraps,
@@ -248,12 +314,4 @@ func registrationCause(err error) error {
 		}
 	}
 	return err
-}
-
-// logProofRejection records why a proof was refused. The proof and its
-// identifier are never part of the record.
-func (h *TokenHandler) logProofRejection(reason string) {
-	if h.logger != nil {
-		h.logger.Warn("DPoP proof rejected", slog.String("reason", reason))
-	}
 }

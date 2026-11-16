@@ -582,6 +582,50 @@ func TestHighSecurityProfileNarrowsSigningAlgorithms(t *testing.T) {
 	}
 }
 
+// TestHighSecurityProfileNarrowsPushedDPoPProofAlgorithms presents an RS256
+// DPoP proof, which the default algorithm set accepts, on a push: the same
+// assembly accepts the push with the profile off and refuses it with
+// invalid_dpop_proof with the profile on, where a push with an ES256 proof
+// is still accepted.
+func TestHighSecurityProfileNarrowsPushedDPoPProofAlgorithms(t *testing.T) {
+	t.Parallel()
+	for _, profileOn := range []bool{false, true} {
+		name := "profile off"
+		if profileOn {
+			name = "profile on"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := newScene(t, sceneOptions{profileOff: !profileOn})
+			htu := s.pipeline.TestServer.URL + "/" + wicket.ProtocolRoutePathsPushedAuthorization
+			pushWith := func(proof string) reply {
+				return s.post("/"+wicket.ProtocolRoutePathsPushedAuthorization,
+					s.authenticate(fapiClient, authorizationParameters(fapiClient)),
+					http.Header{wicket.DPoPHeaderName: {proof}})
+			}
+
+			rsaKey := newRsaKey(t)
+			r := pushWith(rsaKey.sign(t,
+				map[string]any{"typ": "dpop+jwt", "jwk": rsaKey.jwk()},
+				map[string]any{"jti": nextId("proof"), "htm": http.MethodPost, "htu": htu, "iat": time.Now().Unix()}))
+			if profileOn {
+				if r.status != http.StatusBadRequest || r.field("error") != "invalid_dpop_proof" || r.field("request_uri") != "" {
+					t.Fatalf("RS256 DPoP proof on the push: status %d body %v, want invalid_dpop_proof", r.status, r.body)
+				}
+			} else if r.status != http.StatusCreated || r.field("request_uri") == "" {
+				t.Fatalf("RS256 DPoP proof on the push: status %d body %v, want 201", r.status, r.body)
+			}
+
+			r = pushWith(s.proofKey.sign(t,
+				map[string]any{"typ": "dpop+jwt", "alg": "ES256", "jwk": s.proofKey.jwk()},
+				map[string]any{"jti": nextId("proof"), "htm": http.MethodPost, "htu": htu, "iat": time.Now().Unix()}))
+			if r.status != http.StatusCreated || r.field("request_uri") == "" {
+				t.Fatalf("ES256 DPoP proof on the push: status %d body %v, want 201", r.status, r.body)
+			}
+		})
+	}
+}
+
 // TestHighSecurityProfileRefusesConflictingInjectedClients serves clients
 // that conflict with the profile from an injected store: they are invalid
 // clients at the token and PAR endpoints.

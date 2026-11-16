@@ -37,7 +37,7 @@ type TokenHandler struct {
 	logger           *slog.Logger
 
 	// dpop is set by SetDPoP; nil leaves the DPoP header unread.
-	dpop *tokenDPoP
+	dpop *dpopAcceptance
 }
 
 // NewTokenHandler builds a token handler that holds no options. It does not

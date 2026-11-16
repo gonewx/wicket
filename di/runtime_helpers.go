@@ -98,28 +98,44 @@ func newTokenHandlerFromProvider(p godi.Provider) *handlers.TokenHandler {
 		godi.GetRequired[*config_options.WicketOptions](p),
 		godi.GetRequired[*slog.Logger](p),
 	)
-	// The replay registry is resolved only while DPoP is enabled.
-	if cfg, ok := godi.Get[*ServerConfig](p); ok && cfg.DPoPEnabled() {
-		options := cfg.DPoPOptions()
-		handler.SetDPoP(
-			dpop.NewVerifier(options),
-			godi.GetRequired[replay.Registry](p),
-			options,
-			godi.GetRequired[services.SystemClock](p),
-		)
-		// The nonce key seam is resolved only while nonces are required.
-		if options.RequireNonce {
-			keys, err := cfg.dpopNonceKeysForFeature()
-			if err != nil {
-				if logger, ok := godi.Get[*slog.Logger](p); ok && logger != nil {
-					logger.Error("DPoP server nonces are required but cannot be served", slog.String("error", err.Error()))
-				}
-				keys = failingNonceKeys{err: err}
-			}
-			handler.SetDPoPNonces(dpop.NewNonceSealer(keys, options))
-		}
-	}
+	acceptDPoPProofs(p, handler)
 	return handler
+}
+
+// dpopProofAcceptor is an endpoint that accepts DPoP proofs: the token
+// endpoint and the pushed authorization request endpoint.
+type dpopProofAcceptor interface {
+	SetDPoP(verifier *dpop.Verifier, registry replay.Registry, options dpop.Options, clock services.SystemClock)
+	SetDPoPNonces(sealer *dpop.NonceSealer)
+}
+
+// acceptDPoPProofs makes handler accept DPoP proofs while DPoP is enabled.
+// The replay registry is resolved only while DPoP is enabled, the nonce key
+// seam only while nonces are required as well; a nonce key seam that
+// cannot be used fails every nonce, so the requests are answered with a
+// server error.
+func acceptDPoPProofs(p godi.Provider, handler dpopProofAcceptor) {
+	cfg, ok := godi.Get[*ServerConfig](p)
+	if !ok || !cfg.DPoPEnabled() {
+		return
+	}
+	options := cfg.DPoPOptions()
+	handler.SetDPoP(
+		dpop.NewVerifier(options),
+		godi.GetRequired[replay.Registry](p),
+		options,
+		godi.GetRequired[services.SystemClock](p),
+	)
+	if options.RequireNonce {
+		keys, err := cfg.dpopNonceKeysForFeature()
+		if err != nil {
+			if logger, ok := godi.Get[*slog.Logger](p); ok && logger != nil {
+				logger.Error("DPoP server nonces are required but cannot be served", slog.String("error", err.Error()))
+			}
+			keys = failingNonceKeys{err: err}
+		}
+		handler.SetDPoPNonces(dpop.NewNonceSealer(keys, options))
+	}
 }
 
 func newDiscoveryHandlerFromProvider(p godi.Provider) *handlers.DiscoveryHandler {
