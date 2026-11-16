@@ -83,7 +83,7 @@ func checkAssertionAlgorithms(t *testing.T, s *scene) {
 			t.Fatalf("%s: client store lookup = %v, %v; want an error", clientId, client, err)
 		}
 	}
-	s.mustBeInvalidClient(misconfiguredMethod, s.token(request{form: clientCredentials(nil), basic: misconfiguredMethod}))
+	s.mustBeUnauthorizedClient(misconfiguredMethod, s.token(request{form: clientCredentials(nil), basic: misconfiguredMethod}))
 	if client, err := s.findClient(misconfiguredMethod); err == nil || client != nil {
 		t.Fatalf("%s: client store lookup = %v, %v; want an error", misconfiguredMethod, client, err)
 	}
@@ -121,6 +121,7 @@ func checkClientCredentialsOn(t *testing.T, s *scene) {
 	t.Helper()
 	s.mustBeInvalidClient("public client", s.token(request{form: clientCredentials(url.Values{"client_id": {publicClientId}})}))
 	s.mustBeInvalidClient("public client with a secret", s.token(request{form: clientCredentials(url.Values{"client_id": {publicClientId}, "client_secret": {"anything"}})}))
+	s.mustBeUnauthorizedClient("public client through Basic", s.token(request{form: clientCredentials(nil), basic: publicClientId}))
 	s.mustBeInvalidClient("grant type in the query string", s.token(request{
 		form:  url.Values{"client_id": {publicClientId}, "scope": {scopeName}},
 		query: "grant_type=client_credentials",

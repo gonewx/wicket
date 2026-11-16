@@ -23,8 +23,10 @@ import (
 
 // TokenHandler serves the token endpoint. It authenticates the client, validates
 // the grant, and issues the token response. Protocol failures are written as
-// 400 JSON error responses; only an unrecoverable infrastructure fault is
-// returned as an error.
+// 400 JSON error responses, except a failed client authentication answered
+// invalid_client on a request carrying an Authorization header, which is 401
+// with a WWW-Authenticate challenge (RFC 6749 §5.2); only an unrecoverable
+// infrastructure fault is returned as an error.
 //
 // A handler that holds options enforces Endpoints.EnableTokenEndpoint: while
 // the switch is off it answers 404 to every request. A handler without options
@@ -107,6 +109,15 @@ func (h *TokenHandler) Process(w http.ResponseWriter, r *http.Request) error {
 		return nil
 	}
 	if clientResult == nil || clientResult.Error != nil {
+		// RFC 6749 §5.2: a client that tried to authenticate through the
+		// Authorization header is answered invalid_client with 401 and a
+		// challenge. An invalid_request (no client could be read from the
+		// request) stays a 400, as does any failure without that header.
+		if clientResult == nil || errors.Is(clientResult.Error, wicket.TokenErrorsInvalidClient) {
+			if challenge := authorizationChallenge(r); challenge != "" {
+				return results.NewClientAuthenticationErrorResult(challenge).Execute(w, r)
+			}
+		}
 		response := responses_models.NewTokenErrorResponse()
 		response.Error = wicket.TokenErrorsInvalidClient
 		if clientResult != nil && clientResult.Error != nil {

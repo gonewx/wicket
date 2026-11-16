@@ -456,6 +456,7 @@ func (s *scene) mustRefuseRequestObject(name string, clientId string, requestObj
 type reply struct {
 	status int
 	body   string
+	header http.Header
 }
 
 func (r reply) field(name string) string {
@@ -500,7 +501,7 @@ func (s *scene) token(r request) reply {
 	if err != nil {
 		s.t.Fatal(err)
 	}
-	return reply{status: response.StatusCode, body: string(body)}
+	return reply{status: response.StatusCode, body: string(body), header: response.Header}
 }
 
 func clientCredentials(extra url.Values) url.Values {
@@ -569,6 +570,22 @@ func (s *scene) mustBeInvalidClient(name string, r reply) {
 	}
 	if r.field("error_description") != "" {
 		s.t.Fatalf("%s: failure carries a description: %s", name, r.body)
+	}
+}
+
+// mustBeUnauthorizedClient checks the RFC 6749 §5.2 answer to a client that
+// failed to authenticate through the Authorization header: 401 invalid_client
+// with the Basic challenge.
+func (s *scene) mustBeUnauthorizedClient(name string, r reply) {
+	s.t.Helper()
+	if r.status != http.StatusUnauthorized || r.field("error") != "invalid_client" || r.field("access_token") != "" {
+		s.t.Fatalf("%s: status %d body %s; want 401 invalid_client", name, r.status, r.body)
+	}
+	if r.field("error_description") != "" {
+		s.t.Fatalf("%s: failure carries a description: %s", name, r.body)
+	}
+	if got := r.header.Get("WWW-Authenticate"); got != `Basic realm="wicket"` {
+		s.t.Fatalf("%s: WWW-Authenticate %q", name, got)
 	}
 }
 

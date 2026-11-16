@@ -5,6 +5,7 @@ package endpointswitch
 
 import (
 	"context"
+	"encoding/base64"
 	"io"
 	"net/http"
 	"net/url"
@@ -167,7 +168,9 @@ type call struct {
 	body        string
 	basicUser   string
 	basicSecret string
-	browser     bool
+	// authorization, when set, is sent verbatim as the Authorization header.
+	authorization string
+	browser       bool
 }
 
 func (f *switchFixture) send(t *testing.T, c call) answer {
@@ -188,6 +191,9 @@ func (f *switchFixture) send(t *testing.T, c call) answer {
 	}
 	if c.basicUser != "" {
 		request.SetBasicAuth(c.basicUser, c.basicSecret)
+	}
+	if c.authorization != "" {
+		request.Header.Set("Authorization", c.authorization)
 	}
 
 	var response *http.Response
@@ -296,6 +302,22 @@ func cibaForm() string {
 	}.Encode()
 }
 
+// malformedBasicProbe sends a token request whose Basic credential cannot be
+// read, with no client in the form: no client can be identified, so the
+// answer is 400 invalid_request without a challenge (RFC 6749 §5.2 ties the
+// 401 to invalid_client only).
+func malformedBasicProbe(path string, name string, authorization string) probe {
+	return probe{
+		name:       "malformed Basic header: " + name,
+		call:       call{method: http.MethodPost, path: path, contentType: formType, body: "grant_type=client_credentials", authorization: authorization},
+		openStatus: http.StatusBadRequest,
+		open: func(t *testing.T, got answer) {
+			require.Equal(t, "invalid_request", gjson.Get(got.body, "error").String(), "token: %s", got.body)
+			require.Empty(t, got.header.Values("WWW-Authenticate"), "token: %s", got.body)
+		},
+	}
+}
+
 func TestTokenEndpointSwitch(t *testing.T) {
 	fixture := newSwitchPipeline()
 	enabled := &fixture.Options.Endpoints.EnableTokenEndpoint
@@ -316,11 +338,15 @@ func TestTokenEndpointSwitch(t *testing.T) {
 		{
 			name:       "wrong secret in Basic header",
 			call:       call{method: http.MethodPost, path: path, contentType: formType, body: "grant_type=client_credentials", basicUser: credentialsClient, basicSecret: "wrong"},
-			openStatus: http.StatusBadRequest,
+			openStatus: http.StatusUnauthorized,
 			open: func(t *testing.T, got answer) {
 				require.Equal(t, "invalid_client", gjson.Get(got.body, "error").String(), "token: %s", got.body)
+				require.Equal(t, `Basic realm="wicket"`, got.header.Get("WWW-Authenticate"), "token: %s", got.body)
 			},
 		},
+		malformedBasicProbe(path, "invalid base64", "Basic !!!not-base64"),
+		malformedBasicProbe(path, "base64 without a colon", "Basic "+base64.StdEncoding.EncodeToString([]byte("no-colon"))),
+		malformedBasicProbe(path, "empty client id", "Basic "+base64.StdEncoding.EncodeToString([]byte(":"+secret))),
 	})
 
 	t.Run("discovery", func(t *testing.T) {
