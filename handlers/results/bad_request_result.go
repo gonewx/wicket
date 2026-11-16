@@ -24,8 +24,9 @@ func NewBadRequestResult(
 }
 
 func (brr *BadRequestResult) Execute(w http.ResponseWriter, r *http.Request) error {
-	w.WriteHeader(http.StatusBadRequest)
 	HttpRespSetNoCache(w)
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusBadRequest)
 
 	if brr.Error != nil {
 		dto := make(map[string]interface{})

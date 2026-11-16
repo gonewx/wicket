@@ -14,7 +14,7 @@ import (
 // the RFC 6749 §5.2 invalid_client error. With a challenge it writes 401 and
 // the challenge as WWW-Authenticate, as required when the client tried to
 // authenticate through the Authorization request header; without one it
-// writes 400.
+// writes 400. Either way the response is JSON and not cached.
 type ClientAuthenticationErrorResult struct {
 	Challenge string
 }
@@ -29,6 +29,7 @@ func (r *ClientAuthenticationErrorResult) Execute(w http.ResponseWriter, _ *http
 		status = http.StatusUnauthorized
 		w.Header().Set("WWW-Authenticate", r.Challenge)
 	}
+	HttpRespSetNoCache(w)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 

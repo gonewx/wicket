@@ -21,6 +21,8 @@ func NewTokenRevocationErrorResult(
 }
 
 func (brr *TokenRevocationErrorResult) Execute(w http.ResponseWriter, r *http.Request) error {
+	HttpRespSetNoCache(w)
+	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusBadRequest)
 
 	dto := make(map[string]interface{})
