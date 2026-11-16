@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The pushed authorization request endpoint reads the `DPoP` header while DPoP is enabled (RFC 9449 §10.1). This is an observable change for pushes carrying a `DPoP` header, which used to be ignored. The proof is checked as at the token endpoint, with `htu` naming the route the push was sent to (the main route and the mutual TLS alias each stand for themselves), before client authentication: an invalid proof answers 400 `invalid_dpop_proof`; while `dpop.Options.RequireNonce` is on, a proof without an accepted server nonce answers 400 `use_dpop_nonce` and every response to a push carrying the header, the 401 of a failed client authentication included, carries a fresh `DPoP-Nonce`, issued on the token endpoint's surface so either endpoint accepts the other's nonces; an unusable nonce key source or issuer answers the fixed 500. A push without `dpop_jkt` is stored with the proof key's thumbprint as `dpop_jkt`, so the authorization code is bound to that key and the token request has to present a proof of the same key. When the effective `dpop_jkt`, a request object merged in, names another key the push is refused with 400 `invalid_request` (`dpop_jkt does not match the DPoP proof`) and nothing is stored; a malformed `dpop_jkt` is still reported as `Invalid dpop_jkt` first. The proof's `jti` is registered only once the push passed every other check, in the same replay space as the token endpoint, so a proof identifier used on a push cannot be used again on a token request (replay answers `invalid_dpop_proof`, any other registry failure the fixed 500). Clients requiring DPoP need not present a proof on the push. Without the header, or with DPoP off, the endpoint behaves as before. This removes the known nonconformance of the high security profile with DPoP enabled.
+
 ## [0.7.0] - 2026-11-15
 
 ### Added

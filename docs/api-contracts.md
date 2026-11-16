@@ -116,7 +116,7 @@ client 元数据（`models.ClientPushedAuthorizationMetadata`，嵌入 `models.C
 
 ## DPoP（RFC 9449）
 
-client 在 token 请求上用 `DPoP` 请求头出示 proof（用自己私钥签名的 JWT，头部带公钥 `jwk`），签发的 access token 绑定到该公钥（`cnf.jkt`），被窃取后没有私钥就无法使用。默认关闭；本版覆盖 token 端点、authorize / PAR 的 `dpop_jkt` 预绑定、可选的服务端 nonce，userinfo / introspection 对绑定 token 的处理，以及资源端 JWT Bearer handler（`auth/jwt`）的 DPoP 校验（见下文"资源端 JWT Bearer handler"与 [外部提供者指南 · JWT Bearer 的 DPoP 校验](./external-providers-guide.md#dpop-校验rfc-9449)）。
+client 在 token 请求上用 `DPoP` 请求头出示 proof（用自己私钥签名的 JWT，头部带公钥 `jwk`），签发的 access token 绑定到该公钥（`cnf.jkt`），被窃取后没有私钥就无法使用。默认关闭；本版覆盖 token 端点、authorize / PAR 的 `dpop_jkt` 预绑定、PAR 请求所带的 `DPoP` 头（RFC 9449 §10.1，见下文"`dpop_jkt` 预绑定"）、可选的服务端 nonce，userinfo / introspection 对绑定 token 的处理，以及资源端 JWT Bearer handler（`auth/jwt`）的 DPoP 校验（见下文"资源端 JWT Bearer handler"与 [外部提供者指南 · JWT Bearer 的 DPoP 校验](./external-providers-guide.md#dpop-校验rfc-9449)）。
 
 ### 启用
 
@@ -148,11 +148,11 @@ client 元数据（`models.ClientDPoPMetadata`，嵌入 `models.Client`）：
 启用后 token 端点按以下顺序处理（DPoP 未启用时完全不读 `DPoP` 头）：
 
 1. **签发 nonce**（仅 `RequireNonce`，且请求带 `DPoP` 头）：生成新 nonce 写入 `DPoP-Nonce` 响应头，此后无论成功失败响应都带它。
-2. **proof 无状态校验**（先于客户端认证）。请求带 `DPoP` 头时：只能有一个头字段，值为三段紧凑 JWS；头部 `typ` 为 `dpop+jwt`（大小写不敏感）、`alg` 在配置集合内、`jwk` 为与 `alg` 密钥类型相符的公钥（含私钥成员 `d`/`p`/`q`/`dp`/`dq`/`qi`/`oth`/`k` 即拒绝）、不得出现 `crit`；签名用头部 `jwk` 验证；claims 须有 `jti`（不超过 256 字节）、`htm`（等于请求方法）、`htu`、`iat`（不早于 now − `ProofLifetime` − `ClockSkew`，不晚于 now + `ClockSkew`）。任一不符 → 400 `invalid_dpop_proof`。`ath` 本版不校验；`nonce` 只在 `RequireNonce` 时读取（若出现须为非空字符串、不超过 512 字节，否则 `invalid_dpop_proof`），未开启时忽略。
-3. **nonce 质询**（仅 `RequireNonce`）：proof 未带 `nonce`，或 nonce 不被接受（过期、伪造、他面签发、编码损坏）→ 400 `use_dpop_nonce`，带新 `DPoP-Nonce`。质询先于客户端认证与一切登记，不消耗授权码、断言 `jti` 或 proof `jti`，客户端用新 nonce 重做 proof 后可用同一授权码、同一断言重试。
+2. **proof 无状态校验**（先于客户端认证；PAR 端点用同一校验，见下文"`dpop_jkt` 预绑定"）。请求带 `DPoP` 头时：只能有一个头字段，值为三段紧凑 JWS；头部 `typ` 为 `dpop+jwt`（大小写不敏感）、`alg` 在配置集合内、`jwk` 为与 `alg` 密钥类型相符的公钥（含私钥成员 `d`/`p`/`q`/`dp`/`dq`/`qi`/`oth`/`k` 即拒绝）、不得出现 `crit`；签名用头部 `jwk` 验证；claims 须有 `jti`（不超过 256 字节）、`htm`（等于请求方法）、`htu`、`iat`（不早于 now − `ProofLifetime` − `ClockSkew`，不晚于 now + `ClockSkew`）。任一不符 → 400 `invalid_dpop_proof`。`ath` 本版不校验；`nonce` 只在 `RequireNonce` 时读取（若出现须为非空字符串、不超过 512 字节，否则 `invalid_dpop_proof`），未开启时忽略。
+3. **nonce 质询**（仅 `RequireNonce`；PAR 端点同样质询，nonce 与 token 端点互认）：proof 未带 `nonce`，或 nonce 不被接受（过期、伪造、他面签发、编码损坏）→ 400 `use_dpop_nonce`，带新 `DPoP-Nonce`。质询先于客户端认证与一切登记，不消耗授权码、断言 `jti` 或 proof `jti`，客户端用新 nonce 重做 proof 后可用同一授权码、同一断言重试。
 4. **客户端认证**（既有流程，含 `private_key_jwt` 断言 `jti` 登记）。
-5. **按 client 强制**：client `RequireDPoP` 而请求未带 proof → 400 `invalid_request`，描述 `DPoP proof required`。这一检查需要先知道 client，因此位于断言 `jti` 登记之后：被拒的客户端重试时需要新的断言。
-6. **proof `jti` 登记**：键由 `replay.Key(replay.PurposeDPoPProof(), <proof 公钥指纹>, jti)` 生成，记录过期时刻为 max(`iat` + `ProofLifetime`, nonce 截止时刻, now) + `ClockSkew`（nonce 截止时刻 = nonce 签发时刻 + `NonceLifetime`，未要求 nonce 时不参与）。重复 → 400 `invalid_dpop_proof`；登记端口的其他任何错误 → 固定 500（`text/plain`，`Cache-Control: no-store`），既不判为重放也不放行。
+5. **按 client 强制**：client `RequireDPoP` 而请求未带 proof → 400 `invalid_request`，描述 `DPoP proof required`。这一检查需要先知道 client，因此位于断言 `jti` 登记之后：被拒的客户端重试时需要新的断言。只在 token 端点强制：PAR 端点不要求 `RequireDPoP` 的 client 出示 proof。
+6. **proof `jti` 登记**：键由 `replay.Key(replay.PurposeDPoPProof(), <proof 公钥指纹>, jti)` 生成（键不含 `htu`，PAR 端点与 token 端点共用同一登记空间：在 PAR 用过的 proof `jti` 不能再用于 token 请求，反之亦然；RFC 9449 §4.2 要求 `jti` 唯一，正常客户端不受影响），记录过期时刻为 max(`iat` + `ProofLifetime`, nonce 截止时刻, now) + `ClockSkew`（nonce 截止时刻 = nonce 签发时刻 + `NonceLifetime`，未要求 nonce 时不参与）。重复 → 400 `invalid_dpop_proof`；登记端口的其他任何错误 → 固定 500（`text/plain`，`Cache-Control: no-store`），既不判为重放也不放行。
 7. 授权码原子取出 / refresh token 读取，随后做授权码 `dpop_jkt` 比对与 refresh token 绑定校验（见下），再签发。
 
 一切 proof 无状态拒绝（含 nonce 质询）都发生在授权码取出之前，所以被拒的授权码可以带合法 proof 再次兑换。
@@ -170,14 +170,14 @@ client 元数据（`models.ClientDPoPMetadata`，嵌入 `models.Client`）：
 
 DPoP 启用时，authorize 请求可带 `dpop_jkt`（`wicket.AuthorizeRequestDPoPJkt`）：DPoP 公钥的 RFC 7638 SHA-256 指纹，base64url 无填充（恰好 43 字符，规范编码，解码为 32 字节）。
 
-- 直接请求与经 PAR 推送（推送参数中含 `dpop_jkt`，authorize 用 `request_uri`）效果相同。格式不合法 → `invalid_request`（描述 `Invalid dpop_jkt`）：直接请求显示在错误页，PAR 推送阶段返回 400 `invalid_request`，不签发授权码。
+- 直接请求与经 PAR 推送（推送参数或推送的 request object 中含 `dpop_jkt`，authorize 用 `request_uri`）效果相同。格式不合法 → `invalid_request`（描述 `Invalid dpop_jkt`）：直接请求显示在错误页，PAR 推送阶段返回 400 `invalid_request`，不签发授权码。
 - 指纹随授权码保存（`AuthorizationCode.DPoPKeyThumbprint`，嵌入 `models.AuthorizationCodeProofBinding`）。兑换时授权码先被原子取出，再比对：请求未带 proof，或 proof 公钥指纹与之不同 → 400 `invalid_grant`，此时授权码已作废，换用正确密钥也不能再兑换。
-- PAR 端点不读 `DPoP` 头：PAR 请求所带的 `DPoP` 头被忽略，既不校验也不派生绑定。经 PAR 预绑定只能用 `dpop_jkt` 参数。这不符合 RFC 9449 §10.1：同时支持 PAR 与 DPoP 的授权服务器须两种方式都支持（MUST），见[高安全档位 · 已知不符合项](#高安全档位fapi-20-security-profile默认关闭)。
+- **PAR 请求所带的 `DPoP` 头**（RFC 9449 §10.1）：DPoP 启用时，PAR 端点按 token 端点契约第 1–3 步（签发 nonce、proof 无状态校验、nonce 质询）处理 `DPoP` 头，`htu` 为本次请求的 PAR 路由（主路由与 mTLS 别名各自成立），这些拒绝都先于客户端认证；错误响应为 PAR 的 400 JSON（`invalid_dpop_proof`、`use_dpop_nonce`），nonce 签发或校验所需的密钥源、issuer 不可用 → 固定 500。随后客户端认证（失败仍为 401 / 400 `invalid_client`，`RequireNonce` 下带新 `DPoP-Nonce`）。推送表单未带 `dpop_jkt` 时，proof 公钥指纹作为 `dpop_jkt` 写入推送参数，授权码因此绑定到该密钥；请求校验之后（已合并 request object），有效 `dpop_jkt` 与 proof 公钥指纹不同 → 400 `invalid_request`（描述 `dpop_jkt does not match the DPoP proof`，RFC 9449 未规定错误码，按 RFC 9126 §2.3 取默认码），不存储推送。`dpop_jkt` 格式不合法时先报 `Invalid dpop_jkt`。全部检查通过后才登记 proof `jti`（同 token 端点第 6 步：重复 → `invalid_dpop_proof`，登记端口其他错误 → 固定 500），再存储推送。`RequireDPoP` 的 client 在 PAR 不必出示 proof（token 端点仍强制）。请求不带 `DPoP` 头，或 DPoP 未启用时，PAR 端点不读该头，行为不变。
 - DPoP 未启用时 `dpop_jkt` 被忽略：不校验格式、不写入授权码，兑换行为与既有一致。
 
 ### 服务端 nonce（RFC 9449 §8）
 
-`dpop.Options.RequireNonce` 开启后，token 端点要求每个 proof 带服务端签发的 `nonce` claim。默认关闭；关闭时 token 端点不发 `DPoP-Nonce`、不读密钥缝，行为与只启用 DPoP 时完全一致。
+`dpop.Options.RequireNonce` 开启后，token 端点与 PAR 端点要求每个 proof 带服务端签发的 `nonce` claim（两端点用同一签发面，nonce 互认）。默认关闭；关闭时这两个端点不发 `DPoP-Nonce`、不读密钥缝，行为与只启用 DPoP 时完全一致。
 
 ```go
 keys, err := dpop.NewStaticNonceKeys(dpop.NonceKey{Id: "2026-11", Secret: secret32Bytes})
@@ -189,7 +189,7 @@ cfg.Freeze()
 - **密钥缝**：`ServerConfig.SetDPoPNonceKeys(dpop.NonceKeySource)`，须在 `Freeze()` 之前调用（之后调用 panic），重复调用替换。`RequireNonce` 开启而未注入，或密钥源读取失败、返回的密钥不合法，`Freeze()` panic（文本含 `dpop nonce key`）。`AllowInMemoryFallback()` 不豁免该缝，也没有逐缝回退声明；它与全局 `dp.DataProtectionProvider` 无关。`RequireNonce` 未开启时任何代码路径都不读取该缝。
 - **密钥**：`dpop.NonceKey{Id, Secret}`。`Secret` 至少 32 字节（HMAC-SHA256 密钥）；`Id` 为 1–32 字节的 `[A-Za-z0-9._-]`，且 current 与 previous 之间不得重复。`dpop.ValidateNonceKeys` 做同样的检查；`dpop.NewStaticNonceKeys(current, previous...)` 返回固定密钥源，不合法时返回错误。动态密钥源实现 `NonceKeys() (current, previous, err)`。
 - **格式**：nonce 无状态、自验证，不写任何存储，不经重放登记端口。内容为签发时刻、密钥 id 与 MAC（HMAC-SHA256，域分隔串 `wicket dpop nonce v1`，签发面标识为 `authorization-server <issuer>`），base64url 无填充，最长 99 字符。签发面取 issuer 粒度：主路由与 mTLS 别名只在 issuer 相同时互认 nonce，即配置了 `IssuerUri`，或别名与主路由同源；未配置 `IssuerUri` 而别名用独立主机（`MutualTls.DomainName`）时，issuer 取请求来源，各主机各自签发 nonce，客户端在每个主机上各被质询一次。接受条件：密钥 id 在 current 或 previous 中、MAC 相符、签发面相同、签发时刻不晚于 now + `ClockSkew`、now 不晚于签发时刻 + `NonceLifetime` + `ClockSkew`。nonce 在有效期内可用于多个 proof（每个 proof 的 `jti` 仍各自登记）。
-- **响应头**：`RequireNonce` 开启时，凡请求带 `DPoP` 头，响应（成功、`use_dpop_nonce`、`invalid_dpop_proof` 及其他 400）都带新的 `DPoP-Nonce`（`wicket.DPoPNonceHeaderName`）；请求不带 `DPoP` 头时与既有行为一致，不发该头。nonce 签发或校验所需的密钥源读取失败、返回不合法密钥，或 issuer 无法确定 → 固定 500（同重放登记故障），日志只记错误类型。
+- **响应头**：`RequireNonce` 开启时，凡 token 或 PAR 请求带 `DPoP` 头，响应（成功、`use_dpop_nonce`、`invalid_dpop_proof`、客户端认证失败的 401 及其他 400）都带新的 `DPoP-Nonce`（`wicket.DPoPNonceHeaderName`）；请求不带 `DPoP` 头时与既有行为一致，不发该头。nonce 签发或校验所需的密钥源读取失败、返回不合法密钥，或 issuer 无法确定 → 固定 500（同重放登记故障），日志只记错误类型。
 - **多副本与轮换**：所有副本注入同一密钥源；密钥源在每次签发与校验时重新读取，动态实现可热轮换。轮换三步：① 新密钥先作为 previous 部署到全部副本；② 再切为 current；③ 旧密钥在 previous 中保留至少 `NonceLifetime` + `ClockSkew` 后移除。
 - **浏览器客户端**：wicket 不设 CORS 暴露头；浏览器端 JavaScript 要读取 `DPoP-Nonce`，宿主须在自己的 CORS 层加 `Access-Control-Expose-Headers: DPoP-Nonce`。
 - nonce 模式下仍判 `iat` 新鲜度。RFC 9449 没有宣告 nonce 的 discovery 元数据，discovery 不变。
@@ -198,7 +198,8 @@ cfg.Freeze()
 
 | 情形 | 错误码 |
 |------|------|
-| proof 无效、`jti` 重放 | `invalid_dpop_proof`（RFC 9449 §5 为 token 端点定义） |
+| proof 无效、`jti` 重放 | `invalid_dpop_proof`（RFC 9449 §5 为 token 端点定义；PAR 端点同用） |
+| PAR：有效 `dpop_jkt` 与 `DPoP` 头中 proof 的公钥指纹不同 | `invalid_request`（描述 `dpop_jkt does not match the DPoP proof`） |
 | client 要求 DPoP 而未带 proof | `invalid_request`（wicket 的选择） |
 | 绑定的 refresh token 未带 proof 或换用其他密钥 | `invalid_grant`（wicket 的选择，不区分两种情形） |
 | 授权码带 `dpop_jkt` 而未带 proof 或换用其他密钥 | `invalid_grant`（授权码已作废） |
@@ -644,8 +645,6 @@ cfg.Freeze()
 **discovery**（openid-configuration 与 RFC 8414 元数据是同一文档）只删减、不新增未实现的宣告：`require_pushed_authorization_requests` 为 `true`；`code_challenge_methods_supported` 只留 `S256`；`token_endpoint_auth_methods_supported` 只留已启用的非对称方法；`response_types_supported` 只留 `code`；`grant_types_supported` 去掉 `password`、`implicit`；`authorization_response_iss_parameter_supported` 为 `true`；`token_endpoint_auth_signing_alg_values_supported`、`dpop_signing_alg_values_supported` 与生效算法集一致；`request_object_signing_alg_values_supported` 只留非对称算法。
 
 **已满足、无需档位处理**：客户端断言的 `aud` 只接受 issuer 单值（`clientassertion` 的 `soleAudience`）。
-
-**已知不符合项**：FAPI 2.0 Security Profile 要求使用 DPoP 时支持 RFC 9449 §10.1 的授权码绑定（shall），该节要求同时支持 PAR 与 DPoP 的授权服务器既接受推送参数中的 `dpop_jkt`，也接受 PAR 请求所带的 `DPoP` 头（MUST）。wicket 的 PAR 端点不读 `DPoP` 头（见 DPoP 小节），只支持前者；开启档位且启用了 DPoP 时（档位必须启用 PAR），这一项不满足，即使发送方约束同时启用了 mTLS。未启用 DPoP 时不涉及。conformance 自测中 `ensure-mismatched-dpop-jkt-fails` 与 `ensure-token-endpoint-fails-with-mismatched-dpop-proof-jkt` 两个模块因此失败（见 [conformance 自测记录](./conformance/fapi2-security-profile.md)）。
 
 **不纳入档位**
 
