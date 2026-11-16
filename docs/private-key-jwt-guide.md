@@ -140,7 +140,7 @@ introspection 认证的主体是 API 资源而不是 client。API 资源以其�
 
 ## 失败响应
 
-- **校验失败**（过期、`aud` / `iss` 不符、算法不被接受、验签失败、未知 `kid`、重放等）：各端点既有的 `invalid_client` 响应，不带任何区分失败原因的内容；同一端点上这些失败的状态码与响应体彼此相同。失败原因只进日志。
+- **校验失败**（过期、`aud` / `iss` 不符、算法不被接受、验签失败、未知 `kid`、重放等）：各端点既有的 `invalid_client` 响应，不带任何区分失败原因的内容；同一端点、同一凭据位置下这些失败的状态码与响应体彼此相同（断言在请求体，请求同时带 `Authorization` 头时 token 端点答 401 并带 `WWW-Authenticate`，否则 400）。失败原因只进日志。
 - **登记端口故障**（`Register` 返回重复之外的错误）：既不判为重放，也不放行。响应固定为状态码 500、`Cache-Control: no-store`、`Content-Type: text/plain; charset=utf-8`、响应体 `Internal Server Error`（带换行），不含协议错误码与底层错误文本，也不签发任何令牌。
 
 ## discovery

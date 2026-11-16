@@ -197,7 +197,7 @@ client 被删除、禁用或配置失效后，它已签发的凭证随之失效�
 
 | 路径 | client 已不可用 | client store 故障 |
 |------|----------------|------------------|
-| token 端点客户端认证（共享密钥、`private_key_jwt`、mTLS 三个认证器）：授权码、refresh、device code、CIBA、client_credentials、password 兑换都先经此重新加载 client | 400 `invalid_client` | 500，固定体 `Internal Server Error`，不写 `invalid_client` / `invalid_grant` |
+| token 端点客户端认证（共享密钥、`private_key_jwt`、mTLS 三个认证器）：授权码、refresh、device code、CIBA、client_credentials、password 兑换都先经此重新加载 client | 400 `invalid_client`；请求带 `Authorization` 头时 401 `invalid_client` 并带 `WWW-Authenticate` | 500，固定体 `Internal Server Error`，不写 `invalid_client` / `invalid_grant` |
 | device authorization、CIBA 发起、revocation 端点（共用上述认证器） | 各端点既有 `invalid_client` 应答 | 500 |
 | 内省：JWT 的 `client_id` 与 reference token 的 `ClientId` | 200 `{"active":false}` | 5xx |
 | userinfo：同上 | 既有 `invalid_token` 应答 | 5xx |
