@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -21,6 +22,7 @@ import (
 	"github.com/gonewx/wicket/claims"
 	"github.com/gonewx/wicket/clientassertion"
 	"github.com/gonewx/wicket/dpop"
+	"github.com/gonewx/wicket/replay"
 	storage_models "github.com/gonewx/wicket/storage/models"
 	"github.com/gonewx/wicket/validators"
 	validators_models "github.com/gonewx/wicket/validators/models"
@@ -258,8 +260,9 @@ func TestPushedAuthorizationRequestHandlerDPoPWithoutValidatedRequest(t *testing
 	options := dpop.Options{ProofLifetime: time.Minute, ClockSkew: 10 * time.Second}
 	handler.SetDPoP(dpop.NewVerifier(options), registry, options, fixedClock{now: nonceTestNow})
 
-	// The proof names the URL the request is sent to; the handler does not
-	// look at the path.
+	// The proof's htu has to name the URL the request is sent to; nonceProof
+	// names the token route, and the handler is served on any path, so the
+	// request goes there.
 	request := httptest.NewRequest(http.MethodPost, "https://wicket.test"+wicket.ProtocolRoutePathsToken,
 		strings.NewReader("client_secret="+pushTestSecret+"&response_type=code&redirect_uri=https%3A%2F%2Frp%2Fcb&scope=openid"))
 	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -273,5 +276,89 @@ func TestPushedAuthorizationRequestHandlerDPoPWithoutValidatedRequest(t *testing
 	}
 	if registry.calls.Load() != 0 || pusher.parameters != nil {
 		t.Fatalf("registrations %d, stored %v", registry.calls.Load(), pusher.parameters)
+	}
+}
+
+// echoingRequestValidator accepts every request and reports the dpop_jkt
+// it validated as the effective one, as the validator in production does.
+type echoingRequestValidator struct{}
+
+func (echoingRequestValidator) Validate(_ context.Context, values url.Values, _ *claims.ClaimsPrincipal, _ validators.AuthorizeRequestPhase) *validators_models.AuthorizeRequestValidationResult {
+	validated := validators_models.NewValidatedAuthorizeRequest()
+	validated.DPoPKeyThumbprint = values.Get(wicket.AuthorizeRequestDPoPJkt)
+	return validators_models.NewAuthorizeRequestValidationResult(validated)
+}
+
+// verdictRegistry counts registrations and answers each with err.
+type verdictRegistry struct {
+	calls atomic.Int64
+	err   error
+}
+
+func (r *verdictRegistry) Register(context.Context, string, time.Time) error {
+	r.calls.Add(1)
+	return r.err
+}
+
+func (*verdictRegistry) RemoveExpired(context.Context, time.Time) (int, error) { return 0, nil }
+
+// TestPushedAuthorizationRequestHandlerRefusedDPoPPushIsNotStored pushes a
+// valid DPoP proof that is refused after client authentication: a dpop_jkt
+// naming another key, a replayed proof, a registry failure. Nothing is
+// stored, and a mismatch registers nothing.
+func TestPushedAuthorizationRequestHandlerRefusedDPoPPushIsNotStored(t *testing.T) {
+	t.Parallel()
+	otherKey := strings.Repeat("A", 43)
+	cases := []struct {
+		name          string
+		form          string
+		registryErr   error
+		status        int
+		errorCode     error
+		registrations int64
+	}{
+		{name: "dpop_jkt names another key", form: "&dpop_jkt=" + otherKey, status: http.StatusBadRequest, errorCode: wicket.AuthorizeErrorsInvalidRequest, registrations: 0},
+		{name: "replayed proof", registryErr: replay.ErrDuplicateHandle, status: http.StatusBadRequest, errorCode: wicket.TokenErrorsInvalidDPoPProof, registrations: 1},
+		{name: "registry failure", registryErr: errors.New("store down"), status: http.StatusInternalServerError, registrations: 1},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+			if err != nil {
+				t.Fatal(err)
+			}
+			registry := &verdictRegistry{err: tc.registryErr}
+			pusher := &pushRecorder{}
+			handler := NewPushedAuthorizationRequestHandler(pushClientValidator{}, echoingRequestValidator{}, pusher, nil)
+			options := dpop.Options{ProofLifetime: time.Minute, ClockSkew: 10 * time.Second}
+			handler.SetDPoP(dpop.NewVerifier(options), registry, options, fixedClock{now: nonceTestNow})
+
+			request := httptest.NewRequest(http.MethodPost, "https://wicket.test"+wicket.ProtocolRoutePathsToken,
+				strings.NewReader("client_secret="+pushTestSecret+"&response_type=code&redirect_uri=https%3A%2F%2Frp%2Fcb&scope=openid"+tc.form))
+			request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			request.Header.Set(wicket.DPoPHeaderName, nonceProof(t, key, ""))
+			recorder := httptest.NewRecorder()
+			if err := handler.Process(recorder, request); err != nil {
+				t.Fatalf("Process error = %v", err)
+			}
+			if recorder.Code != tc.status {
+				t.Fatalf("status %d body %q", recorder.Code, recorder.Body.String())
+			}
+			if tc.errorCode != nil {
+				var body struct {
+					Error string `json:"error"`
+				}
+				if err := json.Unmarshal(recorder.Body.Bytes(), &body); err != nil || body.Error != tc.errorCode.Error() {
+					t.Fatalf("body %q, want error %q", recorder.Body.String(), tc.errorCode.Error())
+				}
+			}
+			if registry.calls.Load() != tc.registrations {
+				t.Fatalf("registrations %d, want %d", registry.calls.Load(), tc.registrations)
+			}
+			if pusher.parameters != nil {
+				t.Fatalf("stored %v", pusher.parameters)
+			}
+		})
 	}
 }

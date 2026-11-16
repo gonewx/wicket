@@ -183,6 +183,9 @@ func (h *PushedAuthorizationRequestHandler) Process(w http.ResponseWriter, r *ht
 	// push is otherwise accepted.
 	if proof != nil {
 		if validation.ValidatedRequest == nil {
+			if h.logger != nil {
+				h.logger.Error("pushed authorization request validator returned no validated request", slog.String("clientId", client.ClientId))
+			}
 			writePushedAuthorizationServerError(w)
 			return nil
 		}
