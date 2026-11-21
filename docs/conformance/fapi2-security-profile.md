@@ -6,11 +6,11 @@
 
 | 项 | 内容 |
 | --- | --- |
-| wicket 提交 | `fbe493f1332afaa5d8ee8fc4187e6656f916fd85` |
+| wicket 提交 | `83e43b0060b16108fcdeee663bf80fa56ebdda5e` |
 | Go 版本 | `go1.27.4` |
 | 测试宿主 | [`test/conformance/fapi2host`](../../test/conformance/fapi2host/main.go)（wicket 仓内的测试程序，不是部署模板） |
 
-本轮在发布候选提交上运行，与 0.7.0 发布的代码一致。此前一轮（plan `GjHOsOujSwQL8`，提交 `239170e43bd27c8052e6c31e50664a5d3ebb5c59`，`go1.27.0`）之后的改动包括：修正测试数据与两个导出常量的取值、`Freeze` 对静态 client 列表的签名算法检查、token 错误响应不再从扩展条目取 `error_description`、同一主体重新登录时沿用会话并保护会话 cookie、refresh token 寿命的记录与执行。两轮的 53 个模块在状态、结果与失败、警告、截图评审、跳过各项条件上逐一相同，只有日志 id 不同。
+本轮在发布候选提交上运行，与 0.7.1 发布的代码一致。此前一轮（plan `qtTCXhbPuiGNc`，提交 `fbe493f1332afaa5d8ee8fc4187e6656f916fd85`，`go1.27.4`，即 0.7.0 发布的代码）之后的改动包括：DPoP 启用时 PAR 端点读取请求的 `DPoP` 头，校验 proof 并据其公钥指纹绑定授权码；撤销端点与 `BadRequestResult` 所写的错误响应在写出状态码之前设好响应头（token 端点的错误响应已在上一轮之前修复，见第 7 节第 1 条）；client 经 `Authorization` 头认证失败时 token 端点回 401；refresh token 授权先签发 ID token 再写回 refresh token 记录；`services.UserSession` 只保留一个注册，会话 cookie 所指会话的采用判定与会话恢复一致。两轮的 53 个模块顺序相同，其中两个模块的结果变化：`ensure-mismatched-dpop-jkt-fails` 由 FINISHED / FAILED（失败条件 `EnsurePARInvalidRequestOrInvalidDpopProof`）变为 FINISHED / PASSED；`ensure-token-endpoint-fails-with-mismatched-dpop-proof-jkt` 由 FINISHED / FAILED（失败条件 `CheckTokenEndpointReturnedInvalidRequestGrantOrDPopProofError`）变为 FINISHED / WARNING，只剩警告 `ValidateSuccessfulAuthCodeFlowResponseFromAuthorizationEndpoint`。其余 51 个模块在状态、结果与失败、警告、截图评审、跳过各项条件上逐一相同，只有日志 id 不同。
 
 宿主配置要点：
 
@@ -30,8 +30,8 @@
 | 版本 | 5.3.4（tag `release-v5.3.4`） |
 | revision | `daca6ad2068468d42557ea1152f899cc3ac01a10` |
 | 镜像 | `registry.gitlab.com/openid/conformance-suite@sha256:2a53917fd8df04a24f09203175295acc73a93fa156726973ad621297692113d6` |
-| 运行时间 | 2026-11-16T02:47:12Z – 2026-11-16T03:04:34Z（UTC） |
-| plan id | `qtTCXhbPuiGNc` |
+| 运行时间 | 2026-11-21T13:56:01Z – 2026-11-21T14:13:19Z（UTC） |
+| plan id | `VbfQfECdTU3JQ` |
 
 suite 在本地运行，各模块的日志 id 见下文结果表。suite 导出的原始压缩包含测试配置（其中有 client 私钥），因此不归档；仓内只保留剥离了密钥与令牌的逐模块结果。
 
@@ -66,59 +66,59 @@ suite 在本地运行，各模块的日志 id 见下文结果表。suite 导出�
 
 | # | 模块 | suite 日志 id | 状态 | 结果 | 失败条件 | 警告条件 | 截图评审项 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | `discovery-end-point-verification` | `tkZ4LbC5yI6LFau` | FINISHED | PASSED | — | — | — |
-| 2 | `happy-flow` | `fKHuozdZmQLbGcD` | FINISHED | WARNING | — | `ValidateSuccessfulAuthCodeFlowResponseFromAuthorizationEndpoint` | — |
-| 3 | `user-rejects-authentication` | `TX5afdzGop9Wz2D` | FINISHED | FAILED | `EnsureErrorFromAuthorizationEndpointResponse`<br>`ExpectAccessDeniedErrorFromAuthorizationEndpointDueToUserRejectingRequest` | `CheckForUnexpectedParametersInErrorResponseFromAuthorizationEndpoint` | — |
-| 4 | `ensure-authorization-request-without-state-success` | `YB6LLKA68qMywIG` | FINISHED | PASSED | — | — | — |
-| 5 | `ensure-authorization-request-without-nonce-success` | `r3NwFFLEEfQq1lx` | FINISHED | WARNING | — | `ValidateSuccessfulAuthCodeFlowResponseFromAuthorizationEndpoint` | — |
-| 6 | `ensure-authorization-request-with-64-char-nonce-success` | `JMOhQrwQ7gdUPuS` | FINISHED | WARNING | — | `ValidateSuccessfulAuthCodeFlowResponseFromAuthorizationEndpoint` | — |
-| 7 | `ensure-other-scope-order-succeeds` | `zro91WIwvr7NnOg` | FINISHED | WARNING | — | `ValidateSuccessfulAuthCodeFlowResponseFromAuthorizationEndpoint` | — |
-| 8 | `test-claims-parameter-identity-claims` | `fN0jGUgFAwbEs6m` | FINISHED | SKIPPED | — | — | — |
-| 9 | `access-token-type-header-case-sensitivity` | `j4v82hq93AN5apf` | FINISHED | WARNING | — | `ValidateSuccessfulAuthCodeFlowResponseFromAuthorizationEndpoint` | — |
-| 10 | `check-dpop-proof-nbf-exp` | `C0dFio9EVfNZpHM` | FINISHED | WARNING | — | `ValidateSuccessfulAuthCodeFlowResponseFromAuthorizationEndpoint` | — |
-| 11 | `ensure-dpopproof-with-iat-10seconds-before-succeeds` | `Uwv3Plq4l1GkRgU` | FINISHED | WARNING | — | `ValidateSuccessfulAuthCodeFlowResponseFromAuthorizationEndpoint` | — |
-| 12 | `ensure-dpopproof-with-iat-10seconds-after-succeeds` | `NcYh6ZKQfX9N6Gb` | FINISHED | WARNING | — | `ValidateSuccessfulAuthCodeFlowResponseFromAuthorizationEndpoint` | — |
-| 13 | `ensure-mismatched-dpop-jkt-fails` | `dYAkEJjUDzCYUyf` | FINISHED | FAILED | `EnsurePARInvalidRequestOrInvalidDpopProof` | — | — |
-| 14 | `ensure-token-endpoint-fails-with-mismatched-dpop-proof-jkt` | `FYgBJorDa6iN317` | FINISHED | FAILED | `CheckTokenEndpointReturnedInvalidRequestGrantOrDPopProofError` | `ValidateSuccessfulAuthCodeFlowResponseFromAuthorizationEndpoint` | — |
-| 15 | `ensure-token-endpoint-fails-with-mismatched-dpop-jkt` | `1BzXW6CmIxQhi2Z` | FINISHED | WARNING | — | `ValidateSuccessfulAuthCodeFlowResponseFromAuthorizationEndpoint` | — |
-| 16 | `ensure-dpopproof-at-par-endpoint-binding-success` | `eEG5Mf78e7olfIJ` | FINISHED | WARNING | — | `ValidateSuccessfulAuthCodeFlowResponseFromAuthorizationEndpoint` | — |
-| 17 | `ensure-dpop-auth-code-binding-success` | `wsxk9TJ0PnAKDlk` | FINISHED | WARNING | — | `ValidateSuccessfulAuthCodeFlowResponseFromAuthorizationEndpoint` | — |
-| 18 | `ensure-different-nonce-inside-and-outside-request-object` | `Q9BFClitHBazmH4` | FINISHED | WARNING | — | `ValidateSuccessfulAuthCodeFlowResponseFromAuthorizationEndpoint` | `ExpectRequestDifferentNonceInsideAndOutsideErrorPage` |
-| 19 | `ensure-different-state-inside-and-outside-request-object` | `xMddJpkB1EE76Dx` | FINISHED | WARNING | — | `ValidateSuccessfulAuthCodeFlowResponseFromAuthorizationEndpoint` | `ExpectRequestDifferentStateInsideAndOutsideErrorPage` |
-| 20 | `ensure-authorization-request-with-long-nonce` | `NUnFVctRKp9PgaX` | FINISHED | PASSED | — | — | — |
-| 21 | `ensure-authorization-request-with-long-state` | `zAsPYfbNBafyMCT` | FINISHED | WARNING | — | `ValidateSuccessfulAuthCodeFlowResponseFromAuthorizationEndpoint` | `ExpectRequestObjectWithLongStateErrorPage` |
-| 22 | `state-only-outside-request-object-not-used` | `HfezQjUNzoZxyjP` | FINISHED | PASSED | — | — | `ExpectRequestObjectMissingStateErrorPage` |
-| 23 | `ensure-request-object-without-redirect-uri-fails` | `gk7dzeGwymIviRz` | FINISHED | PASSED | — | — | — |
-| 24 | `plain-fapi-tolerate-unregistered-redirect-uri` | `KWnIWY9Bneo0oJ8` | FINISHED | PASSED | — | — | — |
-| 25 | `ensure-unsigned-authorization-request-without-using-par-fails` | `cb23Xu1jpwiDJHi` | INTERRUPTED | （无） | — | — | `ExpectAuthorizationRequestWithoutRequestObjectErrorPage` |
-| 26 | `ensure-redirect-uri-in-authorization-request` | `f6rFXIpOMOqelwQ` | FINISHED | PASSED | — | — | — |
-| 27 | `ensure-response-type-code-idtoken-fails` | `0CHwAkYyVvTWNqt` | FINISHED | PASSED | — | — | — |
-| 28 | `ensure-response-type-token-fails` | `E6plfl6E3lduN2z` | FINISHED | PASSED | — | — | — |
-| 29 | `ensure-client-id-in-token-endpoint` | `JBtxeau5WdQkY8X` | FINISHED | WARNING | — | `ValidateSuccessfulAuthCodeFlowResponseFromAuthorizationEndpoint` | — |
-| 30 | `ensure-holder-of-key-required` | `WS0s2Xl7eb1R449` | FINISHED | WARNING | — | `ValidateSuccessfulAuthCodeFlowResponseFromAuthorizationEndpoint` | — |
-| 31 | `ensure-holder-of-key-required-at-non-alias-token-endpoint` | `YGZWqigxQYid6y6` | FINISHED | SKIPPED | — | — | — |
-| 32 | `ensure-authorization-code-is-bound-to-client` | `yQiiUSdLvjokO8r` | FINISHED | WARNING | — | `ValidateSuccessfulAuthCodeFlowResponseFromAuthorizationEndpoint` | — |
-| 33 | `attempt-reuse-authorization-code-after-one-second` | `LoDvdZY7GaiNuCK` | FINISHED | WARNING | — | `ValidateSuccessfulAuthCodeFlowResponseFromAuthorizationEndpoint`<br>`EnsureHttpStatusCodeIs4xx` | — |
-| 34 | `ensure-token-endpoint-fails-with-expired-auth-code` | `yzO97exrA26G2dr` | FINISHED | WARNING | — | `ValidateSuccessfulAuthCodeFlowResponseFromAuthorizationEndpoint` | — |
-| 35 | `ensure-signed-client-assertion-with-RS256-fails` | `zo0s93x9EmxnKWF` | FINISHED | SKIPPED | — | — | — |
-| 36 | `ensure-client-assertion-in-token-endpoint` | `tL1XdZ7MZtiEaYy` | FINISHED | WARNING | — | `ValidateSuccessfulAuthCodeFlowResponseFromAuthorizationEndpoint` | — |
-| 37 | `ensure-client-assertion-with-exp-is-5-minutes-in-past-fails` | `I11XhvoVbUGEat1` | FINISHED | WARNING | — | `ValidateSuccessfulAuthCodeFlowResponseFromAuthorizationEndpoint` | — |
-| 38 | `ensure-client-assertion-with-wrong-aud-fails` | `CHj6IKe0GrrFUdm` | FINISHED | WARNING | — | `ValidateSuccessfulAuthCodeFlowResponseFromAuthorizationEndpoint` | — |
-| 39 | `ensure-client-assertion-with-no-sub-fails` | `InSztQZTSEEaXGo` | FINISHED | WARNING | — | `ValidateSuccessfulAuthCodeFlowResponseFromAuthorizationEndpoint` | — |
-| 40 | `ensure-invalid-client-assertions-fail` | `zzYmeU4iu8DjRcv` | FINISHED | PASSED | — | — | — |
-| 41 | `dpop-negative-tests` | `bY60nRDp1qe418K` | FINISHED | WARNING | — | `ValidateSuccessfulAuthCodeFlowResponseFromAuthorizationEndpoint` | — |
-| 42 | `refresh-token` | `PYAveQJNAQljzL0` | FINISHED | WARNING | — | `ValidateSuccessfulAuthCodeFlowResponseFromAuthorizationEndpoint` | — |
-| 43 | `par-ensure-reused-request-uri-prior-to-auth-completion-succeeds` | `oPxHA84QnjriVpB` | INTERRUPTED | FAILED | `fapi2-security-profile-final-par-ensure-reused-request-uri-prior-to-auth-completion-succeeds` | — | — |
-| 44 | `par-attempt-reuse-request_uri` | `31QgFyP5xxOiDQN` | INTERRUPTED | UNKNOWN | — | `ValidateSuccessfulAuthCodeFlowResponseFromAuthorizationEndpoint` | `ExpectInvalidRequestUriErrorPage` |
-| 45 | `par-attempt-to-use-expired-request_uri` | `6q9uCDFOKVuWtK1` | INTERRUPTED | （无） | — | — | `ExpectInvalidRequestUriErrorPage` |
-| 46 | `par-attempt-to-use-request_uri-for-different-client` | `etH5Gi4qs789i3X` | INTERRUPTED | （无） | — | — | `ExpectInvalidRequestUriErrorPage` |
-| 47 | `par-authorization-request-containing-request_uri-form-param` | `XUjlSOmuFmoO93O` | FINISHED | PASSED | — | — | — |
-| 48 | `par-attempt-invalid-http-method` | `RVWb80d0524numX` | FINISHED | PASSED | — | — | — |
-| 49 | `par-ensure-pkce-required` | `j744IkIUxAROjRC` | FINISHED | PASSED | — | — | — |
-| 50 | `ensure-pkce-code-verifier-required` | `brjavPcOC5NWTjB` | FINISHED | WARNING | — | `ValidateSuccessfulAuthCodeFlowResponseFromAuthorizationEndpoint` | — |
-| 51 | `incorrect-pkce-code-verifier-rejected` | `6rEIVVEORebLP9e` | FINISHED | WARNING | — | `ValidateSuccessfulAuthCodeFlowResponseFromAuthorizationEndpoint` | — |
-| 52 | `par-plain-pkce-rejected` | `J4YU5ujEJb0BRbt` | FINISHED | PASSED | — | — | — |
-| 53 | `par-without-duplicate-parameters` | `m3mQ7ytDylhMvCs` | FINISHED | WARNING | — | `ValidateSuccessfulAuthCodeFlowResponseFromAuthorizationEndpoint` | — |
+| 1 | `discovery-end-point-verification` | `rRHRCZO7zm3pMXE` | FINISHED | PASSED | — | — | — |
+| 2 | `happy-flow` | `XuGJMDjQmXk3x9P` | FINISHED | WARNING | — | `ValidateSuccessfulAuthCodeFlowResponseFromAuthorizationEndpoint` | — |
+| 3 | `user-rejects-authentication` | `7RW1wQkPobqzIwj` | FINISHED | FAILED | `EnsureErrorFromAuthorizationEndpointResponse`<br>`ExpectAccessDeniedErrorFromAuthorizationEndpointDueToUserRejectingRequest` | `CheckForUnexpectedParametersInErrorResponseFromAuthorizationEndpoint` | — |
+| 4 | `ensure-authorization-request-without-state-success` | `yvqc4I4lmURZwBM` | FINISHED | PASSED | — | — | — |
+| 5 | `ensure-authorization-request-without-nonce-success` | `U0ynHoVWzAJmz5y` | FINISHED | WARNING | — | `ValidateSuccessfulAuthCodeFlowResponseFromAuthorizationEndpoint` | — |
+| 6 | `ensure-authorization-request-with-64-char-nonce-success` | `eU0Hlrq58ncKJfH` | FINISHED | WARNING | — | `ValidateSuccessfulAuthCodeFlowResponseFromAuthorizationEndpoint` | — |
+| 7 | `ensure-other-scope-order-succeeds` | `OpuvUn1o3o8aUTI` | FINISHED | WARNING | — | `ValidateSuccessfulAuthCodeFlowResponseFromAuthorizationEndpoint` | — |
+| 8 | `test-claims-parameter-identity-claims` | `z8YvsmkTaK2QYk7` | FINISHED | SKIPPED | — | — | — |
+| 9 | `access-token-type-header-case-sensitivity` | `R8ttwGlbtdosUfI` | FINISHED | WARNING | — | `ValidateSuccessfulAuthCodeFlowResponseFromAuthorizationEndpoint` | — |
+| 10 | `check-dpop-proof-nbf-exp` | `yXxhyW2e4A7y0cP` | FINISHED | WARNING | — | `ValidateSuccessfulAuthCodeFlowResponseFromAuthorizationEndpoint` | — |
+| 11 | `ensure-dpopproof-with-iat-10seconds-before-succeeds` | `PeeSbiKsrIWCzUQ` | FINISHED | WARNING | — | `ValidateSuccessfulAuthCodeFlowResponseFromAuthorizationEndpoint` | — |
+| 12 | `ensure-dpopproof-with-iat-10seconds-after-succeeds` | `301HrwcmQdLNPau` | FINISHED | WARNING | — | `ValidateSuccessfulAuthCodeFlowResponseFromAuthorizationEndpoint` | — |
+| 13 | `ensure-mismatched-dpop-jkt-fails` | `IEaAZQFusMA9dJe` | FINISHED | PASSED | — | — | — |
+| 14 | `ensure-token-endpoint-fails-with-mismatched-dpop-proof-jkt` | `nusPFxC9oZOwk3y` | FINISHED | WARNING | — | `ValidateSuccessfulAuthCodeFlowResponseFromAuthorizationEndpoint` | — |
+| 15 | `ensure-token-endpoint-fails-with-mismatched-dpop-jkt` | `SDfbIxqVzR4QjeM` | FINISHED | WARNING | — | `ValidateSuccessfulAuthCodeFlowResponseFromAuthorizationEndpoint` | — |
+| 16 | `ensure-dpopproof-at-par-endpoint-binding-success` | `5vz4VUxMTeHXUcY` | FINISHED | WARNING | — | `ValidateSuccessfulAuthCodeFlowResponseFromAuthorizationEndpoint` | — |
+| 17 | `ensure-dpop-auth-code-binding-success` | `jkbTWORZLbGJ01u` | FINISHED | WARNING | — | `ValidateSuccessfulAuthCodeFlowResponseFromAuthorizationEndpoint` | — |
+| 18 | `ensure-different-nonce-inside-and-outside-request-object` | `UksActakU2nM6WC` | FINISHED | WARNING | — | `ValidateSuccessfulAuthCodeFlowResponseFromAuthorizationEndpoint` | `ExpectRequestDifferentNonceInsideAndOutsideErrorPage` |
+| 19 | `ensure-different-state-inside-and-outside-request-object` | `darBQhJGEkwJl6U` | FINISHED | WARNING | — | `ValidateSuccessfulAuthCodeFlowResponseFromAuthorizationEndpoint` | `ExpectRequestDifferentStateInsideAndOutsideErrorPage` |
+| 20 | `ensure-authorization-request-with-long-nonce` | `6XuifJTlavd0tpL` | FINISHED | PASSED | — | — | — |
+| 21 | `ensure-authorization-request-with-long-state` | `WVSaz8JBJSF2nkP` | FINISHED | WARNING | — | `ValidateSuccessfulAuthCodeFlowResponseFromAuthorizationEndpoint` | `ExpectRequestObjectWithLongStateErrorPage` |
+| 22 | `state-only-outside-request-object-not-used` | `wkshRxQnKD503kk` | FINISHED | PASSED | — | — | `ExpectRequestObjectMissingStateErrorPage` |
+| 23 | `ensure-request-object-without-redirect-uri-fails` | `cuocJabW77ucxpv` | FINISHED | PASSED | — | — | — |
+| 24 | `plain-fapi-tolerate-unregistered-redirect-uri` | `LPLbpYZSPJBp7iQ` | FINISHED | PASSED | — | — | — |
+| 25 | `ensure-unsigned-authorization-request-without-using-par-fails` | `qFA6c9hNGsBhOUr` | INTERRUPTED | （无） | — | — | `ExpectAuthorizationRequestWithoutRequestObjectErrorPage` |
+| 26 | `ensure-redirect-uri-in-authorization-request` | `FC3dV2IckE2JEv0` | FINISHED | PASSED | — | — | — |
+| 27 | `ensure-response-type-code-idtoken-fails` | `23Qb99fIpHRisEp` | FINISHED | PASSED | — | — | — |
+| 28 | `ensure-response-type-token-fails` | `5V0FfnudFxgXVtZ` | FINISHED | PASSED | — | — | — |
+| 29 | `ensure-client-id-in-token-endpoint` | `sJfYGuCq8xCEPa0` | FINISHED | WARNING | — | `ValidateSuccessfulAuthCodeFlowResponseFromAuthorizationEndpoint` | — |
+| 30 | `ensure-holder-of-key-required` | `BcAg5vPInpQSllv` | FINISHED | WARNING | — | `ValidateSuccessfulAuthCodeFlowResponseFromAuthorizationEndpoint` | — |
+| 31 | `ensure-holder-of-key-required-at-non-alias-token-endpoint` | `sGRfPUpu7inyCZu` | FINISHED | SKIPPED | — | — | — |
+| 32 | `ensure-authorization-code-is-bound-to-client` | `YeaqmPCt231KlXX` | FINISHED | WARNING | — | `ValidateSuccessfulAuthCodeFlowResponseFromAuthorizationEndpoint` | — |
+| 33 | `attempt-reuse-authorization-code-after-one-second` | `V39gcwlpAKhSSxI` | FINISHED | WARNING | — | `ValidateSuccessfulAuthCodeFlowResponseFromAuthorizationEndpoint`<br>`EnsureHttpStatusCodeIs4xx` | — |
+| 34 | `ensure-token-endpoint-fails-with-expired-auth-code` | `HT2ByTc2tVWgCRm` | FINISHED | WARNING | — | `ValidateSuccessfulAuthCodeFlowResponseFromAuthorizationEndpoint` | — |
+| 35 | `ensure-signed-client-assertion-with-RS256-fails` | `xHC7KdyAxQCnlIT` | FINISHED | SKIPPED | — | — | — |
+| 36 | `ensure-client-assertion-in-token-endpoint` | `gqj27cNVd5nlRsA` | FINISHED | WARNING | — | `ValidateSuccessfulAuthCodeFlowResponseFromAuthorizationEndpoint` | — |
+| 37 | `ensure-client-assertion-with-exp-is-5-minutes-in-past-fails` | `JEes3Yn0DiJ3nMH` | FINISHED | WARNING | — | `ValidateSuccessfulAuthCodeFlowResponseFromAuthorizationEndpoint` | — |
+| 38 | `ensure-client-assertion-with-wrong-aud-fails` | `dusKKO69NtN7jNd` | FINISHED | WARNING | — | `ValidateSuccessfulAuthCodeFlowResponseFromAuthorizationEndpoint` | — |
+| 39 | `ensure-client-assertion-with-no-sub-fails` | `DUZ6qQ7egwITZ9q` | FINISHED | WARNING | — | `ValidateSuccessfulAuthCodeFlowResponseFromAuthorizationEndpoint` | — |
+| 40 | `ensure-invalid-client-assertions-fail` | `0CFjdW6hVRZogiM` | FINISHED | PASSED | — | — | — |
+| 41 | `dpop-negative-tests` | `lkzFIbtzx3V53Li` | FINISHED | WARNING | — | `ValidateSuccessfulAuthCodeFlowResponseFromAuthorizationEndpoint` | — |
+| 42 | `refresh-token` | `N9WG2RP3sWjanPf` | FINISHED | WARNING | — | `ValidateSuccessfulAuthCodeFlowResponseFromAuthorizationEndpoint` | — |
+| 43 | `par-ensure-reused-request-uri-prior-to-auth-completion-succeeds` | `xEAfzMrn00XQ2cO` | INTERRUPTED | FAILED | `fapi2-security-profile-final-par-ensure-reused-request-uri-prior-to-auth-completion-succeeds` | — | — |
+| 44 | `par-attempt-reuse-request_uri` | `9ZXlNppKdHwo2LT` | INTERRUPTED | UNKNOWN | — | `ValidateSuccessfulAuthCodeFlowResponseFromAuthorizationEndpoint` | `ExpectInvalidRequestUriErrorPage` |
+| 45 | `par-attempt-to-use-expired-request_uri` | `kSyUHnmYHHOeDUQ` | INTERRUPTED | （无） | — | — | `ExpectInvalidRequestUriErrorPage` |
+| 46 | `par-attempt-to-use-request_uri-for-different-client` | `s6anTmGNVk8ri1F` | INTERRUPTED | （无） | — | — | `ExpectInvalidRequestUriErrorPage` |
+| 47 | `par-authorization-request-containing-request_uri-form-param` | `qIfqLMWYEGsuEOE` | FINISHED | PASSED | — | — | — |
+| 48 | `par-attempt-invalid-http-method` | `SDVmqzgib3Rcpe0` | FINISHED | PASSED | — | — | — |
+| 49 | `par-ensure-pkce-required` | `pBWdczYuyH8mdML` | FINISHED | PASSED | — | — | — |
+| 50 | `ensure-pkce-code-verifier-required` | `Pr6k0UDoDPPA7NU` | FINISHED | WARNING | — | `ValidateSuccessfulAuthCodeFlowResponseFromAuthorizationEndpoint` | — |
+| 51 | `incorrect-pkce-code-verifier-rejected` | `s6tluGw5whSzBur` | FINISHED | WARNING | — | `ValidateSuccessfulAuthCodeFlowResponseFromAuthorizationEndpoint` | — |
+| 52 | `par-plain-pkce-rejected` | `RIia9UCA6KVPwWv` | FINISHED | PASSED | — | — | — |
+| 53 | `par-without-duplicate-parameters` | `afvfzIjG7bRbOvj` | FINISHED | WARNING | — | `ValidateSuccessfulAuthCodeFlowResponseFromAuthorizationEndpoint` | — |
 
 ### 汇总
 
@@ -126,18 +126,18 @@ suite 在本地运行，各模块的日志 id 见下文结果表。suite 导出�
 
 | 状态 | 结果 | 模块数 |
 | --- | --- | --- |
-| FINISHED | PASSED | 14 |
-| FINISHED | WARNING | 28 |
-| FINISHED | FAILED | 3 |
+| FINISHED | PASSED | 15 |
+| FINISHED | WARNING | 29 |
+| FINISHED | FAILED | 1 |
 | FINISHED | SKIPPED | 3 |
 | INTERRUPTED | FAILED | 1 |
 | INTERRUPTED | UNKNOWN | 1 |
 | INTERRUPTED | （无） | 3 |
 | **合计** | | **53** |
 
-按状态：FINISHED 48、INTERRUPTED 5。按结果：PASSED 14、WARNING 28、FAILED 4（其中 1 个处于 INTERRUPTED）、SKIPPED 3、UNKNOWN 1、无结果 3。
+按状态：FINISHED 48、INTERRUPTED 5。按结果：PASSED 15、WARNING 29、FAILED 2（其中 1 个处于 INTERRUPTED）、SKIPPED 3、UNKNOWN 1、无结果 3。
 
-28 个 WARNING 中，27 个只有一项警告 `ValidateSuccessfulAuthCodeFlowResponseFromAuthorizationEndpoint`（授权响应带 `scope` 参数）；`attempt-reuse-authorization-code-after-one-second` 另有一项 `EnsureHttpStatusCodeIs4xx`。
+29 个 WARNING 中，28 个只有一项警告 `ValidateSuccessfulAuthCodeFlowResponseFromAuthorizationEndpoint`（授权响应带 `scope` 参数）；`attempt-reuse-authorization-code-after-one-second` 另有一项 `EnsureHttpStatusCodeIs4xx`。
 
 ## 6. 未通过与未完成项
 
@@ -148,11 +148,9 @@ suite 在本地运行，各模块的日志 id 见下文结果表。suite 导出�
 | 模块 | 状态 / 结果 | 归因 | 说明与去向 |
 | --- | --- | --- | --- |
 | `user-rejects-authentication` | FINISHED / FAILED | 宿主限制 | 该模块要求用户在登录页拒绝授权，期望授权端点返回 `access_denied`。宿主不显示登录表单、自动登录并同意，无法拒绝，授权端点未返回错误。需以能显示登录与拒绝的宿主复测，本轮未完成。 |
-| `ensure-mismatched-dpop-jkt-fails` | FINISHED / FAILED | wicket 缺口 | 期望 PAR 端点在请求的 `DPoP` 头与 `dpop_jkt` 不一致时以 `invalid_request` 或 `invalid_dpop_proof` 拒绝。wicket 的 PAR 端点不读取 `DPoP` 头。RFC 9449 §10.1 要求同时支持 PAR 与 DPoP 的授权服务器两种方式都支持（MUST）：推送参数中的 `dpop_jkt`，以及 PAR 请求所带的 `DPoP` 头（校验 proof，并按其公钥指纹绑定授权码；二者同时出现而不一致时拒绝）；FAPI 2.0 Security Profile 要求使用 DPoP 时支持该节的授权码绑定（shall）。wicket 只支持前者，这是已知的不符合项，列为后续改进。 |
-| `ensure-token-endpoint-fails-with-mismatched-dpop-proof-jkt` | FINISHED / FAILED | wicket 缺口 | 同一原因：PAR 请求所带 proof 的密钥未用于绑定授权码，token 请求换用另一把 DPoP 密钥时 token 端点仍签发。去向同上。 |
 | `par-ensure-reused-request-uri-prior-to-auth-completion-succeeds` | INTERRUPTED / FAILED | 宿主限制 | 该模块要求首次访问授权端点时停在登录页、不完成登录，再以同一 `request_uri` 重新发起。宿主自动登录，首次访问即完成授权，模块被中断。需以能显示登录页的宿主复测，本轮未完成。 |
 
-第 5 节结果表中，`par-ensure-reused-request-uri-prior-to-auth-completion-succeeds` 的"失败条件"一栏是模块自身的名称：对这个被中断的模块，suite 把失败记在模块名下。suite 记录的中断原因原文（日志 id `oPxHA84QnjriVpB`）为：“The user was authenticated on the initial visit to login page. This must not be attempted until the second visit. If no login was attempted then please delete related cookies or logout from the server before re-running.”
+第 5 节结果表中，`par-ensure-reused-request-uri-prior-to-auth-completion-succeeds` 的"失败条件"一栏是模块自身的名称：对这个被中断的模块，suite 把失败记在模块名下。suite 记录的中断原因原文（本轮日志 id `xEAfzMrn00XQ2cO`；与上一轮日志 `oPxHA84QnjriVpB` 的原文相同）为：“The user was authenticated on the initial visit to login page. This must not be attempted until the second visit. If no login was attempted then please delete related cookies or logout from the server before re-running.”
 
 ### 6.2 INTERRUPTED（等待截图评审超时）
 
@@ -192,7 +190,7 @@ suite 在本地运行，各模块的日志 id 见下文结果表。suite 导出�
 
 | 警告 | 涉及模块 | 归因 | 说明与去向 |
 | --- | --- | --- | --- |
-| `ValidateSuccessfulAuthCodeFlowResponseFromAuthorizationEndpoint` | 28 个 WARNING 模块全部，另见于 `ensure-token-endpoint-fails-with-mismatched-dpop-proof-jkt` 与 `par-attempt-reuse-request_uri` | wicket 行为 | 授权成功响应带 `scope` 参数，该参数不在 OAuth 2.0 授权码响应与 FAPI 2.0 的定义之内。是否去掉属行为变更，待定。 |
+| `ValidateSuccessfulAuthCodeFlowResponseFromAuthorizationEndpoint` | 29 个 WARNING 模块全部，另见于 `par-attempt-reuse-request_uri` | wicket 行为 | 授权成功响应带 `scope` 参数，该参数不在 OAuth 2.0 授权码响应与 FAPI 2.0 的定义之内。是否去掉属行为变更，待定。 |
 | `EnsureHttpStatusCodeIs4xx` | `attempt-reuse-authorization-code-after-one-second` | wicket 缺口 | 授权码被第二次兑换时 wicket 拒绝，但第一次兑换签发的 access token 仍可访问 userinfo（返回 200）。RFC 6749 §4.1.2 规定此时**应当**（SHOULD）撤销已签发的 token；JWT access token 自包含，撤销需新机制。列为后续改进，尚未排期。 |
 | `CheckForUnexpectedParametersInErrorResponseFromAuthorizationEndpoint` | `user-rejects-authentication` | 宿主限制 | 出现在因宿主自动登录而失败的模块中，见 6.1。 |
 
@@ -203,6 +201,7 @@ suite 在本地运行，各模块的日志 id 见下文结果表。suite 导出�
 1. **token 端点错误响应不是 JSON。** 此前错误响应在写出状态码之后才设置响应头，`Content-Type` 与 `Cache-Control` 未被发送，客户端收到的是 `text/plain`；`Custom` 中的附加条目被嵌套在 `custom` 键下，描述为空时仍发送空的 `error_description`。现在错误响应以 `Content-Type: application/json` 与 `Cache-Control: no-store` 发送（RFC 6749 §5.2），附加条目与 `error` 并列（不覆盖 `error`），空描述省略。
 2. **discovery 未宣告 `claims_supported`。** discovery 文档把支持的 claim 列表放在拼写错误的键 `claims._supported` 下，现在改为 `claims_supported`。
 3. **refresh token 可被其他 client 兑换。** 此前 token 端点不比较 refresh token 所属的 client 与发起请求的已认证 client，任一 client 都能兑换他人的 refresh token 并获得签发给对方的 token。现在他人的 refresh token 按不存在处理，返回 `invalid_grant`，其所属 client 仍可正常兑换。
+4. **PAR 端点不读取 `DPoP` 头。** 上一轮（plan `qtTCXhbPuiGNc`）中 `ensure-mismatched-dpop-jkt-fails` 与 `ensure-token-endpoint-fails-with-mismatched-dpop-proof-jkt` 因此失败：PAR 请求所带 `DPoP` 头与 `dpop_jkt` 不一致时未被拒绝，proof 的密钥也未用于绑定授权码，token 请求换用另一把 DPoP 密钥时仍签发。RFC 9449 §10.1 要求同时支持 PAR 与 DPoP 的授权服务器同时支持推送参数中的 `dpop_jkt` 与 PAR 请求所带的 `DPoP` 头。现在 DPoP 启用时 PAR 端点校验该头中的 proof，以其公钥指纹绑定授权码，与 `dpop_jkt` 不一致或 proof 无效时拒绝。本轮这两个模块的导出分别为 FINISHED / PASSED 与 FINISHED / WARNING（警告见 6.5），见第 5 节。
 
 ## 8. 复现步骤
 
