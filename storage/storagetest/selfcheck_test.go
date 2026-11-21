@@ -75,6 +75,10 @@ func flawedDevices(newStore func() storage.DeviceFlowStore) func(t *testing.T) {
 	return func(t *testing.T) { RunDeviceFlowStoreSuite(t, newStore) }
 }
 
+func flawedPersistedGrants(newStore func() storage.PersistedGrantStore) func(t *testing.T) {
+	return func(t *testing.T) { RunPersistedGrantStoreSuite(t, newStore) }
+}
+
 var suiteDoubles = []suiteDouble{
 	// Reference doubles: the independent fakes without a defect pass, with
 	// and without the MAY cases.
@@ -101,6 +105,12 @@ var suiteDoubles = []suiteDouble{
 	}},
 	{name: "reference-device-flow-with-may", run: func(t *testing.T) {
 		RunDeviceFlowStoreSuite(t, func() storage.DeviceFlowStore { return newFakeDeviceFlowStore() }, WithMay(true))
+	}},
+	{name: "reference-persisted-grant", run: func(t *testing.T) {
+		RunPersistedGrantStoreSuite(t, func() storage.PersistedGrantStore { return newFakePersistedGrantStore() })
+	}},
+	{name: "reference-persisted-grant-with-may", run: func(t *testing.T) {
+		RunPersistedGrantStoreSuite(t, func() storage.PersistedGrantStore { return newFakePersistedGrantStore() }, WithMay(true))
 	}},
 
 	// Refresh token doubles that lose one field.
@@ -165,6 +175,27 @@ var suiteDoubles = []suiteDouble{
 	{name: "device-session-removal-ignores-approval-session", run: flawedDevices(func() storage.DeviceFlowStore {
 		return newStoredSessionDeviceFlowStore()
 	}), rejectedBy: []string{"RemoveBySessionIsolated"}},
+
+	// Persisted grant doubles whose filtered removal is wrong.
+	{name: "persisted-grant-removal-ignores-client-id", run: flawedPersistedGrants(func() storage.PersistedGrantStore {
+		return &ignoringFilterPersistedGrantStore{fakePersistedGrantStore: newFakePersistedGrantStore(), ignore: func(f *storage.PersistedGrantFilter) {
+			f.ClientId = ""
+		}}
+	}), rejectedBy: []string{"RemoveAllByClientOnly"}},
+	{name: "persisted-grant-removal-ignores-session-id", run: flawedPersistedGrants(func() storage.PersistedGrantStore {
+		return &ignoringFilterPersistedGrantStore{fakePersistedGrantStore: newFakePersistedGrantStore(), ignore: func(f *storage.PersistedGrantFilter) {
+			f.SessionId = ""
+		}}
+	}), rejectedBy: []string{"RemoveAllBySessionOnly"}},
+	{name: "persisted-grant-removal-binds-unset-session-id-as-empty", run: flawedPersistedGrants(func() storage.PersistedGrantStore {
+		return &emptySessionBindingPersistedGrantStore{fakePersistedGrantStore: newFakePersistedGrantStore()}
+	}), rejectedBy: []string{"RemoveAllRevokesByFilter", "RemoveAllByClientOnly"}},
+	{name: "persisted-grant-removal-validates-like-before-0-8-0", run: flawedPersistedGrants(func() storage.PersistedGrantStore {
+		return &legacyValidatePersistedGrantStore{fakePersistedGrantStore: newFakePersistedGrantStore()}
+	}), rejectedBy: []string{"RemoveAllByClientOnly"}},
+	{name: "persisted-grant-removal-removes-everything", run: flawedPersistedGrants(func() storage.PersistedGrantStore {
+		return &removeEverythingPersistedGrantStore{fakePersistedGrantStore: newFakePersistedGrantStore()}
+	}), rejectedBy: []string{"RemoveAllRevokesByFilter", "RemoveAllByClientOnly", "RemoveAllBySessionOnly"}},
 }
 
 // TestDoubleRunsSuite is the child entry. Run normally it does nothing; with
@@ -463,4 +494,73 @@ func (s *storedSessionDeviceFlowStore) RemoveDeviceCodesBySession(ctx context.Co
 		count++
 	}
 	return count, nil
+}
+
+// ignoringFilterPersistedGrantStore removes by a copy of the filter from
+// which ignore has cleared one field. A filter left without values removes
+// nothing.
+type ignoringFilterPersistedGrantStore struct {
+	*fakePersistedGrantStore
+	ignore func(*storage.PersistedGrantFilter)
+}
+
+func (s *ignoringFilterPersistedGrantStore) RemoveAll(ctx context.Context, filter *storage.PersistedGrantFilter) error {
+	narrowed := *filter
+	s.ignore(&narrowed)
+	if narrowed.Validate() != nil {
+		return nil
+	}
+	return s.fakePersistedGrantStore.RemoveAll(ctx, &narrowed)
+}
+
+// emptySessionBindingPersistedGrantStore binds an unset SessionId of the
+// removal filter as a required empty session, the way a query that always
+// carries session_id = $n would, so it removes no grant that has a session
+// unless the filter names that session.
+type emptySessionBindingPersistedGrantStore struct {
+	*fakePersistedGrantStore
+}
+
+func (s *emptySessionBindingPersistedGrantStore) RemoveAll(ctx context.Context, filter *storage.PersistedGrantFilter) error {
+	if err := filter.Validate(); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for key, row := range s.rows {
+		if fakeGrantMatches(filter, &row) && row.SessionId == filter.SessionId {
+			delete(s.rows, key)
+		}
+	}
+	return nil
+}
+
+// legacyValidatePersistedGrantStore refuses a removal filter by the check
+// PersistedGrantFilter.Validate made before v0.8.0, which judged a filter
+// that sets only ClientId, ClientIds, Type or Types to have no values.
+type legacyValidatePersistedGrantStore struct {
+	*fakePersistedGrantStore
+}
+
+func (s *legacyValidatePersistedGrantStore) RemoveAll(ctx context.Context, filter *storage.PersistedGrantFilter) error {
+	if (filter.ClientId == "" || filter.ClientIds == nil) &&
+		filter.SessionId == "" &&
+		filter.SubjectId == "" &&
+		(filter.Type == "" || filter.Types == nil) {
+		return errors.New("No filter values set")
+	}
+	return s.fakePersistedGrantStore.RemoveAll(ctx, filter)
+}
+
+// removeEverythingPersistedGrantStore removes every grant whatever the
+// filter.
+type removeEverythingPersistedGrantStore struct {
+	*fakePersistedGrantStore
+}
+
+func (s *removeEverythingPersistedGrantStore) RemoveAll(ctx context.Context, filter *storage.PersistedGrantFilter) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	clear(s.rows)
+	return nil
 }

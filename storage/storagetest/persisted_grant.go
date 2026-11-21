@@ -6,6 +6,7 @@ package storagetest
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/gonewx/wicket/storage"
@@ -194,6 +195,49 @@ func RunPersistedGrantStoreSuite(t *testing.T, newStore func() storage.Persisted
 			t.Fatalf("non-matching grant removed: %v", err)
 		}
 	})
+	// The client deletion cascade revokes a client's persisted grants with a
+	// filter that sets only ClientId.
+	mustCase(t, "RemoveAllByClientOnly", func(t *testing.T) {
+		t.Parallel()
+		store := newStore()
+		target1 := newPersistedGrant("target-1", "subject-1")
+		target1.ClientId = "client-a"
+		target2 := newPersistedGrant("target-2", "subject-1")
+		target2.ClientId = "client-a"
+		target2.SessionId = "session-x"
+		target2.Type = "authorization_code"
+		otherSubject := newPersistedGrant("target-other-subject", "subject-2")
+		otherSubject.ClientId = "client-a"
+		otherClient := newPersistedGrant("keep-other-client", "subject-1")
+		otherClient.ClientId = "client-b"
+		otherBoth := newPersistedGrant("keep-other-both", "subject-2")
+		otherBoth.ClientId = "client-b"
+		assertRemoveAllExactly(t, store,
+			&storage.PersistedGrantFilter{ClientId: "client-a"},
+			[]*models.PersistedGrant{target1, target2, otherSubject},
+			[]*models.PersistedGrant{otherClient, otherBoth})
+	})
+	// The revocation on a session subject change revokes a session's
+	// persisted grants with a filter that sets only SessionId.
+	mustCase(t, "RemoveAllBySessionOnly", func(t *testing.T) {
+		t.Parallel()
+		store := newStore()
+		target1 := newPersistedGrant("target-1", "subject-1")
+		target1.SessionId = "session-a"
+		target2 := newPersistedGrant("target-2", "subject-1")
+		target2.SessionId = "session-a"
+		target2.Type = "authorization_code"
+		otherSubjectClient := newPersistedGrant("target-other-subject-client", "subject-2")
+		otherSubjectClient.ClientId = "client-b"
+		otherSubjectClient.SessionId = "session-a"
+		otherSession := newPersistedGrant("keep-other-session", "subject-1")
+		otherSession.SessionId = "session-b"
+		noSession := newPersistedGrant("keep-no-session", "subject-1")
+		assertRemoveAllExactly(t, store,
+			&storage.PersistedGrantFilter{SessionId: "session-a"},
+			[]*models.PersistedGrant{target1, target2, otherSubjectClient},
+			[]*models.PersistedGrant{otherSession, noSession})
+	})
 	cfg.mayCase(t, "CombinedFilter", func(t *testing.T) {
 		t.Parallel()
 		store := newStore()
@@ -246,6 +290,31 @@ func RunPersistedGrantStoreSuite(t *testing.T, newStore func() storage.Persisted
 		}
 	})
 	cfg.maybeAssertConformsTo(t, "ConformsToCredential", newStore())
+}
+
+// assertRemoveAllExactly stores the removed and kept grants, calls RemoveAll
+// with filter, and checks that every removed grant is gone and every kept
+// grant is still readable.
+func assertRemoveAllExactly(t *testing.T, store storage.PersistedGrantStore, filter *storage.PersistedGrantFilter, removed, kept []*models.PersistedGrant) {
+	t.Helper()
+	for _, g := range append(slices.Clone(removed), kept...) {
+		if err := store.Store(context.Background(), g); err != nil {
+			t.Fatalf("Store %s: %v", g.Key, err)
+		}
+	}
+	if err := store.RemoveAll(context.Background(), filter); err != nil {
+		t.Fatalf("RemoveAll(%+v): %v", *filter, err)
+	}
+	for _, g := range removed {
+		if _, err := store.Get(context.Background(), g.Key); !errors.Is(err, storage.ErrNotFound) {
+			t.Fatalf("matching grant %s still present after RemoveAll(%+v): %v", g.Key, *filter, err)
+		}
+	}
+	for _, g := range kept {
+		if _, err := store.Get(context.Background(), g.Key); err != nil {
+			t.Fatalf("non-matching grant %s removed by RemoveAll(%+v): %v", g.Key, *filter, err)
+		}
+	}
 }
 
 func newPersistedGrant(key, subject string) *models.PersistedGrant {
