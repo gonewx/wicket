@@ -295,7 +295,7 @@ func TestRegisteredBrowserClientPassesCors(t *testing.T) {
 	require.False(t, cors.IsOriginAllowed("https://backend.example"))
 
 	// Without a client the endpoint answers registration requests only; the
-	// client configuration endpoint reads and updates, with the
+	// client configuration endpoint reads, updates and deletes, with the
 	// registration access token.
 	for _, method := range []string{http.MethodGet, http.MethodPut, http.MethodDelete} {
 		request, err := http.NewRequest(method, host.TestServer.URL+"/"+wicket.ProtocolRoutePathsClientRegistration, nil)
@@ -312,6 +312,11 @@ func TestRegisteredBrowserClientPassesCors(t *testing.T) {
 	request, err = http.NewRequest(http.MethodDelete, registered.text("registration_client_uri"), nil)
 	require.NoError(t, err)
 	r = send(t, host, request)
+	require.Equal(t, http.StatusUnauthorized, r.status, r.raw)
+	require.Equal(t, "Bearer", r.header.Get("WWW-Authenticate"))
+	request, err = http.NewRequest(http.MethodPatch, registered.text("registration_client_uri"), nil)
+	require.NoError(t, err)
+	r = send(t, host, request)
 	require.Equal(t, http.StatusMethodNotAllowed, r.status, r.raw)
-	require.Equal(t, "GET, PUT", r.header.Get("Allow"))
+	require.Equal(t, "GET, PUT, DELETE", r.header.Get("Allow"))
 }

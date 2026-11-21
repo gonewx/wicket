@@ -15,6 +15,8 @@ import (
 	"github.com/gonewx/wicket"
 	"github.com/gonewx/wicket/hosting"
 	"github.com/gonewx/wicket/services"
+	services_impl "github.com/gonewx/wicket/services/impl"
+	"github.com/gonewx/wicket/storage"
 	"github.com/gonewx/wicket/utils"
 	"github.com/gonewx/wicket/validators"
 )
@@ -46,5 +48,13 @@ func clientRegistrationEndpointHandler(p godi.Provider) (hosting.EndpointHandler
 		Clock:                      godi.GetRequired[services.SystemClock](p),
 		BaseUrl:                    utils.RemoveTrailingSlash(godi.GetRequired[services.ServerUrls](p).BaseUrl()),
 		Logger:                     godi.GetRequired[*slog.Logger](p),
+		GrantRevoker: services_impl.NewClientGrantRevoker(
+			godi.GetRequired[storage.AuthorizationCodeStore](p),
+			godi.GetRequired[storage.RefreshTokenStore](p),
+			godi.GetRequired[storage.ReferenceTokenStore](p),
+			godi.GetRequired[storage.UserConsentStore](p),
+			godi.GetRequired[storage.PersistedGrantStore](p),
+			godi.GetRequired[*slog.Logger](p),
+		),
 	})
 }

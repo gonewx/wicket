@@ -205,6 +205,8 @@ client 被删除、禁用或配置失效后，它已签发的凭证随之失效�
 
 令牌响应生成阶段在认证成功之后同一请求内会再次加载 client，仅竞态窗口可达，任何错误均为 5xx，保持不动。
 
+经 RFC 7592 删除 client 时（见 [API 契约 · 删除](./api-contracts.md#删除)），注册记录先删除并立墓碑，闸门即刻生效；随后的级联撤销若有 store 失败，失败那一类记录留在 store 中，注册删除不回滚：授权码、refresh token、reference token 的残留由本闸门挡住；用户同意与 persisted grant 不是可兑换的凭证，不受本闸门覆盖，只能由宿主用 `services/impl.ClientGrantRevoker` 重试级联删除。设备码与 PAR 请求不级联删除，同样只靠本闸门。
+
 **离线校验的外部资源服务器不受此闸门约束：** 资源服务器若自行用公开密钥验签 JWT access token 而不调用内省端点，则 client 删除后它仍会接受该 JWT，直到 `exp` 过期为止。需要及时失效时，缩短 access token 生命周期，或改用 reference token / 内省。
 
 ### 驱动清理
@@ -412,6 +414,8 @@ PAR 存储的契约套件入口为 `storagetest.RunPushedAuthorizationRequestSto
 | `ReferenceTokenStore` | `RemoveReferenceTokensByClient` | `RemoveReferenceTokensBySession`（`Token.SessionId()`，即 `sid` claim） |
 | `UserConsentStore` | `RemoveUserConsentsByClient` | — |
 | `DeviceFlowStore` | — | `RemoveDeviceCodesBySession`（`DeviceCode.SessionId` 字段，批准时经 `UpdateByUserCode` 写入；按授权记录计数，设备码与用户码一并删除） |
+
+经 RFC 7592 删除 client 时，核心在删除注册记录之后依次调用四个按 client 删除与 `PersistedGrantStore.RemoveAll`（只设 `ClientId` 的过滤器，适配器须按此过滤形态删除）；任一失败都不回滚注册删除，删除请求回 500，宿主以同一组 store 构造 `services/impl.NewClientGrantRevoker(...)` 再调 `Revoke(ctx, clientId)` 重试，已完成的删除重复执行无害。
 
 声明了会话主体变化时撤销原会话授权（`ServerConfig.SetRevokeGrantsOnSessionSubjectChange`，见 [API 契约 · 会话主体变化时撤销原会话授权](./api-contracts.md#会话主体变化时撤销原会话授权)）时，核心在登录请求里调用四个按会话删除与 `PersistedGrantStore.RemoveAll`（`SessionId` 过滤），这些方法因此处在登录路径上，宜走索引。
 

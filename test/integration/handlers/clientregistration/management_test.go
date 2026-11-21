@@ -269,14 +269,23 @@ func TestManagementRefusesWithoutAValidToken(t *testing.T) {
 		require.Equal(t, http.StatusUnauthorized, r.status, r.raw)
 		require.Equal(t, `Bearer error="invalid_token"`, r.header.Get("WWW-Authenticate"))
 	})
-	t.Run("deletion is not served", func(t *testing.T) {
+	t.Run("deletion", func(t *testing.T) {
 		t.Parallel()
 		clientId, _, token := registerSecretClient(t, host, `{"grant_types":["client_credentials"],"scope":"api"}`)
 		r := send(t, host, managementRequest(t, host, http.MethodDelete, clientId, token, ""))
-		require.Equal(t, http.StatusMethodNotAllowed, r.status, r.raw)
-		require.Equal(t, "GET, PUT", r.header.Get("Allow"))
+		require.Equal(t, http.StatusNoContent, r.status, r.raw)
 		_, err := store.FindClientRegistration(context.Background(), clientId)
-		require.NoError(t, err)
+		require.ErrorIs(t, err, storage.ErrNotFound)
+		r = send(t, host, managementRequest(t, host, http.MethodGet, clientId, token, ""))
+		require.Equal(t, http.StatusUnauthorized, r.status, r.raw)
+		require.Equal(t, `Bearer error="invalid_token"`, r.header.Get("WWW-Authenticate"))
+	})
+	t.Run("other methods", func(t *testing.T) {
+		t.Parallel()
+		clientId, _, token := registerSecretClient(t, host, `{"grant_types":["client_credentials"],"scope":"api"}`)
+		r := send(t, host, managementRequest(t, host, http.MethodPatch, clientId, token, `{}`))
+		require.Equal(t, http.StatusMethodNotAllowed, r.status, r.raw)
+		require.Equal(t, "GET, PUT, DELETE", r.header.Get("Allow"))
 	})
 }
 

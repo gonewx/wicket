@@ -71,8 +71,8 @@ func (permissiveValidator) Validate(*validators_contexts.ClientConfigurationVali
 
 // recordingStore is the in-memory store with a count of registrations and
 // an optional run of identifier collisions, a count of updates with an
-// optional hook run before each, and an optional failure of registration
-// reads.
+// optional hook run before each, a count of removals with an optional hook
+// run before each, and an optional failure of registration reads.
 type recordingStore struct {
 	*storage_memory.MemoryClientRegistrationStore
 	mu         sync.Mutex
@@ -83,8 +83,55 @@ type recordingStore struct {
 	// runs before each with its number and fails it with a non-nil error.
 	updates  int
 	onUpdate func(update int) error
+	// removals counts RemoveClientRegistration calls and records the
+	// revision each expected; onRemove, when set, runs before each with its
+	// number and fails it with a non-nil error.
+	removals         int
+	removedRevisions []int
+	onRemove         func(removal int) error
 	// findFailure, when set, fails FindClientRegistration.
 	findFailure error
+}
+
+func (s *recordingStore) RemoveClientRegistration(ctx context.Context, clientId string, expectedRevision int) error {
+	s.mu.Lock()
+	s.removals++
+	s.removedRevisions = append(s.removedRevisions, expectedRevision)
+	removal, hook := s.removals, s.onRemove
+	s.mu.Unlock()
+	if hook != nil {
+		if err := hook(removal); err != nil {
+			return err
+		}
+	}
+	return s.MemoryClientRegistrationStore.RemoveClientRegistration(ctx, clientId, expectedRevision)
+}
+
+func (s *recordingStore) removalCount() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.removals
+}
+
+// recordingRevoker records the clients whose grants it was asked to revoke
+// and fails with failure when it is set.
+type recordingRevoker struct {
+	mu      sync.Mutex
+	revoked []string
+	failure error
+}
+
+func (r *recordingRevoker) Revoke(_ context.Context, clientId string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.revoked = append(r.revoked, clientId)
+	return r.failure
+}
+
+func (r *recordingRevoker) calls() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.revoked)
 }
 
 func (s *recordingStore) UpdateClientRegistration(ctx context.Context, registration *models.ClientRegistration, expectedRevision int) (int, error) {
@@ -151,6 +198,7 @@ func (b *logBuffer) String() string {
 
 type fixture struct {
 	store   *recordingStore
+	revoker *recordingRevoker
 	handler *handler
 	logs    *logBuffer
 }
@@ -161,6 +209,8 @@ type fixtureOptions struct {
 	admission Admission
 	// collisions is how many registrations collide before one succeeds.
 	collisions int
+	// withoutRevoker leaves the grant revoker out of the services.
+	withoutRevoker bool
 }
 
 func newFixture(t *testing.T, o fixtureOptions) *fixture {
@@ -175,9 +225,15 @@ func newFixture(t *testing.T, o fixtureOptions) *fixture {
 		admission = OpenRegistration()
 	}
 	logs := &logBuffer{}
+	revoker := &recordingRevoker{}
+	var grantRevoker di.ClientGrantRevoker = revoker
+	if o.withoutRevoker {
+		grantRevoker = nil
+	}
 	return &fixture{
-		store: store,
-		logs:  logs,
+		store:   store,
+		revoker: revoker,
+		logs:    logs,
 		handler: newHandler(di.ClientRegistrationServices{
 			Store:                      store,
 			Validator:                  validator,
@@ -185,6 +241,7 @@ func newFixture(t *testing.T, o fixtureOptions) *fixture {
 			Clock:                      fixedClock{now: testNow},
 			BaseUrl:                    testBaseUrl,
 			Logger:                     slog.New(slog.NewTextHandler(logs, nil)),
+			GrantRevoker:               grantRevoker,
 		}, Options{
 			Admission:     admission,
 			AllowedScopes: []string{"openid", "profile", "api"},
@@ -830,8 +887,8 @@ func TestRegistrationEndpointMethodsAndMediaTypes(t *testing.T) {
 		"GET":                      {method: http.MethodGet, status: http.StatusMethodNotAllowed, allow: "POST"},
 		"PUT":                      {method: http.MethodPut, contentType: "application/json", status: http.StatusMethodNotAllowed, allow: "POST"},
 		"DELETE":                   {method: http.MethodDelete, status: http.StatusMethodNotAllowed, allow: "POST"},
-		"DELETE with a client":     {method: http.MethodDelete, clientId: "c", status: http.StatusMethodNotAllowed, allow: "GET, PUT"},
-		"PATCH with a client":      {method: http.MethodPatch, clientId: "c", contentType: "application/json", status: http.StatusMethodNotAllowed, allow: "GET, PUT"},
+		"DELETE with a client":     {method: http.MethodDelete, clientId: "c", status: http.StatusUnauthorized},
+		"PATCH with a client":      {method: http.MethodPatch, clientId: "c", contentType: "application/json", status: http.StatusMethodNotAllowed, allow: "GET, PUT, DELETE"},
 		"PUT text/plain":           {method: http.MethodPut, clientId: "c", contentType: "text/plain", status: http.StatusUnsupportedMediaType},
 		"PUT without content type": {method: http.MethodPut, clientId: "c", status: http.StatusUnsupportedMediaType},
 		"POST with a client":       {method: http.MethodPost, clientId: "c", contentType: "application/json", status: http.StatusCreated},
@@ -853,7 +910,7 @@ func TestRegistrationEndpointMethodsAndMediaTypes(t *testing.T) {
 			}
 			if tc.status != http.StatusCreated {
 				requireNothingStored(t, f)
-				if f.store.updateCount() != 0 {
+				if f.store.updateCount() != 0 || f.store.removalCount() != 0 || len(f.revoker.calls()) != 0 {
 					t.Fatal("the store was updated")
 				}
 			} else if r.field("client_id") == tc.clientId {
