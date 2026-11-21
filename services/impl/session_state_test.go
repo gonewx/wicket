@@ -405,6 +405,7 @@ func TestUserSessionEnabledEnsureLoadsFromCookie(t *testing.T) {
 	acc := &recordingAccessor{req: req, rw: httptest.NewRecorder()}
 
 	us := newSessionUserSession(t, true, store, acc, clock)
+	us.user = principalWithSubject("alice")
 
 	if err := us.EnsureSessionIdCookie(context.Background()); err != nil {
 		t.Fatalf("EnsureSessionIdCookie: %v", err)

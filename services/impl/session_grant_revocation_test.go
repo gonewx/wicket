@@ -864,9 +864,9 @@ func TestUserSessionEnsureAdoptsOnlyAsRestoreDoes(t *testing.T) {
 		"no authenticated user":              {},
 		"an expired session":                 {setup: revocationSetup{record: expired()}, subject: "alice"},
 		"revocation off, the own subject":    {setup: revocationSetup{noRevoker: true}, subject: "alice", adopted: true},
-		"revocation off, another subject":    {setup: revocationSetup{noRevoker: true}, subject: "bob", adopted: true},
-		"revocation off, no user":            {setup: revocationSetup{noRevoker: true}, adopted: true},
-		"revocation off, an expired session": {setup: revocationSetup{noRevoker: true, record: expired()}, subject: "alice", adopted: true},
+		"revocation off, another subject":    {setup: revocationSetup{noRevoker: true}, subject: "bob"},
+		"revocation off, no user":            {setup: revocationSetup{noRevoker: true}},
+		"revocation off, an expired session": {setup: revocationSetup{noRevoker: true, record: expired()}, subject: "alice"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {

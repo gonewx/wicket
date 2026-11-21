@@ -332,10 +332,11 @@ func (s *UserSession) unprotectSessionCookie(value string) string {
 // EnsureSessionIdCookie loads the session from the request cookie into internal
 // state when server-side sessions are enabled. If the cookie references a
 // session that is missing or expired, the cookie is cleared and internal state
-// stays empty (graceful degradation, not an error). While the revocation is on
-// (SetSessionGrantRevoker), the session is adopted only as restore adopts
-// it: the record has not expired and the request's authenticated subject is
-// the record's subject; otherwise the cookie is cleared too.
+// stays empty (graceful degradation, not an error). Whether or not the
+// revocation is on (SetSessionGrantRevoker), the session is adopted only as
+// restore adopts it: the record has not expired and the request's
+// authenticated subject is the record's subject; otherwise the cookie is
+// cleared too.
 func (s *UserSession) EnsureSessionIdCookie(ctx context.Context) error {
 	if !s.enabled || s.store == nil {
 		return nil
@@ -361,7 +362,7 @@ func (s *UserSession) EnsureSessionIdCookie(ctx context.Context) error {
 		s.clearSessionCookie()
 		return nil
 	}
-	if s.revoker != nil && !s.restoredSessionAdoptable(rec) {
+	if !s.restoredSessionAdoptable(rec) {
 		s.clearSessionCookie()
 		return nil
 	}
@@ -456,9 +457,8 @@ func (s *UserSession) restore() {
 // learn as sid, but its protected form: protector protects it on every
 // write and unprotects it on every read, and a cookie it cannot unprotect,
 // a plain session id among them, counts as no session cookie and is
-// cleared. EnsureSessionIdCookie then adopts a session only as restore
-// does. A revoker without a protector panics: without one, anybody knowing
-// a sid could make the session cookie name that session.
+// cleared. A revoker without a protector panics: without one, anybody
+// knowing a sid could make the session cookie name that session.
 func (s *UserSession) SetSessionGrantRevoker(revoker *SessionGrantRevoker, protector dp.DataProtector) {
 	if revoker == nil {
 		s.revoker = nil
