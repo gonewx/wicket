@@ -34,10 +34,10 @@ func (f *PersistedGrantFilter) Validate() error {
 		return fmt.Errorf("PersistedGrantFilter is nil")
 	}
 
-	if (f.ClientId == "" || f.ClientIds == nil) &&
+	if f.ClientId == "" && len(f.ClientIds) == 0 &&
 		f.SessionId == "" &&
 		f.SubjectId == "" &&
-		(f.Type == "" || f.Types == nil) {
+		f.Type == "" && len(f.Types) == 0 {
 		return fmt.Errorf("No filter values set")
 	}
 
