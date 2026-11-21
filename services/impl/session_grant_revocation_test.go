@@ -61,6 +61,15 @@ func (s recordingCodeStore) RemoveAuthorizationCodesBySession(ctx context.Contex
 	return 1, s.record(ctx, "codes", sessionId)
 }
 
+type recordingDeviceStore struct {
+	storage.DeviceFlowStore
+	*sessionGrantStores
+}
+
+func (s recordingDeviceStore) RemoveDeviceCodesBySession(ctx context.Context, sessionId string) (int, error) {
+	return 4, s.record(ctx, "devices", sessionId)
+}
+
 type recordingRefreshStore struct {
 	storage.RefreshTokenStore
 	*sessionGrantStores
@@ -97,6 +106,7 @@ func (s recordingPersistedStore) RemoveAll(ctx context.Context, filter *storage.
 func (s *sessionGrantStores) revoker(logs *bytes.Buffer) *SessionGrantRevoker {
 	return NewSessionGrantRevoker(
 		recordingCodeStore{sessionGrantStores: s},
+		recordingDeviceStore{sessionGrantStores: s},
 		recordingRefreshStore{sessionGrantStores: s},
 		recordingReferenceStore{sessionGrantStores: s},
 		recordingPersistedStore{sessionGrantStores: s},
@@ -105,7 +115,7 @@ func (s *sessionGrantStores) revoker(logs *bytes.Buffer) *SessionGrantRevoker {
 }
 
 func allRemovals(sessionId string) []string {
-	return []string{"codes:" + sessionId, "refresh:" + sessionId, "reference:" + sessionId, "persisted:" + sessionId}
+	return []string{"codes:" + sessionId, "devices:" + sessionId, "refresh:" + sessionId, "reference:" + sessionId, "persisted:" + sessionId}
 }
 
 func TestSessionGrantRevokerRemovesTheSessionFromEveryStore(t *testing.T) {
@@ -119,6 +129,7 @@ func TestSessionGrantRevokerRemovesTheSessionFromEveryStore(t *testing.T) {
 	require.Contains(t, logs.String(), "level=INFO")
 	require.Contains(t, logs.String(), "formerSubject=alice")
 	require.Contains(t, logs.String(), "authorizationCodes=1")
+	require.Contains(t, logs.String(), "deviceCodes=4")
 	require.Contains(t, logs.String(), "refreshTokens=2")
 	require.Contains(t, logs.String(), "referenceTokens=3")
 	require.NotContains(t, logs.String(), formerSessionId)
@@ -150,12 +161,20 @@ func TestSessionGrantRevokerNeverRemovesWithoutASession(t *testing.T) {
 
 func TestSessionGrantRevokerAsksEveryStoreWhenSomeFail(t *testing.T) {
 	t.Parallel()
+	storeNames := map[string]string{
+		"codes":     "authorization codes",
+		"devices":   "device codes",
+		"refresh":   "refresh tokens",
+		"reference": "reference tokens",
+		"persisted": "persisted grants",
+	}
 	for name, failing := range map[string][]string{
 		"authorization codes": {"codes"},
+		"device codes":        {"devices"},
 		"refresh tokens":      {"refresh"},
 		"reference tokens":    {"reference"},
 		"persisted grants":    {"persisted"},
-		"all stores":          {"codes", "refresh", "reference", "persisted"},
+		"all stores":          {"codes", "devices", "refresh", "reference", "persisted"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -176,6 +195,9 @@ func TestSessionGrantRevokerAsksEveryStoreWhenSomeFail(t *testing.T) {
 			}
 			require.Equal(t, allRemovals(formerSessionId), stores.calls)
 			require.Equal(t, 1, strings.Count(logs.String(), "level=WARN"), logs.String())
+			for _, store := range failing {
+				require.Contains(t, logs.String(), storeNames[store], logs.String())
+			}
 			require.NotContains(t, logs.String(), "level=INFO")
 			require.NotContains(t, logs.String(), formerSessionId)
 		})
@@ -186,9 +208,27 @@ func TestSessionGrantRevokerSkipsAStoreItWasNotGiven(t *testing.T) {
 	t.Parallel()
 	stores := &sessionGrantStores{}
 
-	require.NoError(t, NewSessionGrantRevoker(nil, recordingRefreshStore{sessionGrantStores: stores}, nil, recordingPersistedStore{sessionGrantStores: stores}, nil).Revoke(context.Background(), formerSessionId, "alice"))
+	require.NoError(t, NewSessionGrantRevoker(nil, nil, recordingRefreshStore{sessionGrantStores: stores}, nil, recordingPersistedStore{sessionGrantStores: stores}, nil).Revoke(context.Background(), formerSessionId, "alice"))
 
 	require.Equal(t, []string{"refresh:" + formerSessionId, "persisted:" + formerSessionId}, stores.calls)
+}
+
+func TestSessionGrantRevokerLogsASkippedDeviceStoreAsMinusOne(t *testing.T) {
+	t.Parallel()
+	stores := &sessionGrantStores{}
+	logs := &bytes.Buffer{}
+
+	require.NoError(t, NewSessionGrantRevoker(
+		recordingCodeStore{sessionGrantStores: stores},
+		nil,
+		recordingRefreshStore{sessionGrantStores: stores},
+		recordingReferenceStore{sessionGrantStores: stores},
+		recordingPersistedStore{sessionGrantStores: stores},
+		slog.New(slog.NewTextHandler(logs, nil)),
+	).Revoke(context.Background(), formerSessionId, "alice"))
+
+	require.Equal(t, []string{"codes:" + formerSessionId, "refresh:" + formerSessionId, "reference:" + formerSessionId, "persisted:" + formerSessionId}, stores.calls)
+	require.Contains(t, logs.String(), "deviceCodes=-1")
 }
 
 // taggingProtector is an authenticating test protector: the protected form

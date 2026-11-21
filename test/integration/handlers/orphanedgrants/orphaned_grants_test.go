@@ -24,19 +24,22 @@ import (
 	"github.com/gonewx/wicket"
 	"github.com/gonewx/wicket/di"
 	"github.com/gonewx/wicket/dp"
+	"github.com/gonewx/wicket/models"
 	"github.com/gonewx/wicket/services"
 	sessionpkg "github.com/gonewx/wicket/session"
 	"github.com/gonewx/wicket/storage"
 	storage_impl "github.com/gonewx/wicket/storage/impl"
+	storage_memory "github.com/gonewx/wicket/storage/memory"
 	storage_models "github.com/gonewx/wicket/storage/models"
 	integration_common "github.com/gonewx/wicket/test/integration/common"
 	"github.com/gonewx/wicket/utils"
 )
 
 const (
-	clientId     = "orphaned.client"
-	clientSecret = "secret"
-	redirectUri  = "https://client.example/callback"
+	clientId       = "orphaned.client"
+	deviceClientId = "orphaned.device"
+	clientSecret   = "secret"
+	redirectUri    = "https://client.example/callback"
 
 	alice = "alice"
 	bob   = "bob"
@@ -55,10 +58,23 @@ func (s *failingCodeStore) RemoveAuthorizationCodesBySession(context.Context, st
 	return 0, errors.New("authorization code store unavailable")
 }
 
+// failingDeviceStore is the in-memory device flow store whose removal by
+// session fails, and which records that it was asked.
+type failingDeviceStore struct {
+	*storage_memory.MemoryDeviceFlowStore
+	asked int
+}
+
+func (s *failingDeviceStore) RemoveDeviceCodesBySession(context.Context, string) (int, error) {
+	s.asked++
+	return 0, errors.New("device flow store unavailable")
+}
+
 type setup struct {
 	revoke      bool
 	consumption *services.RefreshTokenConsumption
 	codes       *failingCodeStore
+	devices     *failingDeviceStore
 	// reference issues reference access tokens.
 	reference bool
 }
@@ -89,6 +105,9 @@ func newFixture(t *testing.T, s setup) *fixture {
 	if s.codes != nil {
 		cfg.SetAuthorizationCodeStore(s.codes)
 	}
+	if s.devices != nil {
+		cfg.SetDeviceFlowStore(s.devices)
+	}
 
 	client := storage_models.NewClient()
 	client.ClientId = clientId
@@ -111,7 +130,17 @@ func newFixture(t *testing.T, s setup) *fixture {
 	} else {
 		client.RefreshTokenUsage = wicket.TokenUsageReUse
 	}
-	pipeline.Clients = append(pipeline.Clients, client)
+	device := storage_models.NewClient()
+	device.ClientId = deviceClientId
+	deviceSecret := storage_models.NewSecret()
+	deviceSecret.Value = utils.Sha256(clientSecret)
+	device.ClientSecrets = []*storage_models.Secret{deviceSecret}
+	if err := device.SetAllowedGrantTypes(wicket.GrantTypesDeviceFlow); err != nil {
+		t.Fatal(err)
+	}
+	device.AllowedScopes = []string{wicket.StandardScopesOpenId, "api1"}
+	device.AllowOfflineAccess = true
+	pipeline.Clients = append(pipeline.Clients, client, device)
 	pipeline.IdentityScopes = append(pipeline.IdentityScopes, storage_models.IdentityResourcesOpenId())
 
 	resource := storage_models.NewApiResource()
@@ -524,4 +553,113 @@ func TestASessionCookieSetToAnotherUsersSidDoesNotRevokeTheirGrants(t *testing.T
 	require.NotEqual(t, sid, f.sessionId(t, 1), "bob signs in on a new session")
 	require.Equal(t, bob, f.sessionRecord(t, f.sessionId(t, 1)).SubjectID)
 	require.Equal(t, alice, f.sessionRecord(t, sid).SubjectID, "alice's session is kept")
+}
+
+// deviceCodes asks the device authorization endpoint for codes of the device
+// client and returns its device code and user code.
+func (f *fixture) deviceCodes(t *testing.T) (deviceCode, userCode string) {
+	t.Helper()
+	response, err := f.BackChannelClient.PostForm(f.TestServer.URL+integration_common.DeviceAuthorization, url.Values{
+		"client_id":     {deviceClientId},
+		"client_secret": {clientSecret},
+		"scope":         {"openid api1 offline_access"},
+	})
+	require.NoError(t, err)
+	body, err := io.ReadAll(response.Body)
+	require.NoError(t, err)
+	_ = response.Body.Close()
+	require.Equal(t, http.StatusOK, response.StatusCode, "device authorization: %s", body)
+	deviceCode = gjson.GetBytes(body, "device_code").String()
+	userCode = gjson.GetBytes(body, "user_code").String()
+	require.NotEmpty(t, deviceCode, "device authorization: %s", body)
+	require.NotEmpty(t, userCode, "device authorization: %s", body)
+	return deviceCode, userCode
+}
+
+// approveDevice approves userCode for subject within sessionId, as the
+// host's verification page does.
+func (f *fixture) approveDevice(t *testing.T, userCode, subject, sessionId string) {
+	t.Helper()
+	principal, err := models.NewLocalUser(models.WithLocalUserSubjectId(subject)).CreatePrincipal()
+	require.NoError(t, err)
+	scope := f.Root.CreateScope()
+	defer func() { _ = scope.Close() }()
+	interaction := godi.GetRequired[services.DeviceFlowInteractionService](scope)
+	require.NoError(t, interaction.Approve(context.Background(), userCode, principal, sessionId, []string{wicket.StandardScopesOpenId, "api1", "offline_access"}))
+}
+
+// pollDevice redeems deviceCode at the token endpoint as the device client.
+func (f *fixture) pollDevice(t *testing.T, deviceCode string) (int, string) {
+	t.Helper()
+	response, err := f.BackChannelClient.PostForm(f.TestServer.URL+integration_common.TokenEndpoint, url.Values{
+		"grant_type":    {wicket.GrantTypeDeviceCode},
+		"client_id":     {deviceClientId},
+		"client_secret": {clientSecret},
+		"device_code":   {deviceCode},
+	})
+	require.NoError(t, err)
+	body, err := io.ReadAll(response.Body)
+	require.NoError(t, err)
+	_ = response.Body.Close()
+	return response.StatusCode, string(body)
+}
+
+// requireApprovedWithin checks, without polling, that the device flow of
+// userCode is approved within sessionId: a poll would redeem and remove it.
+func (f *fixture) requireApprovedWithin(t *testing.T, userCode, sessionId string) {
+	t.Helper()
+	record, err := godi.GetRequired[storage.DeviceFlowStore](f.Root).FindByUserCode(context.Background(), userCode)
+	require.NoError(t, err)
+	require.True(t, record.IsAuthorized, "the device flow is approved")
+	require.Equal(t, sessionId, record.SessionId, "the approval carries the session")
+}
+
+func TestApprovedDeviceCodesOfTheFormerSessionAreRevoked(t *testing.T) {
+	f := newFixture(t, setup{revoke: true})
+	f.login(t, 0, alice)
+	shared := f.sessionId(t, 0)
+	f.login(t, 1, alice)
+	other := f.sessionId(t, 1)
+	pending, pendingUser := f.deviceCodes(t)
+	kept, keptUser := f.deviceCodes(t)
+	f.approveDevice(t, pendingUser, alice, shared)
+	f.approveDevice(t, keptUser, alice, other)
+	f.requireApprovedWithin(t, pendingUser, shared)
+	f.requireApprovedWithin(t, keptUser, other)
+
+	f.login(t, 0, bob)
+
+	// The device code approved within the shared browser's session is gone:
+	// the token endpoint no longer finds it, rather than reporting it pending.
+	status, body := f.pollDevice(t, pending)
+	require.Equal(t, http.StatusBadRequest, status, "token endpoint: %s", body)
+	require.Equal(t, "invalid_grant", gjson.Get(body, "error").String(), "token endpoint: %s", body)
+	require.Empty(t, gjson.Get(body, "access_token").String(), "token endpoint: %s", body)
+	// The one approved within alice's other session is still redeemable.
+	status, body = f.pollDevice(t, kept)
+	require.Equal(t, http.StatusOK, status, "token endpoint: %s", body)
+	require.NotEmpty(t, gjson.Get(body, "access_token").String(), "token endpoint: %s", body)
+	requireBobSignedIn(t, f)
+}
+
+func TestAFailingDeviceStoreDoesNotStopTheRevocationOrTheSignIn(t *testing.T) {
+	devices := &failingDeviceStore{MemoryDeviceFlowStore: storage_memory.NewMemoryDeviceFlowStore()}
+	f := newFixture(t, setup{revoke: true, devices: devices})
+	f.login(t, 0, alice)
+	shared := f.sessionId(t, 0)
+	refresh := f.refreshToken(t, 0)
+	pending, pendingUser := f.deviceCodes(t)
+	f.approveDevice(t, pendingUser, alice, shared)
+	f.requireApprovedWithin(t, pendingUser, shared)
+
+	f.login(t, 0, bob)
+
+	require.Equal(t, 1, devices.asked)
+	requireBobSignedIn(t, f)
+	// The refresh tokens are revoked after the failed removal of the device
+	// codes.
+	f.requireInvalidGrant(t, redeemRefresh(refresh))
+	// The failing store removed nothing, so alice's device code survives.
+	status, body := f.pollDevice(t, pending)
+	require.Equal(t, http.StatusOK, status, "the device code was not removed: %s", body)
 }

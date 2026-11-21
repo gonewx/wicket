@@ -1,6 +1,6 @@
 # 存储持久化接入指南
 
-> 状态：**目标形态已落地**。本文对应 wicket `v0.5.0`，契约套件 `storagetest` / `sessiontest` / `keymgmttest` 为 `2.0.0`（`replaytest` 单独计版本，为 `1.0.0`）；从 `1.1.0` 升级见「升级到契约套件 2.0.0（v0.5.0）」。使用 Go 1.27 工具链时适配器仓即可直接 `require github.com/gonewx/wicket`。
+> 状态：**目标形态已落地**。本文对应 wicket `v0.8.0`，契约套件 `storagetest` / `sessiontest` / `keymgmttest` 为 `3.0.0`（`replaytest` 单独计版本，为 `1.0.0`）；从 `2.0.0` 升级见「升级到契约套件 3.0.0（v0.8.0）」，更早的 `1.1.0` 升级见「升级到契约套件 2.0.0（v0.5.0）」。使用 Go 1.27 工具链时适配器仓即可直接 `require github.com/gonewx/wicket`。
 > 权威约束见 ARCHITECTURE-SPINE（AD-2 至 AD-22；该文档位于开发工作区 `_bmad-output/` 下，不随发布产物分发，适配器作者如需查阅请自开发仓库获取）。
 
 ## 概述
@@ -257,14 +257,14 @@ reference access token 也在须回收之列：client 配置 `AccessTokenType=Re
 
 为 Reference client 自备 store 时另有两点：
 
-- `RefreshTokenStore` 须完整往返 refresh token 内保存的 access token 模型，至少包括 `ClientId` 与 `AccessTokenType`。refresh 换发默认复用该模型：丢失 `AccessTokenType` 会使换发静默签发 JWT，丢失 `ClientId` 会使换发失败。契约测试套件目前不检查这一点。
+- `RefreshTokenStore` 须完整往返 refresh token 内保存的 access token 模型，至少包括 `ClientId` 与 `AccessTokenType`。refresh 换发默认复用该模型：丢失 `AccessTokenType` 会使换发静默签发 JWT，丢失 `ClientId` 会使换发失败。核心读写的是按资源分项的 `RefreshToken.AccessTokens`（键 `""` 为默认项，其余键为资源），每一项都须往返；`storagetest` 的 MUST 用例 `AccessTokenAndProofBindingRoundTrip` 经 `StoreRefreshToken` 与 `UpdateRefreshToken` 两条路径逐项检查 `AccessTokens` 各项的 `ClientId` 与 `AccessTokenType`。
 - `ReferenceTokenStore.StoreReferenceToken` 失败时，wicket 不把 store 的错误文本写入响应或自身日志（只保留错误身份，可用 `errors.Is` / `errors.As` 取得），故障原因须由 store 在自己一侧记录；句柄是凭据，store 的错误文本与日志不应包含句柄或记录内容。
 
-启用 DPoP 时另有一点，适用于任何自备的 `RefreshTokenStore`：须持久化并往返 `RefreshToken.DPoPKeyThumbprint`（DPoP proof 密钥指纹，见 [API 契约 · DPoP](./api-contracts.md#dpoprfc-9449)）。public client 带 DPoP proof 获得的 refresh token 靠这个字段绑定到 proof 密钥；适配器丢失它，绑定即静默失效，持有被窃 refresh token 的一方无需私钥就能兑换。契约测试套件目前不检查这一点，自备适配器须自行确认。同理，自备 client store 须往返 `Client.RequireDPoP`，丢失它会使按 client 强制 DPoP 静默失效。自备 `AuthorizationCodeStore` 须往返 `AuthorizationCode.DPoPKeyThumbprint`（authorize 请求 `dpop_jkt` 预绑定的指纹，见 [API 契约 · `dpop_jkt` 预绑定](./api-contracts.md#dpop_jkt-预绑定rfc-9449-10)）；丢失它，预绑定静默失效，截获授权码的一方可用自己的密钥兑换。契约测试套件同样不检查这一字段。DPoP 服务端 nonce 无状态，不需要任何存储。
+启用 DPoP 时另有一点，适用于任何自备的 `RefreshTokenStore`：须持久化并往返 `RefreshToken.DPoPKeyThumbprint`（DPoP proof 密钥指纹，见 [API 契约 · DPoP](./api-contracts.md#dpoprfc-9449)）。public client 带 DPoP proof 获得的 refresh token 靠这个字段绑定到 proof 密钥；适配器丢失它，绑定即静默失效，持有被窃 refresh token 的一方无需私钥就能兑换。MUST 用例 `AccessTokenAndProofBindingRoundTrip` 经存储与更新两条路径检查它。同理，自备 client store 须往返 `Client.RequireDPoP`，丢失它会使按 client 强制 DPoP 静默失效；`RunClientRegistrationStoreSuite` 的夹具设 `RequireDPoP=true`，由 `MUST/RegisterRoundTrip`、`MUST/UpdateWithExpectedRevision` 等逐字段比对 client 的用例检出。自备 `AuthorizationCodeStore` 须往返 `AuthorizationCode.DPoPKeyThumbprint`（authorize 请求 `dpop_jkt` 预绑定的指纹，见 [API 契约 · `dpop_jkt` 预绑定](./api-contracts.md#dpop_jkt-预绑定rfc-9449-10)）；丢失它，预绑定静默失效，截获授权码的一方可用自己的密钥兑换。MUST 用例 `ProofBindingRoundTrips` 经读取与原子取出两条路径检查它。DPoP 服务端 nonce 无状态，不需要任何存储。
 
-声明了 refresh token 消费处置（`ServerConfig.SetRefreshTokenConsumption`，见 [API 契约 · refresh token 的消费处置](./api-contracts.md#refresh-token-的消费处置)）时，自备的 `RefreshTokenStore` 还须往返 `RefreshToken.ConsumedTime` 与 `RefreshToken.RotatedTo`（内嵌 `models.RefreshTokenRotation`）：丢失前者，已消费的 refresh token 可被再次兑换；丢失后者，重放无法撤销其后签发的 refresh token。一次性由 `UpdateRefreshToken` 的版本比较裁决，同一 `expectedVersion` 的并发更新须恰一个成功。`storagetest` 以两个 MAY 级用例检查这两点（`ConsumedMarkRoundTrips`、`ConcurrentUpdateSucceedsOnce`，以 `storagetest.WithMay(true)` 运行）；第三个 MAY 级用例 `LifetimeUpdateRoundTrips` 检查 `UpdateRefreshToken` 写回 `CreationTime` 与 `Lifetime`、`RemoveExpired` 按更新后的值判定（见下文旧记录迁移一节）；MUST 用例未收紧，`SuiteVersion` 仍为 `2.0.0`。标记模式下已消费的记录保留到自身到期（`CreationTime + Lifetime`，滑动方式下为被兑换时延长后的寿命）、由宿主经 `RemoveExpired` 回收，同一授权的记录条数随寿命内的兑换次数增长，容量规划须按此估算。
+声明了 refresh token 消费处置（`ServerConfig.SetRefreshTokenConsumption`，见 [API 契约 · refresh token 的消费处置](./api-contracts.md#refresh-token-的消费处置)）时，自备的 `RefreshTokenStore` 还须往返 `RefreshToken.ConsumedTime` 与 `RefreshToken.RotatedTo`（内嵌 `models.RefreshTokenRotation`）：丢失前者，已消费的 refresh token 可被再次兑换；丢失后者，重放无法撤销其后签发的 refresh token。一次性由 `UpdateRefreshToken` 的版本比较裁决，同一 `expectedVersion` 的并发更新须恰一个成功，比较与写入须是一次原子操作（如带版本条件的 `UPDATE ... WHERE version = $n` 并以影响行数判定），不得先读版本再写。自契约套件 `3.0.0` 起，这两点由 MUST 用例检查（`ConsumedMarkRoundTrips`、`ConcurrentUpdateSucceedsOnce`），不再需要 `WithMay(true)`；MAY 级用例 `LifetimeUpdateRoundTrips` 检查 `UpdateRefreshToken` 写回 `CreationTime` 与 `Lifetime`、`RemoveExpired` 按更新后的值判定（见下文旧记录迁移一节）。标记模式下已消费的记录保留到自身到期（`CreationTime + Lifetime`，滑动方式下为被兑换时延长后的寿命）、由宿主经 `RemoveExpired` 回收，同一授权的记录条数随寿命内的兑换次数增长，容量规划须按此估算。
 
-自备 client store 还须往返 `Client.InitiateLoginUri`（client 登记的登录发起端点，见 [API 契约 · 第三方发起登录](./api-contracts.md#第三方发起登录openid-connect-core-4)）：丢失它，`thirdpartylogin.Initiate` 对该 client 返回「未登记」错误，宿主无法再发起它的第三方登录。wicket 自带的 client 编解码（`storage.EncodeClient` / `DecodeClient`）已包含该字段。契约测试套件目前不检查这一字段，自备适配器须自行确认往返。
+自备 client store 还须往返 `Client.InitiateLoginUri`（client 登记的登录发起端点，见 [API 契约 · 第三方发起登录](./api-contracts.md#第三方发起登录openid-connect-core-4)）：丢失它，`thirdpartylogin.Initiate` 对该 client 返回「未登记」错误，宿主无法再发起它的第三方登录。wicket 自带的 client 编解码（`storage.EncodeClient` / `DecodeClient`）已包含该字段。`RunClientRegistrationStoreSuite` 的夹具设非空 `InitiateLoginUri`，由逐字段比对 client 的 MUST 用例（`RegisterRoundTrip`、`UpdateWithExpectedRevision` 等）检出其丢失。
 
 ### 既有 refresh token 记录的迁移
 
@@ -302,7 +302,7 @@ defer root.Close()
 
 `github.com/gonewx/wicket-pg` 是官方 PostgreSQL 适配器：九个 store 端口已全部实现并随发布版本分发，宿主无需阅读适配器源码即可按本节装配。
 
-> **版本注意：** 其 `v0.1.x` 的 `ConformsTo()` 早于契约套件 2.0.0，在适配器仓发布对应 2.0.0 的版本之前，不能通过 wicket v0.5.0 宿主的相等比较（见「校验适配器合规性」）。v0.5.0 的宿主须等适配器仓发布对应版本，或暂留在与其 `ConformsTo()` 相符的 wicket 版本。
+> **版本注意：** 其 `v0.1.x` 的 `ConformsTo()` 早于契约套件 3.0.0，在适配器仓发布对应 3.0.0 的版本之前，不能通过 wicket v0.8.0 宿主的相等比较（见「校验适配器合规性」）。v0.8.0 的宿主须等适配器仓发布对应 3.0.0 的版本，或暂留在与其 `ConformsTo()` 相符的 wicket 版本。
 
 ### 安装
 
@@ -365,7 +365,7 @@ cfg.SetSessionStore(store.NewSessionStore(pool, logger))
 cfg.SetRecordStore(store.NewKeyRecordStore(pool, logger))
 ```
 
-九个 store 均暴露 `ConformsTo()` 版本凭证，可按下节方式校验；但对 wicket v0.5.0 而言，`v0.1.x` 的凭证不等于 `storagetest.SuiteVersion`（见本节开头的版本注意）。过期数据的回收由宿主驱动（store 暴露显式回收入口，如 `RemoveExpired` / `DeleteExpired`），wicket 不自起后台任务（AD-12）。
+九个 store 均暴露 `ConformsTo()` 版本凭证，可按下节方式校验；但对 wicket v0.8.0 而言，`v0.1.x` 的凭证不等于 `storagetest.SuiteVersion`（`3.0.0`，见本节开头的版本注意）。过期数据的回收由宿主驱动（store 暴露显式回收入口，如 `RemoveExpired` / `DeleteExpired`），wicket 不自起后台任务（AD-12）。
 
 更完整的快速开始见适配器仓 README（`github.com/gonewx/wicket-pg`），表结构与索引设计见该仓的 schema 设计记录（`docs/schema-design-record.md`）。
 
@@ -411,10 +411,28 @@ PAR 存储的契约套件入口为 `storagetest.RunPushedAuthorizationRequestSto
 | `RefreshTokenStore` | `RemoveRefreshTokensByClient` | `RemoveRefreshTokensBySession`（`SessionId` 字段） |
 | `ReferenceTokenStore` | `RemoveReferenceTokensByClient` | `RemoveReferenceTokensBySession`（`Token.SessionId()`，即 `sid` claim） |
 | `UserConsentStore` | `RemoveUserConsentsByClient` | — |
+| `DeviceFlowStore` | — | `RemoveDeviceCodesBySession`（`DeviceCode.SessionId` 字段，批准时经 `UpdateByUserCode` 写入；按授权记录计数，设备码与用户码一并删除） |
 
-声明了会话主体变化时撤销原会话授权（`ServerConfig.SetRevokeGrantsOnSessionSubjectChange`，见 [API 契约 · 会话主体变化时撤销原会话授权](./api-contracts.md#会话主体变化时撤销原会话授权)）时，核心在登录请求里调用三个按会话删除与 `PersistedGrantStore.RemoveAll`（`SessionId` 过滤），这些方法因此处在登录路径上，宜走索引。
+声明了会话主体变化时撤销原会话授权（`ServerConfig.SetRevokeGrantsOnSessionSubjectChange`，见 [API 契约 · 会话主体变化时撤销原会话授权](./api-contracts.md#会话主体变化时撤销原会话授权)）时，核心在登录请求里调用四个按会话删除与 `PersistedGrantStore.RemoveAll`（`SessionId` 过滤），这些方法因此处在登录路径上，宜走索引。
 
 删零条返回 `(0, nil)`，不算错误；参数为空串时不匹配任何记录、返回 `(0, nil)`，不得清掉"字段为空"的记录。不支持事务的介质可以部分完成，但必须返回错误。适配器须把 `client_id` 与会话标识存成可见、可索引的列，不得只藏在序列化载荷里——否则批量删除只能全表扫描并逐条反序列化。`PersistedGrantStore` 继续用 `RemoveAll` 的 `ClientId` / `SessionId` 过滤。
+
+## 升级到契约套件 3.0.0（v0.8.0）
+
+v0.8.0 做端口契约的第二次统一升版：`storagetest`、`sessiontest`、`keymgmttest` 三套 lockstep 由 `2.0.0` 升至 `3.0.0`。判定依据是本批改了既有接口（`DeviceFlowStore` 新增方法），并把既有 MAY 用例升为 MUST、新增收紧既有方法契约的 MUST 用例，属大版本；`sessiontest` 与 `keymgmttest` 没有用例变化，只因 lockstep 同步，宿主仍只比一个数。收紧的都是丢失后会让安全语义静默失效（fail-open）的字段与语义：丢字段或不做原子版本比较的适配器在 2.0.0 套件下能通过，在 3.0.0 套件下被拒。wicket 本身不检查 `ConformsTo()`；按相等比较 `ConformsTo()` 与 `SuiteVersion` 的宿主，会在自己的装配校验中拒绝仍返回 `2.0.0` 的适配器。
+
+适配器逐项清单：
+
+1. **`DeviceFlowStore.RemoveDeviceCodesBySession`。** 删除 `SessionId` 等于参数的全部设备流记录并返回删除的授权记录条数（一条记录含设备码与用户码，计 1）；零匹配与空参数返回 `(0, nil)`；被删记录经 `FindByDeviceCode` 与 `FindByUserCode` 均返回 `ErrNotFound`；不支持事务的介质可以部分完成但须返回错误（见「按 client、按会话批量删除」）。会话标识通常在批准时经 `UpdateByUserCode` 写入，而不是在 `StoreDeviceAuthorization` 时：适配器须在更新时同步可索引的会话列，只在插入时建立会话索引的实现会被 `MUST/RemoveBySessionIsolated` 拒绝。
+2. **字段往返。** `RefreshToken.ConsumedTime` 与 `RotatedTo`（`MUST/ConsumedMarkRoundTrips`）；`RefreshToken.AccessTokens` 每一项（含资源键项）的 `ClientId` 与 `AccessTokenType`，以及 `RefreshToken.DPoPKeyThumbprint`，经存储与更新两条路径（`MUST/AccessTokenAndProofBindingRoundTrip`）；`AuthorizationCode.DPoPKeyThumbprint`，经读取与原子取出（`MUST/ProofBindingRoundTrips`）；`Client.InitiateLoginUri` 与 `Client.RequireDPoP`（client 注册套件逐字段比对 client 的 MUST 用例）。按 `storage.EncodeClient` / `DecodeClient` 存不透明字节的 client 适配器无须改动。
+3. **`UpdateRefreshToken` 原子版本比较。** 同一 `expectedVersion` 的并发更新恰一个成功、其余得 `ErrVersionConflict`（`MUST/ConcurrentUpdateSucceedsOnce`）。先读版本再写的实现可能被该用例拒绝，但用例只能检出它能复现的竞争，实际适配器的竞争窗口未必被命中，原子性仍由适配器自己负责：比较与写入须是一次原子操作，如带版本条件的 `UPDATE ... WHERE version = $n` 并以影响行数判定。
+4. **`ConformsTo()` 改返回 `3.0.0`。** 通过 3.0.0 套件后，每个 `storage` / `session` / `keymgmt` store 类型都改返回 `3.0.0`。
+5. **`replaytest` 不变。** 重放登记适配器继续返回 `replaytest.SuiteVersion`（`1.0.0`），宿主对它单独比较。
+
+宿主侧（不涉及适配器）：
+
+- 按相等比较 `ConformsTo()` 的宿主，比较值随 `storagetest.SuiteVersion` 变为 `3.0.0`；在适配器仓发布对应版本前，须暂留在与其凭证相符的 wicket 版本。
+- 会话主体变化时撤销原会话授权现在也删除该会话内批准、尚未兑换的设备码（见 [API 契约 · 会话主体变化时撤销原会话授权](./api-contracts.md#会话主体变化时撤销原会话授权)）。直接调用 `services/impl.NewSessionGrantRevoker` 的宿主须在 `codes` 之后传入 `storage.DeviceFlowStore`（破坏性签名变更）；经组合根装配的宿主无须改动。
 
 ## 升级到契约套件 2.0.0（v0.5.0）
 
@@ -473,7 +491,7 @@ godi 建远端托管 → godi 发版 → 进 wicket go.mod → 清 go.work 遗�
 - `go.mod` 已切 `go 1.27` 无 rc directive；首个 tag 不携带 rc。
 - Go 1.27 正式版已发布，`mise.toml` 工具链 pin 已由 release candidate 切至正式版 `1.27.0`。
 
-**PostgreSQL 适配器已实现并发布。** `github.com/gonewx/wicket-pg`（module `github.com/gonewx/wicket-pg`）为 PostgreSQL 适配器仓，九个 store 实现、schema 与迁移均已落地并发布 `v0.1.x`，表所有权归该仓；快速开始见上文「PostgreSQL 适配器」节与适配器仓 README。其 `v0.1.x` 的 `ConformsTo()` 早于契约套件 2.0.0，在适配器仓发布对应 2.0.0 的版本之前，不能通过 wicket v0.5.0 宿主的相等比较；适配器的跟进属仓外项目。
+**PostgreSQL 适配器已实现并发布。** `github.com/gonewx/wicket-pg`（module `github.com/gonewx/wicket-pg`）为 PostgreSQL 适配器仓，九个 store 实现、schema 与迁移均已落地并发布 `v0.1.x`，表所有权归该仓；快速开始见上文「PostgreSQL 适配器」节与适配器仓 README。其 `v0.1.x` 的 `ConformsTo()` 早于契约套件 3.0.0，在适配器仓发布对应 3.0.0 的版本之前，不能通过 wicket v0.8.0 宿主的相等比较；适配器的跟进属仓外项目。
 
 ## 重放登记适配器
 

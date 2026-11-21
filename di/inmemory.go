@@ -123,6 +123,10 @@ func (s *lazyDeviceFlowStore) RemoveByDeviceCode(ctx context.Context, deviceCode
 	return s.store().RemoveByDeviceCode(ctx, deviceCode)
 }
 
+func (s *lazyDeviceFlowStore) RemoveDeviceCodesBySession(ctx context.Context, sessionId string) (int, error) {
+	return s.store().RemoveDeviceCodesBySession(ctx, sessionId)
+}
+
 func (s *lazyDeviceFlowStore) RemoveExpired(ctx context.Context, cutoff time.Time) (int, error) {
 	return s.store().RemoveExpired(ctx, cutoff)
 }

@@ -47,6 +47,7 @@ func revokingUserSessionFromProvider(p godi.Provider) services.UserSession {
 		}
 		session.SetSessionGrantRevoker(services_impl.NewSessionGrantRevoker(
 			godi.GetRequired[storage.AuthorizationCodeStore](p),
+			godi.GetRequired[storage.DeviceFlowStore](p),
 			godi.GetRequired[storage.RefreshTokenStore](p),
 			godi.GetRequired[storage.ReferenceTokenStore](p),
 			godi.GetRequired[storage.PersistedGrantStore](p),
