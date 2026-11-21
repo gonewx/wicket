@@ -547,6 +547,7 @@ cfg.Freeze()
 | `Admission` | 准入策略，必填，无默认值 |
 | `AllowedScopes` | client 可注册的 scope 上限；注册请求的 `scope` 含其他值即拒绝 |
 | `DefaultScopes` | 注册请求未带 `scope` 时取的值 |
+| `PublicClientCors` | 默认 false。为 true 时，`token_endpoint_auth_method` 为 `none` 的 client 以其 http/https `redirect_uris` 的 origin 通过 CORS 检查（见下文 **CORS**）；开放注册下打开即让任何注册方能使任意 origin 通过 CORS。只在注册与更新时生效：改变开关不影响已存储 client 的 `AllowedCorsOrigins`，直到该 client 下一次 PUT 或宿主在库内改记录 |
 
 **准入策略**（`clientregistration.Admission`）：handler 从 `Authorization: Bearer <token>` 取初始访问令牌（无该头或不是 Bearer 方案时为空串）交给策略。
 
@@ -576,7 +577,7 @@ cfg.Freeze()
 
 | 成员 | `models.Client` | 规则 |
 |------|------|------|
-| `redirect_uris` | `RedirectUris` | 每项为绝对 URI 且不含 fragment，否则 `invalid_redirect_uri`；grant 含 `authorization_code` 时必填（缺失为 `invalid_redirect_uri`） |
+| `redirect_uris` | `RedirectUris` | 每项为绝对 URI 且不含 fragment，否则 `invalid_redirect_uri`；以 `config/options.NewValidationOptions()` 默认 `InvalidRedirectUriPrefixes` 中任一前缀开头（大小写不敏感：`javascript:`, `file:`, `data:`, `mailto:`, `ftp:`, `blob:`, `about:`, `ssh:`, `tel:`, `view-source:`, `ws:`, `wss:`）亦为 `invalid_redirect_uri`，用的是默认表，不读宿主配置；grant 含 `authorization_code` 时必填（缺失为 `invalid_redirect_uri`） |
 | `token_endpoint_auth_method` | 见右 | `none` → `RequireClientSecret=false`，不签发 secret；`client_secret_basic` / `client_secret_post` / 缺省 → 签发 secret，模型字段留空，回显 `client_secret_basic`；`private_key_jwt` / `tls_client_auth` / `self_signed_tls_client_auth` → `TokenEndpointAuthMethod` 取原值，不签发 secret；其他值 `invalid_client_metadata` |
 | `grant_types` | `SetAllowedGrantTypes`、`AllowOfflineAccess` | 只接受 `authorization_code`、`client_credentials`、`refresh_token`（后者映射为 `AllowOfflineAccess=true`）；缺省 `["authorization_code"]`；空数组或其他值 `invalid_client_metadata` |
 | `response_types` | 不存储 | 只接受 `code`；省略时随 grant 推出；显式提交且与 grant 不一致（RFC 7591 §2.1）→ `invalid_client_metadata`；推出为空集时回显省略该成员 |
@@ -591,9 +592,9 @@ cfg.Freeze()
 | `initiate_login_uri` | `InitiateLoginUri` | 字符串 |
 | `backchannel_logout_uri`、`backchannel_logout_session_required` | `BackChannelLogoutUri`、`BackChannelLogoutSessionRequired` | 后者缺省 false（OIDC Back-Channel Logout §2.2），不取 `NewClient()` 的 true |
 
-其余字段取 `models.NewClient()` 的默认值，`Enabled=true`。高安全档位开启时 `AuthorizationCodeLifetime` 取档位上限 60 秒，其余默认值本已满足档位。
+其余字段取 `models.NewClient()` 的默认值，`Enabled=true`、`RequireConsent=true`（注册的 client 一律需用户同意，该字段不是协议元数据，不接受、不回显）。高安全档位开启时 `AuthorizationCodeLifetime` 取档位上限 60 秒，其余默认值本已满足档位。
 
-**CORS**：`token_endpoint_auth_method` 为 `none` 的 client，`AllowedCorsOrigins` 取其 http/https `redirect_uris` 的 origin（小写 scheme 与主机，省略默认端口，去重保序），经注入 store 的 origin 查询通过 CORS 检查。该字段不是协议元数据，不回显。其他认证方式的 client 不设 CORS origin。
+**CORS**：默认不为任何注册的 client 设 CORS origin。宿主设 `Options.PublicClientCors: true` 时，`token_endpoint_auth_method` 为 `none` 的 client 的 `AllowedCorsOrigins` 取其 http/https `redirect_uris` 的 origin（小写 scheme 与主机，省略默认端口，去重保序），经注入 store 的 origin 查询通过 CORS 检查。该字段不是协议元数据，不接受、不回显。其他认证方式的 client 不设 CORS origin。开关只在注册与更新（PUT）时起作用：宿主改变开关后，已存储 client 的 `AllowedCorsOrigins` 保持原样，直到该 client 下一次 PUT 或宿主在库内改记录。
 
 ### 客户端配置的读取、更新与删除（RFC 7592）
 
@@ -639,7 +640,7 @@ cfg.Freeze()
 5. 以与注册相同的校验器（及高安全档位冲突检查）校验即将写回的 client，不通过 → 400 `invalid_client_metadata`。
 6. 带读到的 `Revision` 调用 `UpdateClientRegistration`。`storage.ErrVersionConflict` 时重新加载记录，从 RAT 认证第 3 步起整段重做（含 `client_secret` 相符检查、保留规则、校验与 secret 签发），与读取共用上限 5；耗尽或其他存储错误 → 500，存储不变。写入时 `storage.ErrNotFound` → 401 `invalid_token`。
 
-**注意**：更新以 `models.NewClient()` 为底重建 client（高安全档位开启时取档位值），只有上表的协议元数据由请求决定。宿主在 wicket 之外对已注册 client 施加的收紧——令牌寿命、`RequireConsent`、Claims 等非元数据字段——会在 client 的下一次 PUT 时被重置为默认值，收窄过的 `AllowedScopes` 也会回到请求值或 `DefaultScopes`，即 client 可凭一次 PUT 撤销这些收紧。
+**注意**：更新以 `models.NewClient()` 为底重建 client（高安全档位开启时取档位值），只有上表的协议元数据由请求决定。宿主在 wicket 之外对已注册 client 施加的收紧——令牌寿命、Claims 等非元数据字段——会在 client 的下一次 PUT 时被重置为默认值，收窄过的 `AllowedScopes` 也会回到请求值或 `DefaultScopes`，即 client 可凭一次 PUT 撤销这些收紧。另有两个字段同样由 PUT 重建：`RequireConsent` 总是回到 true（宿主在库内为受信 client 关闭的同意会被恢复）；`AllowedCorsOrigins` 按 `PublicClientCors` 重新推导，宿主手工设置的 origin 被覆盖。
 
 #### 删除
 
