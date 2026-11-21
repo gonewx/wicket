@@ -23,7 +23,7 @@ Wicket 实现标准 OIDC/OAuth 2.0 协议端点，通过 `hosting.EndpointRouter
 | Check Session | `/connect/checksession` | GET | `CheckSessionHandler` | 会话状态 iframe |
 | CIBA | `/connect/ciba` | POST | `BackchannelAuthenticationHandler` | 后端通道认证 |
 | Pushed Authorization Request | `/connect/pushedauthorization` | POST | `PushedAuthorizationRequestHandler` | 推送授权请求（RFC 9126），仅在 `EnablePushedAuthorizationRequests` 后路由，见下文「推送授权请求（PAR）」 |
-| Client Registration | `/connect/register` | POST | `clientregistration` 子包 | 动态客户端注册（RFC 7591），仅在 `clientregistration.Enable` 后路由，见下文「动态客户端注册（RFC 7591）」 |
+| Client Registration | `/connect/register` | POST；带 `client_id` 查询参数时 GET/PUT | `clientregistration` 子包 | 动态客户端注册（RFC 7591）与客户端配置的读取、更新（RFC 7592），仅在 `clientregistration.Enable` 后路由，见下文「动态客户端注册（RFC 7591）」 |
 
 **端点开关（`Endpoints.Enable*`）**：全部已注册端点的 handler 都检查各自的开关，关闭时返回 404（空响应体）；默认值均为 `true`。
 
@@ -323,7 +323,7 @@ OpenID Connect Core 1.0 §4 允许第三方（门户、OP 侧入口页等）把�
 - `Client.InitiateLoginUri`（内嵌结构 `models.ClientThirdPartyLoginMetadata`）对应 OpenID Connect Dynamic Client Registration 1.0 §2 的 `initiate_login_uri`。空串表示未登记，配置合法。
 - 非空时须能解析（含 query 可解析为参数对）、为绝对 URI、scheme 为 `https`（大小写不敏感）、host 非空（`models.IsAbsoluteHttpsUri`）；不满足即 client 配置无效：经 `storage.ClientStore` 读取返回 `storage.ErrInvalidClientConfiguration`（`extensions.IsClientRejected` 为 true），与其他 client 元数据规则同在 `ClientConfigurationValidator`、同在读路径 fail-closed。该规则不依赖任何特性开关，静态 client 列表与宿主注入的 client store 都适用；没有允许 http 的开关。
 - 装配期：`SetClients` / `SetClientsProvider` 登记的静态 client 列表在 `ServerConfig.Freeze()` 时即被检查，任一 client 的 `InitiateLoginUri` 非空且不满足上述判定即 panic，文本含该 client id（只检查这一字段）。宿主注入的 client store 在装配期不可见，仍由读路径拒绝。
-- 动态客户端注册（RFC 7591）可登记该元数据（`initiate_login_uri`），规则同上，由同一校验器检查；经 RFC 7592 读取或更新尚不支持，见「动态客户端注册（RFC 7591）」。
+- 动态客户端注册（RFC 7591）可登记该元数据（`initiate_login_uri`），规则同上，由同一校验器检查；经 RFC 7592 读取时回显、更新时按同一规则重新检查，见「动态客户端注册（RFC 7591）」。
 
 ### 发起
 
@@ -561,7 +561,7 @@ cfg.Freeze()
 
 `POST /connect/register`，`Content-Type: application/json`（媒体类型参数忽略），请求体为一个 JSON 对象。
 
-1. 非 POST → 405（`Allow: POST`）；非 JSON → 415；请求体超过 1 MiB → 413。
+1. 方法分派见下文「方法分派」；非 JSON → 415；请求体超过 1 MiB → 413。
 2. 准入策略（见上）。
 3. 请求体不是单个 JSON 对象（对象之后还有任何内容也算）→ 400 `invalid_client_metadata`。值为 `null` 的成员按缺省处理；未理解的成员（含带语言标签的 `client_name#…` 等变体）一律忽略（RFC 7591 §2）。
 4. 带 `software_statement` → 400 `unapproved_software_statement`（本服务器不批准任何软件声明，也不验签）。
@@ -570,7 +570,7 @@ cfg.Freeze()
 7. 成功 → **201**，`Content-Type: application/json`、`Cache-Control: no-store`、`Pragma: no-cache`。响应由存储的 `models.Client` 渲染，外加 `client_id_issued_at`（注册时刻 Unix 秒）、`client_secret` 与 `client_secret_expires_at: 0`（仅签发 secret 时）、`registration_access_token`、`registration_client_uri`。
 8. 错误体为 `{"error","error_description"}`，状态 400（RFC 7591 §3.2.2），带 `Cache-Control: no-store`。
 
-`registration_client_uri` = `{base URL}/connect/register?client_id={URL 编码的 client_id}`，与 discovery 的 `registration_endpoint` 取同一个 base URL。本版本不服务该 URI 的读取、更新、删除（RFC 7592）：对它的 GET/PUT/DELETE 返回 405。
+`registration_client_uri` = `{base URL}/connect/register?client_id={URL 编码的 client_id}`，与 discovery 的 `registration_endpoint` 取同一个 base URL。该 URI 即客户端配置端点，服务 RFC 7592 的读取与更新，见下文「客户端配置的读取与更新（RFC 7592）」。
 
 ### 元数据映射
 
@@ -595,9 +595,58 @@ cfg.Freeze()
 
 **CORS**：`token_endpoint_auth_method` 为 `none` 的 client，`AllowedCorsOrigins` 取其 http/https `redirect_uris` 的 origin（小写 scheme 与主机，省略默认端口，去重保序），经注入 store 的 origin 查询通过 CORS 检查。该字段不是协议元数据，不回显。其他认证方式的 client 不设 CORS origin。
 
+### 客户端配置的读取与更新（RFC 7592）
+
+客户端配置端点与注册端点同一路由，handler 按方法与 URL 查询参数 `client_id` 分派（`client_id` 只取自 URL 查询，从不读请求体）。
+
+#### 方法分派
+
+| 方法 | 无 `client_id` | 带非空 `client_id` |
+|------|------|------|
+| POST | 注册（RFC 7591） | 注册（查询参数被忽略，`client_id` 照常新签发） |
+| GET | 405，`Allow: POST` | 读取（RFC 7592 §2.1） |
+| PUT | 405，`Allow: POST` | 更新（RFC 7592 §2.2） |
+| DELETE 及其他 | 405，`Allow: POST` | 405，`Allow: GET, PUT`（RFC 7592 §2.3：不支持删除） |
+
+#### RAT 认证
+
+读取与更新都以 registration access token 作 Bearer 令牌（`Authorization: Bearer <RAT>`）。注册时的准入策略（`Options.Admission`）不作用于读取与更新。
+
+1. 无 `Authorization` 头、不是 Bearer 方案或令牌为空 → 401 `WWW-Authenticate: Bearer`（不带错误码，RFC 6750 §3.1）。
+2. 算出出示令牌的摘要后按 `client_id` 调用 `FindClientRegistration`：`storage.ErrNotFound` → 401；其他错误 → 500 固定纯文本体（记日志）。
+3. 记录的 `RegistrationAccessTokenDigest` 为空 → 401：这类 client 不可经 RFC 7592 管理。
+4. 摘要与记录常数时间比较不等 → 401。
+
+2–4 的 401 形态相同：`WWW-Authenticate: Bearer error="invalid_token"`，不区分 client 不存在、摘要为空与令牌错误（RFC 7592 §2.1/§2.2：client 不存在也回 401）。认证失败不写存储。日志只记 `client_id` 与错误，不写 secret、RAT 及其摘要。
+
+#### 读取
+
+`GET /connect/register?client_id=…`，认证通过后：
+
+- 不用 secret 的 client（`none`、`private_key_jwt`、`tls_client_auth`、`self_signed_tls_client_auth`）：不写存储，直接返回。
+- 用 secret 的 client（渲染为 `client_secret_basic` 者，即注册时登记 `client_secret_basic`、`client_secret_post` 或缺省者）：**每次读取轮换 secret**。签发新 secret 替换全部旧 secret（旧 secret 随即在 token 端点失效），带读到的 `Revision` 调用 `UpdateClientRegistration`；`storage.ErrVersionConflict` 时重新 `FindClientRegistration`，对最新记录重做第 3、4 步认证与 secret 类判定（并发更新可能已改认证方式），再签发另一个新 secret 重试。写入总次数上限 5，耗尽或其他存储错误 → 500，响应不含 secret。每个 200 响应返回的 secret 都是该请求自己提交成功的那一个；并发读取时最后提交的那个生效。
+- 写入时 store 返回 `storage.ErrNotFound`（记录在读取与写入之间被删除）→ 401 `invalid_token`，不重试。
+
+#### 更新
+
+`PUT /connect/register?client_id=…`，`Content-Type: application/json`，请求体为该 client 的**全部**元数据。顺序：
+
+1. 非 JSON → 415；随后 RAT 认证（同上）；请求体超过 1 MiB → 413；请求体不是单个 JSON 对象 → 400 `invalid_client_metadata`。
+2. 线上检查，均 400 `invalid_client_metadata`：带 `registration_access_token`、`registration_client_uri`、`client_secret_expires_at`、`client_id_issued_at` 任一成员即拒（RFC 7592 §2.2）；`client_id` 缺失、不是字符串或不等于查询参数即拒；给出 `client_secret` 时须为字符串，且等于该 client 现有某个 `SharedSecret` 的原值（没有 `SharedSecret` 的 client 给出即拒）。client 自选的 secret 永不采用。
+3. 元数据映射、`software_statement`、默认值与错误码全部同注册（见上文「端点契约」与「元数据映射」）。**省略的成员按缺省重建**（RFC 7592 §2.2"省略视为清空"），例如未带 `client_name` 即清除名称、未带 `scope` 即取 `DefaultScopes`。
+4. 保留：`client_id` 取记录值；`Enabled` 取记录中 client 的值（停用的 client 仍可读取与更新，更新不会重新启用它）；secret 按认证方式切换——更新前后都用 secret 时沿用现有 secret，不轮换、不签发；由不用 secret 改为用 secret 时签发新 secret 并在响应中返回；改为不用 secret 时清空 secret。RAT 不变，摘要与注册时间原样写回。
+5. 以与注册相同的校验器（及高安全档位冲突检查）校验即将写回的 client，不通过 → 400 `invalid_client_metadata`。
+6. 带读到的 `Revision` 调用 `UpdateClientRegistration`。`storage.ErrVersionConflict` 时重新加载记录，从 RAT 认证第 3 步起整段重做（含 `client_secret` 相符检查、保留规则、校验与 secret 签发），与读取共用上限 5；耗尽或其他存储错误 → 500，存储不变。写入时 `storage.ErrNotFound` → 401 `invalid_token`。
+
+**注意**：更新以 `models.NewClient()` 为底重建 client（高安全档位开启时取档位值），只有上表的协议元数据由请求决定。宿主在 wicket 之外对已注册 client 施加的收紧——令牌寿命、`RequireConsent`、Claims 等非元数据字段——会在 client 的下一次 PUT 时被重置为默认值，收窄过的 `AllowedScopes` 也会回到请求值或 `DefaultScopes`，即 client 可凭一次 PUT 撤销这些收紧。
+
+#### 成功响应
+
+200，`Content-Type: application/json`、`Cache-Control: no-store`、`Pragma: no-cache`。响应体与注册响应同一组装：由已提交的 client 渲染的元数据，外加 `client_id_issued_at`（注册时刻，不随读取或更新变化）、`registration_access_token`（回显请求出示的 RAT，不轮换）、`registration_client_uri`；仅当本次请求签发了 secret 时再带 `client_secret` 与 `client_secret_expires_at: 0`。
+
 ### 未支持
 
-RFC 7592 的读取、更新、删除；`client_secret` 过期（恒为 0）；软件声明；`tos_uri`、`policy_uri`、`contacts`、`software_id`、`software_version` 等其余成员（忽略，不存储、不回显）。开放注册时 `backchannel_logout_uri` 可指向任意地址，back-channel 通知的外呼过滤尚未提供。
+RFC 7592 的删除（`DELETE` 回 405）；RAT 轮换；`client_secret` 过期（恒为 0）；软件声明；`tos_uri`、`policy_uri`、`contacts`、`software_id`、`software_version` 等其余成员（忽略，不存储、不回显）。开放注册时 `backchannel_logout_uri` 可指向任意地址，back-channel 通知的外呼过滤尚未提供。
 
 ## Discovery 文档结构
 

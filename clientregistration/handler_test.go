@@ -70,13 +70,50 @@ type permissiveValidator struct{}
 func (permissiveValidator) Validate(*validators_contexts.ClientConfigurationValidationContext) {}
 
 // recordingStore is the in-memory store with a count of registrations and
-// an optional run of identifier collisions.
+// an optional run of identifier collisions, a count of updates with an
+// optional hook run before each, and an optional failure of registration
+// reads.
 type recordingStore struct {
 	*storage_memory.MemoryClientRegistrationStore
 	mu         sync.Mutex
 	attempts   int
 	collisions int
 	ids        []string
+	// updates counts UpdateClientRegistration calls; onUpdate, when set,
+	// runs before each with its number and fails it with a non-nil error.
+	updates  int
+	onUpdate func(update int) error
+	// findFailure, when set, fails FindClientRegistration.
+	findFailure error
+}
+
+func (s *recordingStore) UpdateClientRegistration(ctx context.Context, registration *models.ClientRegistration, expectedRevision int) (int, error) {
+	s.mu.Lock()
+	s.updates++
+	update, hook := s.updates, s.onUpdate
+	s.mu.Unlock()
+	if hook != nil {
+		if err := hook(update); err != nil {
+			return 0, err
+		}
+	}
+	return s.MemoryClientRegistrationStore.UpdateClientRegistration(ctx, registration, expectedRevision)
+}
+
+func (s *recordingStore) FindClientRegistration(ctx context.Context, clientId string) (*models.ClientRegistration, error) {
+	s.mu.Lock()
+	failure := s.findFailure
+	s.mu.Unlock()
+	if failure != nil {
+		return nil, failure
+	}
+	return s.MemoryClientRegistrationStore.FindClientRegistration(ctx, clientId)
+}
+
+func (s *recordingStore) updateCount() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.updates
 }
 
 func (s *recordingStore) RegisterClient(ctx context.Context, registration *models.ClientRegistration) (int, error) {
@@ -167,7 +204,18 @@ func (r result) field(name string) any { return r.body[name] }
 
 func (f *fixture) send(t *testing.T, method, contentType, body string, header http.Header) result {
 	t.Helper()
-	request := httptest.NewRequest(method, testBaseUrl+"/connect/register", strings.NewReader(body))
+	return f.sendTo(t, method, "", contentType, body, header)
+}
+
+// sendTo sends a request to the endpoint with the client_id query
+// parameter when clientId is not empty.
+func (f *fixture) sendTo(t *testing.T, method, clientId, contentType, body string, header http.Header) result {
+	t.Helper()
+	target := testBaseUrl + "/connect/register"
+	if clientId != "" {
+		target += "?" + url.Values{"client_id": {clientId}}.Encode()
+	}
+	request := httptest.NewRequest(method, target, strings.NewReader(body))
 	if contentType != "" {
 		request.Header.Set("Content-Type", contentType)
 	}
@@ -774,30 +822,42 @@ func TestRegistrationEndpointMethodsAndMediaTypes(t *testing.T) {
 
 	tests := map[string]struct {
 		method      string
+		clientId    string
 		contentType string
 		status      int
+		allow       string
 	}{
-		"GET":                   {method: http.MethodGet, status: http.StatusMethodNotAllowed},
-		"PUT":                   {method: http.MethodPut, contentType: "application/json", status: http.StatusMethodNotAllowed},
-		"DELETE":                {method: http.MethodDelete, status: http.StatusMethodNotAllowed},
-		"text/plain":            {method: http.MethodPost, contentType: "text/plain", status: http.StatusUnsupportedMediaType},
-		"form":                  {method: http.MethodPost, contentType: "application/x-www-form-urlencoded", status: http.StatusUnsupportedMediaType},
-		"no content type":       {method: http.MethodPost, status: http.StatusUnsupportedMediaType},
-		"json with a parameter": {method: http.MethodPost, contentType: "application/json;charset=UTF-8", status: http.StatusCreated},
+		"GET":                      {method: http.MethodGet, status: http.StatusMethodNotAllowed, allow: "POST"},
+		"PUT":                      {method: http.MethodPut, contentType: "application/json", status: http.StatusMethodNotAllowed, allow: "POST"},
+		"DELETE":                   {method: http.MethodDelete, status: http.StatusMethodNotAllowed, allow: "POST"},
+		"DELETE with a client":     {method: http.MethodDelete, clientId: "c", status: http.StatusMethodNotAllowed, allow: "GET, PUT"},
+		"PATCH with a client":      {method: http.MethodPatch, clientId: "c", contentType: "application/json", status: http.StatusMethodNotAllowed, allow: "GET, PUT"},
+		"PUT text/plain":           {method: http.MethodPut, clientId: "c", contentType: "text/plain", status: http.StatusUnsupportedMediaType},
+		"PUT without content type": {method: http.MethodPut, clientId: "c", status: http.StatusUnsupportedMediaType},
+		"POST with a client":       {method: http.MethodPost, clientId: "c", contentType: "application/json", status: http.StatusCreated},
+		"text/plain":               {method: http.MethodPost, contentType: "text/plain", status: http.StatusUnsupportedMediaType},
+		"form":                     {method: http.MethodPost, contentType: "application/x-www-form-urlencoded", status: http.StatusUnsupportedMediaType},
+		"no content type":          {method: http.MethodPost, status: http.StatusUnsupportedMediaType},
+		"json with a parameter":    {method: http.MethodPost, contentType: "application/json;charset=UTF-8", status: http.StatusCreated},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t, fixtureOptions{})
-			r := f.send(t, tc.method, tc.contentType, `{"grant_types":["client_credentials"]}`, nil)
+			r := f.sendTo(t, tc.method, tc.clientId, tc.contentType, `{"grant_types":["client_credentials"]}`, nil)
 			if r.status != tc.status {
 				t.Fatalf("status = %d, want %d", r.status, tc.status)
 			}
-			if tc.status == http.StatusMethodNotAllowed && r.header.Get("Allow") != http.MethodPost {
-				t.Fatalf("Allow = %q", r.header.Get("Allow"))
+			if r.header.Get("Allow") != tc.allow {
+				t.Fatalf("Allow = %q, want %q", r.header.Get("Allow"), tc.allow)
 			}
 			if tc.status != http.StatusCreated {
 				requireNothingStored(t, f)
+				if f.store.updateCount() != 0 {
+					t.Fatal("the store was updated")
+				}
+			} else if r.field("client_id") == tc.clientId {
+				t.Fatal("a registration took the client identifier of its query")
 			}
 		})
 	}
