@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Dynamic client registration (RFC 7591) in the new package `clientregistration`. A host enables it with `clientregistration.Enable(cfg, clientregistration.Options{Admission, AllowedScopes, DefaultScopes})` before `Freeze` and injects the writable client port with `SetClientRegistrationStore`; `Freeze` fails without it, whether or not `AllowInMemoryFallback()` is declared. The core never imports the package, so a host that does not import it keeps its dependencies and behavior, and the route and the discovery entry stay off.
+  - Endpoint `POST /connect/register` (`ProtocolRoutePathsClientRegistration`, `EndpointNamesClientRegistration`), `application/json` only: 405 for other methods, 415 for other media types, 201 with `Cache-Control: no-store` and `Pragma: no-cache` on success, 400 `{"error","error_description"}` with `invalid_redirect_uri`, `invalid_client_metadata` or `unapproved_software_statement` (no software statement is approved).
+  - Admission policy, required: `clientregistration.OpenRegistration()` or `clientregistration.RequireInitialAccessToken(verify)`, which reads the initial access token from `Authorization: Bearer` and answers 401 with `WWW-Authenticate: Bearer` (no token) or `Bearer error="invalid_token"` (refused token); a policy error answers 500 and stores nothing.
+  - Registrable metadata: `redirect_uris`, `token_endpoint_auth_method` (`none`, `client_secret_basic`, `client_secret_post`, `private_key_jwt`, `tls_client_auth`, `self_signed_tls_client_auth`), `grant_types` (`authorization_code`, `client_credentials`, `refresh_token`), `response_types` (`code`), `scope`, `client_name`, `client_uri`, `logo_uri`, `jwks`, `jwks_uri`, `token_endpoint_auth_signing_alg`, the `tls_client_auth_*` certificate identifiers, `tls_client_certificate_bound_access_tokens`, `dpop_bound_access_tokens`, `require_pushed_authorization_requests`, `initiate_login_uri`, `backchannel_logout_uri` and `backchannel_logout_session_required`, all stored in `models.Client`. The metadata passes the container's client configuration validator, the one every client read applies, and under the high security profile also `HighSecurityProfileConflicts`.
+  - `client_id`, client secret and registration access token are 32 random bytes, base64url encoded. The secret is stored hashed; the registration access token only as `clientregistration.RegistrationAccessTokenDigest`. The response carries `client_id_issued_at`, `client_secret_expires_at: 0` with a secret, `registration_access_token` and `registration_client_uri` (`{base URL}/connect/register?client_id=…`, not served yet: reading, updating and deleting a registration are not supported in this release).
+  - A public client (`none`) gets the origins of its http/https redirect URIs as CORS origins.
+  - Discovery advertises `registration_endpoint` while registration is enabled, replacing a custom entry of that name; otherwise a custom entry is left as it is.
+  - `di.ServerConfig.EnableClientRegistration`, `ClientRegistrationEnabled`, `di.ClientRegistrationServices`, `di.ClientRegistrationHandlerFactory`, `handlers.DiscoveryHandler.ServeClientRegistration` and the constants `EndpointAuthenticationMethodsNone`, `ClientRegistrationErrorsInvalidRedirectUri`, `ClientRegistrationErrorsInvalidClientMetadata` and `ClientRegistrationErrorsUnapprovedSoftwareStatement`.
+
 ## [0.7.1] - 2026-11-21
 
 ### Changed

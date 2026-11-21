@@ -134,7 +134,7 @@ cfg.SetClientRegistrationStore(pgadapter.NewClientRegistrationStore(pool))
 
 - **注入值须同时实现 `storage.ClientOriginLookup`**，否则 `Freeze()` panic。该值同时充当 client store 缝：容器解析 `storage.ClientStore` 得到包着它的 `ValidatingClientStore`，CORS 判定也经它的 origin 查询（命中的 client 须 `Enabled` 且通过配置校验）。
 - **与 `SetClientStore`、`SetClients` / `SetClientsProvider` 互斥。** 并用时 `Freeze()` panic，信息点名两者；不设静默优先级。
-- **特性条件必需。** 依赖该端口的特性启用后，未注入即 `Freeze()` panic，`AllowInMemoryFallback()` 不豁免，也没有逐缝回退声明；开发环境需要内存实现时显式注入 `memory.NewMemoryClientRegistrationStore()`。没有依赖特性时该缝不校验，任何代码路径都不会取用可写端口。本版本尚无依赖特性，现有装配行为不变。
+- **特性条件必需。** 依赖该端口的特性启用后，未注入即 `Freeze()` panic，`AllowInMemoryFallback()` 不豁免，也没有逐缝回退声明；开发环境需要内存实现时显式注入 `memory.NewMemoryClientRegistrationStore()`。没有依赖特性时该缝不校验，任何代码路径都不会取用可写端口。目前唯一的依赖特性是动态客户端注册（`clientregistration.Enable`，见 [API 契约](./api-contracts.md#动态客户端注册rfc-7591)）；不启用它时现有装配行为不变。
 - 注入值的生命周期归宿主：容器不关闭它。
 
 适配器用 `storagetest.RunClientRegistrationStoreSuite` 验证合规性（见下文「校验适配器合规性」）。
@@ -438,7 +438,7 @@ FR33 的单 issuer 裁决维持不变；本批新端口按以下约束设计，�
 
 - **无全量枚举。** `PushedAuthorizationRequestStore` 与 `ClientRegistrationStore` 都不提供无过滤条件的枚举方法；`ClientOriginLookup` 带 origin 过滤条件，不在此列。适配器不得为方便自行加枚举出口。
 - **PAR 句柄全局唯一随机。** `request_uri` 由核心经 `storage.NewPushedAuthorizationRequestURI()` 以 `crypto/rand` 32 字节生成，不用序号或任何可能在不同 issuer 间重复的自然键；store 只见其摘要键。
-- **`client_id` 全局唯一随机。** 这条义务随核心签发 `client_id` 的特性（动态客户端注册）落地。当前版本核心不生成 `client_id`，`RegisterClient` 接受调用方给出的 id；碰撞（含墓碑）返回 `ErrDuplicateHandle`。
+- **`client_id` 全局唯一随机。** 动态客户端注册（`clientregistration`）签发的 `client_id` 为 `crypto/rand` 的 32 字节随机值（base64url），不用序号或自然键；`RegisterClient` 接受调用方给出的 id，碰撞（含墓碑）返回 `ErrDuplicateHandle`，注册端点据此换新 id 重试。
 - **不带 issuer 字段。** `models.PushedAuthorizationRequest` 与 `models.ClientRegistration` 都不携带 issuer 或租户字段，端口方法也不接收这类参数；适配器的 schema 不应预先加入此列。
 
 ## 编写适配器

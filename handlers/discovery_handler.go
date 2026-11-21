@@ -38,6 +38,10 @@ type DiscoveryHandler struct {
 	// authorization requests, see ServePushedAuthorization.
 	pushedAuthorization discoveryPushedAuthorization
 
+	// servesClientRegistration is set once the assembly declared dynamic
+	// client registration enabled, see ServeClientRegistration.
+	servesClientRegistration bool
+
 	// servesDPoP is set once the assembly declared DPoP enabled, and
 	// dpopSigningAlgorithms holds the proof signature algorithms it accepts.
 	servesDPoP            bool
@@ -120,6 +124,7 @@ func (h *DiscoveryHandler) settledDocument(r *http.Request) (map[string]any, err
 		settleMutualTlsAdvertisement(document, h.options)
 	}
 	settlePushedAuthorizationAdvertisement(document, baseUrl, h.options, h.assembly, h.pushedAuthorization)
+	settleClientRegistrationAdvertisement(document, baseUrl, h.assembly, h.servesClientRegistration)
 	settleDPoPAdvertisement(document, h.servesDPoP, h.dpopSigningAlgorithms, h.logger)
 	settlePromptValuesAdvertisement(document, h.servesAccountCreation, h.logger)
 	if h.servesHighSecurityProfile {
