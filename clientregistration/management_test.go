@@ -652,6 +652,65 @@ func TestUpdateKeepsWhatTheServerManages(t *testing.T) {
 	})
 }
 
+// An update maps the cross-origin origins and the consent requirement as a
+// registration does.
+func TestUpdateOfAPublicClient(t *testing.T) {
+	t.Parallel()
+	tests := map[string]struct {
+		publicClientCors bool
+		wantOrigins      []string
+	}{
+		"cross-origin origins off by default": {},
+		"cross-origin origins turned on": {
+			publicClientCors: true,
+			wantOrigins:      []string{"https://spa.example"},
+		},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t, fixtureOptions{publicClientCors: tc.publicClientCors})
+			c := f.registerClient(t, `{"token_endpoint_auth_method":"none","redirect_uris":["https://app.example/cb"]}`)
+			f.setRegistration(t, func(registration *models.ClientRegistration) {
+				registration.Client.RequireConsent = false
+				registration.Client.AllowedCorsOrigins = []string{"https://stale.example"}
+			})
+
+			r := f.update(t, c.clientId, bearer(c.token), `{"client_id":"`+c.clientId+`","token_endpoint_auth_method":"none","redirect_uris":["https://spa.example/cb"]}`)
+			requireInformation(t, r)
+			for _, member := range []string{"allowed_cors_origins", "require_consent"} {
+				if _, ok := r.body[member]; ok {
+					t.Fatalf("%s is echoed", member)
+				}
+			}
+			client := f.registration(t, c.clientId).Client
+			if !client.RequireConsent {
+				t.Fatal("RequireConsent = false after the update, want true")
+			}
+			if !slices.Equal(client.AllowedCorsOrigins, tc.wantOrigins) {
+				t.Fatalf("AllowedCorsOrigins = %v, want %v", client.AllowedCorsOrigins, tc.wantOrigins)
+			}
+		})
+	}
+}
+
+// An update of a secret client requires consent too.
+func TestUpdateOfASecretClientRequiresConsent(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{publicClientCors: true})
+	c := f.registerClient(t, secretClientMetadata)
+	f.setRegistration(t, func(registration *models.ClientRegistration) {
+		registration.Client.RequireConsent = false
+		registration.Client.AllowedCorsOrigins = []string{"https://stale.example"}
+	})
+
+	requireInformation(t, f.update(t, c.clientId, bearer(c.token), `{"client_id":"`+c.clientId+`","redirect_uris":["https://app.example/cb"]}`))
+	client := f.registration(t, c.clientId).Client
+	if !client.RequireConsent || len(client.AllowedCorsOrigins) != 0 {
+		t.Fatalf("RequireConsent = %v, AllowedCorsOrigins = %v", client.RequireConsent, client.AllowedCorsOrigins)
+	}
+}
+
 // The validator sees the client as it is written back.
 func TestUpdateValidatesTheClientAsStored(t *testing.T) {
 	t.Parallel()

@@ -275,9 +275,37 @@ func TestRegisteredClientIsUsableAtOnce(t *testing.T) {
 	})
 }
 
-func TestRegisteredBrowserClientPassesCors(t *testing.T) {
+// By default a registered public client does not open its redirect
+// origins to CORS, neither when it registers nor when it is updated, and it
+// requires the consent of the user.
+func TestRegisteredBrowserClientFailsCorsByDefault(t *testing.T) {
 	t.Parallel()
 	host := integration_common.NewClientRegistrationHost(t, integration_common.ClientRegistrationHostOptions{})
+	cors := godi.GetRequired[services.CorsPolicyService](host.Root)
+
+	registered := register(t, host, `{"token_endpoint_auth_method":"none","redirect_uris":["https://spa.example/cb"]}`, "")
+	require.Equal(t, http.StatusCreated, registered.status, registered.raw)
+	require.False(t, cors.IsOriginAllowed("https://spa.example"))
+
+	clientId := registered.text("client_id")
+	token := registered.text("registration_access_token")
+	updated := send(t, host, managementRequest(t, host, http.MethodPut, clientId, token,
+		`{"client_id":"`+clientId+`","token_endpoint_auth_method":"none","redirect_uris":["https://spa.example/cb","https://app.example/cb"]}`))
+	require.Equal(t, http.StatusOK, updated.status, updated.raw)
+	require.False(t, cors.IsOriginAllowed("https://spa.example"))
+	require.False(t, cors.IsOriginAllowed("https://app.example"))
+
+	stored, err := host.Store.FindClientById(context.Background(), clientId)
+	require.NoError(t, err)
+	require.True(t, stored.RequireConsent)
+	require.Empty(t, stored.AllowedCorsOrigins)
+}
+
+func TestRegisteredBrowserClientPassesCors(t *testing.T) {
+	t.Parallel()
+	host := integration_common.NewClientRegistrationHost(t, integration_common.ClientRegistrationHostOptions{
+		Registration: clientregistration.Options{PublicClientCors: true},
+	})
 	cors := godi.GetRequired[services.CorsPolicyService](host.Root)
 	require.False(t, cors.IsOriginAllowed("https://spa.example"))
 

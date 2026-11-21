@@ -211,6 +211,8 @@ type fixtureOptions struct {
 	collisions int
 	// withoutRevoker leaves the grant revoker out of the services.
 	withoutRevoker bool
+	// publicClientCors turns Options.PublicClientCors on.
+	publicClientCors bool
 }
 
 func newFixture(t *testing.T, o fixtureOptions) *fixture {
@@ -243,9 +245,10 @@ func newFixture(t *testing.T, o fixtureOptions) *fixture {
 			Logger:                     slog.New(slog.NewTextHandler(logs, nil)),
 			GrantRevoker:               grantRevoker,
 		}, Options{
-			Admission:     admission,
-			AllowedScopes: []string{"openid", "profile", "api"},
-			DefaultScopes: []string{"api"},
+			Admission:        admission,
+			AllowedScopes:    []string{"openid", "profile", "api"},
+			DefaultScopes:    []string{"api"},
+			PublicClientCors: o.publicClientCors,
 		}),
 	}
 }
@@ -420,7 +423,7 @@ func TestRegistrationOfASecretClient(t *testing.T) {
 	if len(client.ClientSecrets) != 1 || client.ClientSecrets[0].Value != utils.Sha256(secret) || client.ClientSecrets[0].Type != wicket.SecretTypesSharedSecret {
 		t.Fatalf("stored secrets = %+v, want the SHA-256 of the issued secret", client.ClientSecrets)
 	}
-	if !client.Enabled || !client.RequireClientSecret || client.TokenEndpointAuthMethod != "" || client.BackChannelLogoutSessionRequired {
+	if !client.Enabled || !client.RequireConsent || !client.RequireClientSecret || client.TokenEndpointAuthMethod != "" || client.BackChannelLogoutSessionRequired {
 		t.Fatalf("stored client = %+v", client)
 	}
 	if !slices.Equal(client.AllowedScopes, []string{"api"}) || len(client.AllowedCorsOrigins) != 0 {
@@ -458,28 +461,78 @@ func TestRegistrationOfAClientCredentialsClient(t *testing.T) {
 
 func TestRegistrationOfAPublicClient(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t, fixtureOptions{})
+	tests := map[string]struct {
+		publicClientCors bool
+		wantOrigins      []string
+	}{
+		"cross-origin origins off by default": {},
+		"cross-origin origins turned on": {
+			publicClientCors: true,
+			wantOrigins:      []string{"https://spa.example", "http://localhost:8080"},
+		},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t, fixtureOptions{publicClientCors: tc.publicClientCors})
 
-	r := f.register(t, `{"token_endpoint_auth_method":"none","redirect_uris":["https://spa.example/cb","https://spa.example:443/other","http://localhost:8080/cb","https://spa.example/cb2","com.example.app:/cb"]}`)
+			r := f.register(t, `{"token_endpoint_auth_method":"none","redirect_uris":["https://spa.example/cb","https://spa.example:443/other","http://localhost:8080/cb","https://spa.example/cb2","com.example.app:/cb"]}`)
+			requireCreated(t, r)
+			if _, ok := r.body["client_secret"]; ok {
+				t.Fatal("a client secret was issued to a public client")
+			}
+			if _, ok := r.body["client_secret_expires_at"]; ok {
+				t.Fatal("client_secret_expires_at without a secret")
+			}
+			if r.field("token_endpoint_auth_method") != "none" {
+				t.Fatalf("token_endpoint_auth_method = %v", r.field("token_endpoint_auth_method"))
+			}
+			for _, member := range []string{"allowed_cors_origins", "require_consent"} {
+				if _, ok := r.body[member]; ok {
+					t.Fatalf("%s is echoed", member)
+				}
+			}
+			client := f.registration(t, r.field("client_id").(string)).Client
+			if client.RequireClientSecret || len(client.ClientSecrets) != 0 {
+				t.Fatalf("RequireClientSecret = %v, secrets = %v", client.RequireClientSecret, client.ClientSecrets)
+			}
+			if !client.RequireConsent {
+				t.Fatal("RequireConsent = false, want true")
+			}
+			if !slices.Equal(client.AllowedCorsOrigins, tc.wantOrigins) {
+				t.Fatalf("AllowedCorsOrigins = %v, want %v", client.AllowedCorsOrigins, tc.wantOrigins)
+			}
+		})
+	}
+}
+
+// A confidential client gets no cross-origin origin, whether or not public
+// clients get theirs.
+func TestRegistrationOfASecretClientWithPublicClientCors(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{publicClientCors: true})
+
+	r := f.register(t, `{"redirect_uris":["https://app.example/cb"]}`)
 	requireCreated(t, r)
-	if _, ok := r.body["client_secret"]; ok {
-		t.Fatal("a client secret was issued to a public client")
-	}
-	if _, ok := r.body["client_secret_expires_at"]; ok {
-		t.Fatal("client_secret_expires_at without a secret")
-	}
-	if r.field("token_endpoint_auth_method") != "none" {
-		t.Fatalf("token_endpoint_auth_method = %v", r.field("token_endpoint_auth_method"))
-	}
-	if _, ok := r.body["allowed_cors_origins"]; ok {
-		t.Fatal("the CORS origins are echoed")
-	}
 	client := f.registration(t, r.field("client_id").(string)).Client
-	if client.RequireClientSecret || len(client.ClientSecrets) != 0 {
-		t.Fatalf("RequireClientSecret = %v, secrets = %v", client.RequireClientSecret, client.ClientSecrets)
+	if !client.RequireClientSecret || len(client.AllowedCorsOrigins) != 0 {
+		t.Fatalf("RequireClientSecret = %v, AllowedCorsOrigins = %v", client.RequireClientSecret, client.AllowedCorsOrigins)
 	}
-	if want := []string{"https://spa.example", "http://localhost:8080"}; !slices.Equal(client.AllowedCorsOrigins, want) {
-		t.Fatalf("AllowedCorsOrigins = %v, want %v", client.AllowedCorsOrigins, want)
+	if !client.RequireConsent {
+		t.Fatal("RequireConsent = false, want true")
+	}
+}
+
+// The consent and cross-origin settings are not registrable metadata.
+func TestRegistrationIgnoresConsentAndCorsMembers(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{publicClientCors: true})
+
+	r := f.register(t, `{"token_endpoint_auth_method":"none","redirect_uris":["https://spa.example/cb"],"require_consent":false,"allowed_cors_origins":["https://evil.example"]}`)
+	requireCreated(t, r)
+	client := f.registration(t, r.field("client_id").(string)).Client
+	if !client.RequireConsent || !slices.Equal(client.AllowedCorsOrigins, []string{"https://spa.example"}) {
+		t.Fatalf("RequireConsent = %v, AllowedCorsOrigins = %v", client.RequireConsent, client.AllowedCorsOrigins)
 	}
 }
 
@@ -643,7 +696,13 @@ func TestRegistrationMapsTheMetadata(t *testing.T) {
 			f := newFixture(t, fixtureOptions{features: tc.features})
 			r := f.send(t, http.MethodPost, "application/json; charset=utf-8", tc.body, nil)
 			requireCreated(t, r)
-			tc.check(t, r, f.registration(t, r.field("client_id").(string)).Client)
+			client := f.registration(t, r.field("client_id").(string)).Client
+			// Every registered client requires consent, whatever it
+			// authenticates with.
+			if !client.RequireConsent {
+				t.Fatal("RequireConsent = false, want true")
+			}
+			tc.check(t, r, client)
 		})
 	}
 }

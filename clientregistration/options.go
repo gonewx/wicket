@@ -32,6 +32,13 @@ type Options struct {
 	// DefaultScopes are the scopes of a client that registers no scope.
 	// Each must be one of AllowedScopes.
 	DefaultScopes []string
+	// PublicClientCors lets a client that registers the token endpoint
+	// authentication method none pass the cross-origin checks for the
+	// origins of its http and https redirection URIs. It is off by default:
+	// such a client then has no allowed cross-origin origin. Under open
+	// registration, turning it on lets anyone who registers a client make
+	// any origin pass the cross-origin checks.
+	PublicClientCors bool
 }
 
 // Enable enables dynamic client registration on cfg with options: the
@@ -53,9 +60,10 @@ func Enable(cfg *di.ServerConfig, options Options) {
 		}
 	}
 	declared := Options{
-		Admission:     options.Admission,
-		AllowedScopes: slices.Clone(options.AllowedScopes),
-		DefaultScopes: slices.Clone(options.DefaultScopes),
+		Admission:        options.Admission,
+		AllowedScopes:    slices.Clone(options.AllowedScopes),
+		DefaultScopes:    slices.Clone(options.DefaultScopes),
+		PublicClientCors: options.PublicClientCors,
 	}
 	cfg.EnableClientRegistration(func(services di.ClientRegistrationServices) (hosting.EndpointHandler, error) {
 		return newHandler(services, declared), nil

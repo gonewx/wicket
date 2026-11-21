@@ -162,6 +162,10 @@ var supportedGrantTypes = []string{
 // values this server supports, redirection URIs and the consistency of the
 // grant and response types. Every rule on the resulting configuration is
 // left to the client configuration validator.
+//
+// A registered client always requires the consent of the user. A public
+// client gets the origins of its http and https redirection URIs as allowed
+// cross-origin origins only when the options turn PublicClientCors on.
 func clientFromMetadata(request metadataRequest, options Options, highSecurityProfile bool) (*registeredClient, *registrationError) {
 	if request.has(memberSoftwareStatement) {
 		return nil, &registrationError{
@@ -172,6 +176,7 @@ func clientFromMetadata(request metadataRequest, options Options, highSecurityPr
 
 	client := models.NewClient()
 	client.Enabled = true
+	client.RequireConsent = true
 	// OpenID Connect Back-Channel Logout 1.0 section 2.2: the session
 	// requirement defaults to false when it is not registered.
 	client.BackChannelLogoutSessionRequired = false
@@ -205,7 +210,7 @@ func clientFromMetadata(request metadataRequest, options Options, highSecurityPr
 	if err := mapFlags(request, client); err != nil {
 		return nil, err
 	}
-	if !client.RequireClientSecret {
+	if options.PublicClientCors && !client.RequireClientSecret {
 		client.AllowedCorsOrigins = redirectOrigins(client.RedirectUris)
 	}
 	return registered, nil
