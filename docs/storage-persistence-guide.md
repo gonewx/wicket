@@ -429,9 +429,10 @@ v0.8.0 做端口契约的第二次统一升版：`storagetest`、`sessiontest`�
 
 1. **`DeviceFlowStore.RemoveDeviceCodesBySession`。** 删除 `SessionId` 等于参数的全部设备流记录并返回删除的授权记录条数（一条记录含设备码与用户码，计 1）；零匹配与空参数返回 `(0, nil)`；被删记录经 `FindByDeviceCode` 与 `FindByUserCode` 均返回 `ErrNotFound`；不支持事务的介质可以部分完成但须返回错误（见「按 client、按会话批量删除」）。会话标识通常在批准时经 `UpdateByUserCode` 写入，而不是在 `StoreDeviceAuthorization` 时：适配器须在更新时同步可索引的会话列，只在插入时建立会话索引的实现会被 `MUST/RemoveBySessionIsolated` 拒绝。
 2. **字段往返。** `RefreshToken.ConsumedTime` 与 `RotatedTo`（`MUST/ConsumedMarkRoundTrips`）；`RefreshToken.AccessTokens` 每一项（含资源键项）的 `ClientId` 与 `AccessTokenType`，以及 `RefreshToken.DPoPKeyThumbprint`，经存储与更新两条路径（`MUST/AccessTokenAndProofBindingRoundTrip`）；`AuthorizationCode.DPoPKeyThumbprint`，经读取与原子取出（`MUST/ProofBindingRoundTrips`）；`Client.InitiateLoginUri` 与 `Client.RequireDPoP`（client 注册套件逐字段比对 client 的 MUST 用例）。按 `storage.EncodeClient` / `DecodeClient` 存不透明字节的 client 适配器无须改动。
-3. **`UpdateRefreshToken` 原子版本比较。** 同一 `expectedVersion` 的并发更新恰一个成功、其余得 `ErrVersionConflict`（`MUST/ConcurrentUpdateSucceedsOnce`）。先读版本再写的实现可能被该用例拒绝，但用例只能检出它能复现的竞争，实际适配器的竞争窗口未必被命中，原子性仍由适配器自己负责：比较与写入须是一次原子操作，如带版本条件的 `UPDATE ... WHERE version = $n` 并以影响行数判定。
-4. **`ConformsTo()` 改返回 `3.0.0`。** 通过 3.0.0 套件后，每个 `storage` / `session` / `keymgmt` store 类型都改返回 `3.0.0`。
-5. **`replaytest` 不变。** 重放登记适配器继续返回 `replaytest.SuiteVersion`（`1.0.0`），宿主对它单独比较。
+3. **`PersistedGrantStore.RemoveAll` 单条件过滤。** 只设 `ClientId` 的过滤器（删除 client 的级联撤销用的形态）删除该 client 的全部授权，不论 subject（`MUST/RemoveAllByClientOnly`）；只设 `SessionId` 的过滤器（会话主体变化撤销用的形态）删除该会话的全部授权，不论 subject 与 client，`SessionId` 为空的授权不动（`MUST/RemoveAllBySessionOnly`）。两者都只删匹配的授权。用 `PersistedGrantFilter.Validate()` 守卫查询的适配器依赖 v0.8.0 对它的订正：此前只设 `ClientId`、`ClientIds`、`Type` 或 `Types` 之一的过滤器会被判为未设过滤值，现在只有六个条件都为空（空串、零长切片）才报错。
+4. **`UpdateRefreshToken` 原子版本比较。** 同一 `expectedVersion` 的并发更新恰一个成功、其余得 `ErrVersionConflict`（`MUST/ConcurrentUpdateSucceedsOnce`）。先读版本再写的实现可能被该用例拒绝，但用例只能检出它能复现的竞争，实际适配器的竞争窗口未必被命中，原子性仍由适配器自己负责：比较与写入须是一次原子操作，如带版本条件的 `UPDATE ... WHERE version = $n` 并以影响行数判定。
+5. **`ConformsTo()` 改返回 `3.0.0`。** 通过 3.0.0 套件后，每个 `storage` / `session` / `keymgmt` store 类型都改返回 `3.0.0`。
+6. **`replaytest` 不变。** 重放登记适配器继续返回 `replaytest.SuiteVersion`（`1.0.0`），宿主对它单独比较。
 
 宿主侧（不涉及适配器）：
 
