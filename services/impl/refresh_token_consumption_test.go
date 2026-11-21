@@ -27,7 +27,13 @@ type consumptionClock struct{}
 
 func (consumptionClock) Now() time.Time { return consumptionNow }
 
-var consumptionNow = time.Date(2026, 11, 15, 8, 0, 0, 0, time.UTC)
+// consumptionNow is read once from the wall clock rather than fixed to a date:
+// the unconfigured cases of TestRefreshTokenConsumptionKeepsTheHandle and
+// TestRefreshTokenConsumptionConsumedRefusedAfterSwitchingBack redeem through a
+// service without a declared clock, which judges the fixtures' lifetimes
+// against the wall clock. The latter cannot declare one: with a clock the
+// service revokes the successors of a replayed record.
+var consumptionNow = time.Now().UTC().Truncate(time.Second)
 
 // rotationStore is the in-memory store with a record of the handles stored
 // through it and failures the test can inject.
