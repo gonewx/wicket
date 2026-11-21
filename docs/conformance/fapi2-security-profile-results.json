@@ -5,7 +5,7 @@
     "tag": "release-v5.3.4",
     "image": "registry.gitlab.com/openid/conformance-suite@sha256:2a53917fd8df04a24f09203175295acc73a93fa156726973ad621297692113d6"
   },
-  "planId": "VbfQfECdTU3JQ",
+  "planId": "7xuhyBzDwicVm",
   "plan": "fapi2-security-profile-final-test-plan",
   "variant": {
     "openid": "openid_connect",
@@ -20,16 +20,16 @@
     "fapi_response_mode": "plain_response"
   },
   "subject": {
-    "wicket": "83e43b0060b16108fcdeee663bf80fa56ebdda5e",
+    "wicket": "6891285acdd0dbb7e78ac1b08b7a7c693f0e407a",
     "go": "go1.27.4",
     "host": "test/conformance/fapi2host"
   },
-  "started": "2026-11-21T13:56:01Z",
-  "finished": "2026-11-21T14:13:19Z",
+  "started": "2026-11-21T22:41:13Z",
+  "finished": "2026-11-21T22:58:36Z",
   "modules": [
     {
       "module": "fapi2-security-profile-final-discovery-end-point-verification",
-      "logId": "rRHRCZO7zm3pMXE",
+      "logId": "SBNwrW7XZ6DJdqG",
       "status": "FINISHED",
       "result": "PASSED",
       "failures": [],
@@ -39,7 +39,7 @@
     },
     {
       "module": "fapi2-security-profile-final-happy-flow",
-      "logId": "XuGJMDjQmXk3x9P",
+      "logId": "Ig2hy3Ftrd6DvUe",
       "status": "FINISHED",
       "result": "WARNING",
       "failures": [],
@@ -51,7 +51,7 @@
     },
     {
       "module": "fapi2-security-profile-final-user-rejects-authentication",
-      "logId": "7RW1wQkPobqzIwj",
+      "logId": "qVrYav7OGd2lyNk",
       "status": "FINISHED",
       "result": "FAILED",
       "failures": [
@@ -66,7 +66,7 @@
     },
     {
       "module": "fapi2-security-profile-final-ensure-authorization-request-without-state-success",
-      "logId": "yvqc4I4lmURZwBM",
+      "logId": "sGTfizVZfj85KnR",
       "status": "FINISHED",
       "result": "PASSED",
       "failures": [],
@@ -76,7 +76,7 @@
     },
     {
       "module": "fapi2-security-profile-final-ensure-authorization-request-without-nonce-success",
-      "logId": "U0ynHoVWzAJmz5y",
+      "logId": "UyFMf41ChLbzgBF",
       "status": "FINISHED",
       "result": "WARNING",
       "failures": [],
@@ -88,7 +88,7 @@
     },
     {
       "module": "fapi2-security-profile-final-ensure-authorization-request-with-64-char-nonce-success",
-      "logId": "eU0Hlrq58ncKJfH",
+      "logId": "I4gxfKWJE7m0HRL",
       "status": "FINISHED",
       "result": "WARNING",
       "failures": [],
@@ -100,7 +100,7 @@
     },
     {
       "module": "fapi2-security-profile-final-ensure-other-scope-order-succeeds",
-      "logId": "OpuvUn1o3o8aUTI",
+      "logId": "Ya1H4SJZoRxfnmd",
       "status": "FINISHED",
       "result": "WARNING",
       "failures": [],
@@ -112,7 +112,7 @@
     },
     {
       "module": "fapi2-security-profile-final-test-claims-parameter-identity-claims",
-      "logId": "z8YvsmkTaK2QYk7",
+      "logId": "PL0hdAF4eF25TAi",
       "status": "FINISHED",
       "result": "SKIPPED",
       "failures": [],
@@ -124,7 +124,7 @@
     },
     {
       "module": "fapi2-security-profile-final-access-token-type-header-case-sensitivity",
-      "logId": "R8ttwGlbtdosUfI",
+      "logId": "azNK4Klk6ohlgDF",
       "status": "FINISHED",
       "result": "WARNING",
       "failures": [],
@@ -136,7 +136,7 @@
     },
     {
       "module": "fapi2-security-profile-final-check-dpop-proof-nbf-exp",
-      "logId": "yXxhyW2e4A7y0cP",
+      "logId": "udUDehxNcV3EaHu",
       "status": "FINISHED",
       "result": "WARNING",
       "failures": [],
@@ -148,7 +148,7 @@
     },
     {
       "module": "fapi2-security-profile-final-ensure-dpopproof-with-iat-10seconds-before-succeeds",
-      "logId": "PeeSbiKsrIWCzUQ",
+      "logId": "p5FmegS8fmBUKZ0",
       "status": "FINISHED",
       "result": "WARNING",
       "failures": [],
@@ -160,7 +160,7 @@
     },
     {
       "module": "fapi2-security-profile-final-ensure-dpopproof-with-iat-10seconds-after-succeeds",
-      "logId": "301HrwcmQdLNPau",
+      "logId": "baBAITZYOEz476A",
       "status": "FINISHED",
       "result": "WARNING",
       "failures": [],
@@ -172,7 +172,7 @@
     },
     {
       "module": "fapi2-security-profile-final-ensure-mismatched-dpop-jkt-fails",
-      "logId": "IEaAZQFusMA9dJe",
+      "logId": "gytssrCEA6lUG0m",
       "status": "FINISHED",
       "result": "PASSED",
       "failures": [],
@@ -182,7 +182,7 @@
     },
     {
       "module": "fapi2-security-profile-final-ensure-token-endpoint-fails-with-mismatched-dpop-proof-jkt",
-      "logId": "nusPFxC9oZOwk3y",
+      "logId": "bxVp1xY9Uap2O2N",
       "status": "FINISHED",
       "result": "WARNING",
       "failures": [],
@@ -194,7 +194,7 @@
     },
     {
       "module": "fapi2-security-profile-final-ensure-token-endpoint-fails-with-mismatched-dpop-jkt",
-      "logId": "SDfbIxqVzR4QjeM",
+      "logId": "Dgj6DTfbxpGMtPF",
       "status": "FINISHED",
       "result": "WARNING",
       "failures": [],
@@ -206,7 +206,7 @@
     },
     {
       "module": "fapi2-security-profile-final-ensure-dpopproof-at-par-endpoint-binding-success",
-      "logId": "5vz4VUxMTeHXUcY",
+      "logId": "0dPcTnldw0oFWIs",
       "status": "FINISHED",
       "result": "WARNING",
       "failures": [],
@@ -218,7 +218,7 @@
     },
     {
       "module": "fapi2-security-profile-final-ensure-dpop-auth-code-binding-success",
-      "logId": "jkbTWORZLbGJ01u",
+      "logId": "HSZp8BUti0lrz2d",
       "status": "FINISHED",
       "result": "WARNING",
       "failures": [],
@@ -230,7 +230,7 @@
     },
     {
       "module": "fapi2-security-profile-final-ensure-different-nonce-inside-and-outside-request-object",
-      "logId": "UksActakU2nM6WC",
+      "logId": "0ci1R8ORvtHK9Jv",
       "status": "FINISHED",
       "result": "WARNING",
       "failures": [],
@@ -244,7 +244,7 @@
     },
     {
       "module": "fapi2-security-profile-final-ensure-different-state-inside-and-outside-request-object",
-      "logId": "darBQhJGEkwJl6U",
+      "logId": "BlzXJyO4lUQzpHx",
       "status": "FINISHED",
       "result": "WARNING",
       "failures": [],
@@ -258,7 +258,7 @@
     },
     {
       "module": "fapi2-security-profile-final-ensure-authorization-request-with-long-nonce",
-      "logId": "6XuifJTlavd0tpL",
+      "logId": "5BJ8jbkSbnPHD4Z",
       "status": "FINISHED",
       "result": "PASSED",
       "failures": [],
@@ -268,7 +268,7 @@
     },
     {
       "module": "fapi2-security-profile-final-ensure-authorization-request-with-long-state",
-      "logId": "WVSaz8JBJSF2nkP",
+      "logId": "LWoYHnsRFSHjsmm",
       "status": "FINISHED",
       "result": "WARNING",
       "failures": [],
@@ -282,7 +282,7 @@
     },
     {
       "module": "fapi2-security-profile-final-state-only-outside-request-object-not-used",
-      "logId": "wkshRxQnKD503kk",
+      "logId": "GNfG5KLXeL1RnzP",
       "status": "FINISHED",
       "result": "PASSED",
       "failures": [],
@@ -294,7 +294,7 @@
     },
     {
       "module": "fapi2-security-profile-final-ensure-request-object-without-redirect-uri-fails",
-      "logId": "cuocJabW77ucxpv",
+      "logId": "SF2iqswiW0B3vNN",
       "status": "FINISHED",
       "result": "PASSED",
       "failures": [],
@@ -304,7 +304,7 @@
     },
     {
       "module": "fapi2-security-profile-final-plain-fapi-tolerate-unregistered-redirect-uri",
-      "logId": "LPLbpYZSPJBp7iQ",
+      "logId": "wwqjQNz3ptQK9Td",
       "status": "FINISHED",
       "result": "PASSED",
       "failures": [],
@@ -314,7 +314,7 @@
     },
     {
       "module": "fapi2-security-profile-final-ensure-unsigned-authorization-request-without-using-par-fails",
-      "logId": "qFA6c9hNGsBhOUr",
+      "logId": "Lh4ByurVrT5Zt9c",
       "status": "INTERRUPTED",
       "result": null,
       "failures": [],
@@ -326,7 +326,7 @@
     },
     {
       "module": "fapi2-security-profile-final-ensure-redirect-uri-in-authorization-request",
-      "logId": "FC3dV2IckE2JEv0",
+      "logId": "DA9p5PXiOoUZnWE",
       "status": "FINISHED",
       "result": "PASSED",
       "failures": [],
@@ -336,7 +336,7 @@
     },
     {
       "module": "fapi2-security-profile-final-ensure-response-type-code-idtoken-fails",
-      "logId": "23Qb99fIpHRisEp",
+      "logId": "FWMX3HQ16rr7tIF",
       "status": "FINISHED",
       "result": "PASSED",
       "failures": [],
@@ -346,7 +346,7 @@
     },
     {
       "module": "fapi2-security-profile-final-ensure-response-type-token-fails",
-      "logId": "5V0FfnudFxgXVtZ",
+      "logId": "skp8OcfgI8DkEV3",
       "status": "FINISHED",
       "result": "PASSED",
       "failures": [],
@@ -356,7 +356,7 @@
     },
     {
       "module": "fapi2-security-profile-final-ensure-client-id-in-token-endpoint",
-      "logId": "sJfYGuCq8xCEPa0",
+      "logId": "SawLYorDvzEk0RN",
       "status": "FINISHED",
       "result": "WARNING",
       "failures": [],
@@ -368,7 +368,7 @@
     },
     {
       "module": "fapi2-security-profile-final-ensure-holder-of-key-required",
-      "logId": "BcAg5vPInpQSllv",
+      "logId": "rBkFDbGQd3Kpmq6",
       "status": "FINISHED",
       "result": "WARNING",
       "failures": [],
@@ -380,7 +380,7 @@
     },
     {
       "module": "fapi2-security-profile-final-ensure-holder-of-key-required-at-non-alias-token-endpoint",
-      "logId": "sGRfPUpu7inyCZu",
+      "logId": "0s6eZf685eWoI9g",
       "status": "FINISHED",
       "result": "SKIPPED",
       "failures": [],
@@ -392,7 +392,7 @@
     },
     {
       "module": "fapi2-security-profile-final-ensure-authorization-code-is-bound-to-client",
-      "logId": "YeaqmPCt231KlXX",
+      "logId": "9SwXeSqSwv6DlPb",
       "status": "FINISHED",
       "result": "WARNING",
       "failures": [],
@@ -404,7 +404,7 @@
     },
     {
       "module": "fapi2-security-profile-final-attempt-reuse-authorization-code-after-one-second",
-      "logId": "V39gcwlpAKhSSxI",
+      "logId": "VNfmsjxoD3N7AYb",
       "status": "FINISHED",
       "result": "WARNING",
       "failures": [],
@@ -417,7 +417,7 @@
     },
     {
       "module": "fapi2-security-profile-final-ensure-token-endpoint-fails-with-expired-auth-code",
-      "logId": "HT2ByTc2tVWgCRm",
+      "logId": "SQ6jQ4I8wC33uIp",
       "status": "FINISHED",
       "result": "WARNING",
       "failures": [],
@@ -429,7 +429,7 @@
     },
     {
       "module": "fapi2-security-profile-final-ensure-signed-client-assertion-with-RS256-fails",
-      "logId": "xHC7KdyAxQCnlIT",
+      "logId": "CVjkw0JXesMvVK3",
       "status": "FINISHED",
       "result": "SKIPPED",
       "failures": [],
@@ -441,7 +441,7 @@
     },
     {
       "module": "fapi2-security-profile-final-ensure-client-assertion-in-token-endpoint",
-      "logId": "gqj27cNVd5nlRsA",
+      "logId": "Ul9cLqIhPywmZ4g",
       "status": "FINISHED",
       "result": "WARNING",
       "failures": [],
@@ -453,7 +453,7 @@
     },
     {
       "module": "fapi2-security-profile-final-ensure-client-assertion-with-exp-is-5-minutes-in-past-fails",
-      "logId": "JEes3Yn0DiJ3nMH",
+      "logId": "qGWEo7EmMAP1OYN",
       "status": "FINISHED",
       "result": "WARNING",
       "failures": [],
@@ -465,7 +465,7 @@
     },
     {
       "module": "fapi2-security-profile-final-ensure-client-assertion-with-wrong-aud-fails",
-      "logId": "dusKKO69NtN7jNd",
+      "logId": "FjaO7TlRFdvjONQ",
       "status": "FINISHED",
       "result": "WARNING",
       "failures": [],
@@ -477,7 +477,7 @@
     },
     {
       "module": "fapi2-security-profile-final-ensure-client-assertion-with-no-sub-fails",
-      "logId": "DUZ6qQ7egwITZ9q",
+      "logId": "cQxRR1Zj0WTWPCP",
       "status": "FINISHED",
       "result": "WARNING",
       "failures": [],
@@ -489,7 +489,7 @@
     },
     {
       "module": "fapi2-security-profile-final-ensure-invalid-client-assertions-fail",
-      "logId": "0CFjdW6hVRZogiM",
+      "logId": "2HuYQbbn62iHRm0",
       "status": "FINISHED",
       "result": "PASSED",
       "failures": [],
@@ -499,7 +499,7 @@
     },
     {
       "module": "fapi2-security-profile-final-dpop-negative-tests",
-      "logId": "lkzFIbtzx3V53Li",
+      "logId": "29QGUc5pMVr67VC",
       "status": "FINISHED",
       "result": "WARNING",
       "failures": [],
@@ -511,7 +511,7 @@
     },
     {
       "module": "fapi2-security-profile-final-refresh-token",
-      "logId": "N9WG2RP3sWjanPf",
+      "logId": "JsHYxUfnAGg3xx6",
       "status": "FINISHED",
       "result": "WARNING",
       "failures": [],
@@ -523,7 +523,7 @@
     },
     {
       "module": "fapi2-security-profile-final-par-ensure-reused-request-uri-prior-to-auth-completion-succeeds",
-      "logId": "xEAfzMrn00XQ2cO",
+      "logId": "apMGUspntIfGwPz",
       "status": "INTERRUPTED",
       "result": "FAILED",
       "failures": [
@@ -535,7 +535,7 @@
     },
     {
       "module": "fapi2-security-profile-final-par-attempt-reuse-request_uri",
-      "logId": "9ZXlNppKdHwo2LT",
+      "logId": "FZLQlJ4XwBFJDgG",
       "status": "INTERRUPTED",
       "result": "UNKNOWN",
       "failures": [],
@@ -549,7 +549,7 @@
     },
     {
       "module": "fapi2-security-profile-final-par-attempt-to-use-expired-request_uri",
-      "logId": "kSyUHnmYHHOeDUQ",
+      "logId": "myAtxmkDqSPOLJv",
       "status": "INTERRUPTED",
       "result": null,
       "failures": [],
@@ -561,7 +561,7 @@
     },
     {
       "module": "fapi2-security-profile-final-par-attempt-to-use-request_uri-for-different-client",
-      "logId": "s6anTmGNVk8ri1F",
+      "logId": "1lZaute6hdyFFPW",
       "status": "INTERRUPTED",
       "result": null,
       "failures": [],
@@ -573,7 +573,7 @@
     },
     {
       "module": "fapi2-security-profile-final-par-authorization-request-containing-request_uri-form-param",
-      "logId": "qIfqLMWYEGsuEOE",
+      "logId": "OSVersVAL74BoTd",
       "status": "FINISHED",
       "result": "PASSED",
       "failures": [],
@@ -583,7 +583,7 @@
     },
     {
       "module": "fapi2-security-profile-final-par-attempt-invalid-http-method",
-      "logId": "SDVmqzgib3Rcpe0",
+      "logId": "ZSBX6wUUGjZFsSo",
       "status": "FINISHED",
       "result": "PASSED",
       "failures": [],
@@ -593,7 +593,7 @@
     },
     {
       "module": "fapi2-security-profile-final-par-ensure-pkce-required",
-      "logId": "pBWdczYuyH8mdML",
+      "logId": "K6WfmZkdAa4C01i",
       "status": "FINISHED",
       "result": "PASSED",
       "failures": [],
@@ -603,7 +603,7 @@
     },
     {
       "module": "fapi2-security-profile-final-ensure-pkce-code-verifier-required",
-      "logId": "Pr6k0UDoDPPA7NU",
+      "logId": "tW2PTZ2op0anwHx",
       "status": "FINISHED",
       "result": "WARNING",
       "failures": [],
@@ -615,7 +615,7 @@
     },
     {
       "module": "fapi2-security-profile-final-incorrect-pkce-code-verifier-rejected",
-      "logId": "s6tluGw5whSzBur",
+      "logId": "7s0AaBCdCucKCht",
       "status": "FINISHED",
       "result": "WARNING",
       "failures": [],
@@ -627,7 +627,7 @@
     },
     {
       "module": "fapi2-security-profile-final-par-plain-pkce-rejected",
-      "logId": "RIia9UCA6KVPwWv",
+      "logId": "i6mxGtcR6BYKRZu",
       "status": "FINISHED",
       "result": "PASSED",
       "failures": [],
@@ -637,7 +637,7 @@
     },
     {
       "module": "fapi2-security-profile-final-par-without-duplicate-parameters",
-      "logId": "afvfzIjG7bRbOvj",
+      "logId": "JkUKbhozXPkQVGU",
       "status": "FINISHED",
       "result": "WARNING",
       "failures": [],
