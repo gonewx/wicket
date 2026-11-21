@@ -287,7 +287,7 @@ reference access token 也在须回收之列：client 配置 `AccessTokenType=Re
 外部适配器另须注意：
 
 - 按 `CreationTime + Lifetime` 派生过期列（如 `expires_at`）的实现，回填时须连同派生列一起更新；零值记录派生出的过期时刻在公元 1 年，会被首次回收删除。SQL 实现可以按 `creation_time` 为零值筛出旧行，在一条 `UPDATE` 里同时写 `creation_time`、`lifetime` 与 `expires_at`。
-- 滑动方式下每次兑换都会改写 `Lifetime`：`UpdateRefreshToken` 须写回 `CreationTime` 与 `Lifetime`，派生过期列须在更新时重算，不能只在插入时计算。`storagetest` 的 MAY 级用例 `LifetimeUpdateRoundTrips`（以 `storagetest.WithMay(true)` 运行）检查这一点。
+- 滑动方式下每次成功兑换都会改写 `Lifetime`：`UpdateRefreshToken` 须写回 `CreationTime` 与 `Lifetime`，派生过期列须在更新时重算，不能只在插入时计算。`storagetest` 的 MAY 级用例 `LifetimeUpdateRoundTrips`（以 `storagetest.WithMay(true)` 运行）检查这一点。
 - `Lifetime` 最大为 `2147483647` 秒（约 68 年），派生列的时间类型须容得下 `CreationTime` 加上这个值。
 
 ### 释放资源

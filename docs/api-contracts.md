@@ -406,7 +406,7 @@ refresh token 签发时记下创建时刻（`RefreshToken.CreationTime`）与按
 | client 配置 | 到期时刻 |
 |------|------|
 | `RefreshTokenExpiration = TokenExpirationAbsolute`（`models.NewClient()` 默认） | 创建时刻 + `AbsoluteRefreshTokenLifetime`（默认 2592000 秒，即 30 天）；兑换不延长 |
-| `TokenExpirationSliding` 且 `SlidingRefreshTokenLifetime > 0` | 签发时为创建时刻 + `SlidingRefreshTokenLifetime`（`AbsoluteRefreshTokenLifetime > 0` 时不超过创建时刻 + `AbsoluteRefreshTokenLifetime`）；每次兑换改写为 min(当前时刻 + `SlidingRefreshTokenLifetime`, 创建时刻 + `AbsoluteRefreshTokenLifetime`)；`AbsoluteRefreshTokenLifetime == 0` 时不封顶 |
+| `TokenExpirationSliding` 且 `SlidingRefreshTokenLifetime > 0` | 签发时为创建时刻 + `SlidingRefreshTokenLifetime`（`AbsoluteRefreshTokenLifetime > 0` 时不超过创建时刻 + `AbsoluteRefreshTokenLifetime`）；每次成功兑换改写为 min(当前时刻 + `SlidingRefreshTokenLifetime`, 创建时刻 + `AbsoluteRefreshTokenLifetime`)；`AbsoluteRefreshTokenLifetime == 0` 时不封顶 |
 | `TokenExpirationSliding` 且 `SlidingRefreshTokenLifetime == 0` | 同绝对方式 |
 
 - 取值为 0 的寿命字段不设上限。两者都不设上限时记下 `Lifetime = math.MaxInt32`（约 68 年），`RemoveExpired` 不会回收它。
