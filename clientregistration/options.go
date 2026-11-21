@@ -1,0 +1,63 @@
+// Copyright 2026 Decker.
+// Licensed under the Apache License, Version 2.0.
+
+// Package clientregistration serves dynamic client registration (RFC 7591):
+// a client posts its metadata to the client registration endpoint and
+// receives a client identifier, a client secret when it authenticates with
+// one, and a registration access token.
+//
+// The package is separate from the core: a host that does not import it
+// keeps its dependencies and behavior. A host enables registration with
+// Enable before Freeze and injects the client registration store with
+// di.ServerConfig.SetClientRegistrationStore; Freeze fails without it.
+package clientregistration
+
+import (
+	"fmt"
+	"slices"
+
+	"github.com/gonewx/wicket/di"
+	"github.com/gonewx/wicket/hosting"
+)
+
+// Options configures dynamic client registration.
+type Options struct {
+	// Admission decides which registration requests are admitted. It is
+	// required; OpenRegistration and RequireInitialAccessToken build the
+	// two policies this package offers.
+	Admission Admission
+	// AllowedScopes lists every scope a client may register. A registration
+	// whose scope names another value is refused.
+	AllowedScopes []string
+	// DefaultScopes are the scopes of a client that registers no scope.
+	// Each must be one of AllowedScopes.
+	DefaultScopes []string
+}
+
+// Enable enables dynamic client registration on cfg with options: the
+// client registration endpoint is served and discovery advertises it. The
+// client registration store seam becomes required, whether or not
+// AllowInMemoryFallback is declared. It panics without an admission policy,
+// for a default scope that is not allowed, after Freeze and when called a
+// second time.
+func Enable(cfg *di.ServerConfig, options Options) {
+	if cfg == nil {
+		panic("clientregistration.Enable requires a server configuration")
+	}
+	if options.Admission == nil {
+		panic("clientregistration.Enable requires an admission policy: use OpenRegistration or RequireInitialAccessToken")
+	}
+	for _, scope := range options.DefaultScopes {
+		if !slices.Contains(options.AllowedScopes, scope) {
+			panic(fmt.Sprintf("clientregistration.Enable: default scope %q is not an allowed scope", scope))
+		}
+	}
+	declared := Options{
+		Admission:     options.Admission,
+		AllowedScopes: slices.Clone(options.AllowedScopes),
+		DefaultScopes: slices.Clone(options.DefaultScopes),
+	}
+	cfg.EnableClientRegistration(func(services di.ClientRegistrationServices) (hosting.EndpointHandler, error) {
+		return newHandler(services, declared), nil
+	})
+}

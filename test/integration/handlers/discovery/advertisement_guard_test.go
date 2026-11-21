@@ -9,6 +9,7 @@ import (
 	"io"
 	"maps"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -34,19 +35,36 @@ type backChannelLogoutDelivery interface {
 	DeliversBackChannelLogout() bool
 }
 
-// advertisementGuard holds what the guard needs to judge one assembly.
+// advertisementGuard holds what the guard needs to judge one assembly: its
+// root container, its options and the test server serving it. pipeline is
+// set when the assembly was built by the test pipeline.
 type advertisementGuard struct {
-	pipeline *integration_common.WicketPipeline
-	scope    godi.Scope
-	document map[string]any
+	pipeline   *integration_common.WicketPipeline
+	root       *di.Root
+	wicket     *config_options.WicketOptions
+	testServer *httptest.Server
+	scope      godi.Scope
+	document   map[string]any
+}
+
+// newPipelineGuard builds the guard of an assembly of the test pipeline.
+func newPipelineGuard(pipeline *integration_common.WicketPipeline, scope godi.Scope, document map[string]any) *advertisementGuard {
+	return &advertisementGuard{
+		pipeline:   pipeline,
+		root:       pipeline.Root,
+		wicket:     pipeline.Options,
+		testServer: pipeline.TestServer,
+		scope:      scope,
+		document:   document,
+	}
 }
 
 func (g *advertisementGuard) options() *config_options.WicketOptions {
-	return g.pipeline.Options
+	return g.wicket
 }
 
 func (g *advertisementGuard) routeRegistered(path string) bool {
-	for _, endpoint := range godi.GetServices[*hosting.Endpoint](g.pipeline.Root) {
+	for _, endpoint := range godi.GetServices[*hosting.Endpoint](g.root) {
 		if strings.EqualFold(endpoint.Path, "/"+strings.TrimLeft(path, "/")) {
 			return true
 		}
@@ -60,7 +78,7 @@ func (g *advertisementGuard) advertised(key string) bool {
 }
 
 func (g *advertisementGuard) serverConfig() *di.ServerConfig {
-	return g.pipeline.Root.ServerConfig()
+	return g.root.ServerConfig()
 }
 
 func (g *advertisementGuard) authenticationMethods() []string {
@@ -220,11 +238,7 @@ func TestDiscoveryAdvertisementMatchesTheAssembly(t *testing.T) {
 			}
 			for _, document := range documents {
 				t.Run(document.name, func(t *testing.T) {
-					guard := &advertisementGuard{
-						pipeline: pipeline,
-						scope:    scope,
-						document: document.document,
-					}
+					guard := newPipelineGuard(pipeline, scope, document.document)
 
 					t.Run("every advertised endpoint is routed", func(t *testing.T) {
 						assertEndpointsRouted(t, guard)
@@ -280,7 +294,7 @@ func fetchMetadataDocument(t *testing.T, pipeline *integration_common.WicketPipe
 func assertEndpointsRouted(t *testing.T, guard *advertisementGuard) {
 	t.Helper()
 
-	base := guard.pipeline.TestServer.URL
+	base := guard.testServer.URL
 	var urls []string
 	for key, value := range guard.document {
 		if !isEndpointAdvertisement(key) {
@@ -306,7 +320,7 @@ func assertEndpointsRouted(t *testing.T, guard *advertisementGuard) {
 	require.NotEmpty(t, urls)
 
 	client := &http.Client{
-		Transport: guard.pipeline.TestServer.Client().Transport,
+		Transport: guard.testServer.Client().Transport,
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
@@ -327,7 +341,7 @@ func assertEndpointsRouted(t *testing.T, guard *advertisementGuard) {
 // URL plus its route path. With a domain name the alias lives on another host
 // unless it is a plain URL under the base URL.
 func localAliasUrl(guard *advertisementGuard, raw string) (string, bool) {
-	base := guard.pipeline.TestServer.URL
+	base := guard.testServer.URL
 	if guard.options().MutualTls.DomainName != "" {
 		return raw, strings.HasPrefix(raw, base+"/")
 	}
@@ -449,7 +463,7 @@ var switchedOffRoutes = map[string]func(*config_options.WicketOptions) bool{
 
 func requireNotServed(t *testing.T, guard *advertisementGuard, path string) {
 	t.Helper()
-	response, err := guard.pipeline.TestServer.Client().Post(guard.pipeline.TestServer.URL+path, "application/x-www-form-urlencoded", strings.NewReader(""))
+	response, err := guard.testServer.Client().Post(guard.testServer.URL+path, "application/x-www-form-urlencoded", strings.NewReader(""))
 	require.NoError(t, err)
 	_, _ = io.Copy(io.Discard, response.Body)
 	_ = response.Body.Close()
@@ -466,6 +480,7 @@ func assertRegisteredRoutesAdvertised(t *testing.T, guard *advertisementGuard) {
 		"/" + wicket.ProtocolRoutePathsMtlsDeviceAuthorization,
 		"/" + wicket.ProtocolRoutePathsPushedAuthorization,
 		"/" + wicket.ProtocolRoutePathsMtlsPushedAuthorization,
+		"/" + wicket.ProtocolRoutePathsClientRegistration,
 	}
 
 	advertisedUrls := map[string]struct{}{}
@@ -487,16 +502,17 @@ func assertRegisteredRoutesAdvertised(t *testing.T, guard *advertisementGuard) {
 		}
 	}
 
-	endpoints := godi.GetServices[*hosting.Endpoint](guard.pipeline.Root)
+	endpoints := godi.GetServices[*hosting.Endpoint](guard.root)
 	require.NotEmpty(t, endpoints)
 	for _, endpoint := range endpoints {
 		if slices.ContainsFunc(unadvertisedRoutes, func(path string) bool { return strings.EqualFold(path, endpoint.Path) }) {
 			continue
 		}
-		// The mtls alias routes and the pushed authorization routes are
-		// registered with the root container and yield no handler until the
-		// host enables mutual TLS client authentication or pushed
-		// authorization requests; the request then falls through to the next
+		// The mtls alias routes, the pushed authorization routes and the
+		// client registration route are registered with the root container
+		// and yield no handler until the host enables mutual TLS client
+		// authentication, pushed authorization requests or dynamic client
+		// registration; the request then falls through to the next
 		// handler, so this assembly does not serve them. Only these routes
 		// are exempted, and only while they yield no handler.
 		if slices.Contains(featureGatedRoutes, endpoint.Path) {
@@ -511,7 +527,7 @@ func assertRegisteredRoutesAdvertised(t *testing.T, guard *advertisementGuard) {
 			requireNotServed(t, guard, endpoint.Path)
 			continue
 		}
-		want := guard.pipeline.TestServer.URL + endpoint.Path
+		want := guard.testServer.URL + endpoint.Path
 		_, ok := advertisedUrls[want]
 		require.Truef(t, ok, "registered route %s (%s) is not advertised as %s", endpoint.Name, endpoint.Path, want)
 	}

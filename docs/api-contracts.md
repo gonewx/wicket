@@ -23,6 +23,7 @@ Wicket 实现标准 OIDC/OAuth 2.0 协议端点，通过 `hosting.EndpointRouter
 | Check Session | `/connect/checksession` | GET | `CheckSessionHandler` | 会话状态 iframe |
 | CIBA | `/connect/ciba` | POST | `BackchannelAuthenticationHandler` | 后端通道认证 |
 | Pushed Authorization Request | `/connect/pushedauthorization` | POST | `PushedAuthorizationRequestHandler` | 推送授权请求（RFC 9126），仅在 `EnablePushedAuthorizationRequests` 后路由，见下文「推送授权请求（PAR）」 |
+| Client Registration | `/connect/register` | POST | `clientregistration` 子包 | 动态客户端注册（RFC 7591），仅在 `clientregistration.Enable` 后路由，见下文「动态客户端注册（RFC 7591）」 |
 
 **端点开关（`Endpoints.Enable*`）**：全部已注册端点的 handler 都检查各自的开关，关闭时返回 404（空响应体）；默认值均为 `true`。
 
@@ -48,6 +49,8 @@ Wicket 实现标准 OIDC/OAuth 2.0 协议端点，通过 `hosting.EndpointRouter
 > 常量中还定义了 mTLS 路径（`/connect/mtls/*`），但这些端点**尚未提供**：没有注册路由，discovery 也不宣告。端点注册随 handler 落地逐步启用，届时 discovery 自动恢复对应宣告。
 
 PAR 端点不受 `Endpoints.Enable*` 控制（`EndpointsOptions` 没有它的开关）：唯一开关是 `ServerConfig.EnablePushedAuthorizationRequests`。未启用时 `/connect/pushedauthorization` 与 mTLS 别名 `/connect/mtls/pushedauthorization` 的路由不产出 handler，请求落到宿主的下一个 handler（通常 404）；mTLS 别名另需 `EnableClientCertificateAuthentication`。
+
+DCR 端点同样不受 `Endpoints.Enable*` 控制：唯一开关是 `ServerConfig` 上的启用声明，由 `clientregistration.Enable` 写入。未启用时 `/connect/register` 的路由不产出 handler，请求落到宿主的下一个 handler（通常 404）。
 
 ## 推送授权请求（PAR）
 
@@ -320,7 +323,7 @@ OpenID Connect Core 1.0 §4 允许第三方（门户、OP 侧入口页等）把�
 - `Client.InitiateLoginUri`（内嵌结构 `models.ClientThirdPartyLoginMetadata`）对应 OpenID Connect Dynamic Client Registration 1.0 §2 的 `initiate_login_uri`。空串表示未登记，配置合法。
 - 非空时须能解析（含 query 可解析为参数对）、为绝对 URI、scheme 为 `https`（大小写不敏感）、host 非空（`models.IsAbsoluteHttpsUri`）；不满足即 client 配置无效：经 `storage.ClientStore` 读取返回 `storage.ErrInvalidClientConfiguration`（`extensions.IsClientRejected` 为 true），与其他 client 元数据规则同在 `ClientConfigurationValidator`、同在读路径 fail-closed。该规则不依赖任何特性开关，静态 client 列表与宿主注入的 client store 都适用；没有允许 http 的开关。
 - 装配期：`SetClients` / `SetClientsProvider` 登记的静态 client 列表在 `ServerConfig.Freeze()` 时即被检查，任一 client 的 `InitiateLoginUri` 非空且不满足上述判定即 panic，文本含该 client id（只检查这一字段）。宿主注入的 client store 在装配期不可见，仍由读路径拒绝。
-- 经动态客户端注册读写该元数据暂不支持，由后续版本提供。
+- 动态客户端注册（RFC 7591）可登记该元数据（`initiate_login_uri`），规则同上，由同一校验器检查；经 RFC 7592 读取或更新尚不支持，见「动态客户端注册（RFC 7591）」。
 
 ### 发起
 
@@ -516,6 +519,86 @@ cfg.Freeze()
 | `DPoP`（JWT Bearer handler） | 同上，由 `Bearer` scheme 的 JWT handler 在 `jwt.Options.DPoP` 设置时识别，见上文"资源端 JWT Bearer handler" |
 | 动态方案 | 运行时通过 `DynamicProviderOptions` 注册 |
 
+## 动态客户端注册（RFC 7591）
+
+第三方 client 把自己的元数据 POST 给注册端点，换得 `client_id`、按需签发的 `client_secret` 与 registration access token（RAT）。默认关闭。
+
+### 装配
+
+协议面全部在独立子包 `github.com/gonewx/wicket/clientregistration` 中。核心（根包、`di`、`server`）不导入它，不导入该子包的宿主依赖集与行为不变；`go.mod` 不因它新增依赖。
+
+```go
+cfg := root.ServerConfig()
+cfg.SetClientRegistrationStore(memory.NewMemoryClientRegistrationStore()) // 生产环境注入自己的适配器
+clientregistration.Enable(cfg, clientregistration.Options{
+	Admission:     clientregistration.RequireInitialAccessToken(verifyInitialToken),
+	AllowedScopes: []string{"openid", "profile", "api"},
+	DefaultScopes: []string{"openid"},
+})
+cfg.Freeze()
+```
+
+- `clientregistration.Enable` 调用 `di` 的 `(*ServerConfig).EnableClientRegistration(factory)`，`ClientRegistrationEnabled()` 是路由与 discovery 共用的读取口。`EnableClientRegistration` 在 `Freeze` 之后、factory 为 nil、重复调用时 panic；宿主应调用子包的 `Enable`，不直接调用它。
+- 启用后可写 client 端口缝为特性条件必需：未调用 `SetClientRegistrationStore` 时 `Freeze` 失败，`AllowInMemoryFallback()` 不豁免。该值同时充当 `ClientStore` 缝与 CORS 的 origin 查询源，与 `SetClientStore`、`SetClients` 互斥（见[存储持久化接入指南](./storage-persistence-guide.md)）。
+- `Enable` 在 `Admission` 为 nil、`DefaultScopes` 含不在 `AllowedScopes` 中的值、`Freeze` 之后、重复调用时 panic。
+
+| `clientregistration.Options` 字段 | 含义 |
+|------|------|
+| `Admission` | 准入策略，必填，无默认值 |
+| `AllowedScopes` | client 可注册的 scope 上限；注册请求的 `scope` 含其他值即拒绝 |
+| `DefaultScopes` | 注册请求未带 `scope` 时取的值 |
+
+**准入策略**（`clientregistration.Admission`）：handler 从 `Authorization: Bearer <token>` 取初始访问令牌（无该头或不是 Bearer 方案时为空串）交给策略。
+
+| 构造 | 行为 |
+|------|------|
+| `OpenRegistration()` | 一律准入 |
+| `RequireInitialAccessToken(verify)` | 无令牌直接拒绝（不调用 `verify`）；否则由 `verify(ctx, token)` 决定 |
+
+拒绝时返回 401（RFC 6750 §3）：无令牌只带 `WWW-Authenticate: Bearer`，令牌被拒带 `WWW-Authenticate: Bearer error="invalid_token"`。策略返回 error 时返回 500 固定纯文本体，不写存储。
+
+### 端点契约
+
+`POST /connect/register`，`Content-Type: application/json`（媒体类型参数忽略），请求体为一个 JSON 对象。
+
+1. 非 POST → 405（`Allow: POST`）；非 JSON → 415；请求体超过 1 MiB → 413。
+2. 准入策略（见上）。
+3. 请求体不是单个 JSON 对象（对象之后还有任何内容也算）→ 400 `invalid_client_metadata`。值为 `null` 的成员按缺省处理；未理解的成员（含带语言标签的 `client_name#…` 等变体）一律忽略（RFC 7591 §2）。
+4. 带 `software_statement` → 400 `unapproved_software_statement`（本服务器不批准任何软件声明，也不验签）。
+5. 线上格式检查与元数据映射（见下表）；随后签发 `client_id`、secret 与 RAT（见第 6 条），校验器看到的 client 与读路径一致（带 `client_id` 与哈希后的 secret）；然后调用容器里的 `validators.ClientConfigurationValidator`（与运行时读取 client 时同一个校验器），不通过 → 400 `invalid_client_metadata`，`error_description` 取校验器消息。高安全档位开启时另调用 `validators/impl.HighSecurityProfileConflicts`，非空 → 400 `invalid_client_metadata`（兜住宿主替换了校验器的情况）。client 要求的特性（DPoP、PAR、`private_key_jwt`、mTLS）未启用时由校验器拒绝。
+6. 签发：`client_id`、secret、RAT 都是 `crypto/rand` 的 32 字节，`base64.RawURLEncoding` 编码。secret 以 `utils.Sha256` 哈希存为 `SharedSecret`，明文只出现在响应中；RAT 只存摘要 `clientregistration.RegistrationAccessTokenDigest(token)`（SHA-256，RawURLEncoding）。`RegisterClient` 返回 `storage.ErrDuplicateHandle` 时换新 `client_id` 重试，共 3 次，仍冲突或其他存储错误 → 500 固定纯文本体。注册时间取容器的 `services.SystemClock`。
+7. 成功 → **201**，`Content-Type: application/json`、`Cache-Control: no-store`、`Pragma: no-cache`。响应由存储的 `models.Client` 渲染，外加 `client_id_issued_at`（注册时刻 Unix 秒）、`client_secret` 与 `client_secret_expires_at: 0`（仅签发 secret 时）、`registration_access_token`、`registration_client_uri`。
+8. 错误体为 `{"error","error_description"}`，状态 400（RFC 7591 §3.2.2），带 `Cache-Control: no-store`。
+
+`registration_client_uri` = `{base URL}/connect/register?client_id={URL 编码的 client_id}`，与 discovery 的 `registration_endpoint` 取同一个 base URL。本版本不服务该 URI 的读取、更新、删除（RFC 7592）：对它的 GET/PUT/DELETE 返回 405。
+
+### 元数据映射
+
+| 成员 | `models.Client` | 规则 |
+|------|------|------|
+| `redirect_uris` | `RedirectUris` | 每项为绝对 URI 且不含 fragment，否则 `invalid_redirect_uri`；grant 含 `authorization_code` 时必填（缺失为 `invalid_redirect_uri`） |
+| `token_endpoint_auth_method` | 见右 | `none` → `RequireClientSecret=false`，不签发 secret；`client_secret_basic` / `client_secret_post` / 缺省 → 签发 secret，模型字段留空，回显 `client_secret_basic`；`private_key_jwt` / `tls_client_auth` / `self_signed_tls_client_auth` → `TokenEndpointAuthMethod` 取原值，不签发 secret；其他值 `invalid_client_metadata` |
+| `grant_types` | `SetAllowedGrantTypes`、`AllowOfflineAccess` | 只接受 `authorization_code`、`client_credentials`、`refresh_token`（后者映射为 `AllowOfflineAccess=true`）；缺省 `["authorization_code"]`；空数组或其他值 `invalid_client_metadata` |
+| `response_types` | 不存储 | 只接受 `code`；省略时随 grant 推出；显式提交且与 grant 不一致（RFC 7591 §2.1）→ `invalid_client_metadata`；推出为空集时回显省略该成员 |
+| `scope` | `AllowedScopes` | 空格分隔；缺省取 `DefaultScopes`；每个值须在 `AllowedScopes` 内 |
+| `client_name`、`client_uri`、`logo_uri` | `ClientName`、`ClientUri`、`LogoUri` | 字符串 |
+| `jwks`、`jwks_uri` | `Jwks`（紧凑 JSON 文本）、`JwksUri` | `jwks` 须为 JSON 对象；两者不得同给 |
+| `token_endpoint_auth_signing_alg` | `TokenEndpointAuthSigningAlgorithms=[v]` | 字符串 |
+| `tls_client_auth_subject_dn`、`tls_client_auth_san_dns`/`_uri`/`_ip`/`_email` | 对应 `TlsClientAuth*` | 字符串 |
+| `tls_client_certificate_bound_access_tokens` | `TlsClientCertificateBoundAccessTokens` | 布尔，缺省 false |
+| `dpop_bound_access_tokens` | `RequireDPoP` | 布尔，缺省 false |
+| `require_pushed_authorization_requests` | `RequirePushedAuthorizationRequests` | 布尔，缺省 false |
+| `initiate_login_uri` | `InitiateLoginUri` | 字符串 |
+| `backchannel_logout_uri`、`backchannel_logout_session_required` | `BackChannelLogoutUri`、`BackChannelLogoutSessionRequired` | 后者缺省 false（OIDC Back-Channel Logout §2.2），不取 `NewClient()` 的 true |
+
+其余字段取 `models.NewClient()` 的默认值，`Enabled=true`。高安全档位开启时 `AuthorizationCodeLifetime` 取档位上限 60 秒，其余默认值本已满足档位。
+
+**CORS**：`token_endpoint_auth_method` 为 `none` 的 client，`AllowedCorsOrigins` 取其 http/https `redirect_uris` 的 origin（小写 scheme 与主机，省略默认端口，去重保序），经注入 store 的 origin 查询通过 CORS 检查。该字段不是协议元数据，不回显。其他认证方式的 client 不设 CORS origin。
+
+### 未支持
+
+RFC 7592 的读取、更新、删除；`client_secret` 过期（恒为 0）；软件声明；`tos_uri`、`policy_uri`、`contacts`、`software_id`、`software_version` 等其余成员（忽略，不存储、不回显）。开放注册时 `backchannel_logout_uri` 可指向任意地址，back-channel 通知的外呼过滤尚未提供。
+
 ## Discovery 文档结构
 
 `/.well-known/openid-configuration` 返回标准 OIDC 发现文档，包含：
@@ -538,9 +621,10 @@ cfg.Freeze()
 | `tls_client_auth` / `self_signed_tls_client_auth` | 逐个判定：该方法在已注册解析器的 `GetAvailableAuthenticationMethods()` 中 |
 | `tls_client_certificate_bound_access_tokens`、`mtls_endpoint_aliases` | 至少注册了一种 tls 类客户端认证解析器。alias 条目逐条判定：对应主端点仍被宣告，且路径形态（未配置 `MutualTls.DomainName`）的 alias 路径已注册为端点路由（配置了 `DomainName` 的 domain / sub-domain 形态位于其他主机，只看主端点）；删空后整个键移除 |
 | `pushed_authorization_request_endpoint` / `require_pushed_authorization_requests` | 仅由 handler 写入：PAR 已启用且其路由已注册时写入端点 URL 与是否全局强制；否则两键一律移除（宿主同名自定义条目同样被移除）。`mtls_endpoint_aliases` 已宣告且 mTLS 别名路由已注册时追加 PAR 别名（路径形态 `connect/mtls/pushedauthorization`，或按 `MutualTls.DomainName` 的 domain / sub-domain 形态） |
+| `registration_endpoint` | 动态客户端注册已启用（`clientregistration.Enable`）且其路由已注册时，由 handler 写入 `{base URL}/connect/register`，覆盖宿主同名自定义条目；未启用时不动该键，宿主自定义条目原样保留 |
 | `prompt_values_supported` | 仅由 handler 写入：装配声明了账户创建页（`ServerConfig.SetAccountCreationUrl`）且 settle 后文档含 `authorization_endpoint` 时写入 `none`、`login`、`consent`、`select_account`、`create`；否则不宣告。宿主同名自定义条目被删除并记录告警。见「账户创建（`prompt=create`）」 |
 
-令牌撤销端点与设备授权端点已注册，`revocation_endpoint`、`device_authorization_endpoint` 以及 `grant_types_supported` 中的 `device_code` 在默认装配下照常输出；`EnableDeviceAuthorizationEndpoint=false` 时后两者不输出；`EnableTokenRevocationEndpoint=false` 时 generator 不输出 `revocation_endpoint`，宿主未配置同名自定义条目时文档中没有该键。授权、令牌、内省、CIBA 四个端点的开关同理，关闭时 generator 不输出下列键，宿主未配置同名自定义条目时文档中没有这些键：`EnableAuthorizeEndpoint=false` 时为 `authorization_endpoint`、`request_parameter_supported`、`request_object_signing_alg_values_supported`，以及 `EnableJwtRequestUri=true` 时才有的 `request_uri_parameter_supported`；`EnableTokenEndpoint=false` 时为 `token_endpoint`；`EnableIntrospectionEndpoint=false` 时为 `introspection_endpoint`；`EnableBackchannelAuthenticationEndpoint=false` 时为 `backchannel_authentication_endpoint`、`backchannel_token_delivery_modes_supported`、`backchannel_user_code_parameter_supported`，以及 `grant_types_supported` 中的 `urn:openid:params:grant-type:ciba`。authorize 或 token 端点关闭后，`response_types_supported`、`response_modes_supported`、`grant_types_supported`、`token_endpoint_auth_methods_supported` 等仍照常输出。`frontchannel_logout_*` 照常输出（不开启 server-side sessions 时 front-channel 通知不会发生，见下文 Back-Channel Logout 的已知限制）。宿主通过 `Discovery.CustomEntries` 添加的条目不参与过滤，但键名与生成键相同的除外。生成键指 generator 会写入文档的键，其中多数按开关写入：开关打开时 generator 丢弃同名自定义值；开关关闭时 generator 不写该键，同名自定义值会进入文档。两种情况下，这些键下的值一律按上表过滤（列表值无论是 `[]string` 还是从配置解码出的 `[]any` 都逐项判定）。上表按装配事实判定，端点开关不是过滤条件。被过滤撤下的能力，宿主无法借生成键名重新宣告：就端点而言，路径未注册为端点路由时，同名自定义值若指向本服务 base URL 下的该路径（包括宿主在 wicket 端点路由之外自行提供的路径），或不是绝对 URL，照样被撤下，即使自定义值与生成值相同。开关关闭而路由仍已注册时则不被撤下：`EnableTokenRevocationEndpoint=false` 时 generator 不写入 `revocation_endpoint`，端点对任何请求返回 404；宿主此时若以同名自定义条目写入指向本服务撤销路由的值，或任何外部绝对 URL，该值会出现在 discovery 文档中。其中指回本服务撤销路由的情形是已知限制：文档宣告了一个返回 404 的端点，开关关闭时，宿主不应以该键指回本服务的撤销路由。同一已知限制也适用于 `authorization_endpoint`、`token_endpoint`、`introspection_endpoint`、`backchannel_authentication_endpoint`：对应开关关闭而宿主以同名自定义条目指回本服务的对应路由时，条目仍出现在文档中，而该端点返回 404；开关关闭时，宿主不应以这些键指回本服务路由。`request_parameter_supported`、`request_object_signing_alg_values_supported`（authorize 关闭时）与 `backchannel_token_delivery_modes_supported`、`backchannel_user_code_parameter_supported`（CIBA 关闭时）的同名自定义值同样会进入文档。宿主自有的能力请用 generator 从不写入的键名宣告（例如 `registration_endpoint`），这类键只可能来自宿主，原样保留。
+令牌撤销端点与设备授权端点已注册，`revocation_endpoint`、`device_authorization_endpoint` 以及 `grant_types_supported` 中的 `device_code` 在默认装配下照常输出；`EnableDeviceAuthorizationEndpoint=false` 时后两者不输出；`EnableTokenRevocationEndpoint=false` 时 generator 不输出 `revocation_endpoint`，宿主未配置同名自定义条目时文档中没有该键。授权、令牌、内省、CIBA 四个端点的开关同理，关闭时 generator 不输出下列键，宿主未配置同名自定义条目时文档中没有这些键：`EnableAuthorizeEndpoint=false` 时为 `authorization_endpoint`、`request_parameter_supported`、`request_object_signing_alg_values_supported`，以及 `EnableJwtRequestUri=true` 时才有的 `request_uri_parameter_supported`；`EnableTokenEndpoint=false` 时为 `token_endpoint`；`EnableIntrospectionEndpoint=false` 时为 `introspection_endpoint`；`EnableBackchannelAuthenticationEndpoint=false` 时为 `backchannel_authentication_endpoint`、`backchannel_token_delivery_modes_supported`、`backchannel_user_code_parameter_supported`，以及 `grant_types_supported` 中的 `urn:openid:params:grant-type:ciba`。authorize 或 token 端点关闭后，`response_types_supported`、`response_modes_supported`、`grant_types_supported`、`token_endpoint_auth_methods_supported` 等仍照常输出。`frontchannel_logout_*` 照常输出（不开启 server-side sessions 时 front-channel 通知不会发生，见下文 Back-Channel Logout 的已知限制）。宿主通过 `Discovery.CustomEntries` 添加的条目不参与过滤，但键名与生成键相同的除外。生成键指 generator 会写入文档的键，其中多数按开关写入：开关打开时 generator 丢弃同名自定义值；开关关闭时 generator 不写该键，同名自定义值会进入文档。两种情况下，这些键下的值一律按上表过滤（列表值无论是 `[]string` 还是从配置解码出的 `[]any` 都逐项判定）。上表按装配事实判定，端点开关不是过滤条件。被过滤撤下的能力，宿主无法借生成键名重新宣告：就端点而言，路径未注册为端点路由时，同名自定义值若指向本服务 base URL 下的该路径（包括宿主在 wicket 端点路由之外自行提供的路径），或不是绝对 URL，照样被撤下，即使自定义值与生成值相同。开关关闭而路由仍已注册时则不被撤下：`EnableTokenRevocationEndpoint=false` 时 generator 不写入 `revocation_endpoint`，端点对任何请求返回 404；宿主此时若以同名自定义条目写入指向本服务撤销路由的值，或任何外部绝对 URL，该值会出现在 discovery 文档中。其中指回本服务撤销路由的情形是已知限制：文档宣告了一个返回 404 的端点，开关关闭时，宿主不应以该键指回本服务的撤销路由。同一已知限制也适用于 `authorization_endpoint`、`token_endpoint`、`introspection_endpoint`、`backchannel_authentication_endpoint`：对应开关关闭而宿主以同名自定义条目指回本服务的对应路由时，条目仍出现在文档中，而该端点返回 404；开关关闭时，宿主不应以这些键指回本服务路由。`request_parameter_supported`、`request_object_signing_alg_values_supported`（authorize 关闭时）与 `backchannel_token_delivery_modes_supported`、`backchannel_user_code_parameter_supported`（CIBA 关闭时）的同名自定义值同样会进入文档。宿主自有的能力请用 generator 从不写入的键名宣告（例如未启用动态客户端注册时的 `registration_endpoint`），这类键只可能来自宿主，原样保留。
 
 `MutualTls.Enabled=true` 且有任何 mTLS 相关值（上表最后两行）被移除时，每生成一次文档记一条 `slog` Warn。
 

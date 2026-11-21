@@ -179,6 +179,8 @@ type Root struct {
 	st_Ptr_Endpoint__19                                       uint8
 	f_Ptr_Endpoint__20                                        *hosting.Endpoint
 	st_Ptr_Endpoint__20                                       uint8
+	f_Ptr_Endpoint__21                                        *hosting.Endpoint
+	st_Ptr_Endpoint__21                                       uint8
 	f_Ptr_Config                                              *wechatverify.Config
 	st_Ptr_Config                                             uint8
 	f_DefaultHttpContextAccessor                              accessor.HttpContextAccessor
@@ -268,6 +270,7 @@ func NewRoot() (root *Root, err error) {
 	r.get_lazySessionStore()
 	r.get_Ptr_Endpoint__19()
 	r.get_Ptr_Endpoint__20()
+	r.get_Ptr_Endpoint__21()
 	r.get_Ptr_Config()
 	return r, nil
 }
@@ -1666,6 +1669,28 @@ func (r *Root) get_Ptr_Endpoint__20() *hosting.Endpoint {
 	return v
 }
 
+func (r *Root) get_Ptr_Endpoint__21() *hosting.Endpoint {
+	if r.st_Ptr_Endpoint__21 == 2 {
+		return r.f_Ptr_Endpoint__21
+	}
+	if r.st_Ptr_Endpoint__21 == 1 {
+		panic(godi.CircularDependencyError("Ptr_Endpoint__21"))
+	}
+	r.st_Ptr_Endpoint__21 = 1
+	defer func() {
+		if r.st_Ptr_Endpoint__21 != 2 {
+			r.st_Ptr_Endpoint__21 = 0
+		}
+	}()
+	v := (func(p godi.Provider) *hosting.Endpoint {
+		return newEndpoint(wicket.EndpointNamesClientRegistration, wicket.ProtocolRoutePathsClientRegistration, clientRegistrationEndpointHandler)
+	})(r)
+	r.f_Ptr_Endpoint__21 = v
+	r.disp.TrackAny(v)
+	r.st_Ptr_Endpoint__21 = 2
+	return v
+}
+
 func (r *Root) get_Ptr_Config() *wechatverify.Config {
 	if r.st_Ptr_Config == 2 {
 		return r.f_Ptr_Config
@@ -2936,6 +2961,8 @@ func (r *Root) Ptr_Endpoint__19() *hosting.Endpoint { return r.get_Ptr_Endpoint_
 
 func (r *Root) Ptr_Endpoint__20() *hosting.Endpoint { return r.get_Ptr_Endpoint__20() }
 
+func (r *Root) Ptr_Endpoint__21() *hosting.Endpoint { return r.get_Ptr_Endpoint__21() }
+
 func (r *Root) Ptr_Config() *wechatverify.Config { return r.get_Ptr_Config() }
 
 func (r *Root) DefaultHttpContextAccessor() accessor.HttpContextAccessor {
@@ -2995,7 +3022,7 @@ func (r *Root) GetService(t reflect.Type) any {
 	case reflect.TypeFor[*handlers.AuthorizationServerMetadataHandler]():
 		return r.NewPtr_AuthorizationServerMetadataHandler()
 	case reflect.TypeFor[*hosting.Endpoint]():
-		return r.get_Ptr_Endpoint__20()
+		return r.get_Ptr_Endpoint__21()
 	case reflect.TypeFor[replay.Registry]():
 		return r.get_lazyReplayRegistry()
 	case reflect.TypeFor[validators.ClientFeatureDeclarations]():
@@ -3688,7 +3715,7 @@ func (r *Root) GetKeyedServices(t reflect.Type, key any) []any {
 		case reflect.TypeFor[*handlers.AuthorizationServerMetadataHandler]():
 			return []any{r.NewPtr_AuthorizationServerMetadataHandler()}
 		case reflect.TypeFor[*hosting.Endpoint]():
-			return []any{r.get_Ptr_Endpoint(), r.get_Ptr_Endpoint__2(), r.get_Ptr_Endpoint__3(), r.get_Ptr_Endpoint__4(), r.get_Ptr_Endpoint__5(), r.get_Ptr_Endpoint__6(), r.get_Ptr_Endpoint__7(), r.get_Ptr_Endpoint__8(), r.get_Ptr_Endpoint__9(), r.get_Ptr_Endpoint__10(), r.get_Ptr_Endpoint__11(), r.get_Ptr_Endpoint__12(), r.get_Ptr_Endpoint__13(), r.get_Ptr_Endpoint__14(), r.get_Ptr_Endpoint__15(), r.get_Ptr_Endpoint__16(), r.get_Ptr_Endpoint__17(), r.get_Ptr_Endpoint__18(), r.get_Ptr_Endpoint__19(), r.get_Ptr_Endpoint__20()}
+			return []any{r.get_Ptr_Endpoint(), r.get_Ptr_Endpoint__2(), r.get_Ptr_Endpoint__3(), r.get_Ptr_Endpoint__4(), r.get_Ptr_Endpoint__5(), r.get_Ptr_Endpoint__6(), r.get_Ptr_Endpoint__7(), r.get_Ptr_Endpoint__8(), r.get_Ptr_Endpoint__9(), r.get_Ptr_Endpoint__10(), r.get_Ptr_Endpoint__11(), r.get_Ptr_Endpoint__12(), r.get_Ptr_Endpoint__13(), r.get_Ptr_Endpoint__14(), r.get_Ptr_Endpoint__15(), r.get_Ptr_Endpoint__16(), r.get_Ptr_Endpoint__17(), r.get_Ptr_Endpoint__18(), r.get_Ptr_Endpoint__19(), r.get_Ptr_Endpoint__20(), r.get_Ptr_Endpoint__21()}
 		case reflect.TypeFor[replay.Registry]():
 			return []any{r.get_lazyReplayRegistry()}
 		case reflect.TypeFor[validators.ClientFeatureDeclarations]():
@@ -4064,7 +4091,7 @@ func (s *scope) GetService(t reflect.Type) any {
 	case reflect.TypeFor[*handlers.AuthorizationServerMetadataHandler]():
 		return s.NewPtr_AuthorizationServerMetadataHandler()
 	case reflect.TypeFor[*hosting.Endpoint]():
-		return s.root.get_Ptr_Endpoint__20()
+		return s.root.get_Ptr_Endpoint__21()
 	case reflect.TypeFor[replay.Registry]():
 		return s.root.get_lazyReplayRegistry()
 	case reflect.TypeFor[validators.ClientFeatureDeclarations]():
@@ -4736,7 +4763,7 @@ func (s *scope) GetKeyedServices(t reflect.Type, key any) []any {
 		case reflect.TypeFor[*handlers.AuthorizationServerMetadataHandler]():
 			return []any{s.NewPtr_AuthorizationServerMetadataHandler()}
 		case reflect.TypeFor[*hosting.Endpoint]():
-			return []any{s.root.get_Ptr_Endpoint(), s.root.get_Ptr_Endpoint__2(), s.root.get_Ptr_Endpoint__3(), s.root.get_Ptr_Endpoint__4(), s.root.get_Ptr_Endpoint__5(), s.root.get_Ptr_Endpoint__6(), s.root.get_Ptr_Endpoint__7(), s.root.get_Ptr_Endpoint__8(), s.root.get_Ptr_Endpoint__9(), s.root.get_Ptr_Endpoint__10(), s.root.get_Ptr_Endpoint__11(), s.root.get_Ptr_Endpoint__12(), s.root.get_Ptr_Endpoint__13(), s.root.get_Ptr_Endpoint__14(), s.root.get_Ptr_Endpoint__15(), s.root.get_Ptr_Endpoint__16(), s.root.get_Ptr_Endpoint__17(), s.root.get_Ptr_Endpoint__18(), s.root.get_Ptr_Endpoint__19(), s.root.get_Ptr_Endpoint__20()}
+			return []any{s.root.get_Ptr_Endpoint(), s.root.get_Ptr_Endpoint__2(), s.root.get_Ptr_Endpoint__3(), s.root.get_Ptr_Endpoint__4(), s.root.get_Ptr_Endpoint__5(), s.root.get_Ptr_Endpoint__6(), s.root.get_Ptr_Endpoint__7(), s.root.get_Ptr_Endpoint__8(), s.root.get_Ptr_Endpoint__9(), s.root.get_Ptr_Endpoint__10(), s.root.get_Ptr_Endpoint__11(), s.root.get_Ptr_Endpoint__12(), s.root.get_Ptr_Endpoint__13(), s.root.get_Ptr_Endpoint__14(), s.root.get_Ptr_Endpoint__15(), s.root.get_Ptr_Endpoint__16(), s.root.get_Ptr_Endpoint__17(), s.root.get_Ptr_Endpoint__18(), s.root.get_Ptr_Endpoint__19(), s.root.get_Ptr_Endpoint__20(), s.root.get_Ptr_Endpoint__21()}
 		case reflect.TypeFor[replay.Registry]():
 			return []any{s.root.get_lazyReplayRegistry()}
 		case reflect.TypeFor[validators.ClientFeatureDeclarations]():
@@ -6343,6 +6370,8 @@ func (s *scope) lazySessionStore() session.Store { return s.root.get_lazySession
 func (s *scope) Ptr_Endpoint__19() *hosting.Endpoint { return s.root.get_Ptr_Endpoint__19() }
 
 func (s *scope) Ptr_Endpoint__20() *hosting.Endpoint { return s.root.get_Ptr_Endpoint__20() }
+
+func (s *scope) Ptr_Endpoint__21() *hosting.Endpoint { return s.root.get_Ptr_Endpoint__21() }
 
 func (s *scope) Ptr_Config() *wechatverify.Config { return s.root.get_Ptr_Config() }
 

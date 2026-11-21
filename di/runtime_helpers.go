@@ -166,6 +166,9 @@ func newDiscoveryHandlerFromProvider(p godi.Provider) *handlers.DiscoveryHandler
 	if cfg, ok := godi.Get[*ServerConfig](p); ok && cfg.PushedAuthorizationRequestsEnabled() {
 		handler.ServePushedAuthorization(cfg.PushedAuthorizationRequestsOptions().RequireForAllClients)
 	}
+	if cfg, ok := godi.Get[*ServerConfig](p); ok && cfg.ClientRegistrationEnabled() {
+		handler.ServeClientRegistration()
+	}
 	if cfg, ok := godi.Get[*ServerConfig](p); ok && cfg.DPoPEnabled() {
 		handler.ServeDPoP(cfg.DPoPOptions().SigningAlgorithms)
 	}

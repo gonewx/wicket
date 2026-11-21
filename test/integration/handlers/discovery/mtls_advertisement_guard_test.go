@@ -71,11 +71,7 @@ func TestMutualTlsAdvertisementMatchesAnEnabledAssembly(t *testing.T) {
 			scope := pipeline.Root.CreateScope()
 			t.Cleanup(func() { _ = scope.Close() })
 
-			guard := &advertisementGuard{
-				pipeline: pipeline,
-				scope:    scope,
-				document: fetchDiscoveryDocument(t, pipeline),
-			}
+			guard := newPipelineGuard(pipeline, scope, fetchDiscoveryDocument(t, pipeline))
 
 			t.Run("both tls methods are advertised once", func(t *testing.T) {
 				methods := stringList(guard.document[wicket.DiscoveryTokenEndpointAuthenticationMethodsSupported])

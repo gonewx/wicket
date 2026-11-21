@@ -53,6 +53,11 @@ type ServerConfig struct {
 	clientRegistrationStore             storage.ClientRegistrationStore
 	clientRegistrationDependentFeatures []string
 
+	// clientRegistrationHandlerFactory builds the client registration
+	// endpoint handler, see client_registration.go. Dynamic client
+	// registration is enabled exactly when it is set.
+	clientRegistrationHandlerFactory ClientRegistrationHandlerFactory
+
 	authorizationParametersMessageStoreProvider   func() storage.AuthorizationParametersMessageStore
 	persistedGrantStoreProvider                   func() storage.PersistedGrantStore
 	deviceFlowStoreProvider                       func() storage.DeviceFlowStore
