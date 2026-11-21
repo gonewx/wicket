@@ -38,7 +38,6 @@ import (
 	"github.com/gonewx/wicket/server"
 	"github.com/gonewx/wicket/services"
 	impl "github.com/gonewx/wicket/services/impl"
-	sessionpkg "github.com/gonewx/wicket/session"
 	"github.com/gonewx/wicket/storage"
 	"github.com/gonewx/wicket/validators"
 	validators_impl "github.com/gonewx/wicket/validators/impl"
@@ -295,18 +294,7 @@ func registerCore() {
 	})
 	// From: IdentityServer4/src/IdentityServer/Configuration/DependencyInjection/BuilderExtensions/Core.cs#L162 (AddScoped<IUserSession, DefaultUserSession>, Add).
 	// Form B keeps ServerUrls reading the live HttpContextAccessor request.
-	godi.AddScopedFactory[services.UserSession](&r, func(p godi.Provider) services.UserSession {
-		return impl.NewUserSession(
-			godi.GetRequired[accessor.HttpContextAccessor](p),
-			godi.GetRequired[auth.HandlerProvider](p),
-			godi.GetRequired[*config_options.WicketOptions](p),
-			godi.GetRequired[services.SystemClock](p),
-			impl.NewServerUrlsFromAccessor(godi.GetRequired[accessor.HttpContextAccessor](p)),
-			godi.GetRequired[*slog.Logger](p),
-			godi.GetRequired[auth.SchemeProvider](p),
-			godi.GetRequired[sessionpkg.Store](p),
-		)
-	})
+	godi.AddScopedFactory[services.UserSession](&r, revokingUserSessionFromProvider)
 	// (TryAddSingleton<IClaimsTransformation, NoopClaimsTransformation>).
 	godi.AddSingleton[auth.ClaimsTransformation, authcore.NoopClaimsTransformation](&r)
 	// (TryAddScoped<IAuthenticationService, AuthenticationService>), rewritten by

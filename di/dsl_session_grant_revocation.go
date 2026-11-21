@@ -1,10 +1,8 @@
 // Copyright 2026 Decker.
 // Licensed under the Apache License, Version 2.0.
 
-// godi-gen DSL input — DO NOT DELETE.
-// godi-gen scans this file's godi.Add* calls at code-generation time to produce
-// container_gen.go. These functions are never called at runtime; they exist solely
-// as declarative registration markers for the generator.
+// This file holds the user session factory the core registration uses
+// (registerCore in dsl_core.go); container_gen.go calls it at runtime.
 
 package di
 
@@ -21,18 +19,12 @@ import (
 	"github.com/gonewx/wicket/storage"
 )
 
-// registerSessionGrantRevocation replaces the user session registration with
-// a factory that revokes the grants of a browser session once another
-// subject signs in on it, when the host declared it. Being registered later,
-// it takes precedence.
-func registerSessionGrantRevocation() {
-	var r godi.Registry
-
-	godi.AddScopedFactory[services.UserSession](&r, revokingUserSessionFromProvider)
-}
-
-// revokingUserSessionFromProvider builds the user session exactly as the core
-// registration does. The revocation declaration is read here, per
+// revokingUserSessionFromProvider builds the user session. The core
+// registration uses it as the only registration of services.UserSession, so
+// the typed accessors of the root and of a scope, the resolution by type and
+// every registration of the type yield the same assembly: one that revokes
+// the grants of a browser session once another subject signs in on it, when
+// the host declared it. The revocation declaration is read here, per
 // resolution, because the host declares it after the container is built;
 // the stores and the session cookie protector are resolved only when it is
 // declared. A declared revocation without a usable session cookie protector
