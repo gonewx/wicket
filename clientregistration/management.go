@@ -16,8 +16,8 @@ import (
 	"github.com/gonewx/wicket/utils"
 )
 
-// managementAttempts is how many writes a read or an update of a client
-// configuration tries before it gives up on revision conflicts.
+// managementAttempts is how many writes a read, an update or a deletion of
+// a client configuration tries before it gives up on revision conflicts.
 const managementAttempts = 5
 
 // errNotAuthorized reports that a client configuration request is not
@@ -198,6 +198,56 @@ func (h *handler) updateClient(w http.ResponseWriter, r *http.Request, clientId 
 			return nil
 		}
 	}
+}
+
+// deleteClient answers a client delete request (RFC 7592 section 2.3). The
+// registration is removed with its revision; on a revision conflict it is
+// reloaded and the request authenticated against it again, up to
+// managementAttempts removals. The removal leaves a tombstone: from then on
+// the client id, its secrets and its registration access token are refused.
+// Once the registration is gone, the grants the client left in the stores
+// are revoked; a failure there answers 500 and leaves the registration
+// deleted, and the host retries the revocation through the grant revoker.
+func (h *handler) deleteClient(w http.ResponseWriter, r *http.Request, clientId string) error {
+	registration, _, digest := h.authenticateManagement(w, r, clientId)
+	if registration == nil {
+		return nil
+	}
+	if h.services.GrantRevoker == nil {
+		// Deleting the registration without revoking the client's grants
+		// would leave them for no one to clean up.
+		h.logClientError("client registration could not be deleted", clientId,
+			errors.New("no client grant revoker is configured"))
+		writeServerError(w)
+		return nil
+	}
+
+	ctx := r.Context()
+	for attempt := 1; ; attempt++ {
+		err := h.services.Store.RemoveClientRegistration(ctx, clientId, registration.Revision)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, storage.ErrVersionConflict) || attempt == managementAttempts {
+			h.writeManagementFailure(w, clientId, "client registration could not be deleted", err)
+			return nil
+		}
+		registration, err = h.authorizedRegistration(ctx, clientId, digest)
+		if err != nil {
+			h.writeManagementFailure(w, clientId, "client registration could not be reloaded", err)
+			return nil
+		}
+	}
+
+	// The revoker logs its own failures.
+	if err := h.services.GrantRevoker.Revoke(ctx, clientId); err != nil {
+		writeServerError(w)
+		return nil
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Pragma", "no-cache")
+	w.WriteHeader(http.StatusNoContent)
+	return nil
 }
 
 // checkUpdateRequest checks the members of an update request that only an

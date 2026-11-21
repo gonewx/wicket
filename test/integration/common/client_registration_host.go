@@ -33,6 +33,7 @@ import (
 	storage_models "github.com/gonewx/wicket/storage/models"
 	"github.com/gonewx/wicket/test"
 	"github.com/gonewx/wicket/tokens"
+	"github.com/gonewx/wicket/utils"
 )
 
 // Scopes of the client registration host.
@@ -50,6 +51,10 @@ type ClientRegistrationHostOptions struct {
 	// Declare runs on the server configuration before Freeze, after the
 	// host's own declarations.
 	Declare func(*di.ServerConfig)
+	// ApiResourceSecret, when not empty, makes the host serve an API
+	// resource named ClientRegistrationHostApiScope over the API scope,
+	// which introspects tokens with this secret.
+	ApiResourceSecret string
 }
 
 // ClientRegistrationHost is a wicket host with dynamic client registration,
@@ -87,6 +92,15 @@ func NewClientRegistrationHost(t testing.TB, options ClientRegistrationHostOptio
 	apiScope := storage_models.NewApiScope()
 	apiScope.Name = ClientRegistrationHostApiScope
 	cfg.SetApiScopes([]*storage_models.ApiScope{apiScope})
+	if options.ApiResourceSecret != "" {
+		resource := storage_models.NewApiResource()
+		resource.Name = ClientRegistrationHostApiScope
+		resource.Scopes = []string{ClientRegistrationHostApiScope}
+		secret := storage_models.NewSecret()
+		secret.Value = utils.Sha256(options.ApiResourceSecret)
+		resource.ApiSecrets = []*storage_models.Secret{secret}
+		cfg.SetApiResources([]*storage_models.ApiResource{resource})
+	}
 	// One identity scope keeps the order of the discovery scope and claim
 	// lists the same from request to request.
 	cfg.SetIdentityScopes([]*storage_models.IdentityResource{storage_models.IdentityResourcesOpenId()})

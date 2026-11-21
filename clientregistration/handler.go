@@ -46,7 +46,8 @@ func newHandler(services di.ClientRegistrationServices, options Options) *handle
 // Process serves the client registration endpoint and, on the same route
 // with the client_id query parameter, the client configuration endpoint
 // (RFC 7592 section 2). POST registers a client whatever its query; GET
-// reads and PUT updates the configuration of the client the query names.
+// reads, PUT updates and DELETE deletes the configuration of the client the
+// query names. Other methods are answered with 405.
 func (h *handler) Process(w http.ResponseWriter, r *http.Request) error {
 	// The query alone names the client: the form helpers would read a PUT
 	// body.
@@ -62,10 +63,10 @@ func (h *handler) Process(w http.ResponseWriter, r *http.Request) error {
 		return h.readClient(w, r, clientId)
 	case r.Method == http.MethodPut:
 		return h.updateClient(w, r, clientId)
+	case r.Method == http.MethodDelete:
+		return h.deleteClient(w, r, clientId)
 	default:
-		// RFC 7592 section 2.3: a server that does not support deletion
-		// answers 405.
-		w.Header().Set("Allow", http.MethodGet+", "+http.MethodPut)
+		w.Header().Set("Allow", http.MethodGet+", "+http.MethodPut+", "+http.MethodDelete)
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return nil
 	}

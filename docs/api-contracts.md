@@ -23,7 +23,7 @@ Wicket 实现标准 OIDC/OAuth 2.0 协议端点，通过 `hosting.EndpointRouter
 | Check Session | `/connect/checksession` | GET | `CheckSessionHandler` | 会话状态 iframe |
 | CIBA | `/connect/ciba` | POST | `BackchannelAuthenticationHandler` | 后端通道认证 |
 | Pushed Authorization Request | `/connect/pushedauthorization` | POST | `PushedAuthorizationRequestHandler` | 推送授权请求（RFC 9126），仅在 `EnablePushedAuthorizationRequests` 后路由，见下文「推送授权请求（PAR）」 |
-| Client Registration | `/connect/register` | POST；带 `client_id` 查询参数时 GET/PUT | `clientregistration` 子包 | 动态客户端注册（RFC 7591）与客户端配置的读取、更新（RFC 7592），仅在 `clientregistration.Enable` 后路由，见下文「动态客户端注册（RFC 7591）」 |
+| Client Registration | `/connect/register` | POST；带 `client_id` 查询参数时 GET/PUT/DELETE | `clientregistration` 子包 | 动态客户端注册（RFC 7591）与客户端配置的读取、更新、删除（RFC 7592），仅在 `clientregistration.Enable` 后路由，见下文「动态客户端注册（RFC 7591）」 |
 
 **端点开关（`Endpoints.Enable*`）**：全部已注册端点的 handler 都检查各自的开关，关闭时返回 404（空响应体）；默认值均为 `true`。
 
@@ -570,7 +570,7 @@ cfg.Freeze()
 7. 成功 → **201**，`Content-Type: application/json`、`Cache-Control: no-store`、`Pragma: no-cache`。响应由存储的 `models.Client` 渲染，外加 `client_id_issued_at`（注册时刻 Unix 秒）、`client_secret` 与 `client_secret_expires_at: 0`（仅签发 secret 时）、`registration_access_token`、`registration_client_uri`。
 8. 错误体为 `{"error","error_description"}`，状态 400（RFC 7591 §3.2.2），带 `Cache-Control: no-store`。
 
-`registration_client_uri` = `{base URL}/connect/register?client_id={URL 编码的 client_id}`，与 discovery 的 `registration_endpoint` 取同一个 base URL。该 URI 即客户端配置端点，服务 RFC 7592 的读取与更新，见下文「客户端配置的读取与更新（RFC 7592）」。
+`registration_client_uri` = `{base URL}/connect/register?client_id={URL 编码的 client_id}`，与 discovery 的 `registration_endpoint` 取同一个 base URL。该 URI 即客户端配置端点，服务 RFC 7592 的读取、更新与删除，见下文「客户端配置的读取、更新与删除（RFC 7592）」。
 
 ### 元数据映射
 
@@ -595,7 +595,7 @@ cfg.Freeze()
 
 **CORS**：`token_endpoint_auth_method` 为 `none` 的 client，`AllowedCorsOrigins` 取其 http/https `redirect_uris` 的 origin（小写 scheme 与主机，省略默认端口，去重保序），经注入 store 的 origin 查询通过 CORS 检查。该字段不是协议元数据，不回显。其他认证方式的 client 不设 CORS origin。
 
-### 客户端配置的读取与更新（RFC 7592）
+### 客户端配置的读取、更新与删除（RFC 7592）
 
 客户端配置端点与注册端点同一路由，handler 按方法与 URL 查询参数 `client_id` 分派（`client_id` 只取自 URL 查询，从不读请求体）。
 
@@ -606,11 +606,12 @@ cfg.Freeze()
 | POST | 注册（RFC 7591） | 注册（查询参数被忽略，`client_id` 照常新签发） |
 | GET | 405，`Allow: POST` | 读取（RFC 7592 §2.1） |
 | PUT | 405，`Allow: POST` | 更新（RFC 7592 §2.2） |
-| DELETE 及其他 | 405，`Allow: POST` | 405，`Allow: GET, PUT`（RFC 7592 §2.3：不支持删除） |
+| DELETE | 405，`Allow: POST` | 删除（RFC 7592 §2.3） |
+| 其他 | 405，`Allow: POST` | 405，`Allow: GET, PUT, DELETE` |
 
 #### RAT 认证
 
-读取与更新都以 registration access token 作 Bearer 令牌（`Authorization: Bearer <RAT>`）。注册时的准入策略（`Options.Admission`）不作用于读取与更新。
+读取、更新与删除都以 registration access token 作 Bearer 令牌（`Authorization: Bearer <RAT>`）。注册时的准入策略（`Options.Admission`）不作用于这三者。
 
 1. 无 `Authorization` 头、不是 Bearer 方案或令牌为空 → 401 `WWW-Authenticate: Bearer`（不带错误码，RFC 6750 §3.1）。
 2. 算出出示令牌的摘要后按 `client_id` 调用 `FindClientRegistration`：`storage.ErrNotFound` → 401；其他错误 → 500 固定纯文本体（记日志）。
@@ -640,13 +641,26 @@ cfg.Freeze()
 
 **注意**：更新以 `models.NewClient()` 为底重建 client（高安全档位开启时取档位值），只有上表的协议元数据由请求决定。宿主在 wicket 之外对已注册 client 施加的收紧——令牌寿命、`RequireConsent`、Claims 等非元数据字段——会在 client 的下一次 PUT 时被重置为默认值，收窄过的 `AllowedScopes` 也会回到请求值或 `DefaultScopes`，即 client 可凭一次 PUT 撤销这些收紧。
 
+#### 删除
+
+`DELETE /connect/register?client_id=…`，RAT 认证（同上）通过后：
+
+1. 若构造 handler 的 `di.ClientRegistrationServices.GrantRevoker` 为 nil（宿主自建 services 而未给撤销器；组合根总会填入）→ 记日志、500，注册不删除。未认证的请求仍先得 401。
+2. 带读到的 `Revision` 调用 `RemoveClientRegistration`。`storage.ErrVersionConflict` 时重新加载记录、重做 RAT 认证第 3、4 步后重试，与读取、更新共用上限 5；耗尽或其他存储错误 → 500（记日志），不级联。`storage.ErrNotFound`（记录已被并发删除）→ 401 `invalid_token`，不级联。
+3. 删除即立墓碑：存在性闸门从此生效，`client_id`、它的 secret 与 RAT 一并失效；同一 `client_id` 再 `RegisterClient` 得 `storage.ErrDuplicateHandle`，再次 `DELETE` 得 401 `invalid_token`（RFC 7592 §2.3：client 不存在回 401）。停用（`Enabled=false`）的 client 同样可删。
+4. 级联撤销该 client 留下的授权，顺序固定：`AuthorizationCodeStore.RemoveAuthorizationCodesByClient` → `RefreshTokenStore.RemoveRefreshTokensByClient` → `ReferenceTokenStore.RemoveReferenceTokensByClient` → `UserConsentStore.RemoveUserConsentsByClient` → `PersistedGrantStore.RemoveAll(ctx, &storage.PersistedGrantFilter{ClientId: clientId})`（过滤器只设 `ClientId`）。每个 store 各调用一次，不论前面是否失败；级联不随请求取消。
+5. 全部成功 → `204 No Content`，`Cache-Control: no-store`、`Pragma: no-cache`，无响应体；记一条 Info 日志，含 `client_id` 与四个按 client 删除的条数。
+6. 级联有失败 → 500（固定纯文本体，不含细节），**不回滚**注册删除；记一条 Error 日志，含 `client_id`、失败的 store 名与错误类型、各删除条数（未给的 store 计 -1，persisted grant 不计数）。失败那一类记录留在 store 中。授权码、refresh token、reference token 的残留由存在性闸门挡住：授权码与 refresh token 兑换时 client 认证先失败（`invalid_client`），reference token 内省回 `{"active":false}`。用户同意与 persisted grant 不是可兑换的凭证，不受闸门覆盖（persisted grant 仍可能出现在按主体列出的授权中），它们的残留只能由宿主重试 `ClientGrantRevoker.Revoke` 删除。协议面再 `DELETE` 只会得 401，**宿主重试级联的入口是 `services/impl.ClientGrantRevoker`**：以与服务器相同的 store 调用 `services_impl.NewClientGrantRevoker(codes, refresh, reference, consents, persisted, logger).Revoke(ctx, clientId)`。每个按 client 删除都幂等，重试只会重复已完成的删除；空 `clientId` 不调用任何 store。
+
+不级联的残留：设备码（`DeviceFlowStore`）与 PAR 请求（`PushedAuthorizationRequestStore`）没有按 client 删除，删除后留在 store 中直至过期，由存在性闸门挡住（兑换与消费都重新加载 client）。wicket 内部的 JWT 校验在删除后即拒绝；离线校验 JWT access token 的外部资源服务器接受到过期为止。
+
 #### 成功响应
 
-200，`Content-Type: application/json`、`Cache-Control: no-store`、`Pragma: no-cache`。响应体与注册响应同一组装：由已提交的 client 渲染的元数据，外加 `client_id_issued_at`（注册时刻，不随读取或更新变化）、`registration_access_token`（回显请求出示的 RAT，不轮换）、`registration_client_uri`；仅当本次请求签发了 secret 时再带 `client_secret` 与 `client_secret_expires_at: 0`。
+读取与更新成功时 200，`Content-Type: application/json`、`Cache-Control: no-store`、`Pragma: no-cache`。响应体与注册响应同一组装：由已提交的 client 渲染的元数据，外加 `client_id_issued_at`（注册时刻，不随读取或更新变化）、`registration_access_token`（回显请求出示的 RAT，不轮换）、`registration_client_uri`；仅当本次请求签发了 secret 时再带 `client_secret` 与 `client_secret_expires_at: 0`。
 
 ### 未支持
 
-RFC 7592 的删除（`DELETE` 回 405）；RAT 轮换；`client_secret` 过期（恒为 0）；软件声明；`tos_uri`、`policy_uri`、`contacts`、`software_id`、`software_version` 等其余成员（忽略，不存储、不回显）。开放注册时 `backchannel_logout_uri` 可指向任意地址，back-channel 通知的外呼过滤尚未提供。
+RAT 轮换；`client_secret` 过期（恒为 0）；软件声明；`tos_uri`、`policy_uri`、`contacts`、`software_id`、`software_version` 等其余成员（忽略，不存储、不回显）。开放注册时 `backchannel_logout_uri` 可指向任意地址，back-channel 通知的外呼过滤尚未提供。
 
 ## Discovery 文档结构
 

@@ -4,6 +4,7 @@
 package di
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -46,6 +47,21 @@ type ClientRegistrationServices struct {
 	BaseUrl string
 	// Logger is the container logger.
 	Logger *slog.Logger
+	// GrantRevoker removes the grants a client left in the stores once its
+	// registration has been deleted. Without it the client configuration
+	// endpoint does not delete registrations.
+	GrantRevoker ClientGrantRevoker
+}
+
+// ClientGrantRevoker removes the grants of a client from the stores:
+// authorization codes, refresh tokens, reference tokens, user consents and
+// persisted grants. The client configuration endpoint calls it after it
+// deleted the client's registration; a host retries a failed cascade by
+// calling it again. *services_impl.ClientGrantRevoker implements it.
+type ClientGrantRevoker interface {
+	// Revoke removes the grants of clientId and reports the stores that
+	// failed. Calling it again is safe.
+	Revoke(ctx context.Context, clientId string) error
 }
 
 // ClientRegistrationHandlerFactory builds the client registration endpoint
