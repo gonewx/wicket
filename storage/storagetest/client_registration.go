@@ -340,7 +340,8 @@ func RunClientRegistrationStoreSuite(t *testing.T, newStore func() storage.Clien
 }
 
 // newClientRegistration builds a deterministic registration with the client
-// fields a round trip has to keep, the allowed grant types among them.
+// fields a round trip has to keep, the allowed grant types, RequireDPoP and
+// InitiateLoginUri among them.
 func newClientRegistration(clientId string) *models.ClientRegistration {
 	client := models.NewClient()
 	client.ClientId = clientId
@@ -358,6 +359,11 @@ func newClientRegistration(clientId string) *models.ClientRegistration {
 	client.TokenEndpointAuthSigningAlgorithms = []string{"RS256"}
 	client.RequirePushedAuthorizationRequests = true
 	client.RequestUriLifetime = 45
+	// Fields whose loss fails open: without RequireDPoP the token endpoint
+	// accepts the client's requests without a proof, and InitiateLoginUri
+	// is the endpoint third-party initiated login is sent to.
+	client.RequireDPoP = true
+	client.InitiateLoginUri = "https://" + clientId + ".example/login"
 	if err := client.SetAllowedGrantTypes([]string{wicket.GrantTypeAuthorizationCode, wicket.GrantTypeClientCredentials}); err != nil {
 		panic(err)
 	}

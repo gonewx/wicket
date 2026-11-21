@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gonewx/wicket"
 	"github.com/gonewx/wicket/storage"
 	"github.com/gonewx/wicket/storage/models"
 )
@@ -201,8 +202,10 @@ func RunRefreshTokenStoreSuite(t *testing.T, newStore func() storage.RefreshToke
 	// Derived from: https://www.rfc-editor.org/rfc/rfc9700#section-4.14.2
 	// A rotated refresh token is kept marked as consumed together with the
 	// handle issued in its place, so a later replay can be traced to the
-	// tokens issued after it. Both fields must survive the round trip.
-	cfg.mayCase(t, "ConsumedMarkRoundTrips", func(t *testing.T) {
+	// tokens issued after it. Both fields must survive the round trip: an
+	// adapter that drops ConsumedTime lets the consumed token be redeemed
+	// again, so the case is MUST-graded.
+	mustCase(t, "ConsumedMarkRoundTrips", func(t *testing.T) {
 		t.Parallel()
 		store := newStore()
 		if err := store.StoreRefreshToken(context.Background(), "handle-1", newRefreshToken("client-a")); err != nil {
@@ -292,7 +295,9 @@ func RunRefreshTokenStoreSuite(t *testing.T, newStore func() storage.RefreshToke
 	// and the one-time rule that a single versioned write decides who
 	// redeems a token: concurrent updates under the same expected version
 	// succeed exactly once, every other one fails with ErrVersionConflict.
-	cfg.mayCase(t, "ConcurrentUpdateSucceedsOnce", func(t *testing.T) {
+	// An adapter that checks the version and writes in two steps lets two
+	// callers redeem the same token, so the case is MUST-graded.
+	mustCase(t, "ConcurrentUpdateSucceedsOnce", func(t *testing.T) {
 		t.Parallel()
 		const writers = 16
 		store := newStore()
@@ -333,6 +338,58 @@ func RunRefreshTokenStoreSuite(t *testing.T, newStore func() storage.RefreshToke
 		}
 		if got.Version != 2 {
 			t.Fatalf("stored Version = %d, want 2", got.Version)
+		}
+	})
+	// The core reads the access token model a refresh token carries per
+	// resource (the AccessTokens map) to issue the next access token, and a
+	// DPoP-bound refresh token is redeemed only with a proof of the same key.
+	// Losing the model's ClientId or AccessTokenType, an entry of the map, or
+	// the thumbprint changes what the redemption issues or unbinds the token.
+	// Each field must survive both the store and the update. The thumbprint
+	// is written at creation and never changed, so the update carries the
+	// same value; the access token models change on update.
+	mustCase(t, "AccessTokenAndProofBindingRoundTrip", func(t *testing.T) {
+		t.Parallel()
+		store := newStore()
+		stored := newRefreshToken("client-a")
+		stored.DPoPKeyThumbprint = "refresh-key-thumbprint"
+		stored.AccessTokens = map[string]*models.Token{
+			"":                    {ClientId: "access-default-stored", AccessTokenType: wicket.AccessTokenTypeReference},
+			"https://api.example": {ClientId: "access-resource-stored", AccessTokenType: wicket.AccessTokenTypeReference},
+		}
+		if err := store.StoreRefreshToken(context.Background(), "handle-1", stored); err != nil {
+			t.Fatalf("store: %v", err)
+		}
+		got, err := store.GetRefreshToken(context.Background(), "handle-1")
+		if err != nil {
+			t.Fatalf("Get after store: %v", err)
+		}
+		assertRefreshAccessToken(t, "after store", got, "", "access-default-stored", wicket.AccessTokenTypeReference)
+		assertRefreshAccessToken(t, "after store", got, "https://api.example", "access-resource-stored", wicket.AccessTokenTypeReference)
+		if got.DPoPKeyThumbprint != "refresh-key-thumbprint" {
+			t.Fatalf("DPoPKeyThumbprint after store = %q, want %q", got.DPoPKeyThumbprint, "refresh-key-thumbprint")
+		}
+
+		// AccessTokenType has two values only: the default entry switches to
+		// the other one, while the resource entry keeps the non-zero value so
+		// an update that zeroes the field is still caught.
+		updated := newRefreshToken("client-a")
+		updated.DPoPKeyThumbprint = "refresh-key-thumbprint"
+		updated.AccessTokens = map[string]*models.Token{
+			"":                    {ClientId: "access-default-updated", AccessTokenType: wicket.AccessTokenTypeJwt},
+			"https://api.example": {ClientId: "access-resource-updated", AccessTokenType: wicket.AccessTokenTypeReference},
+		}
+		if err := store.UpdateRefreshToken(context.Background(), "handle-1", updated, got.Version); err != nil {
+			t.Fatalf("update: %v", err)
+		}
+		got, err = store.GetRefreshToken(context.Background(), "handle-1")
+		if err != nil {
+			t.Fatalf("Get after update: %v", err)
+		}
+		assertRefreshAccessToken(t, "after update", got, "", "access-default-updated", wicket.AccessTokenTypeJwt)
+		assertRefreshAccessToken(t, "after update", got, "https://api.example", "access-resource-updated", wicket.AccessTokenTypeReference)
+		if got.DPoPKeyThumbprint != "refresh-key-thumbprint" {
+			t.Fatalf("DPoPKeyThumbprint after update = %q, want %q", got.DPoPKeyThumbprint, "refresh-key-thumbprint")
 		}
 	})
 	mustCase(t, "NoBackgroundGoroutines", func(t *testing.T) {
@@ -432,6 +489,22 @@ func RunRefreshTokenStoreSuite(t *testing.T, newStore func() storage.RefreshToke
 		})
 	})
 	cfg.maybeAssertConformsTo(t, "ConformsToCredential", newStore())
+}
+
+// assertRefreshAccessToken checks the access token model stored for
+// resource in a refresh token read back from the store.
+func assertRefreshAccessToken(t *testing.T, when string, got *models.RefreshToken, resource, clientId string, tokenType wicket.AccessTokenType) {
+	t.Helper()
+	token := got.AccessTokens[resource]
+	if token == nil {
+		t.Fatalf("AccessTokens[%q] %s is missing; entries: %d", resource, when, len(got.AccessTokens))
+	}
+	if token.ClientId != clientId {
+		t.Fatalf("AccessTokens[%q].ClientId %s = %q, want %q", resource, when, token.ClientId, clientId)
+	}
+	if token.AccessTokenType != tokenType {
+		t.Fatalf("AccessTokens[%q].AccessTokenType %s = %v, want %v", resource, when, token.AccessTokenType, tokenType)
+	}
 }
 
 func newRefreshToken(clientId string) *models.RefreshToken {

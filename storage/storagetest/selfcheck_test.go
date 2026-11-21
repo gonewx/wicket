@@ -1,0 +1,466 @@
+// Copyright 2026 Decker.
+// Licensed under the Apache License, Version 2.0.
+
+package storagetest
+
+import (
+	"context"
+	"errors"
+	"os"
+	"os/exec"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/gonewx/wicket/storage"
+	"github.com/gonewx/wicket/storage/models"
+)
+
+// A suite that fails marks the test it runs in as failed, so the checks that
+// the suite rejects flawed doubles cannot run it in this process. They run
+// this test binary again instead, selecting TestDoubleRunsSuite and naming
+// the double through doubleEnv, and read the child's exit status and output.
+// Each flawed double carries exactly one defect, and the MUST cases that fail
+// on it must be exactly the ones listed for it.
+
+const (
+	doubleEnv        = "WICKET_STORAGETEST_DOUBLE"
+	childEntry       = "TestDoubleRunsSuite"
+	failedMustPrefix = "--- FAIL: " + childEntry + "/MUST/"
+)
+
+// suiteDouble names a store double and how the child runs the suite on it.
+type suiteDouble struct {
+	name string
+	run  func(t *testing.T)
+	// rejectedBy is the exact set of MUST cases that fail on the double, in
+	// any order; empty for a reference double, which must pass.
+	rejectedBy []string
+}
+
+// refreshRoundTripCases are the MUST cases a refresh token double that loses
+// a field of the access token models or the proof binding fails.
+var refreshRoundTripCases = []string{"AccessTokenAndProofBindingRoundTrip"}
+
+// clientRoundTripCases are the MUST cases that compare a client read back
+// from the store with the registered one field by field; a double that loses
+// one client field fails every one of them.
+var clientRoundTripCases = []string{
+	"RegisterRoundTrip",
+	"DuplicateRegistrationRejected",
+	"UpdateWithExpectedRevision",
+	"VersionConflictKeepsRecord",
+	"ConflictRetryAfterReload",
+}
+
+func flawedRefresh(flaw func(*models.RefreshToken), onStore bool) func(t *testing.T) {
+	return func(t *testing.T) {
+		RunRefreshTokenStoreSuite(t, func() storage.RefreshTokenStore {
+			return &lossyRefreshTokenStore{fakeRefreshTokenStore: newFakeRefreshTokenStore(), flaw: flaw, onStore: onStore}
+		})
+	}
+}
+
+func flawedClient(flaw func(*models.Client)) func(t *testing.T) {
+	return func(t *testing.T) {
+		RunClientRegistrationStoreSuite(t, func() storage.ClientRegistrationStore {
+			return &lossyClientRegistrationStore{fakeClientRegistrationStore: newFakeClientRegistrationStore(), flaw: flaw}
+		})
+	}
+}
+
+func flawedDevices(newStore func() storage.DeviceFlowStore) func(t *testing.T) {
+	return func(t *testing.T) { RunDeviceFlowStoreSuite(t, newStore) }
+}
+
+var suiteDoubles = []suiteDouble{
+	// Reference doubles: the independent fakes without a defect pass, with
+	// and without the MAY cases.
+	{name: "reference-authorization-code", run: func(t *testing.T) {
+		RunAuthorizationCodeStoreSuite(t, func() storage.AuthorizationCodeStore { return newFakeAuthorizationCodeStore() })
+	}},
+	{name: "reference-authorization-code-with-may", run: func(t *testing.T) {
+		RunAuthorizationCodeStoreSuite(t, func() storage.AuthorizationCodeStore { return newFakeAuthorizationCodeStore() }, WithMay(true))
+	}},
+	{name: "reference-refresh-token", run: func(t *testing.T) {
+		RunRefreshTokenStoreSuite(t, func() storage.RefreshTokenStore { return newFakeRefreshTokenStore() })
+	}},
+	{name: "reference-refresh-token-with-may", run: func(t *testing.T) {
+		RunRefreshTokenStoreSuite(t, func() storage.RefreshTokenStore { return newFakeRefreshTokenStore() }, WithMay(true))
+	}},
+	{name: "reference-client-registration", run: func(t *testing.T) {
+		RunClientRegistrationStoreSuite(t, func() storage.ClientRegistrationStore { return newFakeClientRegistrationStore() })
+	}},
+	{name: "reference-client-registration-with-may", run: func(t *testing.T) {
+		RunClientRegistrationStoreSuite(t, func() storage.ClientRegistrationStore { return newFakeClientRegistrationStore() }, WithMay(true))
+	}},
+	{name: "reference-device-flow", run: func(t *testing.T) {
+		RunDeviceFlowStoreSuite(t, func() storage.DeviceFlowStore { return newFakeDeviceFlowStore() })
+	}},
+	{name: "reference-device-flow-with-may", run: func(t *testing.T) {
+		RunDeviceFlowStoreSuite(t, func() storage.DeviceFlowStore { return newFakeDeviceFlowStore() }, WithMay(true))
+	}},
+
+	// Refresh token doubles that lose one field.
+	{name: "refresh-drops-consumed-time", run: flawedRefresh(func(token *models.RefreshToken) {
+		token.ConsumedTime = nil
+	}, true), rejectedBy: []string{"ConsumedMarkRoundTrips"}},
+	{name: "refresh-drops-rotated-to", run: flawedRefresh(func(token *models.RefreshToken) {
+		token.RotatedTo = ""
+	}, true), rejectedBy: []string{"ConsumedMarkRoundTrips"}},
+	{name: "refresh-drops-access-token-client-id", run: flawedRefresh(func(token *models.RefreshToken) {
+		for _, access := range token.AccessTokens {
+			access.ClientId = ""
+		}
+	}, true), rejectedBy: refreshRoundTripCases},
+	{name: "refresh-drops-access-token-type", run: flawedRefresh(func(token *models.RefreshToken) {
+		for _, access := range token.AccessTokens {
+			access.AccessTokenType = 0
+		}
+	}, true), rejectedBy: refreshRoundTripCases},
+	{name: "refresh-keeps-only-default-access-token", run: flawedRefresh(func(token *models.RefreshToken) {
+		for resource := range token.AccessTokens {
+			if resource != "" {
+				delete(token.AccessTokens, resource)
+			}
+		}
+	}, true), rejectedBy: refreshRoundTripCases},
+	{name: "refresh-drops-proof-binding", run: flawedRefresh(func(token *models.RefreshToken) {
+		token.DPoPKeyThumbprint = ""
+	}, true), rejectedBy: refreshRoundTripCases},
+	{name: "refresh-drops-proof-binding-on-update", run: flawedRefresh(func(token *models.RefreshToken) {
+		token.DPoPKeyThumbprint = ""
+	}, false), rejectedBy: refreshRoundTripCases},
+	// A refresh token double that checks the version and writes in two steps.
+	{name: "refresh-check-then-write", run: func(t *testing.T) {
+		RunRefreshTokenStoreSuite(t, func() storage.RefreshTokenStore {
+			return newCheckThenWriteRefreshTokenStore()
+		})
+	}, rejectedBy: []string{"ConcurrentUpdateSucceedsOnce"}},
+
+	// An authorization code double that loses the proof binding.
+	{name: "authorization-code-drops-proof-binding", run: func(t *testing.T) {
+		RunAuthorizationCodeStoreSuite(t, func() storage.AuthorizationCodeStore {
+			return &lossyAuthorizationCodeStore{fakeAuthorizationCodeStore: newFakeAuthorizationCodeStore()}
+		})
+	}, rejectedBy: []string{"ProofBindingRoundTrips"}},
+
+	// Client registration doubles that lose one client field.
+	{name: "client-drops-initiate-login-uri", run: flawedClient(func(client *models.Client) {
+		client.InitiateLoginUri = ""
+	}), rejectedBy: clientRoundTripCases},
+	{name: "client-drops-require-dpop", run: flawedClient(func(client *models.Client) {
+		client.RequireDPoP = false
+	}), rejectedBy: clientRoundTripCases},
+
+	// Device-flow doubles whose removal by session is wrong.
+	{name: "device-session-removal-removes-nothing", run: flawedDevices(func() storage.DeviceFlowStore {
+		return &noopSessionRemovalDeviceFlowStore{fakeDeviceFlowStore: newFakeDeviceFlowStore()}
+	}), rejectedBy: []string{"RemoveBySessionIsolated"}},
+	{name: "device-session-removal-removes-everything", run: flawedDevices(func() storage.DeviceFlowStore {
+		return &removeAllDeviceFlowStore{fakeDeviceFlowStore: newFakeDeviceFlowStore()}
+	}), rejectedBy: []string{"RemoveBySessionIsolated", "ScopedRemoveEmptyArgumentMatchesNothing"}},
+	{name: "device-session-removal-ignores-approval-session", run: flawedDevices(func() storage.DeviceFlowStore {
+		return newStoredSessionDeviceFlowStore()
+	}), rejectedBy: []string{"RemoveBySessionIsolated"}},
+}
+
+// TestDoubleRunsSuite is the child entry. Run normally it does nothing; with
+// doubleEnv set it runs the suite against the named double.
+func TestDoubleRunsSuite(t *testing.T) {
+	name := os.Getenv(doubleEnv)
+	if name == "" {
+		return
+	}
+	for _, double := range suiteDoubles {
+		if double.name == name {
+			double.run(t)
+			return
+		}
+	}
+	t.Fatalf("%s names an unknown double %q", doubleEnv, name)
+}
+
+// runChildSuite runs the suite against the named double in a child process
+// and returns its combined output and whether it exited with a failure.
+func runChildSuite(t *testing.T, double string) (output string, failed bool) {
+	t.Helper()
+	cmd := exec.Command(os.Args[0], "-test.run=^"+childEntry+"$", "-test.v", "-test.count=1", "-test.timeout=2m")
+	cmd.Env = append(os.Environ(), doubleEnv+"="+double)
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		return string(out), false
+	}
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) {
+		t.Fatalf("running the suite against %s in a child process: %v", double, err)
+	}
+	return string(out), true
+}
+
+// failedMustCases returns the sorted names of the MUST cases the child's
+// verbose output reports as failed.
+func failedMustCases(output string) []string {
+	var names []string
+	for _, line := range strings.Split(output, "\n") {
+		rest, ok := strings.CutPrefix(strings.TrimSpace(line), failedMustPrefix)
+		if !ok {
+			continue
+		}
+		name, _, _ := strings.Cut(rest, " ")
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	return names
+}
+
+func TestSelfCheckSuiteJudgesEveryDouble(t *testing.T) {
+	t.Parallel()
+	for _, double := range suiteDoubles {
+		t.Run(double.name, func(t *testing.T) {
+			t.Parallel()
+			output, failed := runChildSuite(t, double.name)
+			if len(double.rejectedBy) == 0 {
+				if failed {
+					t.Fatalf("the suite rejected %s; child output:\n%s", double.name, output)
+				}
+				return
+			}
+			if !failed {
+				t.Fatalf("the suite accepted %s; child output:\n%s", double.name, output)
+			}
+			want := slices.Clone(double.rejectedBy)
+			slices.Sort(want)
+			if got := failedMustCases(output); !slices.Equal(got, want) {
+				t.Fatalf("failing MUST cases for %s = %v, want %v; child output:\n%s", double.name, got, want, output)
+			}
+		})
+	}
+}
+
+// copyRefreshToken returns a copy of token that shares no access token model
+// with it, so a flaw applied to the copy reaches neither the caller's token
+// nor a record the store already holds.
+func copyRefreshToken(token *models.RefreshToken) *models.RefreshToken {
+	clone := *token
+	if token.AccessTokens != nil {
+		clone.AccessTokens = make(map[string]*models.Token, len(token.AccessTokens))
+		for resource, access := range token.AccessTokens {
+			if access == nil {
+				clone.AccessTokens[resource] = nil
+				continue
+			}
+			accessCopy := *access
+			clone.AccessTokens[resource] = &accessCopy
+		}
+	}
+	return &clone
+}
+
+// lossyRefreshTokenStore applies flaw to a copy of every token it is given
+// to update, and of every token it is given to store when onStore is set.
+type lossyRefreshTokenStore struct {
+	*fakeRefreshTokenStore
+	flaw    func(*models.RefreshToken)
+	onStore bool
+}
+
+func (s *lossyRefreshTokenStore) StoreRefreshToken(ctx context.Context, handle string, token *models.RefreshToken) error {
+	if !s.onStore {
+		return s.fakeRefreshTokenStore.StoreRefreshToken(ctx, handle, token)
+	}
+	lossy := copyRefreshToken(token)
+	s.flaw(lossy)
+	err := s.fakeRefreshTokenStore.StoreRefreshToken(ctx, handle, lossy)
+	if err == nil {
+		token.Version = lossy.Version
+	}
+	return err
+}
+
+func (s *lossyRefreshTokenStore) UpdateRefreshToken(ctx context.Context, handle string, token *models.RefreshToken, expectedVersion int) error {
+	lossy := copyRefreshToken(token)
+	s.flaw(lossy)
+	err := s.fakeRefreshTokenStore.UpdateRefreshToken(ctx, handle, lossy, expectedVersion)
+	if err == nil {
+		token.Version = lossy.Version
+	}
+	return err
+}
+
+// checkThenWriteBarrier is how long an update waits, after reading the
+// version, for a second update to read it too. It is generous so that a
+// loaded machine (parallel child processes, -race) still lets the second
+// concurrent update read the version in time; an update the barrier has
+// already released, or a store's first sequential update, waits at most
+// this long once.
+const checkThenWriteBarrier = 1 * time.Second
+
+// checkThenWriteRefreshTokenStore compares the version and writes the token
+// under two separate lock holds. Between them every update waits until a
+// second update has read the version (or checkThenWriteBarrier passes), so
+// concurrent updates under the same expected version deterministically all
+// see it match and more than one succeeds.
+type checkThenWriteRefreshTokenStore struct {
+	*fakeRefreshTokenStore
+	barrierMu sync.Mutex
+	readers   int
+	released  chan struct{}
+}
+
+func newCheckThenWriteRefreshTokenStore() *checkThenWriteRefreshTokenStore {
+	return &checkThenWriteRefreshTokenStore{fakeRefreshTokenStore: newFakeRefreshTokenStore(), released: make(chan struct{})}
+}
+
+func (s *checkThenWriteRefreshTokenStore) UpdateRefreshToken(ctx context.Context, handle string, token *models.RefreshToken, expectedVersion int) error {
+	s.mu.Lock()
+	current, ok := s.items[handle]
+	version := 0
+	if ok {
+		version = current.Version
+	}
+	s.mu.Unlock()
+
+	s.barrierMu.Lock()
+	s.readers++
+	if s.readers == 2 {
+		close(s.released)
+	}
+	s.barrierMu.Unlock()
+	select {
+	case <-s.released:
+	case <-time.After(checkThenWriteBarrier):
+	}
+
+	if !ok {
+		return storage.ErrNotFound
+	}
+	if version != expectedVersion {
+		return storage.ErrVersionConflict
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	stored := *token
+	stored.Version = expectedVersion + 1
+	s.items[handle] = &stored
+	token.Version = stored.Version
+	return nil
+}
+
+// lossyAuthorizationCodeStore stores a copy of every code without its proof
+// binding.
+type lossyAuthorizationCodeStore struct {
+	*fakeAuthorizationCodeStore
+}
+
+func (s *lossyAuthorizationCodeStore) StoreAuthorizationCode(ctx context.Context, handle string, code *models.AuthorizationCode) error {
+	lossy := *code
+	lossy.DPoPKeyThumbprint = ""
+	return s.fakeAuthorizationCodeStore.StoreAuthorizationCode(ctx, handle, &lossy)
+}
+
+// lossyClientRegistrationStore applies flaw to every client it reads back.
+// The fake decodes a fresh client on every read, so the flaw reaches neither
+// the caller's registration nor the stored row.
+type lossyClientRegistrationStore struct {
+	*fakeClientRegistrationStore
+	flaw func(*models.Client)
+}
+
+func (s *lossyClientRegistrationStore) FindClientRegistration(ctx context.Context, clientId string) (*models.ClientRegistration, error) {
+	registration, err := s.fakeClientRegistrationStore.FindClientRegistration(ctx, clientId)
+	if err != nil {
+		return nil, err
+	}
+	s.flaw(registration.Client)
+	return registration, nil
+}
+
+func (s *lossyClientRegistrationStore) FindClientById(ctx context.Context, clientId string) (*models.Client, error) {
+	registration, err := s.FindClientRegistration(ctx, clientId)
+	if err != nil {
+		return nil, err
+	}
+	return registration.Client, nil
+}
+
+func (s *lossyClientRegistrationStore) FindClientsByAllowedOrigin(ctx context.Context, origin string) ([]*models.Client, error) {
+	clients, err := s.fakeClientRegistrationStore.FindClientsByAllowedOrigin(ctx, origin)
+	if err != nil {
+		return nil, err
+	}
+	for _, client := range clients {
+		s.flaw(client)
+	}
+	return clients, nil
+}
+
+// noopSessionRemovalDeviceFlowStore removes nothing by session.
+type noopSessionRemovalDeviceFlowStore struct {
+	*fakeDeviceFlowStore
+}
+
+func (s *noopSessionRemovalDeviceFlowStore) RemoveDeviceCodesBySession(ctx context.Context, sessionId string) (int, error) {
+	return 0, nil
+}
+
+// removeAllDeviceFlowStore removes every record whatever the session.
+type removeAllDeviceFlowStore struct {
+	*fakeDeviceFlowStore
+}
+
+func (s *removeAllDeviceFlowStore) RemoveDeviceCodesBySession(ctx context.Context, sessionId string) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	count := len(s.rows)
+	clear(s.rows)
+	return count, nil
+}
+
+// storedSessionDeviceFlowStore indexes the session a record carries when it
+// is stored and removes by that index only, missing the session written when
+// the flow is approved.
+type storedSessionDeviceFlowStore struct {
+	*fakeDeviceFlowStore
+	indexMu   sync.Mutex
+	sessionOf map[string]string // device code -> session at store time
+}
+
+func newStoredSessionDeviceFlowStore() *storedSessionDeviceFlowStore {
+	return &storedSessionDeviceFlowStore{fakeDeviceFlowStore: newFakeDeviceFlowStore(), sessionOf: map[string]string{}}
+}
+
+func (s *storedSessionDeviceFlowStore) StoreDeviceAuthorization(ctx context.Context, deviceCode string, userCode string, data *models.DeviceCode) error {
+	if err := s.fakeDeviceFlowStore.StoreDeviceAuthorization(ctx, deviceCode, userCode, data); err != nil {
+		return err
+	}
+	s.indexMu.Lock()
+	defer s.indexMu.Unlock()
+	s.sessionOf[deviceCode] = data.SessionId
+	return nil
+}
+
+func (s *storedSessionDeviceFlowStore) RemoveDeviceCodesBySession(ctx context.Context, sessionId string) (int, error) {
+	if sessionId == "" {
+		return 0, nil
+	}
+	s.indexMu.Lock()
+	defer s.indexMu.Unlock()
+	count := 0
+	for deviceCode, indexed := range s.sessionOf {
+		if indexed != sessionId {
+			continue
+		}
+		delete(s.sessionOf, deviceCode)
+		if _, err := s.FindByDeviceCode(ctx, deviceCode); err != nil {
+			continue
+		}
+		if err := s.RemoveByDeviceCode(ctx, deviceCode); err != nil {
+			return count, err
+		}
+		count++
+	}
+	return count, nil
+}

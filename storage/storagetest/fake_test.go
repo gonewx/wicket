@@ -15,9 +15,9 @@ import (
 
 // The fake adapters below are minimal independent store adapters. They
 // serve two purposes: they prove the suite passes against an adapter that
-// shares nothing with the in-repo stores, and they are the vehicles for the
-// discriminative-power self-proof (each MUST case has a deliberately broken
-// variant that the suite must catch).
+// shares nothing with the in-repo stores, and they are what the flawed
+// doubles of selfcheck_test.go wrap to prove that the suite's MUST cases
+// reject an adapter that loses a field or compares versions non-atomically.
 
 type fakeAuthorizationCodeStore struct {
 	mu    sync.Mutex
@@ -223,8 +223,8 @@ func (s *fakeRefreshTokenStore) ConformsTo() string {
 }
 
 // TestFakeAuthorizationCodeStoreConformanceE2E runs the full suite against an
-// independent minimal adapter. This is the reference run the discriminative
-// rounds below must stay green on.
+// independent minimal adapter. This is the reference run; the flawed
+// doubles in selfcheck_test.go are checked against it in child processes.
 func TestFakeAuthorizationCodeStoreConformanceE2E(t *testing.T) {
 	RunAuthorizationCodeStoreSuite(t, func() storage.AuthorizationCodeStore {
 		return newFakeAuthorizationCodeStore()

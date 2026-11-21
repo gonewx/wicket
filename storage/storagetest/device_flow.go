@@ -272,6 +272,83 @@ func RunDeviceFlowStoreSuite(t *testing.T, newStore func() storage.DeviceFlowSto
 			t.Fatalf("RemoveByDeviceCode(already removed) = %v, want nil", err)
 		}
 	})
+	// The session of a device-flow record is usually written when the user
+	// approves the flow, through UpdateByUserCode, not when the record is
+	// first stored. A removal by session must select both kinds of record,
+	// and must remove each one's device code and user code together.
+	mustCase(t, "RemoveBySessionIsolated", func(t *testing.T) {
+		t.Parallel()
+		store := newStore()
+		atStore := newDeviceCode("client-a")
+		atStore.SessionId = "session-1"
+		if err := store.StoreDeviceAuthorization(context.Background(), "device-s1-stored", "user-s1-stored", atStore); err != nil {
+			t.Fatalf("store device-s1-stored: %v", err)
+		}
+		if err := store.StoreDeviceAuthorization(context.Background(), "device-s1-approved", "user-s1-approved", newDeviceCode("client-a")); err != nil {
+			t.Fatalf("store device-s1-approved: %v", err)
+		}
+		approved := newDeviceCode("client-a")
+		approved.IsAuthorized = true
+		approved.AuthorizedScopes = []string{"openid"}
+		approved.SessionId = "session-1"
+		if err := store.UpdateByUserCode(context.Background(), "user-s1-approved", approved); err != nil {
+			t.Fatalf("approve user-s1-approved: %v", err)
+		}
+		other := newDeviceCode("client-a")
+		other.SessionId = "session-2"
+		if err := store.StoreDeviceAuthorization(context.Background(), "device-s2", "user-s2", other); err != nil {
+			t.Fatalf("store device-s2: %v", err)
+		}
+		if err := store.StoreDeviceAuthorization(context.Background(), "device-none", "user-none", newDeviceCode("client-a")); err != nil {
+			t.Fatalf("store device-none: %v", err)
+		}
+
+		count, err := store.RemoveDeviceCodesBySession(context.Background(), "session-1")
+		expectRemovedCount(t, count, err, 2)
+		for _, suffix := range []string{"s1-stored", "s1-approved"} {
+			if _, err := store.FindByDeviceCode(context.Background(), "device-"+suffix); !errors.Is(err, storage.ErrNotFound) {
+				t.Fatalf("FindByDeviceCode(device-%s) after removal = %v, want ErrNotFound", suffix, err)
+			}
+			if _, err := store.FindByUserCode(context.Background(), "user-"+suffix); !errors.Is(err, storage.ErrNotFound) {
+				t.Fatalf("FindByUserCode(user-%s) after removal = %v, want ErrNotFound", suffix, err)
+			}
+		}
+		for _, suffix := range []string{"s2", "none"} {
+			if _, err := store.FindByDeviceCode(context.Background(), "device-"+suffix); err != nil {
+				t.Fatalf("device code device-%s outside the session removed: %v", suffix, err)
+			}
+			if _, err := store.FindByUserCode(context.Background(), "user-"+suffix); err != nil {
+				t.Fatalf("user code user-%s outside the session removed: %v", suffix, err)
+			}
+		}
+		count, err = store.RemoveDeviceCodesBySession(context.Background(), "session-1")
+		expectRemovedCount(t, count, err, 0)
+	})
+	mustCase(t, "ScopedRemoveEmptyArgumentMatchesNothing", func(t *testing.T) {
+		t.Parallel()
+		store := newStore()
+		blank := newDeviceCode("client-a")
+		blank.SessionId = ""
+		if err := store.StoreDeviceAuthorization(context.Background(), "device-blank", "user-blank", blank); err != nil {
+			t.Fatalf("store: %v", err)
+		}
+		count, err := store.RemoveDeviceCodesBySession(context.Background(), "")
+		expectRemovedCount(t, count, err, 0)
+		if _, err := store.FindByDeviceCode(context.Background(), "device-blank"); err != nil {
+			t.Fatalf("record without a session removed by an empty argument (device code): %v", err)
+		}
+		if _, err := store.FindByUserCode(context.Background(), "user-blank"); err != nil {
+			t.Fatalf("record without a session removed by an empty argument (user code): %v", err)
+		}
+	})
+	mustCase(t, "NoBackgroundGoroutinesScopedRemoval", func(t *testing.T) {
+		runNoBackgroundGoroutinesCase(t, newStore, func(store storage.DeviceFlowStore) {
+			data := newDeviceCode("client-a")
+			data.SessionId = "session-1"
+			_ = store.StoreDeviceAuthorization(context.Background(), "dev-1", "user-1", data)
+			_, _ = store.RemoveDeviceCodesBySession(context.Background(), "session-1")
+		})
+	})
 	cfg.maybeAssertConformsTo(t, "ConformsToCredential", newStore())
 }
 

@@ -192,6 +192,29 @@ func (s *MemoryDeviceFlowStore) RemoveByDeviceCode(ctx context.Context, deviceCo
 	return nil
 }
 
+// RemoveDeviceCodesBySession deletes every record whose SessionId equals
+// sessionId, removing its device code and user code together, and returns how
+// many records were removed. An empty sessionId matches nothing.
+func (s *MemoryDeviceFlowStore) RemoveDeviceCodesBySession(ctx context.Context, sessionId string) (int, error) {
+	if sessionId == "" {
+		return 0, nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	count := 0
+	for deviceCode, userCode := range s.userByDevice {
+		data := s.byDeviceCode[deviceCode]
+		if data == nil || data.SessionId != sessionId {
+			continue
+		}
+		delete(s.byDeviceCode, deviceCode)
+		delete(s.userByDevice, deviceCode)
+		delete(s.byUserCode, userCode)
+		count++
+	}
+	return count, nil
+}
+
 func (s *MemoryDeviceFlowStore) RemoveExpired(ctx context.Context, cutoff time.Time) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

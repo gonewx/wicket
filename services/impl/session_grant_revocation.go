@@ -16,11 +16,15 @@ import (
 )
 
 // SessionGrantRevoker removes what a browser session left behind once another
-// user signs in on it: the authorization codes, refresh tokens and reference
+// user signs in on it: the authorization codes, the device codes approved
+// within the session and not yet redeemed, the refresh tokens and reference
 // tokens issued within the session, and the persisted grants recorded for
-// it. Grants of other sessions are not touched.
+// it. Grants of other sessions are not touched. Unredeemed credentials go
+// first (authorization codes, then device codes), before the refresh and
+// reference tokens they may yield on redemption.
 type SessionGrantRevoker struct {
 	codes     storage.AuthorizationCodeStore
+	devices   storage.DeviceFlowStore
 	refresh   storage.RefreshTokenStore
 	reference storage.ReferenceTokenStore
 	persisted storage.PersistedGrantStore
@@ -31,12 +35,13 @@ type SessionGrantRevoker struct {
 // is skipped.
 func NewSessionGrantRevoker(
 	codes storage.AuthorizationCodeStore,
+	devices storage.DeviceFlowStore,
 	refresh storage.RefreshTokenStore,
 	reference storage.ReferenceTokenStore,
 	persisted storage.PersistedGrantStore,
 	logger *slog.Logger,
 ) *SessionGrantRevoker {
-	return &SessionGrantRevoker{codes: codes, refresh: refresh, reference: reference, persisted: persisted, logger: logger}
+	return &SessionGrantRevoker{codes: codes, devices: devices, refresh: refresh, reference: reference, persisted: persisted, logger: logger}
 }
 
 // Revoke removes the grants bound to sessionId from every store. Each store
@@ -55,7 +60,7 @@ func (r *SessionGrantRevoker) Revoke(ctx context.Context, sessionId, formerSubje
 	ctx = context.WithoutCancel(ctx)
 
 	// A count of -1 marks a store the revoker was not given.
-	codes, refresh, reference := -1, -1, -1
+	codes, devices, refresh, reference := -1, -1, -1, -1
 	var errs []error
 	var failures []string
 	fail := func(store string, err error) {
@@ -67,6 +72,13 @@ func (r *SessionGrantRevoker) Revoke(ctx context.Context, sessionId, formerSubje
 		codes = n
 		if err != nil {
 			fail("authorization codes", err)
+		}
+	}
+	if r.devices != nil {
+		n, err := r.devices.RemoveDeviceCodesBySession(ctx, sessionId)
+		devices = n
+		if err != nil {
+			fail("device codes", err)
 		}
 	}
 	if r.refresh != nil {
@@ -97,6 +109,7 @@ func (r *SessionGrantRevoker) Revoke(ctx context.Context, sessionId, formerSubje
 		slog.String("sessionIdPrefix", sessionIdPrefix(sessionId)),
 		slog.String("formerSubject", formerSubject),
 		slog.Int("authorizationCodes", codes),
+		slog.Int("deviceCodes", devices),
 		slog.Int("refreshTokens", refresh),
 		slog.Int("referenceTokens", reference),
 	}

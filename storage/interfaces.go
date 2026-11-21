@@ -194,6 +194,18 @@ type DeviceFlowStore interface {
 	// with its user code. Removing a device code that does not exist returns
 	// nil.
 	RemoveByDeviceCode(ctx context.Context, deviceCode string) error
+	// RemoveDeviceCodesBySession deletes every device-flow record whose
+	// SessionId equals sessionId and returns how many were removed. The count
+	// is in authorization records: one record carries both its device code
+	// and its user code and counts once. A session written when the flow is
+	// approved (through UpdateByUserCode) matches the same way as one present
+	// at StoreDeviceAuthorization. A removed record misses with ErrNotFound
+	// through both FindByDeviceCode and FindByUserCode. Zero matches return
+	// (0, nil); an empty sessionId matches nothing (records without a session
+	// are never selected). An adapter without transactions may complete
+	// partially but must then return an error. Context semantics are those of
+	// every other method.
+	RemoveDeviceCodesBySession(ctx context.Context, sessionId string) (int, error)
 	// RemoveExpired removes device-flow records whose creation time plus
 	// lifetime precedes cutoff, returning how many were removed. It reclaims
 	// space only; expiry judgement remains on the core side.

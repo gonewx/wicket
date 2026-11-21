@@ -20,8 +20,8 @@ const sessionCookieDataProtectionSeamName = "session cookie data protection"
 
 // SetRevokeGrantsOnSessionSubjectChange declares whether the grants issued
 // within a browser session are revoked once a different user signs in on
-// that session: its authorization codes, refresh tokens, reference tokens and
-// persisted grants. Grants of other sessions are kept, and a failed
+// that session: its authorization codes, the device codes approved within it,
+// its refresh tokens, reference tokens and persisted grants. Grants of other sessions are kept, and a failed
 // revocation is logged without failing the sign-in. It requires server-side
 // sessions; without them it does nothing at request time. Refresh tokens
 // record their session only while this is declared, so a refresh token

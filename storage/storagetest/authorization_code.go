@@ -319,6 +319,33 @@ func RunAuthorizationCodeStoreSuite(t *testing.T, newStore func() storage.Author
 			_, _ = store.RemoveAuthorizationCodesByClient(context.Background(), "client-a")
 		})
 	})
+	// Derived from: https://www.rfc-editor.org/rfc/rfc9449#section-10
+	// A code bound to a DPoP key is redeemed only with a proof made with that
+	// key; an adapter that loses the binding lets any key redeem the code.
+	// The thumbprint must survive both the read and the take.
+	mustCase(t, "ProofBindingRoundTrips", func(t *testing.T) {
+		t.Parallel()
+		store := newStore()
+		code := newAuthorizationCode("client-a")
+		code.DPoPKeyThumbprint = "code-key-thumbprint"
+		if err := store.StoreAuthorizationCode(context.Background(), "handle-1", code); err != nil {
+			t.Fatalf("store: %v", err)
+		}
+		got, err := store.GetAuthorizationCode(context.Background(), "handle-1")
+		if err != nil {
+			t.Fatalf("Get: %v", err)
+		}
+		if got.DPoPKeyThumbprint != "code-key-thumbprint" {
+			t.Fatalf("Get DPoPKeyThumbprint = %q, want %q", got.DPoPKeyThumbprint, "code-key-thumbprint")
+		}
+		taken, err := store.TakeAuthorizationCode(context.Background(), "handle-1")
+		if err != nil {
+			t.Fatalf("Take: %v", err)
+		}
+		if taken.DPoPKeyThumbprint != "code-key-thumbprint" {
+			t.Fatalf("Take DPoPKeyThumbprint = %q, want %q", taken.DPoPKeyThumbprint, "code-key-thumbprint")
+		}
+	})
 	cfg.maybeAssertConformsTo(t, "ConformsToCredential", newStore())
 }
 
