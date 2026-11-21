@@ -43,17 +43,40 @@ func newHandler(services di.ClientRegistrationServices, options Options) *handle
 	return &handler{services: services, options: options}
 }
 
-// Process answers a client registration request: POST with a JSON object
-// of client metadata. The request is first submitted to the admission
-// policy, then its metadata is mapped onto a client, which has to pass the
-// client configuration validator before credentials are issued and it is
-// stored.
+// Process serves the client registration endpoint and, on the same route
+// with the client_id query parameter, the client configuration endpoint
+// (RFC 7592 section 2). POST registers a client whatever its query; GET
+// reads and PUT updates the configuration of the client the query names.
 func (h *handler) Process(w http.ResponseWriter, r *http.Request) error {
-	if r.Method != http.MethodPost {
+	// The query alone names the client: the form helpers would read a PUT
+	// body.
+	clientId := r.URL.Query().Get(memberClientId)
+	switch {
+	case r.Method == http.MethodPost:
+		return h.registerClient(w, r)
+	case clientId == "":
 		w.Header().Set("Allow", http.MethodPost)
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return nil
+	case r.Method == http.MethodGet:
+		return h.readClient(w, r, clientId)
+	case r.Method == http.MethodPut:
+		return h.updateClient(w, r, clientId)
+	default:
+		// RFC 7592 section 2.3: a server that does not support deletion
+		// answers 405.
+		w.Header().Set("Allow", http.MethodGet+", "+http.MethodPut)
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return nil
 	}
+}
+
+// registerClient answers a client registration request: POST with a JSON
+// object of client metadata. The request is first submitted to the
+// admission policy, then its metadata is mapped onto a client, which has to
+// pass the client configuration validator before credentials are issued and
+// it is stored.
+func (h *handler) registerClient(w http.ResponseWriter, r *http.Request) error {
 	if !hasJsonContentType(r) {
 		w.WriteHeader(http.StatusUnsupportedMediaType)
 		return nil
@@ -104,14 +127,21 @@ func (h *handler) Process(w http.ResponseWriter, r *http.Request) error {
 		writeServerError(w)
 		return nil
 	}
+	h.writeClientInformation(w, http.StatusCreated, response)
+	return nil
+}
+
+// writeClientInformation writes a client information response (RFC 7591
+// section 3.2.1, RFC 7592 section 3). The status is written first, so a
+// failure to write the body is only logged.
+func (h *handler) writeClientInformation(w http.ResponseWriter, status int, response map[string]any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Pragma", "no-cache")
-	w.WriteHeader(http.StatusCreated)
+	w.WriteHeader(status)
 	if err := json.NewEncoder(w).Encode(response); err != nil {
-		h.logError("client registration response could not be written", err)
+		h.logError("client information response could not be written", err)
 	}
-	return nil
 }
 
 // validate submits client to the client configuration validator the
@@ -155,17 +185,28 @@ func issueCredentials(registered *registeredClient) (issuedCredentials, error) {
 	}
 	registered.client.ClientId = clientId
 	if registered.issueSecret {
-		credentials.secret, err = newCredential()
+		credentials.secret, err = issueSecret(registered.client)
 		if err != nil {
 			return credentials, err
 		}
-		stored := models.NewSecret()
-		stored.Type = wicket.SecretTypesSharedSecret
-		stored.Value = utils.Sha256(credentials.secret)
-		registered.client.ClientSecrets = []*models.Secret{stored}
 	}
 	credentials.accessToken, err = newCredential()
 	return credentials, err
+}
+
+// issueSecret gives a client a fresh client secret as its only secret,
+// stored hashed and without expiration, and returns the secret in clear
+// text.
+func issueSecret(client *models.Client) (string, error) {
+	secret, err := newCredential()
+	if err != nil {
+		return "", err
+	}
+	stored := models.NewSecret()
+	stored.Type = wicket.SecretTypesSharedSecret
+	stored.Value = utils.Sha256(secret)
+	client.ClientSecrets = []*models.Secret{stored}
+	return secret, nil
 }
 
 // register stores a validated client with the digest of its registration
@@ -202,15 +243,23 @@ func (h *handler) register(r *http.Request, client *models.Client, credentials i
 		return nil, errors.New("every client identifier drawn was taken")
 	}
 
-	response := clientMetadata(client)
+	return h.clientInformation(registration, credentials), nil
+}
+
+// clientInformation is the client information response of a stored
+// registration: the metadata of its client, when the client identifier was
+// issued, the registration access token and the client configuration
+// endpoint, and the client secret when the request issued one.
+func (h *handler) clientInformation(registration *models.ClientRegistration, credentials issuedCredentials) map[string]any {
+	response := clientMetadata(registration.Client)
 	response[memberClientIdIssuedAt] = registration.RegistrationTime.Unix()
 	if credentials.secret != "" {
 		response[memberClientSecret] = credentials.secret
 		response[memberClientSecretExpiresAt] = 0
 	}
 	response[memberRegistrationAccessToken] = credentials.accessToken
-	response[memberRegistrationClientUri] = registrationClientUri(h.services.BaseUrl, client.ClientId)
-	return response, nil
+	response[memberRegistrationClientUri] = registrationClientUri(h.services.BaseUrl, registration.Client.ClientId)
+	return response
 }
 
 // registrationClientUri is the client configuration endpoint of a client:
@@ -248,9 +297,10 @@ func bearerToken(r *http.Request) string {
 	return strings.TrimSpace(token)
 }
 
-// writeUnauthorized refuses a request the admission policy did not admit
-// (RFC 6750 section 3): a request without a token is challenged without an
-// error code, a request with a refused token with invalid_token.
+// writeUnauthorized refuses a request the admission policy did not admit,
+// or a client configuration request whose registration access token is not
+// accepted (RFC 6750 section 3): a request without a token is challenged
+// without an error code, a request with a refused token with invalid_token.
 func writeUnauthorized(w http.ResponseWriter, presentedToken bool) {
 	challenge := "Bearer"
 	if presentedToken {

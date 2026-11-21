@@ -430,7 +430,7 @@ v0.5.0 把一批端口变更合在一个大版本里发出：`storagetest`、`se
 6. **`ConformsTo()` 改返回 `2.0.0`。** 通过 2.0.0 套件后，每个 `storage` / `session` / `keymgmt` store 类型都改返回 `2.0.0`。
 7. **`replaytest` 不变。** 重放登记适配器继续返回 `replaytest.SuiteVersion`（`1.0.0`），宿主对它单独比较。
 
-宿主侧（不涉及适配器）：client store 缝与 authorization parameters message store 缝为可选缝；PAR 与 client 注册的缝为特性条件必需缝，`AllowInMemoryFallback()` 不豁免；PAR 数据保护缝拒绝默认实现且无回退；`ValidatingClientStore` 对缺失返回 `storage.ErrNotFound`、校验失败返回包 `storage.ErrInvalidClientConfiguration` 的错误；凭证兑换与内省路径据此做存在性闸门。RFC 7592 读时轮换所依赖的「带期望 `Revision` 的更新」语义已在可写 client 端口中交付，轮换本身随后续版本的 RFC 7592 管理端点落地。
+宿主侧（不涉及适配器）：client store 缝与 authorization parameters message store 缝为可选缝；PAR 与 client 注册的缝为特性条件必需缝，`AllowInMemoryFallback()` 不豁免；PAR 数据保护缝拒绝默认实现且无回退；`ValidatingClientStore` 对缺失返回 `storage.ErrNotFound`、校验失败返回包 `storage.ErrInvalidClientConfiguration` 的错误；凭证兑换与内省路径据此做存在性闸门。RFC 7592 的读取（读时轮换 secret）与更新都经可写 client 端口的「带期望 `Revision` 的更新」写回，冲突时重新加载重试，见 [API 契约](./api-contracts.md)「客户端配置的读取与更新（RFC 7592）」。
 
 ## AD-21 约束：为多 issuer 留余地
 
