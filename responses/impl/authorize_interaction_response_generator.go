@@ -34,8 +34,14 @@ type AuthorizeInteractionResponseGenerator struct {
 	store   storage.AuthorizationParametersMessageStore
 
 	// loginHandler and consentHandler are the substitutable stages Handle composes.
-	// They default to this generator's own methods; a caller may replace either to
-	// contribute a custom interaction result, which Handle then classifies.
+	// NewAuthorizeInteractionResponseGenerator binds them to this generator's own
+	// HandleLogin and HandleConsent; a caller may replace either to contribute a
+	// custom interaction result, which Handle then classifies. A nil handler means
+	// the default stage: Handle falls back to the generator's own method at the
+	// call site (without writing the field back) instead of panicking. The other
+	// dependencies (logger, clock, options, consent, profile) still come only from
+	// NewAuthorizeInteractionResponseGenerator; a path that reaches one left nil
+	// still panics.
 	loginHandler   func(context.Context, *validators_models.ValidatedAuthorizeRequest) *responses_models.InteractionResponse
 	consentHandler func(context.Context, *validators_models.ValidatedAuthorizeRequest, *messages.ConsentResponse) *responses_models.InteractionResponse
 
@@ -82,7 +88,11 @@ func (g *AuthorizeInteractionResponseGenerator) Handle(ctx context.Context, req 
 	if creation := g.handleAccountCreation(req); creation != nil {
 		return creation
 	}
-	login := g.loginHandler(ctx, req)
+	loginHandler := g.loginHandler
+	if loginHandler == nil {
+		loginHandler = g.HandleLogin
+	}
+	login := loginHandler(ctx, req)
 	if promptNone(req) {
 		if login.IsRedirect() {
 			return &responses_models.InteractionResponse{Error: wicket.AuthorizeErrorsInteractionRequired}
@@ -102,7 +112,11 @@ func (g *AuthorizeInteractionResponseGenerator) Handle(ctx context.Context, req 
 		return unmet
 	}
 
-	result := g.consentHandler(ctx, req, consent)
+	consentHandler := g.consentHandler
+	if consentHandler == nil {
+		consentHandler = g.HandleConsent
+	}
+	result := consentHandler(ctx, req, consent)
 	if promptNone(req) && result.IsConsent {
 		return &responses_models.InteractionResponse{Error: wicket.AuthorizeErrorsConsentRequired}
 	}
