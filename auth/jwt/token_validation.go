@@ -24,6 +24,16 @@ type SecurityToken interface {
 	ValidFrom() time.Time
 }
 
+// IssuedAtProvider is an optional face a SecurityToken may implement to expose
+// its issued-at (iat) instant. The handler populates the authentication
+// properties' Issued value only when the validated token implements it and
+// reports the claim as present.
+type IssuedAtProvider interface {
+	// IssuedAt reports the instant the token was issued and whether the iat
+	// claim is present.
+	IssuedAt() (time.Time, bool)
+}
+
 // SecurityTokenValidator reads and validates a bearer token. The handler holds
 // an ordered list of validators and uses the first one that can read a given
 // token.
@@ -35,7 +45,9 @@ type SecurityTokenValidator interface {
 	// ValidateToken validates the token against the supplied parameters. On
 	// success it returns the resulting principal and the validated token. A nil
 	// principal signals that no subject could be established. A non-nil error
-	// signals a validation failure; the handler moves on to the next validator.
+	// signals a validation failure; the handler moves on to the next validator
+	// and, when no validator succeeds, reports the last such failure (raising
+	// the AuthenticationFailed event) rather than a generic message.
 	ValidateToken(token string, parameters *TokenValidationParameters) (*claims.ClaimsPrincipal, SecurityToken, error)
 }
 

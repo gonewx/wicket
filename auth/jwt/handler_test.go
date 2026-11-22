@@ -4,6 +4,7 @@
 package jwt_test
 
 import (
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -382,4 +383,357 @@ func TestMiddlewareResultFromContext(t *testing.T) {
 			}
 		})
 	}
+}
+
+// authenticate drives the handler directly (no middleware) so the raw
+// authentication result, including its Failure, is observable.
+func authenticate(t *testing.T, opts *jwt.Options, authHeader string) (*auth.Result, error) {
+	t.Helper()
+	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	if authHeader != "" {
+		request.Header.Set("Authorization", authHeader)
+	}
+	handler := jwt.NewHandler(staticOptionsMonitor{opts: opts}, discardLogger(), svcimpl.SystemClock{})
+	require.NoError(t, handler.Initialize(request, httptest.NewRecorder(), auth.NewScheme(jwt.AuthenticationScheme, "handler")))
+	return handler.Authenticate()
+}
+
+// stubValidator reads every token and fails validation with a fixed error.
+type stubValidator struct{ err error }
+
+func (v stubValidator) CanReadToken(string) bool { return true }
+func (v stubValidator) ValidateToken(string, *jwt.TokenValidationParameters) (*claims.ClaimsPrincipal, jwt.SecurityToken, error) {
+	return nil, nil, v.err
+}
+
+// TestBearerFailureSurfacesRealError covers DW-222: a genuine validation
+// failure is reported as-is and raises OnAuthenticationFailed exactly once.
+func TestBearerFailureSurfacesRealError(t *testing.T) {
+	t.Parallel()
+
+	signingKey := newSigningKey(t, strings.Repeat("a", 128), testKid)
+	wrongKey := newSigningKey(t, strings.Repeat("b", 128), testKid)
+
+	tests := map[string]struct {
+		token        func() string
+		wantContains string
+	}{
+		"expired": {
+			token: func() string {
+				return signToken(t, signingKey, func(tok jwxjwt.Token) {
+					_ = tok.Set(jwxjwt.ExpirationKey, time.Now().Add(-1*time.Hour))
+				})
+			},
+			wantContains: "\"exp\"",
+		},
+		"foreign signature": {
+			token:        func() string { return signToken(t, wrongKey, nil) },
+			wantContains: "verif",
+		},
+		"issuer mismatch": {
+			token: func() string {
+				return signToken(t, signingKey, func(tok jwxjwt.Token) {
+					_ = tok.Set(jwxjwt.IssuerKey, "attacker.example.com")
+				})
+			},
+			wantContains: "\"iss\"",
+		},
+		"jwt-shaped but not a jwt": {
+			token:        func() string { return "abc.def.ghi" },
+			wantContains: "failed to parse",
+		},
+	}
+
+	for name, tc := range tests {
+		tc := tc
+		token := tc.token
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			var calls int
+			var seen error
+			opts := newTestOptions(t, keySet(t, signingKey), func(o *jwt.Options) {
+				events := jwt.NewEvents()
+				events.OnAuthenticationFailed = func(ctx *jwt.FailedContext) error {
+					calls++
+					seen = ctx.Error
+					return nil
+				}
+				o.SetEvents(events)
+			})
+
+			result, err := authenticate(t, opts, "Bearer "+token())
+			require.NoError(t, err)
+			require.NotNil(t, result.Failure)
+			require.NotEqual(t, "No SecurityTokenValidator available for token.", result.Failure.Error())
+			require.Equal(t, 1, calls)
+			require.NotNil(t, seen)
+			require.ErrorIs(t, result.Failure, seen)
+			require.Contains(t, result.Failure.Error(), tc.wantContains)
+
+			response := serve(t, opts, "Bearer "+token(), protectedEndpoint())
+			require.Equal(t, http.StatusUnauthorized, response.Code)
+		})
+	}
+}
+
+// TestBearerFailureEventOutcomes covers the event's ability to replace the
+// failure result or abort with its own error.
+func TestBearerFailureEventOutcomes(t *testing.T) {
+	t.Parallel()
+
+	signingKey := newSigningKey(t, strings.Repeat("a", 128), testKid)
+	wrongKey := newSigningKey(t, strings.Repeat("b", 128), testKid)
+	token := signToken(t, wrongKey, nil)
+
+	t.Run("event error is returned", func(t *testing.T) {
+		t.Parallel()
+		boom := errors.New("boom")
+		opts := newTestOptions(t, keySet(t, signingKey), func(o *jwt.Options) {
+			events := jwt.NewEvents()
+			events.OnAuthenticationFailed = func(*jwt.FailedContext) error { return boom }
+			o.SetEvents(events)
+		})
+		result, err := authenticate(t, opts, "Bearer "+token)
+		require.Nil(t, result)
+		require.ErrorIs(t, err, boom)
+	})
+
+	t.Run("event result is returned", func(t *testing.T) {
+		t.Parallel()
+		opts := newTestOptions(t, keySet(t, signingKey), func(o *jwt.Options) {
+			events := jwt.NewEvents()
+			events.OnAuthenticationFailed = func(ctx *jwt.FailedContext) error {
+				ctx.NoResult()
+				return nil
+			}
+			o.SetEvents(events)
+		})
+		result, err := authenticate(t, opts, "Bearer "+token)
+		require.NoError(t, err)
+		require.Nil(t, result.Failure)
+		require.True(t, result.None)
+	})
+}
+
+// TestBearerFailureReportsLastValidatorError covers multiple readable
+// validators that all fail: the last error wins.
+func TestBearerFailureReportsLastValidatorError(t *testing.T) {
+	t.Parallel()
+
+	first, second := errors.New("first"), errors.New("second")
+	var seen error
+	opts := newTestOptions(t, nil, func(o *jwt.Options) {
+		o.SecurityTokenValidators = []jwt.SecurityTokenValidator{stubValidator{first}, stubValidator{second}}
+		events := jwt.NewEvents()
+		events.OnAuthenticationFailed = func(ctx *jwt.FailedContext) error { seen = ctx.Error; return nil }
+		o.SetEvents(events)
+	})
+
+	result, err := authenticate(t, opts, "Bearer anything")
+	require.NoError(t, err)
+	require.ErrorIs(t, result.Failure, second)
+	require.ErrorIs(t, seen, second)
+}
+
+// TestBearerNoReadableValidatorKeepsGenericFailure covers the no-real-error
+// path: the generic failure text is kept and no failure event is raised.
+func TestBearerNoReadableValidatorKeepsGenericFailure(t *testing.T) {
+	t.Parallel()
+
+	var calls int
+	opts := newTestOptions(t, nil, func(o *jwt.Options) {
+		events := jwt.NewEvents()
+		events.OnAuthenticationFailed = func(*jwt.FailedContext) error { calls++; return nil }
+		o.SetEvents(events)
+	})
+
+	result, err := authenticate(t, opts, "Bearer not-a-jwt")
+	require.NoError(t, err)
+	require.EqualError(t, result.Failure, "No SecurityTokenValidator available for token.")
+	require.Zero(t, calls)
+}
+
+// TestTokenValidatedRejectionFails covers DW-223: an OnTokenValidated error
+// fails authentication immediately instead of trying the next validator.
+func TestTokenValidatedRejectionFails(t *testing.T) {
+	t.Parallel()
+
+	signingKey := newSigningKey(t, strings.Repeat("a", 128), testKid)
+	rejected := errors.New("rejected")
+	var validatedCalls, failedCalls int
+	opts := newTestOptions(t, keySet(t, signingKey), func(o *jwt.Options) {
+		o.SecurityTokenValidators = []jwt.SecurityTokenValidator{jwt.NewSecurityTokenHandler(), jwt.NewSecurityTokenHandler()}
+		events := jwt.NewEvents()
+		events.OnTokenValidated = func(*jwt.TokenValidatedContext) error { validatedCalls++; return rejected }
+		events.OnAuthenticationFailed = func(*jwt.FailedContext) error { failedCalls++; return nil }
+		o.SetEvents(events)
+	})
+
+	result, err := authenticate(t, opts, "Bearer "+signToken(t, signingKey, nil))
+	require.NoError(t, err)
+	require.ErrorIs(t, result.Failure, rejected)
+	require.Equal(t, 1, validatedCalls)
+	require.Zero(t, failedCalls)
+
+	response := serve(t, opts, "Bearer "+signToken(t, signingKey, nil), protectedEndpoint())
+	require.Equal(t, http.StatusUnauthorized, response.Code)
+}
+
+// TestBearerTokenWhitespaceTolerance covers DW-224: surrounding whitespace in
+// the header or the event-supplied token does not break authentication.
+func TestBearerTokenWhitespaceTolerance(t *testing.T) {
+	t.Parallel()
+
+	signingKey := newSigningKey(t, strings.Repeat("a", 128), testKid)
+
+	t.Run("double space after Bearer", func(t *testing.T) {
+		t.Parallel()
+		opts := newTestOptions(t, keySet(t, signingKey), nil)
+		response := serve(t, opts, "Bearer  "+signToken(t, signingKey, nil), protectedEndpoint())
+		require.Equal(t, http.StatusOK, response.Code)
+	})
+
+	t.Run("event token with whitespace", func(t *testing.T) {
+		t.Parallel()
+		token := signToken(t, signingKey, nil)
+		opts := newTestOptions(t, keySet(t, signingKey), func(o *jwt.Options) {
+			events := jwt.NewEvents()
+			events.OnMessageReceived = func(ctx *jwt.MessageReceivedContext) error {
+				ctx.Token = " " + token + " "
+				return nil
+			}
+			o.SetEvents(events)
+		})
+		response := serve(t, opts, "", protectedEndpoint())
+		require.Equal(t, http.StatusOK, response.Code)
+	})
+}
+
+// TestBearerNilValidatorIsSkipped covers DW-227: a nil validator entry is
+// skipped rather than dereferenced.
+func TestBearerNilValidatorIsSkipped(t *testing.T) {
+	t.Parallel()
+
+	signingKey := newSigningKey(t, strings.Repeat("a", 128), testKid)
+	opts := newTestOptions(t, keySet(t, signingKey), func(o *jwt.Options) {
+		o.SecurityTokenValidators = []jwt.SecurityTokenValidator{nil, jwt.NewSecurityTokenHandler()}
+	})
+	response := serve(t, opts, "Bearer "+signToken(t, signingKey, nil), protectedEndpoint())
+	require.Equal(t, http.StatusOK, response.Code)
+}
+
+// TestBearerEventsFallback covers DW-227: an events value that is not a
+// non-nil *Events falls back to the defaults instead of panicking.
+func TestBearerEventsFallback(t *testing.T) {
+	t.Parallel()
+
+	signingKey := newSigningKey(t, strings.Repeat("a", 128), testKid)
+	tests := map[string]any{
+		"wrong type":  "not-events",
+		"nil *Events": (*jwt.Events)(nil),
+	}
+	for name, events := range tests {
+		events := events
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			opts := newTestOptions(t, keySet(t, signingKey), func(o *jwt.Options) { o.SetEvents(events) })
+			response := serve(t, opts, "Bearer "+signToken(t, signingKey, nil), protectedEndpoint())
+			require.Equal(t, http.StatusOK, response.Code)
+		})
+	}
+}
+
+// TestBearerIssuedFromIssuedAt covers DW-229: Properties.Issued is taken from
+// iat (not nbf) and left unset when iat is absent.
+func TestBearerIssuedFromIssuedAt(t *testing.T) {
+	t.Parallel()
+
+	signingKey := newSigningKey(t, strings.Repeat("a", 128), testKid)
+	iat := time.Now().Add(-2 * time.Minute).Truncate(time.Second)
+
+	tests := map[string]struct {
+		mutate     func(jwxjwt.Token)
+		wantIssued *time.Time
+	}{
+		"iat without nbf": {
+			mutate:     func(tok jwxjwt.Token) { _ = tok.Set(jwxjwt.IssuedAtKey, iat) },
+			wantIssued: &iat,
+		},
+		"no iat": {
+			mutate: func(tok jwxjwt.Token) {
+				_ = tok.Set(jwxjwt.NotBeforeKey, time.Now().Add(-time.Minute))
+			},
+		},
+	}
+
+	for name, tc := range tests {
+		tc := tc
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			opts := newTestOptions(t, keySet(t, signingKey), nil)
+			result, err := authenticate(t, opts, "Bearer "+signToken(t, signingKey, tc.mutate))
+			require.NoError(t, err)
+			require.True(t, result.Succeeded())
+			issued := result.Properties.Issued()
+			if tc.wantIssued == nil {
+				require.Nil(t, issued)
+				return
+			}
+			require.NotNil(t, issued)
+			require.True(t, issued.Equal(*tc.wantIssued), "Issued = %v, want %v", issued, tc.wantIssued)
+		})
+	}
+}
+
+// plainToken is a SecurityToken that does not implement IssuedAtProvider.
+type plainToken struct{}
+
+func (plainToken) ValidTo() time.Time   { return time.Now().Add(time.Hour) }
+func (plainToken) ValidFrom() time.Time { return time.Now().Add(-time.Hour) }
+
+// plainValidator accepts every token and returns a plainToken.
+type plainValidator struct{}
+
+func (plainValidator) CanReadToken(string) bool { return true }
+func (plainValidator) ValidateToken(string, *jwt.TokenValidationParameters) (*claims.ClaimsPrincipal, jwt.SecurityToken, error) {
+	identity := claims.NewClaimsIdentity(claims.WithAuthenticationType(jwt.AuthenticationScheme))
+	return claims.NewClaimsPrincipal(claims.WithClaimsPrincipalIdentity(identity)), plainToken{}, nil
+}
+
+// TestBearerIssuedUnsetForCustomToken covers DW-229 for a custom SecurityToken
+// without the optional iat face: Issued is left unset (nbf is no longer used).
+func TestBearerIssuedUnsetForCustomToken(t *testing.T) {
+	t.Parallel()
+
+	opts := newTestOptions(t, nil, func(o *jwt.Options) {
+		o.SecurityTokenValidators = []jwt.SecurityTokenValidator{plainValidator{}}
+	})
+	result, err := authenticate(t, opts, "Bearer anything")
+	require.NoError(t, err)
+	require.True(t, result.Succeeded())
+	require.Nil(t, result.Properties.Issued())
+}
+
+// TestBearerFailureEventOptional covers an Events literal without
+// OnAuthenticationFailed: a failed validation still fails, without a panic.
+func TestBearerFailureEventOptional(t *testing.T) {
+	t.Parallel()
+
+	signingKey := newSigningKey(t, strings.Repeat("a", 128), testKid)
+	wrongKey := newSigningKey(t, strings.Repeat("b", 128), testKid)
+	opts := newTestOptions(t, keySet(t, signingKey), func(o *jwt.Options) {
+		o.SetEvents(&jwt.Events{
+			OnMessageReceived: func(*jwt.MessageReceivedContext) error { return nil },
+			OnTokenValidated:  func(*jwt.TokenValidatedContext) error { return nil },
+		})
+	})
+	token := signToken(t, wrongKey, nil)
+
+	result, err := authenticate(t, opts, "Bearer "+token)
+	require.NoError(t, err)
+	require.NotNil(t, result.Failure)
+
+	response := serve(t, opts, "Bearer "+token, protectedEndpoint())
+	require.Equal(t, http.StatusUnauthorized, response.Code)
 }
