@@ -578,7 +578,7 @@ cfg.Freeze()
 | 成员 | `models.Client` | 规则 |
 |------|------|------|
 | `redirect_uris` | `RedirectUris` | 每项为绝对 URI 且不含 fragment，否则 `invalid_redirect_uri`；以 `config/options.NewValidationOptions()` 默认 `InvalidRedirectUriPrefixes` 中任一前缀开头（大小写不敏感：`javascript:`, `file:`, `data:`, `mailto:`, `ftp:`, `blob:`, `about:`, `ssh:`, `tel:`, `view-source:`, `ws:`, `wss:`）亦为 `invalid_redirect_uri`，用的是默认表，不读宿主配置；grant 含 `authorization_code` 时必填（缺失为 `invalid_redirect_uri`） |
-| `token_endpoint_auth_method` | 见右 | `none` → `RequireClientSecret=false`，不签发 secret；`client_secret_basic` / `client_secret_post` / 缺省 → 签发 secret，模型字段留空，回显 `client_secret_basic`；`private_key_jwt` / `tls_client_auth` / `self_signed_tls_client_auth` → `TokenEndpointAuthMethod` 取原值，不签发 secret；其他值 `invalid_client_metadata` |
+| `token_endpoint_auth_method` | 见右 | `none` → `RequireClientSecret=false`，不签发 secret；`client_secret_basic` / `client_secret_post` / 缺省 → 签发 secret，模型字段留空，回显 `client_secret_basic`；`private_key_jwt` / `tls_client_auth` / `self_signed_tls_client_auth` → `TokenEndpointAuthMethod` 取原值，不签发 secret；其他值 `invalid_client_metadata`。**注意**：`none` 与 `grant_types` 中的 `client_credentials` 可同时登记，注册与更新（PUT）同样不做交叉检查，已有 client 一次 PUT 即可改成这一组合；默认装配下这样的公开 client 只凭 `client_id` 即可在 token 端点以 `client_credentials` 取得 access token，而 `client_id` 不是秘密（注册响应会回显，授权请求也会携带）。宿主启用 DCR（尤其是 `OpenRegistration()`）时应开启 [`RequireClientCredentialsAuthentication()`](#收紧选项默认全关)，此类 token 请求得 `invalid_client`；或开启高安全档位，其下 `none` 不是允许的认证方式，注册与 PUT 即被拒绝（400 `invalid_client_metadata`） |
 | `grant_types` | `SetAllowedGrantTypes`、`AllowOfflineAccess` | 只接受 `authorization_code`、`client_credentials`、`refresh_token`（后者映射为 `AllowOfflineAccess=true`）；缺省 `["authorization_code"]`；空数组或其他值 `invalid_client_metadata` |
 | `response_types` | 不存储 | 只接受 `code`；省略时随 grant 推出；显式提交且与 grant 不一致（RFC 7591 §2.1）→ `invalid_client_metadata`；推出为空集时回显省略该成员 |
 | `scope` | `AllowedScopes` | 空格分隔；缺省（含 `null`）取 `DefaultScopes`；每个值须在 `AllowedScopes` 内；给出但为空串或只含空白 → 无 scope 的 client（`AllowedScopes` 为空，响应省略 `scope` 成员），注册与 PUT 相同 |
@@ -747,7 +747,7 @@ cfg.Freeze()
 | 选项 | 查询方法 | 开启后的行为 |
 |------|----------|--------------|
 | `RequireAsymmetricRequestObjects()` | `AsymmetricRequestObjectsRequired()` | `request` 与 `request_uri` 两条路径的 request object 只接受 `RS256/384/512`、`PS256/384/512`、`ES256/384/512` 签名。`HS*`、`none`、头部无法解析、JSON 序列化或多签名一律 `invalid_request_object`。验签只使用 client 登记的非对称密钥：对称（`kty=oct`）密钥在验签前被剔除，所以头部写 `RS256`、实际用对称密钥做 HMAC 的请求同样被拒；只登记了对称密钥的 client 无法再使用 request object。discovery 的 `request_object_signing_alg_values_supported` 只宣告上述九个值（宿主同名自定义值同样过滤），过滤后为空则删除该键。CIBA 的 `request` 参数不在此范围内 |
-| `RequireClientCredentialsAuthentication()` | `ClientCredentialsAuthenticationRequired()` | token 端点上 `grant_type=client_credentials`（请求体或查询串）的请求，只签发给真正认证的 client：`RequireClientSecret=true` 且 secret 正确（implicit-only client 除外）、`private_key_jwt` 断言认证成功，或 tls 类方法以证书认证成功。公开 client（`RequireClientSecret=false`）只带 `client_id` 或带任意 secret 都返回 `invalid_client`（RFC 6749 §4.4）：凭据在请求体时为 HTTP 400；经 `Authorization` 头（如 Basic `client_id:任意值`）时为 HTTP 401 并带 `WWW-Authenticate`，规则同「令牌请求」节的客户端认证失败。其他 grant 与其他端点（撤销、CIBA、设备授权）不受影响 |
+| `RequireClientCredentialsAuthentication()` | `ClientCredentialsAuthenticationRequired()` | token 端点上 `grant_type=client_credentials`（请求体或查询串）的请求，只签发给真正认证的 client：`RequireClientSecret=true` 且 secret 正确（implicit-only client 除外）、`private_key_jwt` 断言认证成功，或 tls 类方法以证书认证成功。公开 client（`RequireClientSecret=false`）只带 `client_id` 或带任意 secret 都返回 `invalid_client`（RFC 6749 §4.4）：凭据在请求体时为 HTTP 400；经 `Authorization` 头（如 Basic `client_id:任意值`）时为 HTTP 401 并带 `WWW-Authenticate`，规则同「令牌请求」节的客户端认证失败。其他 grant 与其他端点（撤销、CIBA、设备授权）不受影响。启用动态客户端注册时尤应开启：注册与更新（PUT）都允许 `token_endpoint_auth_method=none` 与 `client_credentials` 同时登记，见「动态客户端注册」的[元数据映射](#元数据映射) |
 
 强制满足所请求的 acr 同样在 `ServerConfig` 上开启（`RequireRequestedAcr()`），见「强制满足所请求的 acr（`unmet_authentication_requirements`）」。
 
@@ -996,13 +996,73 @@ err = interaction.Deny(ctx, userCode)
 **ID Token `sid`**：会话内签发的 ID Token 带 `sid`，与 logout token 的 `sid` 相同，匿名请求不带。
 
 **已知限制**：
-- 投递依赖宿主渲染回调 iframe 且浏览器加载它；宿主不渲染或浏览器未加载时不发送。
+- 投递依赖宿主渲染回调 iframe 且浏览器加载它；宿主不渲染或浏览器未加载时不发送。需要不依赖浏览器的投递时，宿主可在自己的登出请求中直接调用服务，见下文[「宿主绕过 end-session 时触发 back-channel logout」](#宿主绕过-end-session-时触发-back-channel-logout)。
 - 回调地址在上下文写入后 300 秒内重复加载会重复投递（每次 `jti` 不同）。
-- 不经 `/connect/endsession`、由宿主直接清除 cookie 的登出不产生登出上下文，不发送。
+- 不经 `/connect/endsession`、由宿主直接清除 cookie 的登出不产生登出上下文，wicket 不会自行发送；宿主须自行构造上下文并调用服务，见下文[「宿主绕过 end-session 时触发 back-channel logout」](#宿主绕过-end-session-时触发-back-channel-logout)。
 - server-side session 过期或被管理面删除时不发送。
 - 登出上下文句柄由默认数据保护实现编码，不具加密与完整性保护；投递前的会话核对只能挡住指向未知会话的伪造，知道某个会话 `sid` 的一方（如该会话的 RP）可以伪造上下文，让该会话的所有 RP 收到登出通知。
 - 不对 `BackChannelLogoutUri` 做内网地址过滤。
 - 宿主登录未经 `CreateSessionId` 时不建立会话，也就不会投递。
+
+#### 宿主绕过 end-session 时触发 back-channel logout
+
+上文的触发点只有一个：浏览器加载 `/connect/endsession/callback` 回调 iframe。宿主自己的登出页不经 `/connect/endsession`（例如直接 `SignOut` 后重定向），或不渲染、浏览器未加载回调 iframe 时，wicket 不会发送 logout token。此时宿主可在自己的登出请求中，**在 `SignOut` 之前**从请求作用域解析 `services.UserSession` 与 `services.BackchannelLogoutService`，用当前会话构造 `contexts.LogoutNotificationContext` 并直接调用服务（wicket 为 `SignOutIFrameUrl` 构造登出上下文时，`extensions.GetWicketSignoutFrameCallbackUrl` 取的也是这三项）：
+
+```go
+import (
+	"net/http"
+
+	"github.com/gonewx/godi"
+
+	"github.com/gonewx/wicket/auth"
+	"github.com/gonewx/wicket/extensions"
+	"github.com/gonewx/wicket/hosting"
+	"github.com/gonewx/wicket/models/contexts"
+	"github.com/gonewx/wicket/services"
+)
+
+func logout(w http.ResponseWriter, r *http.Request) {
+	scope := hosting.ScopeFrom(r.Context())
+	userSession := godi.GetRequired[services.UserSession](scope)
+	backChannel := godi.GetRequired[services.BackchannelLogoutService](scope)
+
+	// 先读会话：SignOut 会清除会话 cookie，之后本请求再读不到 sid 与客户端列表。
+	if user := userSession.GetUser(); user != nil {
+		clientIds, err := userSession.GetClientList()
+		if err == nil && len(clientIds) > 0 {
+			// 阻塞至多约 5 秒；投递失败只记日志，返回值恒为 nil。
+			_ = backChannel.SendLogoutNotificationsAsync(&contexts.LogoutNotificationContext{
+				SubjectId: extensions.GetSubjectIdFromPrincipal(user),
+				SessionId: userSession.GetSessionId(),
+				ClientIds: clientIds,
+			})
+		}
+	}
+
+	authn := godi.GetRequired[auth.Service](scope)
+	if err := authn.SignOut(r, w, "", auth.NewProperties()); err != nil {
+		http.Error(w, "sign-out failed", http.StatusInternalServerError)
+		return
+	}
+	// 宿主若还要删除会话记录（session.Store.DeleteSession），放在这里，即投递之后。
+	http.Redirect(w, r, "/", http.StatusFound)
+}
+```
+
+调用时序：
+- **在 `SignOut` 之前读取并调用**：对缺省登出方案的 `SignOut` 会清除会话 cookie，之后 `UserSession` 读不到会话标识与客户端列表。`SignOut` 只清 cookie，不删除会话存储中的记录。
+- **在删除会话记录之前调用**：投递前核对要求会话存储中存在该会话且未过期（见上文「投递前核对」）；宿主若自己删除记录（`session.Store.DeleteSession` 等），须放在调用之后，否则整轮不发送并记 Warn。
+
+与回调路径的差异：
+- **阻塞**：方法名为 `Async`，默认实现却在调用方 goroutine 上等待投递，至多约 5 秒（每次投递 5 秒上界，见上文「发送」）；到等待上界时仍未结束的投递在后台继续，直至其自身的 5 秒上界，因此调用返回时投递可能仍在进行；它使用自建的 `context.Background()`，不随宿主请求取消；宿主的登出响应会相应延迟。
+- **失败只见于日志**：会话核对失败、通知构建失败与投递失败都记 Warn 后返回 nil；返回值不能用来判断是否送达。
+- **无 300 秒时限**：上下文由宿主当场构造，不经登出上下文存储，handler 内的 300 秒时限不适用；重复调用会重复投递（每次 `jti` 不同）。
+- **`Issuer` 不采用**：上下文的 `Issuer` 字段不被采用，logout token 的 `iss` 取当前 issuer（见上文「logout token」），宿主无需填写。
+- **启用条件**：启用条件（`ServerSideSessions.Enabled` 与 `Endpoints.EnableCheckSessionEndpoint`）不满足时调用为空操作，不发送也不记日志；`ClientIds` 为空时同样直接返回。
+- **核对规则不变**：同样只通知同时出现在上下文与会话记录中的客户端，`SubjectId` 须与会话记录一致（为空时取会话记录的 subject）。
+- **不覆盖 front-channel**：该调用只发送 back-channel logout；front-channel 通知仍只由回调页的 iframe 产生，绕过回调时不会发出。
+
+本节只覆盖宿主自己的登出请求；请求作用域之外（如管理面）的调用不在本文范围内。
 
 ## 存储端口（宿主实现）
 
