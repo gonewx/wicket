@@ -34,8 +34,10 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/gonewx/godi"
 
@@ -279,11 +281,32 @@ func login(options *config_options.WicketOptions) http.HandlerFunc {
 	}
 }
 
-// localReturnUrl reads the return URL parameter and accepts only a local path;
-// browsers treat "/\" like "//", so it is refused as well.
+// localReturnUrl reads the return URL parameter and reports whether it is a
+// local path, see isLocalUrl. The value is returned as decoded, unchanged.
 func localReturnUrl(r *http.Request, parameter string) (string, bool) {
 	returnUrl := r.URL.Query().Get(parameter)
-	return returnUrl, strings.HasPrefix(returnUrl, "/") && !strings.HasPrefix(returnUrl, "//") && !strings.HasPrefix(returnUrl, "/\\")
+	return returnUrl, isLocalUrl(returnUrl)
+}
+
+// isLocalUrl accepts only a path on this host. Browsers treat "/\" like "//",
+// and they strip tabs and line breaks from a URL, so a decoded "/\t/evil"
+// becomes "//evil": any control character is refused, as is anything
+// url.Parse rejects or reads as having a scheme or a host.
+func isLocalUrl(s string) bool {
+	if !strings.HasPrefix(s, "/") || strings.HasPrefix(s, "//") {
+		return false
+	}
+	// http.Redirect cleans the path before "?", so "/./\x" would go out as
+	// "/\x"; the "/\" prefix is checked on the cleaned path, which keeps "/\x".
+	cleaned, _, _ := strings.Cut(s, "?")
+	if strings.HasPrefix(path.Clean(cleaned), "/\\") {
+		return false
+	}
+	if strings.IndexFunc(s, unicode.IsControl) >= 0 {
+		return false
+	}
+	u, err := url.Parse(s)
+	return err == nil && u.Scheme == "" && u.Host == ""
 }
 
 // consent grants every requested scope and returns to the authorization
