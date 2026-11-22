@@ -548,6 +548,7 @@ cfg.Freeze()
 | `AllowedScopes` | client 可注册的 scope 上限；注册请求的 `scope` 含其他值即拒绝 |
 | `DefaultScopes` | 注册请求未带 `scope` 时取的值 |
 | `PublicClientCors` | 默认 false。为 true 时，`token_endpoint_auth_method` 为 `none` 的 client 以其 http/https `redirect_uris` 的 origin 通过 CORS 检查（见下文 **CORS**）；开放注册下打开即让任何注册方能使任意 origin 通过 CORS。只在注册与更新时生效：改变开关不影响已存储 client 的 `AllowedCorsOrigins`，直到该 client 下一次 PUT 或宿主在库内改记录 |
+| `RefusePrivateNetworkUris` | 默认 false。为 true 时注册与更新（PUT）检查 `jwks_uri`、`backchannel_logout_uri`、`client_uri`、`logo_uri`，并对 wicket 自建的外呼 client 开启地址过滤（见下文 **外呼地址过滤**）。高安全档位开启时不论本开关均生效 |
 
 **准入策略**（`clientregistration.Admission`）：handler 从 `Authorization: Bearer <token>` 取初始访问令牌（无该头或不是 Bearer 方案时为空串）交给策略。
 
@@ -557,6 +558,16 @@ cfg.Freeze()
 | `RequireInitialAccessToken(verify)` | 无令牌直接拒绝（不调用 `verify`）；否则由 `verify(ctx, token)` 决定 |
 
 拒绝时返回 401（RFC 6750 §3）：无令牌只带 `WWW-Authenticate: Bearer`，令牌被拒带 `WWW-Authenticate: Bearer error="invalid_token"`。策略返回 error 时返回 500 固定纯文本体，不写存储。
+
+**外呼地址过滤**（防 SSRF）：开放注册后，第三方注册的 URI 会成为服务端外呼的目标（`private_key_jwt` 抓取 `jwks_uri`、back-channel logout POST `backchannel_logout_uri`）。
+
+- **生效条件**：`ServerConfig.ClientRegistrationOutboundFilteringEnabled()` = `ClientRegistrationEnabled() && (RefusePrivateNetworkUris || HighSecurityProfileEnabled())`。未启用 DCR 时外呼行为完全不变，档位单独开启也不变。`clientregistration.Enable` 在开关为 true 时调用 `ServerConfig.RefuseClientRegistrationPrivateNetworkUris()` 登记声明（宿主不直接调用；`Freeze` 之后调用 panic）。
+- **拒绝范围**（`netguard.IsRefusedAddr`，注册校验与拨号器共用）：回环、RFC 1918 与 `fc00::/7`、链路本地单播与组播（含 `169.254.169.254`）、未指定地址与 `0.0.0.0/8`、`100.64.0.0/10`、`192.0.0.0/24`、`198.18.0.0/15`、`240.0.0.0/4`（含 `255.255.255.255`）、组播、`fec0::/10`；内嵌或转换为 IPv4 的 IPv6 形态 `::/96`（IPv4-compatible）、`2002::/16`（6to4）、`2001::/32`（Teredo）、`64:ff9b:1::/48` 整段拒绝；IPv4-mapped IPv6 先 `Unmap` 再判定，NAT64 `64:ff9b::/96` 按末 32 位内嵌的 IPv4 判定（公网 NAT64 目标照常可达）。
+- **注册时**（`RefusePrivateNetworkUris` 或档位）：上述四个成员非空时必须是带主机的绝对 https URI，主机不得是拒绝范围内的字面地址，否则返回 400 `invalid_client_metadata`，描述点名该成员，不写存储；POST 与 PUT 相同。主机先去掉 IPv6 方括号、zone 与末尾点；最后一个 label 为纯 ASCII 十进制数字或 `0x` 加 ASCII 十六进制数字、而整体不是规范点分 IPv4 的（如 `2130706433`、`0x7f.1`、`127.1`）一律拒绝；含全角数字等其他字符的 label 不按数字识别。主机名（含 `localhost`）不做字面拒绝，交给拨号期过滤。`redirect_uris`、`initiate_login_uri` 不在此列；已存储的 client 不复检。此时 http 的 `jwks_uri` 在注册时即被拒绝，即使 `clientassertion.Options.AllowInsecureJwksUri` 为 true。
+- **外呼时**（只看生效值）：`PrivateKeyJwtOptions()` 置 `clientassertion.Options.RefusePrivateNetworkAddresses`，KeySource 的专用 transport 改用过滤拨号器；`BackChannelLogoutHttpClient()` 的默认 client 改用一个共享的过滤 transport（超时与不跟随重定向不变）。拨号器在 `net.Dialer.Control` 中检查实际连接的 `ip:port`，挡住解析到私网的名字与 DNS rebinding。被拒的抓取在 KeySource 记 `category=refused_address` 的 warn，token 端点照旧答 `invalid_client`；被拒的 back-channel logout POST 返回包装 `netguard.ErrRefusedAddress` 的错误。
+- **代理**：过滤 transport 的 `Proxy` 为 nil，不读环境代理——经代理时检查只会落在代理地址上。需要经代理外呼的宿主应注入自己的 client。
+- **宿主注入的 client 不受影响**：`SetBackChannelLogoutHttpClient` 注入的 client、`clientassertion.Options.HTTPClient.Transport` 原样使用，档位下也一样；宿主对它们自负其责，可用 `netguard.DialContext` / `netguard.Control` / `netguard.NewTransport()` 自行装配同样的过滤。`request_uri` 抓取、CIBA 通知、wechatverify 与 `auth/*` 的外呼不在过滤范围内。
+- **`netguard` 包**：只依赖标准库的叶子包，导出 `IsRefusedAddr`、`IsRefusedHostLiteral`、`Control`、`NewDialer`、`DialContext`、`NewTransport` 与 `ErrRefusedAddress`。
 
 ### 端点契约
 
@@ -792,6 +803,7 @@ cfg.Freeze()
 | 浏览器重定向 303 | `Freeze` 把 `WicketOptions.UseSeeOtherRedirects` 置真 |
 | 授权响应带 `iss` | `Freeze` 把 `WicketOptions.EmitIssuerIdentificationResponseParameter` 置真 |
 | 签名算法 | `PrivateKeyJwtOptions()`、`DPoPOptions()` 的 `SigningAlgorithms` = 配置值 ∩ {PS256, ES256}（保持配置顺序）；client 的 `TokenEndpointAuthSigningAlgorithms` 照旧须落在生效集内 |
+| 外呼地址过滤（仅 DCR 已启用时） | `ClientRegistrationOutboundFilteringEnabled()` 为 true：注册与更新拒绝 http 或字面非公网地址的 `jwks_uri`、`backchannel_logout_uri`、`client_uri`、`logo_uri`，自建外呼 client 拒绝非公网地址，同 `clientregistration.Options.RefusePrivateNetworkUris`（见「动态客户端注册」**外呼地址过滤**）。未启用 DCR 时档位不改变外呼行为 |
 
 `WicketOptions` 在构建根容器时就已物化，早于宿主调用开关；因此档位只在物化时登记该值，303 与 `iss` 两项在 `Freeze` 时置真。
 

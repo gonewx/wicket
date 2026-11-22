@@ -43,7 +43,10 @@ func (c *ServerConfig) PrivateKeyJwtEnabled() bool {
 // PrivateKeyJwtOptions returns a copy of the declared options with every
 // unset field replaced by its default. While the high security profile is
 // enabled, the signing algorithms are narrowed to PS256 and ES256 and may end
-// up empty. It returns the zero value while the feature is not enabled.
+// up empty. While ClientRegistrationOutboundFilteringEnabled reports true,
+// RefusePrivateNetworkAddresses is set; a host that declared it true keeps it
+// true either way. It returns the zero value while the feature is not
+// enabled.
 func (c *ServerConfig) PrivateKeyJwtOptions() clientassertion.Options {
 	if !c.PrivateKeyJwtEnabled() {
 		return clientassertion.Options{}
@@ -78,6 +81,9 @@ func (c *ServerConfig) PrivateKeyJwtOptions() clientassertion.Options {
 	}
 	if c.HighSecurityProfileEnabled() {
 		options.SigningAlgorithms = highSecurityProfileAlgorithms(options.SigningAlgorithms)
+	}
+	if c.ClientRegistrationOutboundFilteringEnabled() {
+		options.RefusePrivateNetworkAddresses = true
 	}
 	return options
 }

@@ -14,6 +14,7 @@ import (
 
 	"github.com/gonewx/wicket"
 	config_options "github.com/gonewx/wicket/config/options"
+	"github.com/gonewx/wicket/netguard"
 	"github.com/gonewx/wicket/storage/models"
 	validators_impl "github.com/gonewx/wicket/validators/impl"
 )
@@ -210,10 +211,44 @@ func clientFromMetadata(request metadataRequest, options Options, highSecurityPr
 	if err := mapFlags(request, client); err != nil {
 		return nil, err
 	}
+	if options.RefusePrivateNetworkUris || highSecurityProfile {
+		if err := checkOutboundUris(client); err != nil {
+			return nil, err
+		}
+	}
 	if options.PublicClientCors && !client.RequireClientSecret {
 		client.AllowedCorsOrigins = redirectOrigins(client.RedirectUris)
 	}
 	return registered, nil
+}
+
+// checkOutboundUris refuses a jwks_uri, backchannel_logout_uri, client_uri
+// or logo_uri that is not an https URI with a host, or whose host is a
+// literal non-public address (see netguard.IsRefusedHostLiteral). A name is
+// not refused here; the outbound clients judge the address it resolves to.
+func checkOutboundUris(client *models.Client) *registrationError {
+	members := []struct {
+		name  string
+		value string
+	}{
+		{memberJwksUri, client.JwksUri},
+		{memberBackchannelLogoutUri, client.BackChannelLogoutUri},
+		{memberClientUri, client.ClientUri},
+		{memberLogoUri, client.LogoUri},
+	}
+	for _, member := range members {
+		if member.value == "" {
+			continue
+		}
+		parsed, err := url.Parse(member.value)
+		if err != nil || parsed.Scheme != "https" || parsed.Host == "" {
+			return invalidMetadata("%s must be an absolute https URI", member.name)
+		}
+		if netguard.IsRefusedHostLiteral(parsed.Hostname()) {
+			return invalidMetadata("%s must not name a private, loopback or other non-public address", member.name)
+		}
+	}
+	return nil
 }
 
 // mapAuthenticationMethod maps token_endpoint_auth_method. The secret

@@ -39,6 +39,21 @@ type Options struct {
 	// registration, turning it on lets anyone who registers a client make
 	// any origin pass the cross-origin checks.
 	PublicClientCors bool
+	// RefusePrivateNetworkUris refuses, with invalid_client_metadata, a
+	// registration or update whose jwks_uri, backchannel_logout_uri,
+	// client_uri or logo_uri is not an https URI or names a literal
+	// loopback, private, link-local or other non-public address (see
+	// package netguard). The same switch makes the outbound clients wicket
+	// builds itself, the dedicated JWK Set transport of private_key_jwt and
+	// the default back-channel logout client, refuse a connection to such an
+	// address after name resolution and use no proxy. A client or
+	// transport the host injected, with
+	// di.ServerConfig.SetBackChannelLogoutHttpClient or
+	// clientassertion.Options.HTTPClient, is used as it is. While the high
+	// security profile is enabled, all of this is in force whatever the
+	// switch says. An http jwks_uri is then refused at registration even
+	// when clientassertion.Options.AllowInsecureJwksUri is true.
+	RefusePrivateNetworkUris bool
 }
 
 // Enable enables dynamic client registration on cfg with options: the
@@ -60,12 +75,16 @@ func Enable(cfg *di.ServerConfig, options Options) {
 		}
 	}
 	declared := Options{
-		Admission:        options.Admission,
-		AllowedScopes:    slices.Clone(options.AllowedScopes),
-		DefaultScopes:    slices.Clone(options.DefaultScopes),
-		PublicClientCors: options.PublicClientCors,
+		Admission:                options.Admission,
+		AllowedScopes:            slices.Clone(options.AllowedScopes),
+		DefaultScopes:            slices.Clone(options.DefaultScopes),
+		PublicClientCors:         options.PublicClientCors,
+		RefusePrivateNetworkUris: options.RefusePrivateNetworkUris,
 	}
 	cfg.EnableClientRegistration(func(services di.ClientRegistrationServices) (hosting.EndpointHandler, error) {
 		return newHandler(services, declared), nil
 	})
+	if declared.RefusePrivateNetworkUris {
+		cfg.RefuseClientRegistrationPrivateNetworkUris()
+	}
 }

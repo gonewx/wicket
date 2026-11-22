@@ -18,6 +18,7 @@ import (
 	"github.com/gonewx/wicket/dp"
 	"github.com/gonewx/wicket/dpop"
 	"github.com/gonewx/wicket/keymgmt"
+	"github.com/gonewx/wicket/netguard"
 	"github.com/gonewx/wicket/pushedauth"
 	"github.com/gonewx/wicket/replay"
 	"github.com/gonewx/wicket/services"
@@ -61,6 +62,10 @@ type ServerConfig struct {
 	// endpoint handler, see client_registration.go. Dynamic client
 	// registration is enabled exactly when it is set.
 	clientRegistrationHandlerFactory ClientRegistrationHandlerFactory
+	// clientRegistrationRefusesPrivateNetworkUris is the declaration of
+	// RefuseClientRegistrationPrivateNetworkUris, see
+	// client_registration.go.
+	clientRegistrationRefusesPrivateNetworkUris bool
 
 	authorizationParametersMessageStoreProvider   func() storage.AuthorizationParametersMessageStore
 	persistedGrantStoreProvider                   func() storage.PersistedGrantStore
@@ -694,8 +699,19 @@ func (c *ServerConfig) BackChannelLogoutHttpClient() *http.Client {
 	if c.backChannelLogoutHttpClient != nil {
 		return c.backChannelLogoutHttpClient
 	}
-	return newDefaultBackChannelLogoutHttpClient()
+	client := newDefaultBackChannelLogoutHttpClient()
+	if c.ClientRegistrationOutboundFilteringEnabled() {
+		client.Transport = guardedOutboundTransport()
+	}
+	return client
 }
+
+// guardedOutboundTransport is the one transport the default back-channel
+// logout client shares while outbound filtering is in force: it refuses
+// non-public addresses and uses no proxy, see package netguard.
+var guardedOutboundTransport = sync.OnceValue(func() http.RoundTripper {
+	return netguard.NewTransport()
+})
 
 func newDefaultBackChannelLogoutHttpClient() *http.Client {
 	return &http.Client{

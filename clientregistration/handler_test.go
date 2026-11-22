@@ -213,6 +213,8 @@ type fixtureOptions struct {
 	withoutRevoker bool
 	// publicClientCors turns Options.PublicClientCors on.
 	publicClientCors bool
+	// refusePrivateNetworkUris turns Options.RefusePrivateNetworkUris on.
+	refusePrivateNetworkUris bool
 }
 
 func newFixture(t *testing.T, o fixtureOptions) *fixture {
@@ -245,10 +247,11 @@ func newFixture(t *testing.T, o fixtureOptions) *fixture {
 			Logger:                     slog.New(slog.NewTextHandler(logs, nil)),
 			GrantRevoker:               grantRevoker,
 		}, Options{
-			Admission:        admission,
-			AllowedScopes:    []string{"openid", "profile", "api"},
-			DefaultScopes:    []string{"api"},
-			PublicClientCors: o.publicClientCors,
+			Admission:                admission,
+			AllowedScopes:            []string{"openid", "profile", "api"},
+			DefaultScopes:            []string{"api"},
+			PublicClientCors:         o.publicClientCors,
+			RefusePrivateNetworkUris: o.refusePrivateNetworkUris,
 		}),
 	}
 }
