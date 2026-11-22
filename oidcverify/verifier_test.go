@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -672,6 +673,79 @@ func TestGoogleConfigPreset(t *testing.T) {
 	}
 	if cfg.NonceRequired {
 		t.Error("NonceRequired = true, want false")
+	}
+}
+
+func TestNewVerifierRejectsDegenerateConfig(t *testing.T) {
+	t.Parallel()
+
+	env := newTestEnv(t)
+	// withLocalJWKS points the preset at the test server so the success rows
+	// never touch the real IdP endpoints.
+	withLocalJWKS := func(cfg ProviderConfig) ProviderConfig {
+		cfg.JWKSURI = env.jwksSrv.URL
+		return cfg
+	}
+
+	tests := []struct {
+		name    string
+		cfg     ProviderConfig
+		wantErr string // empty means construction must succeed
+	}{
+		{name: "apple empty audience", cfg: AppleConfig(""), wantErr: "audience entries must not be empty"},
+		{name: "google no audiences", cfg: GoogleConfig(), wantErr: "at least one audience"},
+		{name: "google empty audience entry", cfg: GoogleConfig("a", ""), wantErr: "audience entries must not be empty (index 1)"},
+		{name: "apple whitespace audience", cfg: AppleConfig("  "), wantErr: "audience entries must not be empty"},
+		{
+			name: "whitespace issuer entry",
+			cfg: ProviderConfig{
+				Issuers:   []string{AppleIssuer, " "},
+				JWKSURI:   AppleJWKSURI,
+				Audiences: []string{"com.example.app"},
+			},
+			wantErr: "issuer entries must not be empty (index 1)",
+		},
+		{
+			name:    "whitespace singular issuer",
+			cfg:     ProviderConfig{Issuer: " ", JWKSURI: AppleJWKSURI, Audience: "x"},
+			wantErr: "issuer entries must not be empty",
+		},
+		{
+			name:    "whitespace singular audience",
+			cfg:     ProviderConfig{Issuer: AppleIssuer, JWKSURI: AppleJWKSURI, Audience: "\t"},
+			wantErr: "audience entries must not be empty",
+		},
+		{name: "apple valid", cfg: withLocalJWKS(AppleConfig("com.example.app"))},
+		{name: "google valid", cfg: withLocalJWKS(GoogleConfig("web", "ios"))},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			v, err := NewVerifier(t.Context(), tt.cfg, env.clock)
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Fatalf("NewVerifier: unexpected error: %v", err)
+				}
+				if v == nil {
+					t.Fatal("NewVerifier returned nil verifier without error")
+				}
+				return
+			}
+			if err == nil {
+				t.Fatalf("NewVerifier: expected error containing %q, got nil", tt.wantErr)
+			}
+			if v != nil {
+				t.Errorf("NewVerifier returned non-nil verifier alongside error")
+			}
+			if !strings.Contains(err.Error(), tt.wantErr) {
+				t.Errorf("error = %q, want it to contain %q", err.Error(), tt.wantErr)
+			}
+			if !strings.HasPrefix(err.Error(), "oidcverify:") {
+				t.Errorf("error = %q, want oidcverify: prefix", err.Error())
+			}
+		})
 	}
 }
 

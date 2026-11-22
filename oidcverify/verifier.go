@@ -6,6 +6,7 @@ package oidcverify
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -95,12 +96,31 @@ type verifier struct {
 	missingKids       map[string]time.Time
 }
 
+// NewVerifier builds a Verifier for cfg. It fails at construction when no
+// issuer or no audience is configured, or when any issuer/audience entry is
+// blank after strings.TrimSpace, so degenerate configs such as AppleConfig("")
+// and GoogleConfig() are rejected here rather than on the first Verify.
 func NewVerifier(ctx context.Context, cfg ProviderConfig, clock services.SystemClock) (Verifier, error) {
-	if len(cfg.effectiveIssuers()) == 0 {
+	issuers := cfg.effectiveIssuers()
+	audiences := cfg.effectiveAudiences()
+	if len(issuers) == 0 {
 		return nil, fmt.Errorf("oidcverify: at least one issuer must be configured")
 	}
-	if len(cfg.effectiveAudiences()) == 0 {
+	if len(audiences) == 0 {
 		return nil, fmt.Errorf("oidcverify: at least one audience must be configured")
+	}
+	// Reject blank entries at construction so a degenerate config such as
+	// AppleConfig("") surfaces at startup instead of failing every Verify
+	// (DW-242). Values are only checked, never rewritten.
+	for i, iss := range issuers {
+		if strings.TrimSpace(iss) == "" {
+			return nil, fmt.Errorf("oidcverify: issuer entries must not be empty (index %d)", i)
+		}
+	}
+	for i, aud := range audiences {
+		if strings.TrimSpace(aud) == "" {
+			return nil, fmt.Errorf("oidcverify: audience entries must not be empty (index %d)", i)
+		}
 	}
 
 	if cfg.ClockSkew == 0 {
