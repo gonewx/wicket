@@ -484,7 +484,7 @@ cfg.Freeze()
 - **开关开启之前签发的 refresh token 不带会话标识，不会被按会话撤销。**
 - 已签发的 JWT access token 不撤销，在到期前仍然有效。
 - 在该浏览器会话中批准的设备授权流（device flow），其换出的 refresh token 同样带该会话标识，随会话一并撤销。
-- 已批准但尚未兑换的设备码随会话撤销：宿主在验证页调用 `DeviceFlowInteractionService.Approve` 时传入的会话标识写入设备码记录（`DeviceCode.SessionId`），`DeviceFlowStore.RemoveDeviceCodesBySession` 按它删除记录（设备码与用户码一并删除），设备随后轮询得 `invalid_grant`。宿主传空串批准的设备码不带会话标识，不随会话撤销。
+- 已批准但尚未兑换的设备码随会话撤销：宿主在验证页调用 `DeviceFlowInteractionService.Approve` 时传入的会话标识写入设备码记录（`DeviceCode.SessionId`），`DeviceFlowStore.RemoveDeviceCodesBySession` 按它删除记录（设备码与用户码一并删除），设备随后轮询得 `invalid_grant`。宿主传空串批准的设备码不带会话标识，不随会话撤销。开启 server-side sessions 时，会话不存在、已过期或其主体与批准主体不符的会话标识在批准时被丢弃（见下文 `DeviceFlowInteractionService`），这样批准的设备码同样不带会话标识，不随会话撤销；由它兑换出的 refresh token 也不带会话标识，同样不随会话撤销。
 
 ### 失败语义
 
@@ -937,6 +937,7 @@ err = interaction.Deny(ctx, userCode)
 - 三个方法按以下顺序判定，先命中者返回：store 读取失败（包装后返回）→ `ErrDeviceFlowUserCodeNotFound`（user code 不存在，或其客户端已不存在、已停用）→ `ErrDeviceFlowUserCodeExpired` → `ErrDeviceFlowUserCodeAlreadyHandled`（每个 user code 只能批准或拒绝一次）。
 - `Approve` 另返回 `ErrDeviceFlowInvalidApproval`：主体为 nil 或没有 `sub`；scope 为空；含有未请求的 scope；OpenID Connect 请求的批准范围不含 `openid`。批准范围去重后写入，并同时作为该授权的请求范围，因此 refresh token 不会放宽回原请求。
 - 传入的主体应为已认证用户：`sub` 必需，建议同时带 `auth_time`、`idp`、`amr`。主体的 claim 原样进入 access token 与 id_token。`sessionId` 可以为空。
+- 开启 server-side sessions（`ServerSideSessions.Enabled`）且 `sessionId` 非空时，`Approve` 在写入设备码之前先读取该会话，并把设备客户端记入会话的客户端列表（`session.Store.AddClientID`，去重），因此 end-session 收集的客户端与 back-channel logout 都会包含它，设备换出的 id_token 带 `sid`。会话不存在、已过期（按服务时钟判定）或会话主体与批准主体的 `sub` 不符时，丢弃会话标识（设备码记录写空串，id_token 不带 `sid`，登出时不通知该设备客户端），记一条 Warn 日志（带 `clientId`），批准照常完成。会话存储读写失败（`session.ErrSessionNotFound` 之外的错误）以包装后的错误返回，不写设备码。未开启 server-side sessions 时 `sessionId` 原样写入，不访问会话存储。
 - 不提供"记住同意"：交互服务不读写同意存储，每次设备授权都须用户在页面上明确批准。按 RFC 8628 §5.4，页面应告知用户正在授权一台设备，并显示 `ClientName` 等设备相关信息。
 - 写入失败（含 store 报告记录不存在）以包装后的错误返回，不映射为上述哨兵错误。
 

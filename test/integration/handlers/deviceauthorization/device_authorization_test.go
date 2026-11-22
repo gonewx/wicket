@@ -21,6 +21,7 @@ import (
 	claimspkg "github.com/gonewx/wicket/claims"
 	"github.com/gonewx/wicket/models"
 	"github.com/gonewx/wicket/services"
+	"github.com/gonewx/wicket/storage"
 	storage_models "github.com/gonewx/wicket/storage/models"
 	"github.com/gonewx/wicket/test"
 	integration_common "github.com/gonewx/wicket/test/integration/common"
@@ -404,6 +405,21 @@ func TestDeviceFlowApprovedWithoutOfflineAccessIssuesNoRefreshToken(t *testing.T
 	// The token response writes the refresh_token member for every grant, as
 	// an empty string when no refresh token is issued.
 	require.Empty(t, tokens.json("refresh_token").String(), "no refresh token without offline_access: %s", tokens.body)
+}
+
+// Without server-side sessions (the default assembly), the session id the
+// host passes is written to the device code as given.
+func TestDeviceFlowApprovalKeepsTheHostSessionIdWithoutServerSideSessions(t *testing.T) {
+	pipeline := newDevicePipeline()
+	require.False(t, pipeline.Options.ServerSideSessions.Enabled)
+	userCode := authorizeDevice(t, pipeline, deviceClient, "openid api1").json("user_code").String()
+
+	require.NoError(t, interaction(t, pipeline).Approve(context.Background(), userCode, signedInUser(t), "host-session", []string{"openid", "api1"}))
+
+	record, err := godi.GetRequired[storage.DeviceFlowStore](pipeline.Root).FindByUserCode(context.Background(), userCode)
+	require.NoError(t, err)
+	require.True(t, record.IsAuthorized)
+	require.Equal(t, "host-session", record.SessionId)
 }
 
 func TestDeviceFlowInteractionServiceAgainstTheStore(t *testing.T) {

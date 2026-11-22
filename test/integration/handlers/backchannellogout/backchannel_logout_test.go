@@ -22,17 +22,20 @@ import (
 	"github.com/lestrrat-go/jwx/v3/jws"
 	"github.com/lestrrat-go/jwx/v3/jwt"
 	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
 
 	"github.com/gonewx/wicket"
 	"github.com/gonewx/wicket/accessor"
 	"github.com/gonewx/wicket/auth"
 	"github.com/gonewx/wicket/hosting"
+	"github.com/gonewx/wicket/models"
 	"github.com/gonewx/wicket/models/contexts"
 	"github.com/gonewx/wicket/models/messages"
 	"github.com/gonewx/wicket/services"
 	sessionpkg "github.com/gonewx/wicket/session"
 	storage_models "github.com/gonewx/wicket/storage/models"
 	integration_common "github.com/gonewx/wicket/test/integration/common"
+	"github.com/gonewx/wicket/utils"
 )
 
 const backChannelLogoutEvent = "http://schemas.openid.net/event/backchannel-logout"
@@ -649,4 +652,119 @@ func TestSigningInAgainKeepsTheFrontChannelClientsOfTheSessionNotified(t *testin
 		require.Contains(t, string(html), htmlpkg.EscapeString("https://"+id+"/signout?"+query),
 			"%s is told the session of the first sign-in", id)
 	}
+}
+
+const deviceClientSecret = "secret"
+
+// deviceRelyingPartyClient is a confidential client allowed only the device
+// flow; it never reaches the authorization endpoint.
+func deviceRelyingPartyClient(id string, rp *relyingParty) *storage_models.Client {
+	client := storage_models.NewClient()
+	client.ClientId = id
+	secret := storage_models.NewSecret()
+	secret.Value = utils.Sha256(deviceClientSecret)
+	client.ClientSecrets = []*storage_models.Secret{secret}
+	if err := client.SetAllowedGrantTypes(wicket.GrantTypesDeviceFlow); err != nil {
+		panic(err)
+	}
+	client.AllowedScopes = []string{"openid"}
+	client.BackChannelLogoutUri = rp.uri()
+	return client
+}
+
+func postForm(t *testing.T, pipeline *integration_common.WicketPipeline, path string, form urlpkg.Values) (int, string) {
+	t.Helper()
+	response, err := pipeline.BackChannelClient.PostForm(pipeline.TestServer.URL+path, form)
+	require.NoError(t, err)
+	body, err := io.ReadAll(response.Body)
+	require.NoError(t, err)
+	_ = response.Body.Close()
+	return response.StatusCode, string(body)
+}
+
+// signInDevice runs the device flow for clientId: it asks for codes, approves
+// the user code for subject within sessionId as the host's verification page
+// does, and returns the identity token the device redeems.
+func signInDevice(t *testing.T, pipeline *integration_common.WicketPipeline, clientId, subject, sessionId string) string {
+	t.Helper()
+	status, body := postForm(t, pipeline, integration_common.DeviceAuthorization, urlpkg.Values{
+		"client_id":     {clientId},
+		"client_secret": {deviceClientSecret},
+		"scope":         {"openid"},
+	})
+	require.Equal(t, http.StatusOK, status, "device authorization: %s", body)
+	deviceCode := gjson.Get(body, "device_code").String()
+	userCode := gjson.Get(body, "user_code").String()
+	require.NotEmpty(t, deviceCode)
+	require.NotEmpty(t, userCode)
+
+	principal, err := models.NewLocalUser(models.WithLocalUserSubjectId(subject)).CreatePrincipal()
+	require.NoError(t, err)
+	scope := pipeline.Root.CreateScope()
+	defer func() { _ = scope.Close() }()
+	interaction := godi.GetRequired[services.DeviceFlowInteractionService](scope)
+	require.NoError(t, interaction.Approve(context.Background(), userCode, principal, sessionId, []string{"openid"}))
+
+	status, body = postForm(t, pipeline, integration_common.TokenEndpoint, urlpkg.Values{
+		"grant_type":    {wicket.GrantTypeDeviceCode},
+		"client_id":     {clientId},
+		"client_secret": {deviceClientSecret},
+		"device_code":   {deviceCode},
+	})
+	require.Equal(t, http.StatusOK, status, "token endpoint: %s", body)
+	idToken := gjson.Get(body, "id_token").String()
+	require.NotEmpty(t, idToken, "token endpoint: %s", body)
+	return idToken
+}
+
+// A device approved within a browser session is one of that session's
+// clients: signing out of the browser session notifies it over the back
+// channel with the sid its identity token carries.
+func TestDeviceApprovedWithinTheSessionIsNotifiedOnSignOut(t *testing.T) {
+	browser := newRelyingParty(t, http.StatusOK)
+	device := newRelyingParty(t, http.StatusOK)
+	pipeline := newSessionPipeline(relyingPartyClient("rp1", browser), deviceRelyingPartyClient("device", device))
+
+	require.NoError(t, pipeline.Login("bob"))
+	idToken := issueIdentityToken(t, pipeline, "rp1")
+	_, idClaims := unverifiedClaims(t, idToken)
+	sid, ok := idClaims["sid"].(string)
+	require.True(t, ok, "identity token issued within a session carries sid")
+	require.NotEmpty(t, sid)
+
+	_, deviceClaims := unverifiedClaims(t, signInDevice(t, pipeline, "device", "bob", sid))
+	require.Equal(t, sid, deviceClaims["sid"], "the device identity token carries the approving session")
+
+	frameUrl := signOut(t, pipeline, idToken)
+	require.NotEmpty(t, frameUrl)
+	loadCallback(t, pipeline, frameUrl)
+
+	require.Len(t, browser.received(), 1)
+	tokens := device.received()
+	require.Len(t, tokens, 1, "the device client receives a logout token")
+	_, claims := verifiedClaims(t, pipeline, tokens[0])
+	require.Contains(t, []any{"device", []any{"device"}}, claims["aud"])
+	require.Equal(t, sid, claims["sid"])
+	require.Equal(t, "bob", claims["sub"])
+}
+
+// A device approved with a session id the provider does not know carries no
+// sid and is not one of the browser session's clients.
+func TestDeviceApprovedWithAnUnknownSessionIsNotNotified(t *testing.T) {
+	browser := newRelyingParty(t, http.StatusOK)
+	device := newRelyingParty(t, http.StatusOK)
+	pipeline := newSessionPipeline(relyingPartyClient("rp1", browser), deviceRelyingPartyClient("device", device))
+
+	require.NoError(t, pipeline.Login("bob"))
+	idToken := issueIdentityToken(t, pipeline, "rp1")
+
+	_, deviceClaims := unverifiedClaims(t, signInDevice(t, pipeline, "device", "bob", "unknown-session"))
+	require.NotContains(t, deviceClaims, "sid", "an unknown session id is dropped")
+
+	frameUrl := signOut(t, pipeline, idToken)
+	require.NotEmpty(t, frameUrl)
+	loadCallback(t, pipeline, frameUrl)
+
+	require.Len(t, browser.received(), 1)
+	require.Empty(t, device.received())
 }

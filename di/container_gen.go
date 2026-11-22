@@ -2523,9 +2523,16 @@ func (r *Root) NewInteractionService() services.InteractionService {
 
 func (r *Root) NewDeviceFlowInteractionService() services.DeviceFlowInteractionService {
 	v := (func(p godi.Provider) services.DeviceFlowInteractionService {
+		// The session store is handed over only with server-side sessions
+		// enabled; nil leaves approvals off the session records.
+		var sessions session.Store
+		if opts := godi.GetRequired[*options.WicketOptions](p); opts != nil && opts.ServerSideSessions != nil && opts.ServerSideSessions.Enabled {
+			sessions = godi.GetRequired[session.Store](p)
+		}
 		return impl.NewDeviceFlowInteractionService(
 			godi.GetRequired[services.DeviceFlowCodeService](p),
 			godi.GetRequired[storage.ClientStore](p),
+			sessions,
 			godi.GetRequired[services.SystemClock](p),
 			godi.GetRequired[*slog.Logger](p),
 		)
@@ -5923,9 +5930,16 @@ func (s *scope) NewInteractionService() services.InteractionService {
 
 func (s *scope) NewDeviceFlowInteractionService() services.DeviceFlowInteractionService {
 	v := (func(p godi.Provider) services.DeviceFlowInteractionService {
+		// The session store is handed over only with server-side sessions
+		// enabled; nil leaves approvals off the session records.
+		var sessions session.Store
+		if opts := godi.GetRequired[*options.WicketOptions](p); opts != nil && opts.ServerSideSessions != nil && opts.ServerSideSessions.Enabled {
+			sessions = godi.GetRequired[session.Store](p)
+		}
 		return impl.NewDeviceFlowInteractionService(
 			godi.GetRequired[services.DeviceFlowCodeService](p),
 			godi.GetRequired[storage.ClientStore](p),
+			sessions,
 			godi.GetRequired[services.SystemClock](p),
 			godi.GetRequired[*slog.Logger](p),
 		)
