@@ -1,10 +1,20 @@
 package e2e_test
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
+	"sort"
 	"strings"
 	"testing"
+)
+
+const (
+	apacheUpstreamCopyrightLine = "// Copyright (c) Brock Allen & Dominick Baier. All rights reserved."
+	apacheUpstreamLicenseLine   = "// Licensed under the Apache License, Version 2.0."
+	apacheUpstreamHeaderWindow  = 5
 )
 
 func TestApacheProvenanceDeclarationE2E(t *testing.T) {
@@ -198,5 +208,144 @@ func currentApachePath(ledgerPath string) string {
 		return "di/dsl_message_cookie.go"
 	default:
 		return ledgerPath
+	}
+}
+
+// hasApacheUpstreamHeader reports whether the upstream copyright line is
+// immediately followed by the Apache 2.0 license line, with both lines inside
+// the first apacheUpstreamHeaderWindow lines of content.
+func hasApacheUpstreamHeader(content string) bool {
+	lines := strings.SplitN(content, "\n", apacheUpstreamHeaderWindow+1)
+	if len(lines) > apacheUpstreamHeaderWindow {
+		lines = lines[:apacheUpstreamHeaderWindow]
+	}
+	for i := 0; i+1 < len(lines); i++ {
+		if strings.TrimSuffix(lines[i], "\r") == apacheUpstreamCopyrightLine &&
+			strings.TrimSuffix(lines[i+1], "\r") == apacheUpstreamLicenseLine {
+			return true
+		}
+	}
+	return false
+}
+
+// apacheOriginHeaderViolations checks every source class B ledger row (mapped
+// through currentApachePath) under root and returns the sorted current paths
+// whose file is missing or lacks the upstream Apache header, plus the number
+// of distinct paths checked. It is a one-way gate: files outside source class
+// B are never inspected.
+func apacheOriginHeaderViolations(t *testing.T, root string, rows []ledgerRow) ([]string, int) {
+	t.Helper()
+
+	seen := map[string]bool{}
+	var violations []string
+	for _, row := range rows {
+		if row.SourceClass != "B" {
+			continue
+		}
+		rel := currentApachePath(row.Path)
+		if seen[rel] {
+			continue
+		}
+		seen[rel] = true
+		data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
+		if errors.Is(err, fs.ErrNotExist) {
+			violations = append(violations, rel)
+			continue
+		}
+		if err != nil {
+			t.Fatalf("read Apache-origin file %s: %v", rel, err)
+		}
+		if !hasApacheUpstreamHeader(string(data)) {
+			violations = append(violations, rel)
+		}
+	}
+	sort.Strings(violations)
+	return violations, len(seen)
+}
+
+func TestApacheOriginFilesCarryUpstreamHeaderE2E(t *testing.T) {
+	t.Parallel()
+
+	rows := readLedgerRows(t, filepath.Join(evidenceRepositoryRoot(t), ledgerFileName))
+	violations, checked := apacheOriginHeaderViolations(t, projectRoot(t), rows)
+	if checked == 0 {
+		t.Fatalf("Apache-origin header gate checked no source class B rows")
+	}
+	if len(violations) > 0 {
+		t.Fatalf("Apache-origin files missing upstream Apache header (%d of %d):\n%s",
+			len(violations), checked, strings.Join(violations, "\n"))
+	}
+}
+
+func TestApacheOriginHeaderGateDetectsMissingHeaderE2E(t *testing.T) {
+	t.Parallel()
+
+	source := strings.ReplaceAll(readProjectFile(t, "di/dsl_core.go"), "\r\n", "\n")
+	if !hasApacheUpstreamHeader(source) {
+		t.Fatalf("fixture source di/dsl_core.go lacks the upstream Apache header")
+	}
+	lines := strings.Split(source, "\n")
+	if len(lines) < 3 || lines[0] != apacheUpstreamCopyrightLine || lines[1] != apacheUpstreamLicenseLine {
+		t.Fatalf("fixture source di/dsl_core.go does not start with the upstream Apache header")
+	}
+	body := strings.Join(lines[2:], "\n")
+	filler := "// fixture filler\n"
+
+	variants := map[string]string{
+		"fixture/full.go":           source,
+		"fixture/full_crlf.go":      strings.ReplaceAll(source, "\n", "\r\n"),
+		"fixture/stripped.go":       body,
+		"fixture/copyright_only.go": lines[0] + "\n" + body,
+		"fixture/non_adjacent.go":   lines[0] + "\n" + filler + lines[1] + "\n" + body,
+		"fixture/past_window.go":    strings.Repeat(filler, apacheUpstreamHeaderWindow) + lines[0] + "\n" + lines[1] + "\n" + body,
+		"fixture/other_class.go":    body,
+		"fixture/at_window_edge.go": strings.Repeat(filler, apacheUpstreamHeaderWindow-2) + lines[0] + "\n" + lines[1] + "\n" + body,
+		"fixture/license_only.go":   lines[1] + "\n" + body,
+		"fixture/reversed.go":       lines[1] + "\n" + lines[0] + "\n" + body,
+		"di/dsl_core.go":            body,
+	}
+	root := t.TempDir()
+	for rel, content := range variants {
+		path := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatalf("create fixture dir for %s: %v", rel, err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatalf("write fixture %s: %v", rel, err)
+		}
+	}
+
+	rows := []ledgerRow{
+		{Path: "fixture/full.go", SourceClass: "B"},
+		{Path: "fixture/full_crlf.go", SourceClass: "B"},
+		{Path: "fixture/stripped.go", SourceClass: "B"},
+		{Path: "fixture/copyright_only.go", SourceClass: "B"},
+		{Path: "fixture/non_adjacent.go", SourceClass: "B"},
+		{Path: "fixture/past_window.go", SourceClass: "B"},
+		{Path: "di/core.go", SourceClass: "B"},
+		{Path: "di/dsl_core.go", SourceClass: "B"},
+		{Path: "fixture/at_window_edge.go", SourceClass: "B"},
+		{Path: "fixture/license_only.go", SourceClass: "B"},
+		{Path: "fixture/reversed.go", SourceClass: "B"},
+		{Path: "fixture/absent.go", SourceClass: "B"},
+		{Path: "fixture/other_class.go", SourceClass: "C"},
+	}
+	violations, checked := apacheOriginHeaderViolations(t, root, rows)
+
+	want := []string{
+		"di/dsl_core.go",
+		"fixture/absent.go",
+		"fixture/copyright_only.go",
+		"fixture/license_only.go",
+		"fixture/non_adjacent.go",
+		"fixture/past_window.go",
+		"fixture/reversed.go",
+		"fixture/stripped.go",
+	}
+	if !reflect.DeepEqual(violations, want) {
+		t.Fatalf("Apache-origin header violations = %q, want %q", violations, want)
+	}
+	if checked != 11 {
+		t.Fatalf("Apache-origin header gate checked %d rows, want 11", checked)
 	}
 }
