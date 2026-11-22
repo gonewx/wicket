@@ -1,8 +1,6 @@
 package e2e_test
 
 import (
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -16,17 +14,13 @@ const (
 func TestTrademarkStringsAreLimitedToAllowedE2E(t *testing.T) {
 	t.Parallel()
 
-	root := projectRoot(t)
 	for _, rel := range projectFiles(t) {
-		contentBytes, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
-		if err != nil {
-			t.Fatalf("read %s: %v", rel, err)
-		}
-		if !utf8.Valid(contentBytes) {
+		content, ok := readWalkedProjectFile(t, rel)
+		if !ok || !utf8.ValidString(content) {
 			continue
 		}
 
-		for lineNo, line := range strings.Split(string(contentBytes), "\n") {
+		for lineNo, line := range strings.Split(content, "\n") {
 			for _, token := range []string{trademarkTokenVendor, trademarkTokenLegacyProduct} {
 				if !strings.Contains(line, token) {
 					continue

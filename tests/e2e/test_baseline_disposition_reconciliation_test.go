@@ -92,7 +92,11 @@ func TestBaselineDispositionReconciliationE2E(t *testing.T) {
 		if !strings.HasSuffix(rel, "_test.go") || strings.HasPrefix(rel, "tests/e2e/") {
 			continue
 		}
-		if strings.Contains(readProjectFile(t, rel), pendingImplementationSkipReason) {
+		content, ok := readWalkedProjectFile(t, rel)
+		if !ok {
+			continue
+		}
+		if strings.Contains(content, pendingImplementationSkipReason) {
 			stubFiles[rel] = struct{}{}
 		}
 	}

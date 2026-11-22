@@ -215,7 +215,10 @@ func TestPendingImplementationSkipDisciplineE2E(t *testing.T) {
 			continue
 		}
 
-		content := readProjectFile(t, rel)
+		content, ok := readWalkedProjectFile(t, rel)
+		if !ok {
+			continue
+		}
 		for lineNo, line := range strings.Split(content, "\n") {
 			if !strings.Contains(line, "pending Epic") && !strings.Contains(line, "implementation") {
 				continue

@@ -1,8 +1,6 @@
 package e2e_test
 
 import (
-	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -66,7 +64,10 @@ func TestGoSourcesAvoidExternalContactMarkersE2E(t *testing.T) {
 	}
 
 	for _, rel := range goFiles(t) {
-		content := readProjectFile(t, rel)
+		content, ok := readWalkedProjectFile(t, rel)
+		if !ok {
+			continue
+		}
 		for lineNo, line := range strings.Split(content, "\n") {
 			for _, forbidden := range forbiddenTexts {
 				if strings.Contains(line, forbidden.value) {
@@ -119,22 +120,18 @@ func TestToolStateDirectoriesStayIgnoredE2E(t *testing.T) {
 func walkRepositoryTextFiles(t *testing.T, visit func(rel string, content string)) {
 	t.Helper()
 
-	root := projectRoot(t)
 	for _, rel := range projectFiles(t) {
 		switch rel {
 		case "PROVENANCE.md", "NOTICE", "LICENSE":
 			continue
 		}
 
-		contentBytes, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
-		if err != nil {
-			t.Fatalf("read %s: %v", rel, err)
-		}
-		if !utf8.Valid(contentBytes) {
+		content, ok := readWalkedProjectFile(t, rel)
+		if !ok || !utf8.ValidString(content) {
 			continue
 		}
 
-		visit(rel, string(contentBytes))
+		visit(rel, content)
 	}
 }
 
