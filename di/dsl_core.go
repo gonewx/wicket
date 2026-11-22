@@ -58,7 +58,7 @@ func registerCore() {
 	// Go has no ILogger<T> framework registration; expose the shared slog logger
 	// via ServerConfig with server.DefaultLogger() as the default. The returned
 	// logger defers seam reads until log time so NewRoot() does not freeze the
-	// fill window.
+	// fill window: a SetLogger made after NewRoot() still takes effect.
 	godi.AddSingletonFactory[*slog.Logger](&r, func(p godi.Provider) *slog.Logger {
 		return newServerConfigLogger(godi.GetRequired[*ServerConfig](p), server.DefaultLogger())
 	})

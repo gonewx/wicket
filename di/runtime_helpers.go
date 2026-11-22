@@ -4,8 +4,10 @@
 package di
 
 import (
+	"context"
 	"log/slog"
 	"net/http"
+	"sync/atomic"
 
 	"github.com/gonewx/godi"
 	"github.com/gonewx/wicket/accessor"
@@ -23,11 +25,89 @@ import (
 	validators_impl "github.com/gonewx/wicket/validators/impl"
 )
 
+// newServerConfigLogger returns the core logger. Its handler resolves
+// config.Logger() on every Enabled/Handle call, so a SetLogger made after
+// NewRoot() still takes effect; fallback is used while no logger is set.
 func newServerConfigLogger(config *ServerConfig, fallback *slog.Logger) *slog.Logger {
-	if config != nil && config.Logger() != nil {
-		return config.Logger()
+	if config == nil {
+		return fallback
 	}
-	return fallback
+	fallbackHandler := slog.DiscardHandler
+	if fallback != nil {
+		fallbackHandler = fallback.Handler()
+	}
+	return slog.New(&serverConfigHandler{config: config, fallback: fallbackHandler, cache: new(atomic.Pointer[resolvedHandler])})
+}
+
+// serverConfigHandler delegates to the handler of the logger currently set on
+// config, replaying WithAttrs/WithGroup operations in call order.
+type serverConfigHandler struct {
+	config   *ServerConfig
+	fallback slog.Handler
+	ops      []func(slog.Handler) slog.Handler
+	// cache memoizes the derived handler for the last resolved base logger so
+	// ops are not reapplied on every record. It is per handler (not shared
+	// with derived handlers, whose ops differ).
+	cache *atomic.Pointer[resolvedHandler]
+}
+
+type resolvedHandler struct {
+	base    *slog.Logger
+	handler slog.Handler
+}
+
+func (h *serverConfigHandler) target() slog.Handler {
+	base := h.config.Logger()
+	if cached := h.cache.Load(); cached != nil && cached.base == base {
+		return cached.handler
+	}
+	handler := h.fallback
+	if base != nil {
+		// A host that sets the core logger (or a logger derived from it) back
+		// onto the same config would otherwise recurse forever.
+		if self, ok := base.Handler().(*serverConfigHandler); !ok || self.config != h.config {
+			handler = base.Handler()
+		}
+	}
+	for _, op := range h.ops {
+		handler = op(handler)
+	}
+	h.cache.Store(&resolvedHandler{base: base, handler: handler})
+	return handler
+}
+
+func (h *serverConfigHandler) Enabled(ctx context.Context, level slog.Level) bool {
+	return h.target().Enabled(ctx, level)
+}
+
+func (h *serverConfigHandler) Handle(ctx context.Context, record slog.Record) error {
+	return h.target().Handle(ctx, record)
+}
+
+func (h *serverConfigHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
+	if len(attrs) == 0 {
+		return h
+	}
+	attrs = append([]slog.Attr(nil), attrs...)
+	return h.with(func(handler slog.Handler) slog.Handler { return handler.WithAttrs(attrs) })
+}
+
+func (h *serverConfigHandler) WithGroup(name string) slog.Handler {
+	if name == "" {
+		return h
+	}
+	return h.with(func(handler slog.Handler) slog.Handler { return handler.WithGroup(name) })
+}
+
+func (h *serverConfigHandler) with(op func(slog.Handler) slog.Handler) slog.Handler {
+	ops := make([]func(slog.Handler) slog.Handler, len(h.ops), len(h.ops)+1)
+	copy(ops, h.ops)
+	return &serverConfigHandler{
+		config:   h.config,
+		fallback: h.fallback,
+		ops:      append(ops, op),
+		cache:    new(atomic.Pointer[resolvedHandler]),
+	}
 }
 
 func newEndpoint(name string, path string, handler func(godi.Provider) (hosting.EndpointHandler, error)) *hosting.Endpoint {

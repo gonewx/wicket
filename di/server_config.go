@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"sync"
+	"sync/atomic"
 
 	"github.com/gonewx/godi"
 	"github.com/gonewx/wicket/auth"
@@ -33,7 +34,10 @@ type ServerConfig struct {
 	frozen                bool
 	allowInMemoryFallback bool
 
-	logger *slog.Logger
+	// logger is read on every log call through the late-bound core logger
+	// (see newServerConfigLogger), so it is stored atomically to let hosts call
+	// SetLogger after NewRoot() without racing request handling.
+	logger atomic.Pointer[slog.Logger]
 
 	signingCredentialStoresProvider func() []storage.SigningCredentialStore
 	validationKeysStoresProvider    func() []storage.ValidationKeysStore
@@ -315,22 +319,28 @@ func (c *ServerConfig) Freeze() {
 	c.requireClientInitiateLoginUris()
 	c.requirePushedAuthorizationDataProtectionSeam()
 	c.requireSessionCookieDataProtectionSeam()
-	validateStoreSeams(c.storeSeams(), c.allowInMemoryFallback, c.logger)
+	validateStoreSeams(c.storeSeams(), c.allowInMemoryFallback, c.Logger())
 }
 
 func (c *ServerConfig) Frozen() bool {
 	return c != nil && c.frozen
 }
 
+// SetLogger sets the logger behind the core *slog.Logger singleton. Unlike the
+// other setters it may be called after NewRoot() or Freeze() and concurrently
+// with request handling: the core logger resolves it on every log call.
+// SetLogger(nil) reverts to the default logger (server.DefaultLogger()).
 func (c *ServerConfig) SetLogger(logger *slog.Logger) {
-	c.logger = logger
+	c.logger.Store(logger)
 }
 
+// Logger returns the logger set by SetLogger, or nil when none is set (or c is
+// nil). It is safe for concurrent use with SetLogger.
 func (c *ServerConfig) Logger() *slog.Logger {
 	if c == nil {
 		return nil
 	}
-	return c.logger
+	return c.logger.Load()
 }
 
 func (c *ServerConfig) SetSigningCredentialStoresProvider(provider func() []storage.SigningCredentialStore) {
