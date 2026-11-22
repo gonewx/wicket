@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lestrrat-go/jwx/v3/jwa"
 	"github.com/lestrrat-go/jwx/v3/jwk"
 	"github.com/lestrrat-go/jwx/v3/jws"
 	"github.com/lestrrat-go/jwx/v3/jwt"
@@ -275,7 +276,7 @@ func (v *TokenValidator) ValidateIdentityToken(ctx context.Context, token string
 	return customResult, nil
 }
 
-func (v *TokenValidator) parseJwt(jwtString string, validationKeys []*models.SecurityKeyInfo, validateLifetime bool, audience string) (jwt.Token, error) {
+func (v *TokenValidator) parseJwt(jwtString string, validationKeys []*models.SecurityKeyInfo, audience string) (jwt.Token, error) {
 	opts := make([]jwt.ParseOption, 0)
 	opts = append(opts, jwt.WithValidate(true))
 	opts = append(opts, jwt.WithVerify(true))
@@ -292,7 +293,13 @@ func (v *TokenValidator) parseJwt(jwtString string, validationKeys []*models.Sec
 			return nil, err
 		}
 
-		_ = k.Set(jwk.AlgorithmKey, key.SigningAlgorithm)
+		alg, ok := jwa.LookupSignatureAlgorithm(key.SigningAlgorithm)
+		if !ok {
+			return nil, fmt.Errorf("invalid signing algorithm %q for validation key", key.SigningAlgorithm)
+		}
+		if err := k.Set(jwk.AlgorithmKey, alg); err != nil {
+			return nil, err
+		}
 		if err := set.AddKey(k); err != nil {
 			v.logger.Error("Key add key error", slog.String("error", err.Error()))
 			return nil, err
@@ -331,7 +338,7 @@ func (v *TokenValidator) parseJwt(jwtString string, validationKeys []*models.Sec
 // validateJwt returns an invalid result for a token that cannot be accepted
 // and a non-nil error only for an infrastructure failure.
 func (v *TokenValidator) validateJwt(ctx context.Context, jwtString string, validationKeys []*models.SecurityKeyInfo, validateLifetime bool, audience string) (*validators_models.TokenValidationResult, error) {
-	token, err := v.parseJwt(jwtString, validationKeys, validateLifetime, audience)
+	token, err := v.parseJwt(jwtString, validationKeys, audience)
 	if err != nil {
 		if errors.Is(err, jwt.TokenExpiredError()) {
 			v.logger.Error("JWT token validation expired error", slog.String("error", err.Error()))
@@ -459,12 +466,6 @@ func (v *TokenValidator) getClientIdFromJwt(token string) (string, error) {
 
 	aud, _ := tk.Audience()
 	clientId := utils.FirstOrDefault(aud)
-
-	if err != nil {
-		v.logger.Error("Malformed JWT token", slog.String("error", err.Error()))
-		return "", err
-
-	}
 
 	return clientId, nil
 }
