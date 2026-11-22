@@ -47,6 +47,8 @@ http.ListenAndServe(":8080", mux)
 
 - Go 1.27 工具链（mise pin `1.27`，跟随最新补丁版）
 
+**Go 版本支持策略**：wicket 只支持当前最新 Go 语言线，go.mod 的 go directive 即下游最低版本，抬线视为发布决策并记入 CHANGELOG。抬线步骤见开发指南的[「Go 工具链抬版清单」](docs/development-guide.md#go-工具链抬版清单)。
+
 ## 许可证
 
 Apache 2.0，详见 [LICENSE](LICENSE) 与 [PROVENANCE.md](PROVENANCE.md)。

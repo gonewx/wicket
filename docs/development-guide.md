@@ -74,6 +74,8 @@ GitHub Actions（`.github/workflows/ci.yml`）在每次 push 与 pull request �
 
 ## Go 工具链抬版清单
 
+**支持策略**：wicket 只支持当前最新 Go 语言线，go.mod 的 go directive 即下游最低版本，抬线视为发布决策并记入 CHANGELOG。本清单按此执行：切换语言线时第 2 步抬 `go.mod` 的 `go` directive，即这一发布决策本身，可随发版计划暂缓（先只抬 `mise.toml`）；抬线须按第 9 步记入 `CHANGELOG.md` 的 `[Unreleased]`。
+
 工具链声明分三处，由 `tests/e2e/dependency_floors_and_toolchain_contract_test.go` 的 `TestToolchainVersionsArePinnedToReleasesE2E` 统一守卫：`mise.toml` 的 pin（决定本地与 CI 用哪个工具链编译）、`go.mod` 的 `go` directive（发布给下游的语言版本承诺）、`go.mod` 的 `toolchain` directive。守卫中的期望值是字面量，切换语言线时它**必然转红**，这是预期行为——按本清单同步修改即可。
 
 ### 补丁版（如 1.27.3 → 1.27.4）
