@@ -420,7 +420,7 @@ func TestFilterDiscoveryAdvertisement(t *testing.T) {
 			},
 		},
 		{
-			name: "custom entry sharing a generated key stays filtered",
+			name: "generated value replacing a custom entry is withdrawn without its route",
 			configure: func(o *config_options.WicketOptions) {
 				o.Discovery.CustomEntries = map[string]any{
 					wicket.DiscoveryRevocationEndpoint: "https://elsewhere.test/revoke",
@@ -429,7 +429,7 @@ func TestFilterDiscoveryAdvertisement(t *testing.T) {
 			absent: []string{wicket.DiscoveryRevocationEndpoint},
 		},
 		{
-			name: "custom entries equal to the generated values stay filtered",
+			name: "custom entries equal to the generated values are withdrawn without routes or delivery",
 			configure: func(o *config_options.WicketOptions) {
 				o.Discovery.ExpandRelativePathsInCustomEntries = true
 				o.Discovery.CustomEntries = map[string]any{
@@ -445,7 +445,7 @@ func TestFilterDiscoveryAdvertisement(t *testing.T) {
 			},
 		},
 		{
-			name: "custom entry under a generated key whose switch is off stays filtered",
+			name: "custom entry under a generated key whose switch is off is withdrawn without its route",
 			configure: func(o *config_options.WicketOptions) {
 				o.Endpoints.EnableTokenRevocationEndpoint = false
 				o.Discovery.CustomEntries = map[string]any{

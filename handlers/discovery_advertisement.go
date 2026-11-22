@@ -230,9 +230,23 @@ func (f *discoveryFilter) keepAsymmetricRequestObjectAlgorithms() {
 // custom entry with the same name is discarded when the generator writes the
 // key but lands in the document when it does not. The filter cannot tell
 // these two cases apart after generation, so every value under one of these
-// names is filtered like a generated one: the host cannot advertise anything
-// under a generated name, whichever switch is off. A key the generator never
-// writes (registration_endpoint, for example) can only come from the host.
+// names gets the same rules as a generated value: endpoint URLs, device_code
+// in grant_types_supported, back-channel logout, iss, mutual TLS and request
+// object algorithms are checked against the assembly (registered routes,
+// secret parsers, services); a key without a rule, or a value its rule does
+// not inspect (a non-string endpoint value), is kept as it is. The rules do
+// not look at the Endpoints.Enable* switches. Known limitation: every
+// protocol route is registered whatever its switch, so
+// while a switch is off (the generator then skips the key) a custom entry
+// under its key that points at that route or at an absolute URL outside the
+// base URL, or a custom capability value the filter has no rule against, is
+// still advertised; the local endpoint answers 404. See
+// TestRevocationKnownLimitationSwitchedOffCustomEntryIsStillAdvertised,
+// TestEndpointSwitchKnownLimitationSwitchedOffCustomEndpointEntryIsStillAdvertised
+// and
+// TestEndpointSwitchKnownLimitationSwitchedOffCustomCapabilityEntriesAreStillAdvertised.
+// A key the generator never writes (registration_endpoint, for example) can
+// only come from the host.
 // The set only tells where a value comes from; it does not decide whether
 // anything can be served.
 var generatedDiscoveryKeys = map[string]struct{}{
@@ -326,8 +340,10 @@ func isAbsoluteUrl(raw string) bool {
 // isHostEntry reports whether the document value of key was produced by the
 // host's custom entries rather than by the generator: the key is a custom
 // entry and is not a key the generator writes. A custom entry named
-// like a generated key never overrides the generated value, so it is filtered
-// like any generated entry and cannot re-advertise a withdrawn capability.
+// like a generated key never overrides the generated value and gets the same
+// rules as a generated entry. Those rules ignore the Endpoints.Enable*
+// switches, so while a switch is off such an entry can still be advertised;
+// see generatedDiscoveryKeys for this known limitation.
 func (f *discoveryFilter) isHostEntry(key string) bool {
 	if _, ok := f.options.Discovery.CustomEntries[key]; !ok {
 		return false
