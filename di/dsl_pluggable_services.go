@@ -164,9 +164,16 @@ func registerPluggableServicesAndValidators() {
 		)
 	})
 	godi.AddTransientFactory[services.DeviceFlowInteractionService](&r, func(p godi.Provider) services.DeviceFlowInteractionService {
+		// The session store is handed over only with server-side sessions
+		// enabled; nil leaves approvals off the session records.
+		var sessions sessionpkg.Store
+		if opts := godi.GetRequired[*config_options.WicketOptions](p); opts != nil && opts.ServerSideSessions != nil && opts.ServerSideSessions.Enabled {
+			sessions = godi.GetRequired[sessionpkg.Store](p)
+		}
 		return services_impl.NewDeviceFlowInteractionService(
 			godi.GetRequired[services.DeviceFlowCodeService](p),
 			godi.GetRequired[storage.ClientStore](p),
+			sessions,
 			godi.GetRequired[services.SystemClock](p),
 			godi.GetRequired[*slog.Logger](p),
 		)

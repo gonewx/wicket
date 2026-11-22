@@ -15,6 +15,7 @@ import (
 	"github.com/gonewx/wicket/claims"
 	"github.com/gonewx/wicket/extensions"
 	"github.com/gonewx/wicket/services"
+	sessionpkg "github.com/gonewx/wicket/session"
 	"github.com/gonewx/wicket/storage"
 	storage_models "github.com/gonewx/wicket/storage/models"
 	"github.com/gonewx/wicket/utils"
@@ -22,12 +23,17 @@ import (
 
 // DeviceFlowInteractionService is the default services.DeviceFlowInteractionService.
 // It reads and replaces device authorizations through the device flow code
-// service; it never consults or writes stored consent.
+// service; it never consults or writes stored consent. With server-side
+// sessions enabled, an approval records the device client in the approving
+// session so that end-session and back-channel logout reach it.
 type DeviceFlowInteractionService struct {
 	codes   services.DeviceFlowCodeService
 	clients storage.ClientStore
-	clock   services.SystemClock
-	logger  *slog.Logger
+	// sessions is the server-side session store, or nil when server-side
+	// sessions are not enabled.
+	sessions sessionpkg.Store
+	clock    services.SystemClock
+	logger   *slog.Logger
 }
 
 var _ services.DeviceFlowInteractionService = (*DeviceFlowInteractionService)(nil)
@@ -35,14 +41,16 @@ var _ services.DeviceFlowInteractionService = (*DeviceFlowInteractionService)(ni
 func NewDeviceFlowInteractionService(
 	codes services.DeviceFlowCodeService,
 	clients storage.ClientStore,
+	sessions sessionpkg.Store,
 	clock services.SystemClock,
 	logger *slog.Logger,
 ) *DeviceFlowInteractionService {
 	return &DeviceFlowInteractionService{
-		codes:   codes,
-		clients: clients,
-		clock:   clock,
-		logger:  logger,
+		codes:    codes,
+		clients:  clients,
+		sessions: sessions,
+		clock:    clock,
+		logger:   logger,
 	}
 }
 
@@ -79,6 +87,17 @@ func (s *DeviceFlowInteractionService) Approve(ctx context.Context, userCode str
 		return services.ErrDeviceFlowInvalidApproval
 	}
 
+	// The client is recorded in the session before the device code is
+	// written, so a device code carries a session id only after its client
+	// was added to that session's client list. A session that ends or
+	// expires between the read and the add leaves the add a no-op while the
+	// session id is still written: the same window as on the authorize
+	// endpoint path, accepted.
+	recordedSessionId, err := s.recordSessionClient(ctx, sessionId, subjectIdOf(subject), record.ClientId)
+	if err != nil {
+		return fmt.Errorf("approve device authorization: %w", err)
+	}
+
 	// The requested scopes are narrowed to the approved ones as well: a
 	// refresh token issued for this device code is bound to them, so a
 	// refresh cannot widen the grant back to the original request.
@@ -87,7 +106,7 @@ func (s *DeviceFlowInteractionService) Approve(ctx context.Context, userCode str
 	updated.AuthorizedScopes = slices.Clone(approved)
 	updated.RequestedScopes = slices.Clone(approved)
 	updated.Subject = subject
-	updated.SessionId = sessionId
+	updated.SessionId = recordedSessionId
 
 	if err := s.codes.UpdateByUserCode(ctx, userCode, &updated); err != nil {
 		return fmt.Errorf("approve device authorization: %w", err)
@@ -114,6 +133,49 @@ func (s *DeviceFlowInteractionService) Deny(ctx context.Context, userCode string
 	}
 	s.debug("device authorization denied", slog.String("clientId", record.ClientId))
 	return nil
+}
+
+// recordSessionClient adds clientId to the server-side session sessionId
+// belongs to and returns the session id to write into the device code. Without
+// server-side sessions, or for an empty session id, sessionId is returned as
+// is and the session store is not consulted. A session that is missing,
+// expired or held by another subject yields "": the approval proceeds without
+// a session id rather than carrying one its client is not recorded in. The
+// read and the add are not atomic: a session that ends or expires in between
+// turns the add into a no-op and sessionId is still returned, a window
+// accepted as on the authorize endpoint path.
+func (s *DeviceFlowInteractionService) recordSessionClient(ctx context.Context, sessionId, subjectId, clientId string) (string, error) {
+	if s.sessions == nil || sessionId == "" {
+		return sessionId, nil
+	}
+
+	// AddClientID is a silent no-op for a missing or expired session, so the
+	// session is read first to decide whether the session id can be kept.
+	session, err := s.sessions.GetSession(ctx, sessionId)
+	if err != nil {
+		if errors.Is(err, sessionpkg.ErrSessionNotFound) {
+			s.warn("device authorization approved without a session id: session not found", slog.String("clientId", clientId), slog.String("sessionId", sessionId))
+			return "", nil
+		}
+		return "", fmt.Errorf("get session: %w", err)
+	}
+	if session == nil {
+		s.warn("device authorization approved without a session id: session not found", slog.String("clientId", clientId), slog.String("sessionId", sessionId))
+		return "", nil
+	}
+	if session.IsExpired(s.clock.Now()) {
+		s.warn("device authorization approved without a session id: session expired", slog.String("clientId", clientId), slog.String("sessionId", sessionId))
+		return "", nil
+	}
+	if session.SubjectID != subjectId {
+		s.warn("device authorization approved without a session id: session belongs to another subject", slog.String("clientId", clientId), slog.String("sessionId", sessionId))
+		return "", nil
+	}
+
+	if err := s.sessions.AddClientID(ctx, sessionId, clientId); err != nil {
+		return "", fmt.Errorf("record client in session: %w", err)
+	}
+	return sessionId, nil
 }
 
 // pending loads the device authorization for userCode and its client,
@@ -150,6 +212,12 @@ func (s *DeviceFlowInteractionService) pending(ctx context.Context, userCode str
 func (s *DeviceFlowInteractionService) debug(msg string, args ...any) {
 	if s.logger != nil {
 		s.logger.Debug(msg, args...)
+	}
+}
+
+func (s *DeviceFlowInteractionService) warn(msg string, args ...any) {
+	if s.logger != nil {
+		s.logger.Warn(msg, args...)
 	}
 }
 

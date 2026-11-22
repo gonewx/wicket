@@ -54,7 +54,13 @@ type DeviceFlowInteractionService interface {
 	// Approve authorizes the device for subject with scopes, a non-empty
 	// subset of the requested scopes that includes openid for an OpenID
 	// Connect request. subject must carry a sub claim; its claims flow into
-	// the issued tokens. sessionId may be empty.
+	// the issued tokens. sessionId may be empty. With server-side sessions
+	// enabled, the client is recorded in that session so that end-session
+	// and back-channel logout reach it; when the session is missing, expired
+	// or held by another subject, the session id is dropped (the identity
+	// token carries no sid) and the approval still succeeds. A session store
+	// failure other than session.ErrSessionNotFound fails the approval with a
+	// wrapped error and the device code is not written.
 	Approve(ctx context.Context, userCode string, subject *claims.ClaimsPrincipal, sessionId string, scopes []string) error
 	// Deny rejects the device authorization; the device's next poll answers
 	// access_denied.

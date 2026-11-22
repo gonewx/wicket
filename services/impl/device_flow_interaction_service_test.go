@@ -4,17 +4,20 @@
 package impl
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
 	"log/slog"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/gonewx/wicket"
 	"github.com/gonewx/wicket/claims"
 	"github.com/gonewx/wicket/services"
+	sessionpkg "github.com/gonewx/wicket/session"
 	"github.com/gonewx/wicket/storage"
 	storage_models "github.com/gonewx/wicket/storage/models"
 )
@@ -104,7 +107,7 @@ func newInteractionFixture() *interactionFixture {
 	return &interactionFixture{
 		codes:   codes,
 		clients: clients,
-		service: NewDeviceFlowInteractionService(codes, clients, fixedInteractionClock{now: interactionNow}, slog.New(slog.NewTextHandler(io.Discard, nil))),
+		service: NewDeviceFlowInteractionService(codes, clients, nil, fixedInteractionClock{now: interactionNow}, slog.New(slog.NewTextHandler(io.Discard, nil))),
 	}
 }
 
@@ -431,5 +434,202 @@ func TestDeviceFlowInteractionUpdateFailureIsWrapped(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// recordingSessionStore wraps a MemoryStore, counting calls and injecting
+// read or write failures.
+type recordingSessionStore struct {
+	*sessionpkg.MemoryStore
+	getErr     error
+	addErr     error
+	gets, adds int
+}
+
+func (s *recordingSessionStore) GetSession(ctx context.Context, sessionID string) (*sessionpkg.Record, error) {
+	s.gets++
+	if s.getErr != nil {
+		return nil, s.getErr
+	}
+	return s.MemoryStore.GetSession(ctx, sessionID)
+}
+
+func (s *recordingSessionStore) AddClientID(ctx context.Context, sessionID, clientID string) error {
+	s.adds++
+	if s.addErr != nil {
+		return s.addErr
+	}
+	return s.MemoryStore.AddClientID(ctx, sessionID, clientID)
+}
+
+// withSessions rebuilds the fixture's service over a session store holding
+// session-1 for alice, valid at interactionNow.
+func withSessions(t *testing.T, f *interactionFixture, logger *slog.Logger) *recordingSessionStore {
+	t.Helper()
+	clock := fixedInteractionClock{now: interactionNow}
+	store := &recordingSessionStore{MemoryStore: sessionpkg.NewMemoryStore(clock)}
+	if err := store.CreateSession(context.Background(), &sessionpkg.Record{
+		SessionID: "session-1",
+		SubjectID: "alice",
+		Created:   interactionNow.Add(-time.Hour),
+		Expires:   interactionNow.Add(time.Hour),
+		ClientIDs: []string{"web.client"},
+	}); err != nil {
+		t.Fatalf("CreateSession: %v", err)
+	}
+	if logger == nil {
+		logger = slog.New(slog.NewTextHandler(io.Discard, nil))
+	}
+	f.service = NewDeviceFlowInteractionService(f.codes, f.clients, store, clock, logger)
+	return store
+}
+
+func sessionClients(t *testing.T, store *recordingSessionStore, sessionId string) []string {
+	t.Helper()
+	record, err := store.MemoryStore.GetSession(context.Background(), sessionId)
+	if err != nil {
+		t.Fatalf("GetSession(%s): %v", sessionId, err)
+	}
+	return record.ClientIDs
+}
+
+func TestDeviceFlowInteractionApproveRecordsClientInSession(t *testing.T) {
+	f := newInteractionFixture()
+	store := withSessions(t, f, nil)
+
+	if err := f.service.Approve(context.Background(), "pending", subjectPrincipal("alice"), "session-1", []string{"openid"}); err != nil {
+		t.Fatalf("Approve: %v", err)
+	}
+
+	if got := f.codes.updates[0].SessionId; got != "session-1" {
+		t.Fatalf("SessionId = %q, want session-1", got)
+	}
+	if got := sessionClients(t, store, "session-1"); !slices.Equal(got, []string{"web.client", "device.client"}) {
+		t.Fatalf("session clients = %v, want [web.client device.client]", got)
+	}
+
+	// A second device authorization of the same client in the same session
+	// does not duplicate it.
+	second := pendingRecord()
+	f.codes.records["second"] = second
+	if err := f.service.Approve(context.Background(), "second", subjectPrincipal("alice"), "session-1", []string{"openid"}); err != nil {
+		t.Fatalf("second Approve: %v", err)
+	}
+	if got := sessionClients(t, store, "session-1"); !slices.Equal(got, []string{"web.client", "device.client"}) {
+		t.Fatalf("session clients = %v after a second approval", got)
+	}
+}
+
+// Without server-side sessions, or without a session id, the session id is
+// written as given and the session store is never consulted.
+func TestDeviceFlowInteractionApproveWithoutSessionsKeepsSessionId(t *testing.T) {
+	t.Run("sessions disabled", func(t *testing.T) {
+		f := newInteractionFixture()
+		if err := f.service.Approve(context.Background(), "pending", subjectPrincipal("alice"), "unknown-session", []string{"openid"}); err != nil {
+			t.Fatalf("Approve: %v", err)
+		}
+		if got := f.codes.updates[0].SessionId; got != "unknown-session" {
+			t.Fatalf("SessionId = %q, want unknown-session", got)
+		}
+	})
+	t.Run("empty session id", func(t *testing.T) {
+		f := newInteractionFixture()
+		store := withSessions(t, f, nil)
+		if err := f.service.Approve(context.Background(), "pending", subjectPrincipal("alice"), "", []string{"openid"}); err != nil {
+			t.Fatalf("Approve: %v", err)
+		}
+		if got := f.codes.updates[0].SessionId; got != "" {
+			t.Fatalf("SessionId = %q, want empty", got)
+		}
+		if store.gets != 0 || store.adds != 0 {
+			t.Fatalf("session store consulted: gets=%d adds=%d", store.gets, store.adds)
+		}
+	})
+}
+
+// A session that cannot carry the client drops the session id; the approval
+// still succeeds and a warning names the client.
+func TestDeviceFlowInteractionApproveDropsUnusableSession(t *testing.T) {
+	cases := map[string]struct {
+		sessionId string
+		subject   string
+		arrange   func(t *testing.T, store *recordingSessionStore)
+	}{
+		"session not found": {sessionId: "missing", subject: "alice"},
+		"session expired": {
+			sessionId: "session-1",
+			subject:   "alice",
+			arrange: func(t *testing.T, store *recordingSessionStore) {
+				// The store judges expiry with its own clock; a store that
+				// still returns the record leaves the judgement to the service.
+				store.MemoryStore = sessionpkg.NewMemoryStore(fixedInteractionClock{now: interactionNow.Add(-2 * time.Hour)})
+				if err := store.CreateSession(context.Background(), &sessionpkg.Record{
+					SessionID: "session-1",
+					SubjectID: "alice",
+					Expires:   interactionNow.Add(-time.Minute),
+				}); err != nil {
+					t.Fatalf("CreateSession: %v", err)
+				}
+			},
+		},
+		"subject mismatch": {sessionId: "session-1", subject: "bob"},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := newInteractionFixture()
+			var logs bytes.Buffer
+			store := withSessions(t, f, slog.New(slog.NewTextHandler(&logs, nil)))
+			if tc.arrange != nil {
+				tc.arrange(t, store)
+			}
+
+			if err := f.service.Approve(context.Background(), "pending", subjectPrincipal(tc.subject), tc.sessionId, []string{"openid"}); err != nil {
+				t.Fatalf("Approve: %v", err)
+			}
+
+			if len(f.codes.updates) != 1 {
+				t.Fatalf("updates = %d, want 1", len(f.codes.updates))
+			}
+			if got := f.codes.updates[0].SessionId; got != "" {
+				t.Fatalf("SessionId = %q, want it dropped", got)
+			}
+			if store.adds != 0 {
+				t.Fatalf("AddClientID called %d times for an unusable session", store.adds)
+			}
+			if out := logs.String(); !strings.Contains(out, "level=WARN") || !strings.Contains(out, "clientId=device.client") {
+				t.Fatalf("log = %q, want a warning naming the client", out)
+			}
+		})
+	}
+}
+
+// A session store failure fails the approval without writing the device code.
+func TestDeviceFlowInteractionApproveSessionStoreFailure(t *testing.T) {
+	failure := errors.New("session store unavailable")
+	for name, arrange := range map[string]func(store *recordingSessionStore){
+		"read failure":  func(store *recordingSessionStore) { store.getErr = failure },
+		"write failure": func(store *recordingSessionStore) { store.addErr = failure },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newInteractionFixture()
+			store := withSessions(t, f, nil)
+			arrange(store)
+
+			err := f.service.Approve(context.Background(), "pending", subjectPrincipal("alice"), "session-1", []string{"openid"})
+
+			if !errors.Is(err, failure) || err == failure {
+				t.Fatalf("error = %v, want %v wrapped", err, failure)
+			}
+			if !strings.HasPrefix(err.Error(), "approve device authorization: ") {
+				t.Fatalf("error = %q, want the approve prefix", err)
+			}
+			if len(f.codes.updates) != 0 {
+				t.Fatalf("device code written despite a session store failure: %v", f.codes.updates)
+			}
+			if f.codes.records["pending"].IsAuthorized {
+				t.Fatal("stored record modified")
+			}
+		})
 	}
 }
