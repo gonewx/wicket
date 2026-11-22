@@ -5,10 +5,12 @@
 package authorize
 
 import (
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gonewx/wicket"
 	claimspkg "github.com/gonewx/wicket/claims"
@@ -394,4 +396,80 @@ func TestConsent_response_of_temporarily_unavailable_should_return_error_to_clie
 			a.Equal("some description", fragments.Get("error_description"))
 		})
 	}
+}
+
+// consentMessageCookiePrefix mirrors the prefix derivation in NewMessageCookie.
+var consentMessageCookiePrefix = fmt.Sprintf("%T", (*models_messages.ConsentResponse)(nil)) + "."
+
+// consentMessageSetCookie returns the consent message cookie set by response, if any.
+func consentMessageSetCookie(response *http.Response) *http.Cookie {
+	for _, c := range response.Cookies() {
+		if strings.HasPrefix(c.Name, consentMessageCookiePrefix) {
+			return c
+		}
+	}
+	return nil
+}
+
+// DW-33: the consent message cookie must be written and cleared with the same
+// explicit Path so that a replayed callback cannot reuse the consent.
+func TestConsent_response_cookie_should_be_consumed_once(t *testing.T) {
+	a := require.New(t)
+
+	ti := newConsentTests()
+
+	err := ti.mockPipeline.Login("bob")
+	a.NoError(err)
+
+	ti.mockPipeline.ConsentResponse = models_messages.NewConsentResponse()
+	ti.mockPipeline.ConsentResponse.ScopesValuesConsented = []string{"openid", "api2"}
+	ti.mockPipeline.BrowserClient.AllowAutoRedirect = false
+
+	routePath, err := ti.mockPipeline.CreateAuthorizeUrl(
+		&integration_common.AuthorizeUrl{
+			ClientId:     "client2",
+			ResponseType: "id_token token",
+			Scope:        "openid profile api2",
+			RedirectUri:  "https://client2/callback",
+			State:        "123_state",
+			Nonce:        "123_nonce",
+		},
+	)
+	a.NoError(err)
+
+	response, err := ti.mockPipeline.BrowserClient.Get(routePath.String())
+	a.NoError(err)
+	a.Equal(http.StatusFound, response.StatusCode)
+	location := response.Header.Get("Location")
+	a.True(strings.HasPrefix(location, ti.mockPipeline.TestServer.URL+"/consent"))
+
+	response, err = ti.mockPipeline.BrowserClient.Get(location)
+	a.NoError(err)
+	a.Equal(http.StatusFound, response.StatusCode)
+	written := consentMessageSetCookie(response)
+	a.NotNil(written)
+	location = response.Header.Get("Location")
+	a.True(strings.HasPrefix(location, "/connect/authorize/callback"))
+
+	callbackUrl := ti.mockPipeline.TestServer.URL + location
+	response, err = ti.mockPipeline.BrowserClient.Get(callbackUrl)
+	a.NoError(err)
+	a.Equal(http.StatusFound, response.StatusCode)
+	a.True(strings.HasPrefix(response.Header.Get("Location"), "https://client2/callback"))
+	cleared := consentMessageSetCookie(response)
+	a.NotNil(cleared)
+	a.Equal(written.Name, cleared.Name)
+	a.True(cleared.Expires.Before(time.Now()), "callback Set-Cookie must delete the consent message cookie")
+
+	// replay the same callback: the consent must not be reused
+	response, err = ti.mockPipeline.BrowserClient.Get(callbackUrl)
+	a.NoError(err)
+	a.Equal(http.StatusFound, response.StatusCode)
+	location = response.Header.Get("Location")
+	a.False(strings.HasPrefix(location, "https://client2/callback"))
+	a.True(strings.HasPrefix(location, ti.mockPipeline.TestServer.URL+"/consent"))
+
+	// write and clear must carry the same explicit Path
+	a.Equal("/", written.Path)
+	a.Equal(written.Path, cleared.Path)
 }
