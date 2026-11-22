@@ -1268,6 +1268,25 @@ func (s *InteractionService) GrantConsent(ctx context.Context, request *messages
 	if s.consentStore == nil || request == nil {
 		return s.consent.GrantConsent(request, response, subject)
 	}
+	return s.recordConsentAnswer(ctx, request, response, subject)
+}
+
+// DenyAuthorization records an access_denied answer under the same key GrantConsent
+// uses, so the authorize callback finds an explicit refusal and returns
+// access_denied to the client instead of re-entering the consent page.
+func (s *InteractionService) DenyAuthorization(ctx context.Context, request *messages.AuthorizationRequest, subject string) error {
+	if s.consentStore == nil || request == nil {
+		return s.consent.DenyAuthorization(request, subject)
+	}
+	denied := messages.AccessDenied
+	return s.recordConsentAnswer(ctx, request, &messages.ConsentResponse{Error: &denied}, subject)
+}
+
+// recordConsentAnswer writes a consent answer under the key the authorize callback
+// derives from the subject and the original request parameters. An empty subject
+// resolves to the current session user. Grant and deny share this path so the key
+// derivation and timestamping cannot drift apart.
+func (s *InteractionService) recordConsentAnswer(ctx context.Context, request *messages.AuthorizationRequest, response *messages.ConsentResponse, subject string) error {
 	subjectId := subject
 	if subjectId == "" && s.user != nil {
 		subjectId = extensions.GetSubjectIdFromPrincipal(s.user.GetUser())
@@ -1278,8 +1297,4 @@ func (s *InteractionService) GrantConsent(ctx context.Context, request *messages
 		message.Created = s.clock.Now().Unix()
 	}
 	return s.consentStore.Write(ctx, key, message)
-}
-
-func (s *InteractionService) DenyAuthorization(ctx context.Context, request *messages.AuthorizationRequest, subject string) error {
-	return s.consent.DenyAuthorization(request, subject)
 }

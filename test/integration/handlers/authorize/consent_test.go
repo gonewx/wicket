@@ -398,6 +398,59 @@ func TestConsent_response_of_temporarily_unavailable_should_return_error_to_clie
 	}
 }
 
+// DW-126: a host refusing on the consent page via InteractionService.DenyAuthorization
+// must surface access_denied to the client rather than re-entering the consent page.
+func TestConsent_denied_by_host_should_return_access_denied_to_client(t *testing.T) {
+	storeTypes := []string{"nil", "query_string"}
+	for _, storeType := range storeTypes {
+		t.Run(storeType, func(t *testing.T) {
+			a := require.New(t)
+			ti := newConsentTests()
+
+			if storeType == "query_string" {
+				ti.mockPipeline.AuthorizationParametersMessageStore = test_common.NewQueryStringAuthorizationParametersMessageStore()
+			}
+
+			err := ti.mockPipeline.Login("bob")
+			a.NoError(err)
+
+			ti.mockPipeline.ConsentDenied = true
+
+			ti.mockPipeline.BrowserClient.StopRedirectingAfter = 2
+
+			routePath, err := ti.mockPipeline.CreateAuthorizeUrl(
+				&integration_common.AuthorizeUrl{
+					ClientId:     "client2",
+					ResponseType: "id_token token",
+					Scope:        "openid profile api1 api2",
+					RedirectUri:  "https://client2/callback",
+					State:        "123_state",
+					Nonce:        "123_nonce",
+				},
+			)
+			a.NoError(err)
+
+			response, err := ti.mockPipeline.BrowserClient.Get(routePath.String())
+			a.NoError(err)
+
+			a.True(ti.mockPipeline.ConsentWasCalled)
+			a.Equal(http.StatusFound, response.StatusCode)
+
+			location := response.Header.Get("Location")
+			a.True(strings.HasPrefix(location, "https://client2/callback"), location)
+
+			u, err := url.Parse(location)
+			a.NoError(err)
+
+			fragments, _ := url.ParseQuery(u.Fragment)
+			a.Equal("access_denied", fragments.Get("error"))
+			a.Equal("123_state", fragments.Get("state"))
+			a.Empty(fragments.Get("id_token"))
+			a.Empty(fragments.Get("access_token"))
+		})
+	}
+}
+
 // consentMessageCookiePrefix mirrors the prefix derivation in NewMessageCookie.
 var consentMessageCookiePrefix = fmt.Sprintf("%T", (*models_messages.ConsentResponse)(nil)) + "."
 
