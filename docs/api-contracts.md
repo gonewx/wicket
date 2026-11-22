@@ -581,7 +581,7 @@ cfg.Freeze()
 | `token_endpoint_auth_method` | 见右 | `none` → `RequireClientSecret=false`，不签发 secret；`client_secret_basic` / `client_secret_post` / 缺省 → 签发 secret，模型字段留空，回显 `client_secret_basic`；`private_key_jwt` / `tls_client_auth` / `self_signed_tls_client_auth` → `TokenEndpointAuthMethod` 取原值，不签发 secret；其他值 `invalid_client_metadata` |
 | `grant_types` | `SetAllowedGrantTypes`、`AllowOfflineAccess` | 只接受 `authorization_code`、`client_credentials`、`refresh_token`（后者映射为 `AllowOfflineAccess=true`）；缺省 `["authorization_code"]`；空数组或其他值 `invalid_client_metadata` |
 | `response_types` | 不存储 | 只接受 `code`；省略时随 grant 推出；显式提交且与 grant 不一致（RFC 7591 §2.1）→ `invalid_client_metadata`；推出为空集时回显省略该成员 |
-| `scope` | `AllowedScopes` | 空格分隔；缺省取 `DefaultScopes`；每个值须在 `AllowedScopes` 内 |
+| `scope` | `AllowedScopes` | 空格分隔；缺省（含 `null`）取 `DefaultScopes`；每个值须在 `AllowedScopes` 内；给出但为空串或只含空白 → 无 scope 的 client（`AllowedScopes` 为空，响应省略 `scope` 成员），注册与 PUT 相同 |
 | `client_name`、`client_uri`、`logo_uri` | `ClientName`、`ClientUri`、`LogoUri` | 字符串 |
 | `jwks`、`jwks_uri` | `Jwks`（紧凑 JSON 文本）、`JwksUri` | `jwks` 须为 JSON 对象；两者不得同给 |
 | `token_endpoint_auth_signing_alg` | `TokenEndpointAuthSigningAlgorithms=[v]` | 字符串 |
@@ -592,7 +592,7 @@ cfg.Freeze()
 | `initiate_login_uri` | `InitiateLoginUri` | 字符串 |
 | `backchannel_logout_uri`、`backchannel_logout_session_required` | `BackChannelLogoutUri`、`BackChannelLogoutSessionRequired` | 后者缺省 false（OIDC Back-Channel Logout §2.2），不取 `NewClient()` 的 true |
 
-其余字段取 `models.NewClient()` 的默认值，`Enabled=true`、`RequireConsent=true`（注册的 client 一律需用户同意，该字段不是协议元数据，不接受、不回显）。高安全档位开启时 `AuthorizationCodeLifetime` 取档位上限 60 秒，其余默认值本已满足档位。
+其余字段取 `models.NewClient()` 的默认值，`Enabled=true`、`RequireConsent=true`（注册的 client 一律需用户同意，该字段不是协议元数据，不接受、不回显）。默认装配的 `ConsentService`（`services/impl.ConsentService`）只回读该标志，不记住用户的同意决定，故自注册 client 每次授权都进同意页，已登录用户带 `prompt=none` 的授权请求一律得 `consent_required`；宿主在库内把该 client 的 `RequireConsent` 改为 `false` 可绕过，但下一次 PUT 更新会恢复为 `true`。高安全档位开启时 `AuthorizationCodeLifetime` 取档位上限 60 秒，其余默认值本已满足档位。
 
 **CORS**：默认不为任何注册的 client 设 CORS origin。宿主设 `Options.PublicClientCors: true` 时，`token_endpoint_auth_method` 为 `none` 的 client 的 `AllowedCorsOrigins` 取其 http/https `redirect_uris` 的 origin（小写 scheme 与主机，省略默认端口，去重保序），经注入 store 的 origin 查询通过 CORS 检查。该字段不是协议元数据，不接受、不回显。其他认证方式的 client 不设 CORS origin。开关只在注册与更新（PUT）时起作用：宿主改变开关后，已存储 client 的 `AllowedCorsOrigins` 保持原样，直到该 client 下一次 PUT 或宿主在库内改记录。
 
@@ -626,7 +626,7 @@ cfg.Freeze()
 `GET /connect/register?client_id=…`，认证通过后：
 
 - 不用 secret 的 client（`none`、`private_key_jwt`、`tls_client_auth`、`self_signed_tls_client_auth`）：不写存储，直接返回。
-- 用 secret 的 client（渲染为 `client_secret_basic` 者，即注册时登记 `client_secret_basic`、`client_secret_post` 或缺省者）：**每次读取轮换 secret**。签发新 secret 替换全部旧 secret（旧 secret 随即在 token 端点失效），带读到的 `Revision` 调用 `UpdateClientRegistration`；`storage.ErrVersionConflict` 时重新 `FindClientRegistration`，对最新记录重做第 3、4 步认证与 secret 类判定（并发更新可能已改认证方式），再签发另一个新 secret 重试。写入总次数上限 5，耗尽或其他存储错误 → 500，响应不含 secret。每个 200 响应返回的 secret 都是该请求自己提交成功的那一个；并发读取时最后提交的那个生效。
+- 用 secret 的 client（渲染为 `client_secret_basic` 者，即注册时登记 `client_secret_basic`、`client_secret_post` 或缺省者）：**每次读取轮换 secret**。签发新 secret 替换全部旧 secret（旧 secret 随即在 token 端点失效），带读到的 `Revision` 调用 `UpdateClientRegistration`；`storage.ErrVersionConflict` 时重新 `FindClientRegistration`，对最新记录重做第 3、4 步认证与 secret 类判定（并发更新可能已改认证方式），再签发另一个新 secret 重试。写入总次数上限 5，耗尽或其他存储错误 → 500，响应不含 secret。每个 200 响应返回的 secret 都是该请求自己提交成功的那一个；并发读取时最后提交的那个生效。轮换只替换 secret，其余字段原样写回（不像 PUT 那样重建 client：`RequireConsent`、`AllowedCorsOrigins`、`Enabled` 等宿主在库内的设定保持不变）。
 - 写入时 store 返回 `storage.ErrNotFound`（记录在读取与写入之间被删除）→ 401 `invalid_token`，不重试。
 
 #### 更新
@@ -653,7 +653,7 @@ cfg.Freeze()
 5. 全部成功 → `204 No Content`，`Cache-Control: no-store`、`Pragma: no-cache`，无响应体；记一条 Info 日志，含 `client_id` 与四个按 client 删除的条数。
 6. 级联有失败 → 500（固定纯文本体，不含细节），**不回滚**注册删除；记一条 Error 日志，含 `client_id`、失败的 store 名与错误类型、各删除条数（未给的 store 计 -1，persisted grant 不计数）。失败那一类记录留在 store 中。授权码、refresh token、reference token 的残留由存在性闸门挡住：授权码与 refresh token 兑换时 client 认证先失败（`invalid_client`），reference token 内省回 `{"active":false}`。用户同意与 persisted grant 不是可兑换的凭证，不受闸门覆盖（persisted grant 仍可能出现在按主体列出的授权中），它们的残留只能由宿主重试 `ClientGrantRevoker.Revoke` 删除。协议面再 `DELETE` 只会得 401，**宿主重试级联的入口是 `services/impl.ClientGrantRevoker`**：以与服务器相同的 store 调用 `services_impl.NewClientGrantRevoker(codes, refresh, reference, consents, persisted, logger).Revoke(ctx, clientId)`。每个按 client 删除都幂等，重试只会重复已完成的删除；空 `clientId` 不调用任何 store。
 
-不级联的残留：设备码（`DeviceFlowStore`）与 PAR 请求（`PushedAuthorizationRequestStore`）没有按 client 删除，删除后留在 store 中直至过期，由存在性闸门挡住（兑换与消费都重新加载 client）。wicket 内部的 JWT 校验在删除后即拒绝；离线校验 JWT access token 的外部资源服务器接受到过期为止。
+不级联的残留：设备码（`DeviceFlowStore`）、PAR 请求（`PushedAuthorizationRequestStore`）与 CIBA 请求（`BackchannelAuthenticationRequestStore`）没有按 client 删除，删除后留在 store 中直至过期，由存在性闸门挡住（兑换与消费都重新加载 client）。wicket 内部的 JWT 校验在删除后即拒绝；离线校验 JWT access token 的外部资源服务器接受到过期为止。
 
 #### 成功响应
 
