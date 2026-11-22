@@ -957,7 +957,7 @@ err = interaction.Deny(ctx, userCode)
 - 登录时经 `services.UserSession.CreateSessionId` 建立会话（集成测试宿主的 cookie 认证处理器在 `SignIn` 中这样做）。之后的请求中，wicket 按会话 cookie 从会话存储恢复会话，但只在当前请求的已认证主体（缺省认证方案）与会话记录的 subject 相同时才采用；否则按无会话处理并清除会话 cookie。
 - 对缺省登出方案（`scheme` 为空或等于 `GetDefaultSignOutScheme()`）调用 `SignOut` 会同时清除会话 cookie；对其他方案（如外部登录的临时方案）的 `SignOut` 不影响会话。
 - 宿主登出页经 `InteractionService.GetLogoutContext` 取得 `SignOutIFrameUrl` 并渲染为 iframe。
-- 经 `ServerConfig.SetBackChannelLogoutHttpClient` 注入的 HTTP client **必须设置超时**：投递所用的 client 不关闭响应体，连接回收依赖超时。未注入时使用缺省 client：5 秒超时，不跟随重定向（避免 logout token 被转发到预注册地址之外）。注入的 client 原样使用，重定向策略由宿主负责：Go 的 `http.Client` 默认跟随重定向，遇到 307 / 308 会把表单（含 logout token）重发到新地址，建议同样设置 `CheckRedirect` 返回 `http.ErrUseLastResponse`。
+- 经 `ServerConfig.SetBackChannelLogoutHttpClient` 注入的 HTTP client 不必自设超时：每次投递以 5 秒为上界（client 自身超时更短时以其为准），响应体总会被有界排空并关闭。未注入时使用缺省 client：5 秒超时，不跟随重定向（避免 logout token 被转发到预注册地址之外）。注入的 client 原样使用，重定向策略由宿主负责：Go 的 `http.Client` 默认跟随重定向，遇到 307 / 308 会把表单（含 logout token）重发到新地址，建议同样设置 `CheckRedirect` 返回 `http.ErrUseLastResponse`。
 
 **触发点**：浏览器加载 `/connect/endsession/callback?endSessionId=…`（即上述 iframe）且回调校验通过时，按同一句柄读取登出上下文并投递，然后照常渲染 front-channel 页面。校验失败（400）不投递。上下文写入超过 300 秒后（按注入的 `SystemClock` 判定）再加载回调不再投递。
 
@@ -968,7 +968,7 @@ err = interaction.Deny(ctx, userCode)
 - claims 只含 `iss`（当前 issuer；登出上下文中携带的 issuer 不被采用）、`aud`（client_id，序列化为单元素数组，RFC 7519 下与字符串等价）、`iat`、`nbf`、`exp`（`iat`+120 秒）、`jti`（每个 token 新生成）、`events`（`{"http://schemas.openid.net/event/backchannel-logout":{}}`）、`sid`（会话标识）与 `sub`（会话记录的 subject）；不含 `nonce`。
 - 跳过并记 Warn 的情形：`BackChannelLogoutUri` 不是绝对 http(s) URI 或含 fragment；`sub` 与 `sid` 都没有；客户端要求 `BackChannelLogoutSessionRequired` 但没有 `sid`；签发前再次查询时客户端已停用或查不到；签发失败。已停用或不存在的客户端通常在生成通知列表时就被排除，这一步不记日志。
 
-**发送**：对每个客户端以 `application/x-www-form-urlencoded` POST `logout_token=…`，并发进行，回调最多等待 5 秒；不重发。单个 RP 失败（连接错误、非 200 响应等）只记日志，不影响其他 RP，也不影响回调页面。日志不含 logout token。
+**发送**：对每个客户端以 `application/x-www-form-urlencoded` POST `logout_token=…`，并发进行，回调最多等待 5 秒；不重发。200 与 204 视为成功（§2.8），只记 Debug；其他状态码（含 3xx）、连接错误与超时记 Warn（`back-channel logout: delivery failed`，带 client_id 与错误，状态码在错误中），连接错误与超时另由 HTTP client 记一条 Error。单个 RP 失败不影响其他 RP，也不影响回调页面。到 5 秒等待上界时仍未结束的投递在后台继续，直至其自身的 5 秒上界，并记 Warn `back-channel logout: delivery still running at the wait bound`（带未结束的 client_ids）。日志不含 logout token。
 
 **ID Token `sid`**：会话内签发的 ID Token 带 `sid`，与 logout token 的 `sid` 相同，匿名请求不带。
 
@@ -978,7 +978,6 @@ err = interaction.Deny(ctx, userCode)
 - 不经 `/connect/endsession`、由宿主直接清除 cookie 的登出不产生登出上下文，不发送。
 - server-side session 过期或被管理面删除时不发送。
 - 登出上下文句柄由默认数据保护实现编码，不具加密与完整性保护；投递前的会话核对只能挡住指向未知会话的伪造，知道某个会话 `sid` 的一方（如该会话的 RP）可以伪造上下文，让该会话的所有 RP 收到登出通知。
-- HTTP client 把非 200 响应（包括规范视为成功的 204）记为 Warn，成功响应也以 Error 级记录。
 - 不对 `BackChannelLogoutUri` 做内网地址过滤。
 - 默认装配下 `frontchannel_logout_supported` / `frontchannel_logout_session_supported` 照常宣告，但不开启 server-side sessions 时 front-channel 通知同样不会发生。
 - 宿主登录未经 `CreateSessionId` 时不建立会话，也就不会投递。

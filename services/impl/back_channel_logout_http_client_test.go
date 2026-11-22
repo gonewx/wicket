@@ -1,0 +1,341 @@
+// Copyright 2026 Decker.
+// Licensed under the Apache License, Version 2.0.
+
+package impl
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/gonewx/wicket/services"
+)
+
+// closeRecordingBody records whether the response body was closed and how
+// many bytes were read from it.
+type closeRecordingBody struct {
+	io.ReadCloser
+	closed *atomic.Bool
+	read   *atomic.Int64
+}
+
+func (b closeRecordingBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	b.read.Add(int64(n))
+	return n, err
+}
+
+func (b closeRecordingBody) Close() error {
+	b.closed.Store(true)
+	return b.ReadCloser.Close()
+}
+
+// closeRecordingTransport wraps every response body so the test can see it
+// closed.
+type closeRecordingTransport struct {
+	next   http.RoundTripper
+	closed atomic.Bool
+	read   atomic.Int64
+}
+
+func (t *closeRecordingTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	response, err := t.next.RoundTrip(request)
+	if err != nil {
+		return nil, err
+	}
+	response.Body = closeRecordingBody{ReadCloser: response.Body, closed: &t.closed, read: &t.read}
+	return response, nil
+}
+
+type receivedLogoutPost struct {
+	method      string
+	contentType string
+	token       string
+}
+
+// newLogoutRelyingParty starts a relying party answering status and returns a
+// channel receiving each post it saw.
+func newLogoutRelyingParty(t *testing.T, status int) (*httptest.Server, <-chan receivedLogoutPost) {
+	t.Helper()
+	received := make(chan receivedLogoutPost, 8)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		received <- receivedLogoutPost{
+			method:      r.Method,
+			contentType: r.Header.Get("Content-Type"),
+			token:       r.PostForm.Get("logout_token"),
+		}
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(strings.Repeat("x", 128)))
+	}))
+	t.Cleanup(srv.Close)
+	return srv, received
+}
+
+func newTestLogoutHttpClient(client *http.Client) (*BackChannelLogoutHttpClient, *bytes.Buffer) {
+	logs := &bytes.Buffer{}
+	logger := slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	return NewBackChannelLogoutHttpClient(logger, client), logs
+}
+
+func TestBackChannelLogoutHttpClientPostsTheLogoutTokenAsAForm(t *testing.T) {
+	srv, received := newLogoutRelyingParty(t, http.StatusOK)
+	transport := &closeRecordingTransport{next: srv.Client().Transport}
+	client, logs := newTestLogoutHttpClient(&http.Client{Transport: transport})
+
+	err := client.Post(srv.URL+"/bc", url.Values{"logout_token": {"token-value"}})
+
+	require.NoError(t, err)
+	post := <-received
+	require.Equal(t, http.MethodPost, post.method)
+	require.Equal(t, "application/x-www-form-urlencoded", post.contentType)
+	require.Equal(t, "token-value", post.token)
+	require.True(t, transport.closed.Load(), "response body must be closed")
+	require.Equal(t, int64(128), transport.read.Load(), "a small body is read in full before close")
+	require.NotContains(t, logs.String(), "level=ERROR")
+	require.NotContains(t, logs.String(), "level=WARN")
+	require.NotContains(t, logs.String(), "token-value")
+}
+
+func TestBackChannelLogoutHttpClientTreatsNoContentAsSuccess(t *testing.T) {
+	srv, _ := newLogoutRelyingParty(t, http.StatusNoContent)
+	transport := &closeRecordingTransport{next: srv.Client().Transport}
+	client, logs := newTestLogoutHttpClient(&http.Client{Transport: transport})
+
+	err := client.Post(srv.URL, url.Values{"logout_token": {"token-value"}})
+
+	require.NoError(t, err)
+	require.True(t, transport.closed.Load(), "response body must be closed")
+	require.NotContains(t, logs.String(), "level=ERROR")
+	require.NotContains(t, logs.String(), "level=WARN")
+}
+
+func TestBackChannelLogoutHttpClientReturnsUnsuccessfulStatuses(t *testing.T) {
+	for _, status := range []int{http.StatusBadRequest, http.StatusInternalServerError} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			srv, _ := newLogoutRelyingParty(t, status)
+			transport := &closeRecordingTransport{next: srv.Client().Transport}
+			client, logs := newTestLogoutHttpClient(&http.Client{
+				Transport: transport,
+				CheckRedirect: func(*http.Request, []*http.Request) error {
+					return http.ErrUseLastResponse
+				},
+			})
+
+			err := client.Post(srv.URL, url.Values{"logout_token": {"token-value"}})
+
+			require.Error(t, err)
+			require.Contains(t, err.Error(), "status "+strconv.Itoa(status))
+			require.NotContains(t, err.Error(), "token-value")
+			require.True(t, transport.closed.Load(), "response body must be closed")
+			require.NotContains(t, logs.String(), "level=ERROR")
+		})
+	}
+}
+
+func TestBackChannelLogoutHttpClientReturnsRedirectsItDoesNotFollow(t *testing.T) {
+	for _, status := range []int{http.StatusFound, http.StatusTemporaryRedirect} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			var redirectedHits atomic.Int32
+			mux := http.NewServeMux()
+			mux.HandleFunc("/redirected", func(w http.ResponseWriter, r *http.Request) {
+				redirectedHits.Add(1)
+				w.WriteHeader(http.StatusOK)
+			})
+			mux.HandleFunc("/bc", func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Location", "/redirected")
+				w.WriteHeader(status)
+			})
+			srv := httptest.NewServer(mux)
+			t.Cleanup(srv.Close)
+			transport := &closeRecordingTransport{next: srv.Client().Transport}
+			client, _ := newTestLogoutHttpClient(&http.Client{
+				Transport: transport,
+				CheckRedirect: func(*http.Request, []*http.Request) error {
+					return http.ErrUseLastResponse
+				},
+			})
+
+			err := client.Post(srv.URL+"/bc", url.Values{"logout_token": {"token-value"}})
+
+			require.Error(t, err)
+			require.Contains(t, err.Error(), "status "+strconv.Itoa(status))
+			require.Zero(t, redirectedHits.Load(), "the redirect target must not be posted to")
+			require.True(t, transport.closed.Load(), "response body must be closed")
+		})
+	}
+}
+
+func TestBackChannelLogoutHttpClientDrainsALargeBodyOnlyUpToTheLimit(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(bytes.Repeat([]byte("x"), 1<<20))
+	}))
+	t.Cleanup(srv.Close)
+	transport := &closeRecordingTransport{next: srv.Client().Transport}
+	client, _ := newTestLogoutHttpClient(&http.Client{Transport: transport})
+
+	require.NoError(t, client.Post(srv.URL, url.Values{"logout_token": {"token-value"}}))
+
+	require.True(t, transport.closed.Load(), "response body must be closed")
+	read := transport.read.Load()
+	require.Greater(t, read, int64(0))
+	require.LessOrEqual(t, read, int64(backChannelLogoutDrainLimit))
+}
+
+func TestBackChannelLogoutHttpClientUsesTheDefaultTimeout(t *testing.T) {
+	client, _ := newTestLogoutHttpClient(&http.Client{})
+
+	require.Equal(t, BackChannelLogoutTimeout, client.timeout)
+}
+
+func TestBackChannelLogoutHttpClientHonorsAShorterClientTimeout(t *testing.T) {
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-release
+	}))
+	// Cleanups run last-in first-out: the handler is released before the
+	// server waits for it to return.
+	t.Cleanup(srv.Close)
+	t.Cleanup(func() { close(release) })
+
+	client, _ := newTestLogoutHttpClient(&http.Client{Timeout: 100 * time.Millisecond})
+	client.timeout = 5 * time.Second
+
+	started := time.Now()
+	err := client.Post(srv.URL, url.Values{"logout_token": {"token-value"}})
+	elapsed := time.Since(started)
+
+	require.Error(t, err)
+	require.Less(t, elapsed, 2*time.Second)
+}
+
+func TestBackChannelLogoutHttpClientReportsTransportErrors(t *testing.T) {
+	srv := httptest.NewServer(http.NotFoundHandler())
+	target := srv.URL
+	srv.Close()
+	client, logs := newTestLogoutHttpClient(&http.Client{})
+
+	err := client.Post(target, url.Values{"logout_token": {"token-value"}})
+	require.Error(t, err)
+	require.Contains(t, logs.String(), "level=ERROR")
+	require.Contains(t, logs.String(), "url="+target)
+
+	err = client.Post("://not a url", url.Values{"logout_token": {"token-value"}})
+	require.Error(t, err)
+	require.NotContains(t, logs.String(), "token-value")
+}
+
+func TestBackChannelLogoutHttpClientBoundsAHangingRelyingParty(t *testing.T) {
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-release
+	}))
+	// Cleanups run last-in first-out: the handler is released before the
+	// server waits for it to return.
+	t.Cleanup(srv.Close)
+	t.Cleanup(func() { close(release) })
+
+	client, _ := newTestLogoutHttpClient(&http.Client{}) // no Timeout of its own
+	client.timeout = 200 * time.Millisecond
+
+	started := time.Now()
+	err := client.Post(srv.URL, url.Values{"logout_token": {"token-value"}})
+	elapsed := time.Since(started)
+
+	require.Error(t, err)
+	require.True(t, errors.Is(err, context.DeadlineExceeded), "want deadline exceeded, got %v", err)
+	require.Less(t, elapsed, 2*time.Second)
+}
+
+func TestBackChannelLogoutHttpClientWithoutAClient(t *testing.T) {
+	client, _ := newTestLogoutHttpClient(nil)
+
+	require.NotPanics(t, func() {
+		require.Error(t, client.Post("https://rp.wicket.test/bc", url.Values{"logout_token": {"token-value"}}))
+	})
+}
+
+func TestBackChannelLogoutHttpClientFallsBackToTheDefaultTimeout(t *testing.T) {
+	srv, _ := newLogoutRelyingParty(t, http.StatusOK)
+	client := &BackChannelLogoutHttpClient{client: srv.Client()} // zero timeout, nil logger
+
+	require.NoError(t, client.Post(srv.URL, url.Values{"logout_token": {"token-value"}}))
+}
+
+// useRealLogoutHttpClient replaces the fixture's recording poster with the
+// real HTTP client.
+func useRealLogoutHttpClient(f *deliveryFixture, client *http.Client) {
+	logger := slog.New(slog.NewTextHandler(f.logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	f.service.client = services.BackChannelLogoutHttpClient(NewBackChannelLogoutHttpClient(logger, client))
+}
+
+func TestBackchannelLogoutDeliveryOverHttpReportsOnlyUnsuccessfulStatuses(t *testing.T) {
+	t.Run("204 is delivered", func(t *testing.T) {
+		srv, received := newLogoutRelyingParty(t, http.StatusNoContent)
+		f := newDeliveryFixture(&services.BackchannelLogoutRequest{ClientId: "rp", LogoutUri: srv.URL + "/bc", SubjectId: "bob"})
+		useRealLogoutHttpClient(f, srv.Client())
+
+		f.send(t)
+
+		post := <-received
+		require.NotEmpty(t, post.token)
+		require.NotContains(t, f.logs.String(), "delivery failed")
+		require.NotContains(t, f.logs.String(), "level=ERROR")
+		require.NotContains(t, f.logs.String(), post.token)
+	})
+
+	t.Run("500 is reported", func(t *testing.T) {
+		srv, received := newLogoutRelyingParty(t, http.StatusInternalServerError)
+		f := newDeliveryFixture(&services.BackchannelLogoutRequest{ClientId: "rp", LogoutUri: srv.URL + "/bc", SubjectId: "bob"})
+		useRealLogoutHttpClient(f, srv.Client())
+
+		f.send(t)
+
+		post := <-received
+		logs := f.logs.String()
+		require.Contains(t, logs, `msg="back-channel logout: delivery failed" client_id=rp`)
+		require.Contains(t, logs, "status 500")
+		require.NotContains(t, logs, post.token)
+	})
+}
+
+func TestBackchannelLogoutDeliveryOverHttpEndsAHangingPost(t *testing.T) {
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-release
+	}))
+	t.Cleanup(srv.Close)
+	t.Cleanup(func() { close(release) })
+
+	f := newDeliveryFixture(&services.BackchannelLogoutRequest{ClientId: "rp", LogoutUri: srv.URL + "/bc", SubjectId: "bob"})
+	logger := slog.New(slog.NewTextHandler(f.logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	poster := NewBackChannelLogoutHttpClient(logger, &http.Client{}) // no Timeout of its own
+	poster.timeout = 200 * time.Millisecond
+	f.service.client = poster
+	f.service.timeout = 3 * time.Second
+
+	started := time.Now()
+	f.send(t)
+	elapsed := time.Since(started)
+
+	// The round returned because the post itself ended at its deadline, well
+	// before the round's own wait bound.
+	require.Less(t, elapsed, 2*time.Second)
+	logs := f.logs.String()
+	require.Contains(t, logs, `msg="back-channel logout: delivery failed" client_id=rp`)
+	require.Contains(t, logs, "context deadline exceeded")
+	require.NotContains(t, logs, "delivery still running at the wait bound")
+}

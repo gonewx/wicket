@@ -40,8 +40,8 @@ const (
 	LogoutTokenLifetimeSeconds = 120
 
 	// BackChannelLogoutTimeout bounds one round of back-channel logout
-	// delivery, and is the timeout of the default HTTP client used to post
-	// logout tokens.
+	// delivery and each single post of a logout token, and is the timeout of
+	// the default HTTP client used to post logout tokens.
 	BackChannelLogoutTimeout = 5 * time.Second
 
 	// BackChannelLogoutEventType names the logout event inside the events
@@ -353,8 +353,8 @@ func (s *BackchannelLogoutService) sign(ctx context.Context, request *services.B
 }
 
 // post sends every logout token concurrently and waits for the posts until ctx
-// expires. Posts still running at that point are left to the HTTP client's own
-// timeout.
+// expires. Posts still running at that point keep running in the background;
+// each post is bounded by BackChannelLogoutTimeout on its own.
 func (s *BackchannelLogoutService) post(ctx context.Context, deliveries []backChannelLogoutDelivery) {
 	var (
 		mu      sync.Mutex

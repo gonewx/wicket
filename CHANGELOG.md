@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Back-channel logout delivery: the HTTP client now always drains (up to 64 KiB) and closes the response body, treats 200 and 204 (OIDC Back-Channel Logout 1.0 §2.8) as success and returns an error carrying the status code for any other status, so the delivery service logs it as `back-channel logout: delivery failed`; a successful post is no longer logged at error level. A redirect the client does not follow (the default client follows none) is returned as an error; a client that follows redirects reports the status of the final response. Each post is bounded by `BackChannelLogoutTimeout` (5 seconds) on its own, or by the injected client's timeout when shorter: a client injected without a timeout no longer lets a post to an unresponsive relying party run forever, and a longer injected client timeout no longer extends a post beyond 5 seconds. A nil HTTP client makes the post fail instead of panicking.
+
 ## [0.8.0] - 2026-11-21
 
 ### Added
