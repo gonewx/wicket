@@ -659,6 +659,9 @@ func TestDPoPValidationRefusesAReplayedProof(t *testing.T) {
 	requireChallenge(t, s.get(t, "DPoP "+token, proof), http.StatusUnauthorized, challengeInvalidProof)
 }
 
+// An OnTokenValidated rejection ends the authentication (DW-223): the second
+// validator is not consulted, so the proof is registered exactly once and the
+// request is refused.
 func TestDPoPValidationRegistersOncePerAuthentication(t *testing.T) {
 	t.Parallel()
 	var validated atomic.Int64
@@ -666,16 +669,14 @@ func TestDPoPValidationRegistersOncePerAuthentication(t *testing.T) {
 		o.SecurityTokenValidators = []jwt.SecurityTokenValidator{jwt.NewSecurityTokenHandler(), jwt.NewSecurityTokenHandler()}
 		events := jwt.NewEvents()
 		events.OnTokenValidated = func(*jwt.TokenValidatedContext) error {
-			if validated.Add(1) == 1 {
-				return errors.New("first validation refused by the application")
-			}
-			return nil
+			validated.Add(1)
+			return errors.New("validation refused by the application")
 		}
 		o.SetEvents(events)
 	}})
 	token := s.token(t, s.bound())
-	require.Equal(t, http.StatusOK, s.get(t, "DPoP "+token, s.proof(t, s.proofKey, token, nil)).status)
-	require.EqualValues(t, 2, validated.Load())
+	require.Equal(t, http.StatusUnauthorized, s.get(t, "DPoP "+token, s.proof(t, s.proofKey, token, nil)).status)
+	require.EqualValues(t, 1, validated.Load())
 	require.Equal(t, 1, s.registry.count())
 }
 

@@ -22,11 +22,33 @@ func NewSecurityTokenHandler() *SecurityTokenHandler {
 
 var _ SecurityTokenValidator = (*SecurityTokenHandler)(nil)
 
-// CanReadToken reports whether the value parses as a JWT. It performs neither
-// signature nor claim validation.
+// CanReadToken reports whether the value has the compact JWS shape: three
+// base64url segments separated by dots, where the header and payload segments
+// are non-empty and the signature segment may be empty. It is a lightweight
+// string scan that decodes nothing and performs neither signature nor claim
+// validation; ValidateToken does the full parse.
 func (h *SecurityTokenHandler) CanReadToken(token string) bool {
-	_, err := jwxjwt.ParseInsecure([]byte(token))
-	return err == nil
+	dots := 0
+	segmentLen := 0
+	for i := 0; i < len(token); i++ {
+		c := token[i]
+		switch {
+		case c == '.':
+			if segmentLen == 0 { // header or payload segment is empty
+				return false
+			}
+			dots++
+			if dots > 2 {
+				return false
+			}
+			segmentLen = 0
+		case c >= 'A' && c <= 'Z', c >= 'a' && c <= 'z', c >= '0' && c <= '9', c == '-', c == '_':
+			segmentLen++
+		default:
+			return false
+		}
+	}
+	return dots == 2
 }
 
 // ValidateToken verifies the token signature and standard claims against the
@@ -147,3 +169,8 @@ type validatedToken struct {
 
 func (t *validatedToken) ValidTo() time.Time   { exp, _ := t.token.Expiration(); return exp }
 func (t *validatedToken) ValidFrom() time.Time { nbf, _ := t.token.NotBefore(); return nbf }
+
+var _ IssuedAtProvider = (*validatedToken)(nil)
+
+// IssuedAt reports the token's iat claim and whether it is present.
+func (t *validatedToken) IssuedAt() (time.Time, bool) { return t.token.IssuedAt() }

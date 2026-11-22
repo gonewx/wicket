@@ -4,21 +4,29 @@
 
 package jwt
 
-// Events Allows subscribing to events raised during cookie authentication.
+// Events allows subscribing to events raised during JWT bearer authentication.
 type Events struct {
-	/// Invoked if authentication fails during request processing. The exceptions will be re-thrown after this event unless suppressed.
+	// OnAuthenticationFailed is invoked when every validator that could read the
+	// bearer token rejected it. FailedContext.Error carries the last validation
+	// error; the handler fails with it unless the event sets a Result or returns
+	// an error.
 	OnAuthenticationFailed func(ctx *FailedContext) error
 
-	/// Invoked if Authorization fails and results in a Forbidden response.
+	// OnForbidden is invoked if authorization fails and results in a Forbidden
+	// response.
 	OnForbidden func(ctx *ForbiddenContext) error
 
-	/// Invoked after the security token has passed validation and a ClaimsIdentity has been generated.
+	// OnMessageReceived is invoked when a protocol message is first received. The
+	// application may supply the token from another location, or set a Result to
+	// end authentication.
 	OnMessageReceived func(ctx *MessageReceivedContext) error
 
-	// Invoked after sign in has completed.
+	// OnTokenValidated is invoked after the security token has passed validation
+	// and a ClaimsPrincipal has been generated. Returning an error fails the
+	// authentication with that error.
 	OnTokenValidated func(ctx *TokenValidatedContext) error
 
-	// Invoked on signing out.
+	// OnChallenge is invoked before a challenge is sent back to the caller.
 	OnChallenge func(ctx *ChallengeContext) error
 }
 
@@ -32,27 +40,31 @@ func NewEvents() *Events {
 	}
 }
 
-// / Invoked if exceptions are thrown during request processing. The exceptions will be re-thrown after this event unless suppressed.
+// ValidatePrincipal invokes OnAuthenticationFailed: it is raised when bearer
+// token validation fails. The name is kept for compatibility.
 func (e *Events) ValidatePrincipal(ctx *FailedContext) error {
+	if e.OnAuthenticationFailed == nil {
+		return nil
+	}
 	return e.OnAuthenticationFailed(ctx)
 }
 
-// / Invoked if Authorization fails and results in a Forbidden response
+// Forbidden invokes OnForbidden: authorization failed and results in a Forbidden response.
 func (e *Events) Forbidden(ctx *ForbiddenContext) error {
 	return e.OnForbidden(ctx)
 }
 
-// / Invoked when a protocol message is first received.
+// MessageReceived invokes OnMessageReceived when a protocol message is first received.
 func (e *Events) MessageReceived(ctx *MessageReceivedContext) error {
 	return e.OnMessageReceived(ctx)
 }
 
-// / Invoked after the security token has passed validation and a ClaimsIdentity has been generated.
+// TokenValidated invokes OnTokenValidated after the security token has passed validation.
 func (e *Events) TokenValidated(ctx *TokenValidatedContext) error {
 	return e.OnTokenValidated(ctx)
 }
 
-// / Invoked before a challenge is sent back to the caller.
+// Challenge invokes OnChallenge before a challenge is sent back to the caller.
 func (e *Events) Challenge(ctx *ChallengeContext) error {
 	return e.OnChallenge(ctx)
 }

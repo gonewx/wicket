@@ -88,6 +88,46 @@ func TestCanReadToken(t *testing.T) {
 			token: "header.payload",
 			want:  false,
 		},
+		"three base64url segments are readable without decoding": {
+			token: "aGVhZGVy.cGF5bG9hZA.c2ln",
+			want:  true,
+		},
+		"empty signature segment is readable": {
+			token: "aGVhZGVy.cGF5bG9hZA.",
+			want:  true,
+		},
+		"four segments are not readable": {
+			token: "a.b.c.d",
+			want:  false,
+		},
+		"five segments are not readable": {
+			token: "a.b.c.d.e",
+			want:  false,
+		},
+		"non-base64url character is not readable": {
+			token: "a+b.c.d",
+			want:  false,
+		},
+		"padding is not readable": {
+			token: "aGVhZA==.cGF5bG9hZA.c2ln",
+			want:  false,
+		},
+		"whitespace is not readable": {
+			token: "a.b c.d",
+			want:  false,
+		},
+		"empty header is not readable": {
+			token: ".cGF5bG9hZA.c2ln",
+			want:  false,
+		},
+		"empty payload is not readable": {
+			token: "aGVhZGVy..c2ln",
+			want:  false,
+		},
+		"only dots are not readable": {
+			token: "..",
+			want:  false,
+		},
 	}
 
 	for name, tc := range tests {
@@ -393,6 +433,46 @@ func TestSecurityTokenTemporalBounds(t *testing.T) {
 		"ValidTo = %v, want %v", secToken.ValidTo(), exp)
 	require.True(t, secToken.ValidFrom().Equal(nbf),
 		"ValidFrom = %v, want %v", secToken.ValidFrom(), nbf)
+}
+
+// TestSecurityTokenIssuedAt verifies the optional IssuedAtProvider face of the
+// returned SecurityToken reports the iat claim and its presence.
+func TestSecurityTokenIssuedAt(t *testing.T) {
+	t.Parallel()
+
+	key := fixedKey(t)
+	handler := authjwt.NewSecurityTokenHandler()
+	iat := time.Now().Add(-1 * time.Minute).Truncate(time.Second)
+
+	tests := map[string]struct {
+		mutate  func(jwxjwt.Token)
+		present bool
+	}{
+		"iat present": {
+			mutate:  func(tok jwxjwt.Token) { _ = tok.Set(jwxjwt.IssuedAtKey, iat) },
+			present: true,
+		},
+		"iat absent": {
+			mutate: func(tok jwxjwt.Token) { _ = tok.Remove(jwxjwt.IssuedAtKey) },
+		},
+	}
+
+	for name, tc := range tests {
+		tc := tc
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			_, secToken, err := handler.ValidateToken(issueToken(t, key, tc.mutate), baseParams(t, key))
+			require.NoError(t, err)
+
+			provider, ok := secToken.(authjwt.IssuedAtProvider)
+			require.True(t, ok, "default SecurityToken must implement IssuedAtProvider")
+			got, present := provider.IssuedAt()
+			require.Equal(t, tc.present, present)
+			if tc.present {
+				require.True(t, got.Equal(iat), "IssuedAt = %v, want %v", got, iat)
+			}
+		})
+	}
 }
 
 // TestUnsignedTokenValidation verifies that RequireSignedTokens=false allows

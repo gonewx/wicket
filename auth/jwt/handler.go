@@ -41,9 +41,19 @@ func NewHandler(
 	return h
 }
 
-// / The handler calls methods on the events which give the application control at certain points where processing is occurring.
+// Events returns the events instance the handler raises during processing,
+// giving the application control at certain points. If the configured events
+// value is nil or not a *Events, the default no-op events are returned and,
+// when a value of another type was configured, a warning is logged.
 func (h *Handler) Events() *Events {
-	return h.Handler.Events.(*Events)
+	if events, ok := h.Handler.Events.(*Events); ok && events != nil {
+		return events
+	}
+	if h.Handler.Events != nil && h.Logger != nil {
+		h.Logger.Warn("JWT bearer events misconfigured: expected a non-nil *jwt.Events; falling back to default events",
+			slog.String("type", fmt.Sprintf("%T", h.Handler.Events)))
+	}
+	return NewEvents()
 }
 
 func (h *Handler) SetEvents(e *Events) {
@@ -61,11 +71,15 @@ func (h *Handler) HandleAuthenticate() (*auth.Result, error) {
 
 	r, w := h.Request(), h.Response()
 
+	// Resolve the events once per authentication so a misconfiguration is
+	// reported a single time per request.
+	events := h.Events()
+
 	// Give application opportunity to find from a different location, adjust, or reject token
 	messageReceivedContext := NewMessageReceivedContext(r, w, h.Scheme, h.Options)
 
 	// event can set the token
-	err := h.Events().MessageReceived(messageReceivedContext)
+	err := events.MessageReceived(messageReceivedContext)
 	if err != nil {
 		return nil, err
 	}
@@ -75,7 +89,7 @@ func (h *Handler) HandleAuthenticate() (*auth.Result, error) {
 	}
 
 	// If application retrieved token from somewhere else, use that.
-	token = messageReceivedContext.Token
+	token = strings.TrimSpace(messageReceivedContext.Token)
 
 	token, presentation, dpopResult := h.dpopPresentation(r, token)
 	if dpopResult != nil {
@@ -91,7 +105,7 @@ func (h *Handler) HandleAuthenticate() (*auth.Result, error) {
 		}
 
 		if strings.HasPrefix(strings.ToLower(authorization), "bearer ") {
-			token = authorization[len("bearer "):]
+			token = strings.TrimSpace(authorization[len("bearer "):])
 		}
 
 		// If no token found, no further work possible
@@ -113,59 +127,87 @@ func (h *Handler) HandleAuthenticate() (*auth.Result, error) {
 		validationParameters = &effective
 	}
 
+	// lastErr records the most recent genuine validation failure so it can be
+	// reported instead of the generic "no validator" message.
+	var lastErr error
 	for _, validator := range h.Options.SecurityTokenValidators {
-		if validator.CanReadToken(token) {
-			principal, validatedToken, err := validator.ValidateToken(token, validationParameters)
-			if err != nil {
-				h.Logger.Debug("validator.ValidateToken failed: ", slog.String("err", err.Error()))
-				continue
+		if validator == nil {
+			continue
+		}
+		if !validator.CanReadToken(token) {
+			continue
+		}
+
+		principal, validatedToken, err := validator.ValidateToken(token, validationParameters)
+		if err != nil {
+			h.Logger.Debug("validator.ValidateToken failed: ", slog.String("err", err.Error()))
+			lastErr = err
+			continue
+		}
+
+		if principal == nil {
+			return auth.NoResult(), nil
+		}
+
+		if err := h.certificateBindingError(r, validatedToken); err != nil {
+			return auth.Fail(err), nil
+		}
+
+		if dpopResult := h.dpopBinding(r, presentation, validatedToken); dpopResult != nil {
+			return dpopResult, nil
+		}
+
+		tokenValidatedContext := NewTokenValidatedContext(r, w, h.Scheme, h.Options)
+		tokenValidatedContext.SetSecurityToken(validatedToken)
+		tokenValidatedContext.Principal = principal
+
+		validTo := validatedToken.ValidTo()
+		tokenValidatedContext.Properties().SetExpires(&validTo)
+		if provider, ok := validatedToken.(IssuedAtProvider); ok {
+			if issued, ok := provider.IssuedAt(); ok {
+				tokenValidatedContext.Properties().SetIssued(&issued)
 			}
+		}
 
-			if principal == nil {
-				return auth.NoResult(), nil
-			}
+		// A rejection from the application ends authentication; the remaining
+		// validators are not consulted.
+		if err := events.TokenValidated(tokenValidatedContext); err != nil {
+			return auth.Fail(err), nil
+		}
 
-			if err := h.certificateBindingError(r, validatedToken); err != nil {
-				return auth.Fail(err), nil
-			}
-
-			if dpopResult := h.dpopBinding(r, presentation, validatedToken); dpopResult != nil {
-				return dpopResult, nil
-			}
-
-			tokenValidatedContext := NewTokenValidatedContext(r, w, h.Scheme, h.Options)
-			tokenValidatedContext.SetSecurityToken(validatedToken)
-			tokenValidatedContext.Principal = principal
-
-			validTo := validatedToken.ValidTo()
-			tokenValidatedContext.Properties().SetExpires(&validTo)
-			validFrom := validatedToken.ValidFrom()
-			tokenValidatedContext.Properties().SetIssued(&validFrom)
-
-			err = h.Events().TokenValidated(tokenValidatedContext)
-			if err != nil {
-				continue
-			}
-
-			if tokenValidatedContext.Result != nil {
-				return tokenValidatedContext.Result, nil
-			}
-
-			if h.Options.SaveToken {
-				_ = auth.StoreTokens(
-					tokenValidatedContext.Properties(),
-					[]*auth.Token{
-						{
-							Name:  "access_token",
-							Value: token,
-						},
-					},
-				)
-			}
-
-			tokenValidatedContext.Success()
+		if tokenValidatedContext.Result != nil {
 			return tokenValidatedContext.Result, nil
 		}
+
+		if h.Options.SaveToken {
+			_ = auth.StoreTokens(
+				tokenValidatedContext.Properties(),
+				[]*auth.Token{
+					{
+						Name:  "access_token",
+						Value: token,
+					},
+				},
+			)
+		}
+
+		tokenValidatedContext.Success()
+		return tokenValidatedContext.Result, nil
+	}
+
+	if lastErr != nil {
+		failedContext := NewFailedContext(r, w, h.Scheme, h.Options)
+		failedContext.Error = lastErr
+
+		if err := events.ValidatePrincipal(failedContext); err != nil {
+			return nil, err
+		}
+
+		if failedContext.Result != nil {
+			return failedContext.Result, nil
+		}
+
+		return auth.Fail(lastErr), nil
 	}
 
 	return auth.Fail(fmt.Errorf("No SecurityTokenValidator available for token.")), nil
