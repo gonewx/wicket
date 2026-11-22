@@ -33,12 +33,12 @@ func (v *TokenRevocationRequestValidator) ValidateRequest(ctx context.Context, p
 	v.logger.Debug("ValidateRequest called")
 
 	if len(parameters) == 0 {
-		v.logger.Error("no parameters passed")
+		v.logger.Warn("no parameters passed")
 		return nil, fmt.Errorf("no parameters passed")
 	}
 
 	if client == nil {
-		v.logger.Error("no client passed")
+		v.logger.Warn("no client passed")
 		return nil, fmt.Errorf("no client passed")
 	}
 
@@ -47,7 +47,7 @@ func (v *TokenRevocationRequestValidator) ValidateRequest(ctx context.Context, p
 	// make sure token is present
 	token := parameters.Get("token")
 	if strings.TrimSpace(token) == "" {
-		v.logger.Error("No token found in request")
+		v.logger.Debug("No token found in request")
 		result.Error = wicket.TokenErrorsInvalidRequest
 		return result, nil
 	}
@@ -62,7 +62,7 @@ func (v *TokenRevocationRequestValidator) ValidateRequest(ctx context.Context, p
 			v.logger.Debug("Token type hint found in request", slog.String("tokenTypeHint", hint))
 			result.TokenTypeHint = hint
 		} else {
-			v.logger.Error("Invalid token type hint", slog.String("tokenTypeHint", hint))
+			v.logger.Debug("Invalid token type hint", slog.Int("tokenTypeHintLength", len(hint)))
 			result.Error = wicket.RevocationErrorsUnsupportedTokenType
 		}
 	}

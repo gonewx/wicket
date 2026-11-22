@@ -115,10 +115,10 @@ func (s *lateRefreshTokens) GetRefreshToken(ctx context.Context, handle string) 
 	if err != nil {
 		return nil, err
 	}
-	if err := s.RefreshTokenStore.RemoveRefreshToken(ctx, handle); err != nil {
+	if err := s.references.RemoveReferenceTokens(ctx, token.SubjectId(), token.ClientId); err != nil {
 		return nil, err
 	}
-	if err := s.references.RemoveReferenceTokens(ctx, token.SubjectId(), token.ClientId); err != nil {
+	if err := s.RefreshTokenStore.RemoveRefreshToken(ctx, handle); err != nil {
 		return nil, err
 	}
 	return token, nil

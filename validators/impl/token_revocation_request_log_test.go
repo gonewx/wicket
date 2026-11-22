@@ -38,6 +38,14 @@ var revocationLogFormats = []struct {
 	name       string
 	newHandler func(io.Writer, *slog.HandlerOptions) slog.Handler
 	record     func(hint string, validationErr error) string
+	// hintLength renders the length attribute written for an unsupported
+	// token type hint.
+	hintLength func(length int) string
+	// errorLevel is how the handler writes the error level.
+	errorLevel string
+	// levelRecord renders the level and message of a record as the handler
+	// writes them next to each other.
+	levelRecord func(level slog.Level, msg string) string
 }{
 	{
 		name: "json",
@@ -51,6 +59,11 @@ var revocationLogFormats = []struct {
 			}
 			return fmt.Sprintf(`{"level":"DEBUG","msg":%q,"clientId":%q,"tokenTypeHint":%q,"error":%s}`,
 				revocationLogResultMessage, revocationLogClientId, hint, errValue)
+		},
+		hintLength: func(length int) string { return fmt.Sprintf(`"tokenTypeHintLength":%d`, length) },
+		errorLevel: `"level":"ERROR"`,
+		levelRecord: func(level slog.Level, msg string) string {
+			return fmt.Sprintf(`"level":%q,"msg":%q`, level.String(), msg)
 		},
 	},
 	{
@@ -68,6 +81,11 @@ var revocationLogFormats = []struct {
 			}
 			return fmt.Sprintf("level=DEBUG msg=%q clientId=%s tokenTypeHint=%s error=%s",
 				revocationLogResultMessage, revocationLogClientId, hintValue, errValue)
+		},
+		hintLength: func(length int) string { return fmt.Sprintf("tokenTypeHintLength=%d", length) },
+		errorLevel: "level=ERROR",
+		levelRecord: func(level slog.Level, msg string) string {
+			return fmt.Sprintf("level=%s msg=%q", level.String(), msg)
 		},
 	},
 }
@@ -113,6 +131,9 @@ func TestTokenRevocationRequestValidatorResultLogCarriesNoCredentials(t *testing
 		{name: "access token hint", token: revocationLogHandle, hint: wicket.TokenTypeHintsAccessToken, wantHint: wicket.TokenTypeHintsAccessToken},
 		{name: "refresh token hint", token: revocationLogHandle, hint: wicket.TokenTypeHintsRefreshToken, wantHint: wicket.TokenTypeHintsRefreshToken},
 		{name: "unsupported hint", token: revocationLogHandle, hint: "bogus", wantErr: wicket.RevocationErrorsUnsupportedTokenType},
+		// A client that puts the token into the hint must not get it logged.
+		{name: "handle as hint", token: revocationLogHandle, hint: revocationLogHandle, wantErr: wicket.RevocationErrorsUnsupportedTokenType},
+		{name: "JWT as hint", token: revocationLogHandle, hint: revocationLogJwt, wantErr: wicket.RevocationErrorsUnsupportedTokenType},
 		{name: "JWT form token", token: revocationLogJwt},
 	}
 
@@ -164,6 +185,22 @@ func TestTokenRevocationRequestValidatorResultLogCarriesNoCredentials(t *testing
 				if segments := strings.Split(tc.token, "."); len(segments) > 1 {
 					forbidden = append(forbidden, segments...)
 				}
+				if tc.wantErr == wicket.RevocationErrorsUnsupportedTokenType {
+					// An unsupported hint is logged by its length only, at debug level.
+					if want := format.levelRecord(slog.LevelDebug, "Invalid token type hint"); !strings.Contains(logs.String(), want) {
+						t.Errorf("log does not carry %s: %s", want, logs.String())
+					}
+					if want := format.hintLength(len(tc.hint)); !strings.Contains(logs.String(), want) {
+						t.Errorf("log does not carry %s: %s", want, logs.String())
+					}
+					forbidden = append(forbidden, tc.hint)
+					if segments := strings.Split(tc.hint, "."); len(segments) > 1 {
+						forbidden = append(forbidden, segments...)
+					}
+				}
+				if strings.Contains(logs.String(), format.errorLevel) {
+					t.Errorf("log carries an error level record: %s", logs.String())
+				}
 				forbidden = append(forbidden,
 					revocationLogPostedSecret,
 					hashedSecret,
@@ -200,11 +237,12 @@ func TestTokenRevocationRequestValidatorRefusalLogCarriesNoCredentials(t *testin
 		wantErr       string
 		wantResultErr error
 		wantRecord    string
+		wantLevel     slog.Level
 	}{
-		{name: "no parameters", parameters: url.Values{}, wantErr: "no parameters passed", wantRecord: "no parameters passed"},
-		{name: "no client", parameters: posted(url.Values{"token": {revocationLogHandle}}), withoutClient: true, wantErr: "no client passed", wantRecord: "no client passed"},
-		{name: "no token", parameters: posted(url.Values{"token_type_hint": {wicket.TokenTypeHintsAccessToken}}), wantResultErr: wicket.TokenErrorsInvalidRequest, wantRecord: "No token found in request"},
-		{name: "blank token", parameters: posted(url.Values{"token": {"  "}}), wantResultErr: wicket.TokenErrorsInvalidRequest, wantRecord: "No token found in request"},
+		{name: "no parameters", parameters: url.Values{}, wantErr: "no parameters passed", wantRecord: "no parameters passed", wantLevel: slog.LevelWarn},
+		{name: "no client", parameters: posted(url.Values{"token": {revocationLogHandle}}), withoutClient: true, wantErr: "no client passed", wantRecord: "no client passed", wantLevel: slog.LevelWarn},
+		{name: "no token", parameters: posted(url.Values{"token_type_hint": {wicket.TokenTypeHintsAccessToken}}), wantResultErr: wicket.TokenErrorsInvalidRequest, wantRecord: "No token found in request", wantLevel: slog.LevelDebug},
+		{name: "blank token", parameters: posted(url.Values{"token": {"  "}}), wantResultErr: wicket.TokenErrorsInvalidRequest, wantRecord: "No token found in request", wantLevel: slog.LevelDebug},
 	}
 
 	for _, format := range revocationLogFormats {
@@ -239,8 +277,12 @@ func TestTokenRevocationRequestValidatorRefusalLogCarriesNoCredentials(t *testin
 					}
 				}
 
-				if !strings.Contains(logs.String(), tc.wantRecord) {
-					t.Errorf("log does not record %q: %s", tc.wantRecord, logs.String())
+				if want := format.levelRecord(tc.wantLevel, tc.wantRecord); !strings.Contains(logs.String(), want) {
+					t.Errorf("log does not record %s: %s", want, logs.String())
+				}
+				// A refused request is the caller's fault, not a server failure.
+				if strings.Contains(logs.String(), format.errorLevel) {
+					t.Errorf("log carries an error level record: %s", logs.String())
 				}
 				for _, fragment := range []string{revocationLogResultMessage, revocationLogHandle, revocationLogPostedSecret, hashedSecret, "ClientSecrets"} {
 					if strings.Contains(logs.String(), fragment) {
