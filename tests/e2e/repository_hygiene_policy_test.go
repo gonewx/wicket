@@ -1,6 +1,9 @@
 package e2e_test
 
 import (
+	"bytes"
+	"fmt"
+	"os/exec"
 	"regexp"
 	"strings"
 	"testing"
@@ -82,28 +85,142 @@ func TestGoSourcesAvoidExternalContactMarkersE2E(t *testing.T) {
 	}
 }
 
+// commitMessageGateBaseRevision is the exclusive lower bound of the commit
+// message gate: only commits in <base>..HEAD are checked. Historical commits
+// reachable from the base are exempt because main history is never rewritten.
+// The base was chosen after merge 26fa0ff so that 70a3609 and 26fa0ff, whose
+// messages carry the class b file slug, and older commits with story-number
+// wording (for example 03ce9bb and b08205a) stay exempt. The base must be
+// reachable, so shallow clones fail the gate instead of skipping.
+const commitMessageGateBaseRevision = "636cde3bf2df35846c52f725731f28cde08a58b0"
+
+var forbiddenCommitMessageTexts = []forbiddenRepositoryText{
+	{name: "class a file slug", value: "buc" + "ket-a"},
+	{name: "class b file slug", value: "buc" + "ket-b"},
+	{name: "class c file slug", value: "buc" + "ket-c"},
+	{name: "clean" + "-room", value: "clean" + "-room"},
+	{name: "legacy review file slug", value: "gois-full-file-provenance-review"},
+	{name: "trademark cleanup file slug", value: "trademark-string-cleanup"},
+	{name: "correction provenance file slug", value: "provenance-from-correction"},
+}
+
+var forbiddenCommitMessagePatterns = []forbiddenRepositoryPattern{
+	{name: "story" + " number", pattern: regexp.MustCompile("(?i)" + "story" + "[ -]?[0-9]")},
+}
+
 func TestCommitMessagesUseNeutralTerminologyE2E(t *testing.T) {
 	t.Parallel()
 
-	log := runCommand(t, projectRoot(t), "git", "log", "--format=%B")
-	forbiddenTexts := []forbiddenRepositoryText{
-		{name: "story" + " 1-", value: "story" + " 1-"},
-		{name: "class a file slug", value: "buc" + "ket-a"},
-		{name: "class b file slug", value: "buc" + "ket-b"},
-		{name: "class c file slug", value: "buc" + "ket-c"},
-		{name: "clean" + "-room", value: "clean" + "-room"},
-		{name: "legacy review file slug", value: "gois-full-file-provenance-review"},
-		{name: "trademark cleanup file slug", value: "trademark-string-cleanup"},
-		{name: "correction provenance file slug", value: "provenance-from-correction"},
+	log, err := commitMessagesSince(projectRoot(t), commitMessageGateBaseRevision)
+	if err != nil {
+		t.Fatalf("%v", err)
 	}
 
 	for lineNo, line := range strings.Split(log, "\n") {
-		for _, forbidden := range forbiddenTexts {
-			if strings.Contains(line, forbidden.value) {
-				t.Fatalf("git log line %d contains non-neutral commit message term %q: %s", lineNo+1, forbidden.name, line)
-			}
+		if name, ok := forbiddenCommitMessageTerm(line); ok {
+			t.Fatalf("git log line %d contains non-neutral commit message term %q: %s", lineNo+1, name, line)
 		}
 	}
+}
+
+func TestForbiddenCommitMessageTermE2E(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name     string
+		line     string
+		wantName string
+		wantHit  bool
+	}{
+		{name: "lowercase space number", line: "fix: " + "story" + " 9-8 follow-up", wantName: "story" + " number", wantHit: true},
+		{name: "lowercase hyphen number", line: "sweep " + "story" + "-9 leftovers", wantName: "story" + " number", wantHit: true},
+		{name: "capitalized adjacent number", line: "Sto" + "ry12 cleanup", wantName: "story" + " number", wantHit: true},
+		{name: "class b file slug", line: "Merge dw-apache-" + "buc" + "ket-b-header-gate", wantName: "class b file slug", wantHit: true},
+		{name: "neutral line", line: "sweep dw-hygiene-gate: DW-258 via bmad-loop", wantHit: false},
+		{name: "empty line", line: "", wantHit: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			gotName, gotHit := forbiddenCommitMessageTerm(tt.line)
+			if gotHit != tt.wantHit || gotName != tt.wantName {
+				t.Fatalf("forbiddenCommitMessageTerm(%q) = (%q, %v), want (%q, %v)", tt.line, gotName, gotHit, tt.wantName, tt.wantHit)
+			}
+		})
+	}
+}
+
+func TestCommitMessagesSinceMissingBaseFailsE2E(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	runGit(t, dir, "init", "-q")
+	commitEmptyForGate(t, dir, "neutral commit")
+
+	missingBase := strings.Repeat("0", 39) + "1"
+	if _, err := commitMessagesSince(dir, missingBase); err == nil {
+		t.Fatalf("commitMessagesSince with unreachable base %s returned nil error", missingBase)
+	}
+}
+
+func TestCommitMessagesSinceReturnsOnlyCommitsAfterBaseE2E(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	runGit(t, dir, "init", "-q")
+	commitEmptyForGate(t, dir, "old marker")
+	base := strings.TrimSpace(runGit(t, dir, "rev-parse", "HEAD"))
+	commitEmptyForGate(t, dir, "new marker")
+
+	log, err := commitMessagesSince(dir, base)
+	if err != nil {
+		t.Fatalf("commitMessagesSince(%s): %v", base, err)
+	}
+	if !strings.Contains(log, "new marker") {
+		t.Fatalf("commitMessagesSince(%s) = %q, want it to contain %q", base, log, "new marker")
+	}
+	if strings.Contains(log, "old marker") {
+		t.Fatalf("commitMessagesSince(%s) = %q, want it to exclude %q", base, log, "old marker")
+	}
+}
+
+func commitEmptyForGate(t *testing.T, dir string, message string) {
+	t.Helper()
+
+	runGit(t, dir, "-c", "user.name=gate", "-c", "user.email=gate@example.invalid", "-c", "commit.gpgsign=false",
+		"commit", "-q", "--no-verify", "--allow-empty", "-m", message)
+}
+
+// forbiddenCommitMessageTerm reports the first forbidden commit message term
+// found in line, if any.
+func forbiddenCommitMessageTerm(line string) (string, bool) {
+	for _, forbidden := range forbiddenCommitMessageTexts {
+		if strings.Contains(line, forbidden.value) {
+			return forbidden.name, true
+		}
+	}
+	for _, forbidden := range forbiddenCommitMessagePatterns {
+		if forbidden.pattern.MatchString(line) {
+			return forbidden.name, true
+		}
+	}
+	return "", false
+}
+
+// commitMessagesSince returns the bodies of commits in base..HEAD of the
+// repository at dir. It fails when base is not reachable.
+func commitMessagesSince(dir string, base string) (string, error) {
+	args := []string{"-C", dir, "log", "--format=%B", base + "..HEAD"}
+	cmd := exec.Command("git", args...)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	output, err := cmd.Output()
+	if err != nil {
+		return "", fmt.Errorf("git %s failed: %w\n%s", strings.Join(args, " "), err, stderr.String())
+	}
+	return string(output), nil
 }
 
 func TestToolStateDirectoriesStayIgnoredE2E(t *testing.T) {
