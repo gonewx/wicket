@@ -60,14 +60,14 @@ func (*Options) New() *Options {
 	return NewOptions()
 }
 
-// Validate Check that the options are valid.  Should throw an exception if things are not ok.
+// Validate checks that the options are valid and returns an error wrapping wicket.ArgumentNullException when AppId or AppSecret is missing.
 func (o *Options) Validate() error {
 	if strings.TrimSpace(o.AppId()) == "" {
-		return fmt.Errorf("Exception_OptionMustBeProvided : AppId : %w", wicket.ArgumentNullException)
+		return fmt.Errorf("facebook: AppId must be provided: %w", wicket.ArgumentNullException)
 	}
 
 	if strings.TrimSpace(o.AppSecret()) == "" {
-		return fmt.Errorf("Exception_OptionMustBeProvided : AppSecret : %w", wicket.ArgumentNullException)
+		return fmt.Errorf("facebook: AppSecret must be provided: %w", wicket.ArgumentNullException)
 	}
 
 	return o.Options.Validate()
@@ -96,8 +96,9 @@ func (o *Options) SetAppSecret(value string) {
 // The list of fields to retrieve from the UserInformationEndpoint.
 // https://developers.facebook.com/docs/graph-api/reference/user
 // Defaults to include the following fields if none are specified: "name", "email", "first_name", and "last_name".
+// Fields returns a copy; modifying it does not affect the options. Use AddFields to change the set.
 func (o *Options) Fields() []string {
-	return o.fields
+	return slices.Clone(o.fields)
 }
 
 func (o *Options) AddFields(value ...string) {

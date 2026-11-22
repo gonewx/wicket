@@ -9,7 +9,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/gonewx/wicket"
@@ -214,6 +216,8 @@ func TestFacebookOptionsValidate(t *testing.T) {
 				require.Error(t, err)
 				assert.ErrorIs(t, err, wicket.ArgumentNullException)
 				assert.Contains(t, err.Error(), tc.wantErrContains)
+				assert.NotContains(t, err.Error(), "Exception_")
+				assert.True(t, strings.HasPrefix(err.Error(), "facebook: "), "error %q must carry the facebook: prefix", err.Error())
 				return
 			}
 			require.NoError(t, err)
@@ -305,7 +309,7 @@ func TestFacebookBuildChallengeUrl(t *testing.T) {
 				"scope": "email",
 			},
 		},
-		"configured scopes are space joined": {
+		"configured scopes are comma joined": {
 			configure: func(o *facebook.Options) {
 				o.ClearScope()
 				o.AddScope("foo")
@@ -313,7 +317,7 @@ func TestFacebookBuildChallengeUrl(t *testing.T) {
 			},
 			properties: func() *auth.Properties { return auth.NewProperties() },
 			checkPresent: map[string]string{
-				"scope": "foo bar",
+				"scope": "foo,bar",
 			},
 		},
 		"challenge properties scope overrides configured scope": {
@@ -328,7 +332,7 @@ func TestFacebookBuildChallengeUrl(t *testing.T) {
 				return cp.Properties
 			},
 			checkPresent: map[string]string{
-				"scope": "baz qux",
+				"scope": "baz,qux",
 			},
 		},
 		"scope parameter on plain properties overrides configured scope": {
@@ -338,7 +342,7 @@ func TestFacebookBuildChallengeUrl(t *testing.T) {
 				return p
 			},
 			checkPresent: map[string]string{
-				"scope": "baz qux",
+				"scope": "baz,qux",
 			},
 		},
 		"pkce disabled by default": {
@@ -533,13 +537,13 @@ func TestFacebookCreateTicket(t *testing.T) {
 			userinfoStatus:  http.StatusUnauthorized,
 			userinfoPayload: map[string]any{"error": "invalid_token"},
 			wantErr:         true,
-			wantErrContains: "401",
+			wantErrContains: "facebook: retrieving user information failed with status 401",
 		},
 		"returns error on server error from userinfo": {
 			userinfoStatus:  http.StatusInternalServerError,
 			userinfoPayload: map[string]any{},
 			wantErr:         true,
-			wantErrContains: "500",
+			wantErrContains: "facebook: retrieving user information failed with status 500",
 		},
 		"handles empty userinfo gracefully": {
 			userinfoStatus:  http.StatusOK,
@@ -628,9 +632,15 @@ func TestFacebookUserInfoRequestShape(t *testing.T) {
 				assert.False(t, u.Query().Has("appsecret_proof"))
 			},
 		},
-		"fields joined with comma-space separator": {
+		"fields joined with comma separator": {
 			checkRequest: func(t *testing.T, u *url.URL, _ http.Header) {
-				assert.Equal(t, "name, email, first_name, last_name", u.Query().Get("fields"))
+				assert.Equal(t, []string{"name,email,first_name,last_name"}, u.Query()["fields"])
+			},
+		},
+		"appsecret_proof is lowercase hex HMAC-SHA256 of the access token": {
+			checkRequest: func(t *testing.T, u *url.URL, _ http.Header) {
+				// HMAC-SHA256(key="test-app-secret", msg="test-token") as lowercase hex.
+				assert.Equal(t, "1ffbd1de283674b73b070b72f8e9d46c5ed998bd8a6b715fe09a7dc0abdb91e0", u.Query().Get("appsecret_proof"))
 			},
 		},
 	}
@@ -705,6 +715,8 @@ func TestFacebookAppSecretProofDeterministic(t *testing.T) {
 	require.Len(t, proofs, 2)
 	assert.NotEmpty(t, proofs[0])
 	assert.Equal(t, proofs[0], proofs[1], "same token and secret must yield the same proof")
+	// HMAC-SHA256(key="test-app-secret", msg="stable-token") as lowercase hex.
+	assert.Equal(t, "b4edbd285a55aca6f3cdefb8b895f8dd7f4bf8abca7eb90963bd2f9214f7130e", proofs[0])
 }
 
 func TestFacebookCustomUserInfoEndpointPreservesQuery(t *testing.T) {
@@ -735,7 +747,36 @@ func TestFacebookCustomUserInfoEndpointPreservesQuery(t *testing.T) {
 	require.NotNil(t, gotURL)
 	assert.Equal(t, "/me", gotURL.Path)
 	assert.Equal(t, "email,timezone,picture", gotURL.Query().Get("fields"))
+	assert.Len(t, gotURL.Query()["fields"], 1, "configured fields must not be appended when the endpoint already carries fields")
 	assert.True(t, gotURL.Query().Has("access_token"))
+}
+
+func TestFacebookCustomUserInfoEndpointEmptyFieldsUsesConfiguredFields(t *testing.T) {
+	t.Parallel()
+
+	var gotURL *url.URL
+	mockFacebook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotURL = r.URL
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"id":"u1"}`))
+	}))
+	defer mockFacebook.Close()
+
+	opts := newTestOptions(func(o *facebook.Options) {
+		o.SetUserInformationEndpoint("https://graph.facebook.com/me?fields=")
+		o.SetBackchannelHttpHandler(mockTransport(mockFacebook.URL))
+	})
+	h := newTestHandler(opts)
+	initHandler(t, h)
+
+	identity := claimspkg.NewClaimsIdentity(claimspkg.WithAuthenticationType("Facebook"))
+	tokens := &oauth.TokenResponse{AccessToken: "tok", TokenType: "Bearer"}
+	_, err := h.CreateTicket(identity, auth.NewProperties(), tokens)
+	require.NoError(t, err)
+
+	require.NotNil(t, gotURL)
+	assert.Equal(t, []string{"name,email,first_name,last_name"}, gotURL.Query()["fields"])
 }
 
 func TestFacebookStateRecoverableAndConsumedParamsExcluded(t *testing.T) {
@@ -763,4 +804,136 @@ func TestFacebookStateRecoverableAndConsumedParamsExcluded(t *testing.T) {
 	require.NotNil(t, stateProps.RedirectUri())
 	assert.Equal(t, "/after-login", *stateProps.RedirectUri())
 	assert.NotContains(t, stateProps.Items, oauth.ScopeKey)
+}
+
+func TestFacebookFieldsReturnsCopy(t *testing.T) {
+	t.Parallel()
+
+	opts := facebook.NewOptions()
+	got := opts.Fields()
+	got[0] = "mutated"
+	_ = append(got[:1], "appended")
+
+	assert.Equal(t, []string{"name", "email", "first_name", "last_name"}, opts.Fields())
+}
+
+func TestFacebookChallengeScopeIsCommaJoined(t *testing.T) {
+	t.Parallel()
+
+	opts := newTestOptions(func(o *facebook.Options) {
+		o.ClearScope()
+		o.AddScope("foo")
+		o.AddScope("bar")
+	})
+	h := newTestHandler(opts)
+	_, w := initHandler(t, h)
+
+	require.NoError(t, h.HandleChallenge(auth.NewProperties()))
+	require.Equal(t, http.StatusFound, w.Code)
+
+	location, err := url.Parse(w.Header().Get("Location"))
+	require.NoError(t, err)
+	assert.Equal(t, []string{"foo,bar"}, location.Query()["scope"])
+}
+
+func TestFacebookCreateTicketRequiresAccessToken(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct {
+		tokens *oauth.TokenResponse
+	}{
+		"empty access token":           {tokens: &oauth.TokenResponse{AccessToken: "", TokenType: "Bearer"}},
+		"nil token response":           {tokens: nil},
+		"whitespace-only access token": {tokens: &oauth.TokenResponse{AccessToken: " \t ", TokenType: "Bearer"}},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			var hits atomic.Int32
+			mockFacebook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				hits.Add(1)
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte(`{"id":"u1"}`))
+			}))
+			defer mockFacebook.Close()
+
+			opts := newTestOptions(func(o *facebook.Options) {
+				o.SetBackchannelHttpHandler(mockTransport(mockFacebook.URL))
+			})
+			h := newTestHandler(opts)
+			initHandler(t, h)
+
+			identity := claimspkg.NewClaimsIdentity(claimspkg.WithAuthenticationType("Facebook"))
+			ticket, err := h.CreateTicket(identity, auth.NewProperties(), tc.tokens)
+			require.Error(t, err)
+			assert.Nil(t, ticket)
+			assert.True(t, strings.HasPrefix(err.Error(), "facebook: "), "error %q must carry the facebook: prefix", err.Error())
+			assert.Equal(t, int32(0), hits.Load(), "no userinfo request may be sent without an access token")
+		})
+	}
+}
+
+// paddedJSONObject returns a valid JSON object of exactly size bytes, padded through a filler string field.
+func paddedJSONObject(t *testing.T, size int) []byte {
+	t.Helper()
+	prefix := `{"id":"u1","pad":"`
+	suffix := `"}`
+	require.Greater(t, size, len(prefix)+len(suffix))
+	body := prefix + strings.Repeat("a", size-len(prefix)-len(suffix)) + suffix
+	require.Len(t, body, size)
+	require.True(t, json.Valid([]byte(body)))
+	return []byte(body)
+}
+
+func TestFacebookCreateTicketUserInfoSizeLimit(t *testing.T) {
+	t.Parallel()
+
+	const limit = 1 << 20
+
+	tests := map[string]struct {
+		size            int
+		wantErrContains string
+	}{
+		"body of exactly 1 MiB is accepted": {size: limit},
+		"body over 1 MiB is rejected":       {size: limit + 1, wantErrContains: "exceeds"},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			body := paddedJSONObject(t, tc.size)
+			mockFacebook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write(body)
+			}))
+			defer mockFacebook.Close()
+
+			opts := newTestOptions(func(o *facebook.Options) {
+				o.SetBackchannelHttpHandler(mockTransport(mockFacebook.URL))
+			})
+			h := newTestHandler(opts)
+			initHandler(t, h)
+
+			identity := claimspkg.NewClaimsIdentity(claimspkg.WithAuthenticationType("Facebook"))
+			tokens := &oauth.TokenResponse{AccessToken: "test-token", TokenType: "Bearer"}
+			ticket, err := h.CreateTicket(identity, auth.NewProperties(), tokens)
+			if tc.wantErrContains != "" {
+				require.Error(t, err)
+				assert.Nil(t, ticket)
+				assert.Contains(t, err.Error(), tc.wantErrContains)
+				assert.True(t, strings.HasPrefix(err.Error(), "facebook: "))
+				return
+			}
+			require.NoError(t, err)
+			require.NotNil(t, ticket)
+			claim := ticket.Principal.FindFirst(claimspkg.NameIdentifier)
+			require.NotNil(t, claim)
+			assert.Equal(t, "u1", claim.Value)
+		})
+	}
 }
