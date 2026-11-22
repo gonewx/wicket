@@ -6,6 +6,8 @@ package e2e_test
 import (
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"strings"
@@ -111,24 +113,33 @@ func readGoToolchainPin(t *testing.T) string {
 	return pin
 }
 
-// readModuleMetadata returns the language version directive and the direct
-// requires declared in go.mod. Direct requires are the dependency floors
-// published to downstream modules; transitive lines are MVS-resolved and do
-// not bind consumers.
-func readModuleMetadata(t *testing.T) (string, map[string]string) {
-	t.Helper()
+// moduleMetadata is the part of go.mod the guards below read.
+type moduleMetadata struct {
+	// GoDirective is the language version directive (`go 1.27`).
+	GoDirective string
+	// Toolchain is the toolchain directive (`toolchain go1.27.4`), empty when
+	// go.mod has no such line. `go get` may add one on its own, so it is read
+	// and checked rather than assumed absent.
+	Toolchain string
+	// DirectRequires maps each direct require to its declared version.
+	DirectRequires map[string]string
+}
 
-	output := runCommand(t, projectRoot(t), "go", "mod", "edit", "-json")
+// decodeModuleMetadata decodes the output of `go mod edit -json`. Direct
+// requires are the dependency floors published to downstream modules;
+// transitive lines are MVS-resolved and do not bind consumers.
+func decodeModuleMetadata(output string) (moduleMetadata, error) {
 	var parsed struct {
-		Go      string `json:"Go"`
-		Require []struct {
+		Go        string `json:"Go"`
+		Toolchain string `json:"Toolchain"`
+		Require   []struct {
 			Path     string `json:"Path"`
 			Version  string `json:"Version"`
 			Indirect bool   `json:"Indirect"`
 		} `json:"Require"`
 	}
 	if err := json.Unmarshal([]byte(output), &parsed); err != nil {
-		t.Fatalf("decode go mod edit output: %v", err)
+		return moduleMetadata{}, fmt.Errorf("decode go mod edit output: %w", err)
 	}
 
 	direct := map[string]string{}
@@ -137,7 +148,46 @@ func readModuleMetadata(t *testing.T) (string, map[string]string) {
 			direct[require.Path] = require.Version
 		}
 	}
-	return parsed.Go, direct
+	return moduleMetadata{GoDirective: parsed.Go, Toolchain: parsed.Toolchain, DirectRequires: direct}, nil
+}
+
+// readModuleMetadataIn reads go.mod in dir through `go mod edit -json`, so the
+// guards see go.mod exactly as the go command parses it.
+func readModuleMetadataIn(t *testing.T, dir string) moduleMetadata {
+	t.Helper()
+
+	metadata, err := decodeModuleMetadata(runCommand(t, dir, "go", "mod", "edit", "-json"))
+	if err != nil {
+		t.Fatalf("%v", err)
+	}
+	return metadata
+}
+
+// readModuleMetadata returns the project's go.mod metadata.
+func readModuleMetadata(t *testing.T) moduleMetadata {
+	t.Helper()
+
+	return readModuleMetadataIn(t, projectRoot(t))
+}
+
+// checkModuleToolchainDirective reports whether the go.mod toolchain directive
+// is acceptable. No directive is the expected state. If one is present it must
+// be a released version (the same rule as for the running toolchain, since the
+// directive uses the runtime.Version() spelling) that satisfies the mise.toml
+// pin; otherwise go.mod could steer the go command towards a release candidate
+// or another line while the language directive and the pin both stay green.
+func checkModuleToolchainDirective(directive, pin string) error {
+	if directive == "" {
+		return nil
+	}
+	version, err := runningToolchainVersion(directive)
+	if err != nil {
+		return fmt.Errorf("go.mod toolchain directive %q is not a released version", directive)
+	}
+	if !toolchainSatisfiesPin(version, pin) {
+		return fmt.Errorf("go.mod toolchain directive %q does not satisfy the mise.toml pin %s", directive, pin)
+	}
+	return nil
 }
 
 // TestDependencyMajorVersionFloorsE2E pins the declared dependency floors.
@@ -147,7 +197,7 @@ func readModuleMetadata(t *testing.T) (string, map[string]string) {
 func TestDependencyMajorVersionFloorsE2E(t *testing.T) {
 	t.Parallel()
 
-	_, direct := readModuleMetadata(t)
+	direct := readModuleMetadata(t).DirectRequires
 
 	wantFloors := map[string]string{
 		"github.com/lestrrat-go/jwx/v3":    "v3.2.0",
@@ -171,16 +221,19 @@ func TestDependencyMajorVersionFloorsE2E(t *testing.T) {
 // go.mod is published to downstream modules; the pin in mise.toml is not
 // published but decides what compiles the code locally and in CI. Matching both
 // exactly is what rejects a release candidate — no rc spelling equals either
-// value — and it also means a patch-level bump is a deliberate edit here rather
-// than something that drifts in. The two were deliberately split while 1.27 was
-// still pre-release; now that the released toolchain is pinned, one rule covers
-// both.
+// value. Patches within one language line are picked up as mise resolves the
+// line pin; switching the language line is the deliberate edit here. The two
+// were deliberately split while 1.27 was still pre-release; now that the
+// released toolchain is pinned, one rule covers both. The go.mod toolchain
+// directive is the third declaration: it must be absent, or a released version
+// satisfying the pin. Switching the language line means editing the literals
+// here — see the Go toolchain bump checklist in docs/development-guide.md.
 func TestToolchainVersionsArePinnedToReleasesE2E(t *testing.T) {
 	t.Parallel()
 
-	goDirective, _ := readModuleMetadata(t)
-	if goDirective != "1.27" {
-		t.Fatalf("language version directive = %q, want 1.27", goDirective)
+	metadata := readModuleMetadata(t)
+	if metadata.GoDirective != "1.27" {
+		t.Fatalf("language version directive = %q, want 1.27", metadata.GoDirective)
 	}
 
 	toolchainPin := readGoToolchainPin(t)
@@ -188,7 +241,11 @@ func TestToolchainVersionsArePinnedToReleasesE2E(t *testing.T) {
 		t.Fatalf("mise.toml pins go %q, want the 1.27 line (\"1.27\") or a released 1.27.N patch", toolchainPin)
 	}
 
-	// The two checks above only read declarations. This one closes the gap
+	if err := checkModuleToolchainDirective(metadata.Toolchain, toolchainPin); err != nil {
+		t.Fatalf("%v — remove the toolchain line or set it to a released version satisfying the pin", err)
+	}
+
+	// The checks above only read declarations. This one closes the gap
 	// between what is declared and what is actually compiling the tests: a
 	// stale PATH entry, a leftover build cache or a forgotten `mise exec` all
 	// leave the files green while the code runs on another toolchain.
@@ -366,5 +423,73 @@ func TestToolchainPinSpellings(t *testing.T) {
 		if got := toolchainSatisfiesPin(tc.running, tc.pin); got != tc.want {
 			t.Errorf("toolchainSatisfiesPin(%q, %q) = %v, want %v", tc.running, tc.pin, got, tc.want)
 		}
+	}
+}
+
+// TestModuleToolchainDirective pins which go.mod toolchain directives the guard
+// accepts. The directive uses the runtime.Version() spelling, so released
+// versions are told apart from release candidates by the same rule as the
+// running toolchain, and matched against the pin by the same rule as well.
+func TestModuleToolchainDirective(t *testing.T) {
+	t.Parallel()
+
+	cases := map[string]struct {
+		directive string
+		pin       string
+		wantErr   string
+	}{
+		"no toolchain line":                 {directive: "", pin: "1.27"},
+		"released patch under line pin":     {directive: "go1.27.4", pin: "1.27"},
+		"released patch matching exact pin": {directive: "go1.27.4", pin: "1.27.4"},
+		"release candidate":                 {directive: "go1.27rc1", pin: "1.27", wantErr: "not a released version"},
+		"beta":                              {directive: "go1.28beta1", pin: "1.27", wantErr: "not a released version"},
+		"development build":                 {directive: "go1.28-devel_abc", pin: "1.27", wantErr: "not a released version"},
+		"missing go prefix":                 {directive: "1.27.4", pin: "1.27", wantErr: "not a released version"},
+		"released version of another line":  {directive: "go1.28.0", pin: "1.27", wantErr: "does not satisfy"},
+		"patch differs from exact pin":      {directive: "go1.27.3", pin: "1.27.4", wantErr: "does not satisfy"},
+		"line prefix collision":             {directive: "go1.270.1", pin: "1.27", wantErr: "does not satisfy"},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			err := checkModuleToolchainDirective(tc.directive, tc.pin)
+			if tc.wantErr == "" {
+				if err != nil {
+					t.Fatalf("checkModuleToolchainDirective(%q, %q) error = %v, want nil", tc.directive, tc.pin, err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatalf("checkModuleToolchainDirective(%q, %q) = nil, want error containing %q", tc.directive, tc.pin, tc.wantErr)
+			}
+			if !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("error = %v, want it to contain %q", err, tc.wantErr)
+			}
+		})
+	}
+}
+
+// TestModuleToolchainDirectiveDecodedFromGoModEdit runs the real `go mod edit
+// -json` on a go.mod carrying a release-candidate toolchain line. It proves the
+// decoder reads the field the go command actually emits — a misspelt JSON tag
+// would always decode an empty string and the guard would pass vacuously.
+func TestModuleToolchainDirectiveDecodedFromGoModEdit(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	goMod := "module example.com/toolchainprobe\n\ngo 1.27\n\ntoolchain go1.27rc1\n"
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(goMod), 0o600); err != nil {
+		t.Fatalf("write go.mod: %v", err)
+	}
+
+	metadata := readModuleMetadataIn(t, dir)
+	if metadata.Toolchain != "go1.27rc1" {
+		t.Fatalf("decoded toolchain directive = %q, want %q", metadata.Toolchain, "go1.27rc1")
+	}
+	err := checkModuleToolchainDirective(metadata.Toolchain, "1.27")
+	if err == nil || !strings.Contains(err.Error(), "not a released version") {
+		t.Fatalf("checkModuleToolchainDirective(%q, %q) error = %v, want it to contain %q", metadata.Toolchain, "1.27", err, "not a released version")
 	}
 }

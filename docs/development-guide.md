@@ -72,6 +72,49 @@ GitHub Actions（`.github/workflows/ci.yml`）在每次 push 与 pull request �
 
 **CI 与本地门禁的关系：** CI 为干净检出，不受本地工具态目录影响；本地主工作树可能含工具态伪影（例如 `.rnix/` 下的缓存文件），个别命名规范类测试的跳过目录集较窄，可能据此误伤。本地需要全量验证时，用 `git worktree add` 建干净 worktree、在兄弟位置放置证据仓后复跑上述命令（含 `go test ./tests/e2e/...` 血缘门禁）。
 
+## Go 工具链抬版清单
+
+工具链声明分三处，由 `tests/e2e/dependency_floors_and_toolchain_contract_test.go` 的 `TestToolchainVersionsArePinnedToReleasesE2E` 统一守卫：`mise.toml` 的 pin（决定本地与 CI 用哪个工具链编译）、`go.mod` 的 `go` directive（发布给下游的语言版本承诺）、`go.mod` 的 `toolchain` directive。守卫中的期望值是字面量，切换语言线时它**必然转红**，这是预期行为——按本清单同步修改即可。
+
+### 补丁版（如 1.27.3 → 1.27.4）
+
+- **线 pin（当前 `go = "1.27"`）下无需任何改动：** mise 解析为已安装的最新 1.27.x 补丁版，守卫接受该线任意正式补丁版。本地执行 `mise install` / `mise upgrade` 取新补丁即可。
+- **若改为精确 pin（如 `go = "1.27.4"`）：** 每次补丁升级都要同步改 `mise.toml`；`toolchainPinPattern` 已接受 `1.27.N` 拼写，一般无需改守卫，但须确认 `TestToolchainPinSpellings` 的用例仍覆盖所用拼写。
+- 首轮验证遵守「提交前门禁」中的缓存纪律。
+
+### 切换语言线（如 1.27 → 1.28）
+
+按适用项修改，并在同一提交中完成：
+
+1. **`mise.toml`**：`[tools]` 下的 `go` pin 改为新线（如 `"1.28"`）。只接受正式版，不得 pin rc/beta。
+2. **`go.mod` 的 `go` directive**：改为新线（如 `go 1.28`）。这是下游可见的最低语言版本承诺，抬升它属于**发布决策**，须与发版计划一并评估；可先只抬 `mise.toml` 而保持 `go` directive 不变。
+3. **`go.mod` 的 `toolchain` directive**：保持**没有该行**。`go get`、`go mod tidy` 在依赖要求更高工具链时可能自动添加 `toolchain goX.Y.Z`；若确需保留，必须是满足 `mise.toml` pin 的正式版（不得为 `go1.28rc1` 之类），否则守卫拒绝（`checkModuleToolchainDirective`）。改完用 `mise exec -- go mod edit -json` 确认输出中无 `Toolchain` 字段或其值合规。
+4. **守卫字面量**（`tests/e2e/dependency_floors_and_toolchain_contract_test.go`）：以下列命令定位全部命中为准，逐处判断：
+
+   ```bash
+   grep -n '1\.27' tests/e2e/dependency_floors_and_toolchain_contract_test.go
+   ```
+
+   主要命中：
+   - `toolchainPinPattern`（当前 `^1\.27(?:\.\d+)?$`）改为新线，连同它与 `toolchainSatisfiesPin` 注释中的示例；
+   - `TestToolchainVersionsArePinnedToReleasesE2E` 中 pin 校验的失败消息（`want the 1.27 line ("1.27") or a released 1.27.N patch`）；
+   - `TestToolchainVersionsArePinnedToReleasesE2E` 中 `go` directive 的期望值（当前 `"1.27"`）与失败消息——**仅当第 2 步确实抬了 `go.mod` 的 `go` 行时才改**；未抬则保持原值，只改上面与 pin 相关的字面量；
+   - `TestToolchainPinSpellings` 的拼写表与 `toolchainSatisfiesPin` 用例表；
+   - `TestModuleToolchainDirective` 的用例表（含 pin 与「他线正式版」一行）。
+
+   `TestModuleToolchainDirectiveDecodedFromGoModEdit` 中合成探针的 `go1.27rc1` 无论切到哪条线都应被拒，可随新线更新，也可保留。
+5. **README 与 docs 中的版本描述**：用下列命令定位后逐处更新：
+
+   ```bash
+   grep -rnE '1\.27' README.md docs | grep -v '^docs/conformance/'
+   ```
+
+   截至本文撰写时命中 `README.md`、`docs/index.md`、`docs/project-overview.md`、`docs/development-guide.md`（本文件）、`docs/source-tree-analysis.md`、`docs/storage-persistence-guide.md`、`docs/project-scan-report.json`。其中描述历史事件的句子（如「已由 release candidate 切至正式版 `1.27.0`」）保留原样；**`docs/conformance/*`、`docs/project-scan-report.json`（历史扫描快照）与 `CHANGELOG.md` 的旧条目属历史记录，不改。** 本清单自身的 `1.27 → 1.28` 等示例在切线时也无需改。
+6. **CI 无需改**：`.github/workflows/ci.yml` 经 `jdx/mise-action` 读取 `mise.toml` 的 pin，不含硬编码 Go 版本。`tests/e2e` 中调用 go 命令处（`runCommand`）同样不含硬编码版本，无需改（台账曾提及的「三处 `exec.Command`」已不存在）。
+7. **缓存纪律**：抬版后的首轮验证以 `go clean -cache` 起步或全程加 `-count=1`（见「提交前门禁」的缓存纪律）；所有命令经 `mise exec`，并以 `which go` 与 `mise which go` 自查。
+8. **判别力自证**：若改写了守卫逻辑（而非仅改字面量），按「判别力自证纪律」反转一次确认转红再还原，收尾以 `git diff` 全量复核。
+9. **CHANGELOG**：抬版提交须在 `CHANGELOG.md` 的 `[Unreleased]` 中记录（切换 `go` directive 属下游可见变更，须明确写出）。
+
 ## 发布
 
 发布 tag 一经推送即被 proxy.golang.org 永久缓存（NFR13），不可改写、删除或重推。因此以下要求均为硬性要求，须在本地完成后才能推送。
