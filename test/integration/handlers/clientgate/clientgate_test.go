@@ -282,8 +282,11 @@ func TestFailingClientStoreIsAServerError(t *testing.T) {
 			requireServerError(t, status, body)
 
 			// The failure consumed nothing: once the store recovers the same
-			// refresh token still works.
+			// pending code and the same refresh token still work.
 			f.clients.fail(nil)
+			status, body = f.post(t, integration_common.TokenEndpoint, codeForm(clientId, pendingCode), false)
+			require.Equal(t, http.StatusOK, status, "code after recovery: %s", body)
+			require.NotEmpty(t, gjson.Get(body, "access_token").String(), "code after recovery: %s", body)
 			status, body = f.post(t, integration_common.TokenEndpoint, refreshForm(clientId, tokens.refresh), false)
 			require.Equal(t, http.StatusOK, status, "refresh after recovery: %s", body)
 		})
