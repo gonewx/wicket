@@ -6,13 +6,16 @@ package impl
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"strings"
 
 	config_options "github.com/gonewx/wicket/config/options"
 	responses_models "github.com/gonewx/wicket/responses/models"
 	"github.com/gonewx/wicket/services"
+	"github.com/gonewx/wicket/storage"
 	storage_models "github.com/gonewx/wicket/storage/models"
 	"github.com/gonewx/wicket/utils"
 	validators_models "github.com/gonewx/wicket/validators/models"
@@ -73,6 +76,10 @@ func (g *DeviceAuthorizationResponseGenerator) Handle(ctx context.Context, valid
 		userCode := userCodeGenerator.Generate()
 
 		deviceCode, err := g.deviceFlowCodeService.FindByUserCode(ctx, userCode)
+		if err != nil && !errors.Is(err, storage.ErrNotFound) {
+			// infrastructure failure: do not treat as "available"
+			return nil, fmt.Errorf("checking device flow user code uniqueness: %w", err)
+		}
 		if err != nil || deviceCode == nil {
 			response.UserCode = userCode
 			break
@@ -96,14 +103,22 @@ func (g *DeviceAuthorizationResponseGenerator) Handle(ctx context.Context, valid
 	}
 
 	if strings.TrimSpace(g.options.UserInteraction.DeviceVerificationUserCodeParameter) != "" {
-		response.VerificationUriComplete = fmt.Sprintf("%s?%s=%s", response.VerificationUri, g.options.UserInteraction.DeviceVerificationUserCodeParameter, response.UserCode)
+		response.VerificationUriComplete = fmt.Sprintf("%s?%s=%s",
+			response.VerificationUri,
+			url.QueryEscape(g.options.UserInteraction.DeviceVerificationUserCodeParameter),
+			url.QueryEscape(response.UserCode))
 	}
 
 	// expiration
 	response.DeviceCodeLifetime = validationResult.ValidatedRequest.Client.DeviceCodeLifetime
 
-	// interval
-	response.Interval = g.options.DeviceFlow.Interval
+	// interval: same source as the polling throttle (client override when set,
+	// otherwise the server default)
+	if pollingInterval := validationResult.ValidatedRequest.Client.PollingInterval; pollingInterval != nil {
+		response.Interval = *pollingInterval
+	} else {
+		response.Interval = g.options.DeviceFlow.Interval
+	}
 
 	// store device request (device code & user code)
 	var err error
