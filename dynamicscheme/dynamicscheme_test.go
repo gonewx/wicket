@@ -4,6 +4,7 @@
 package dynamicscheme
 
 import (
+	"errors"
 	"fmt"
 	"sync"
 	"sync/atomic"
@@ -377,5 +378,454 @@ func TestResolverSnapshotRobustAgainstMisbehavingStore(t *testing.T) {
 	}
 	if _, ok, _ := r.Get("b"); ok {
 		t.Fatal("disabled scheme b must not resolve")
+	}
+}
+
+// testWait bounds every wait in the lock-scope tests so a regression fails
+// instead of hanging the test binary.
+const testWait = 5 * time.Second
+
+// gatedStore wraps a MemoryStore. Each AllProviders call reads the inner store
+// first, reports its 0-based call index on entered, then blocks until the test
+// releases that call; it then returns what it read (or the scripted error or
+// panic). This models a slow store whose result was read before a concurrent
+// write but returned after it.
+type gatedStore struct {
+	*MemoryStore
+
+	calls   atomic.Int32
+	entered chan int
+
+	mu     sync.Mutex
+	gates  map[int]chan struct{}
+	open   bool
+	errs   map[int]error
+	panics map[int]bool
+}
+
+func newGatedStore() *gatedStore {
+	return &gatedStore{
+		MemoryStore: NewMemoryStore(),
+		entered:     make(chan int, 256),
+		gates:       map[int]chan struct{}{},
+		errs:        map[int]error{},
+		panics:      map[int]bool{},
+	}
+}
+
+func (s *gatedStore) gate(i int) chan struct{} {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	g, ok := s.gates[i]
+	if !ok {
+		g = make(chan struct{})
+		if s.open {
+			close(g)
+		}
+		s.gates[i] = g
+	}
+	return g
+}
+
+// release lets call i return.
+func (s *gatedStore) release(i int) { close(s.gate(i)) }
+
+// releaseAll lets every pending and future call return.
+func (s *gatedStore) releaseAll() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.open = true
+	for _, g := range s.gates {
+		select {
+		case <-g:
+		default:
+			close(g)
+		}
+	}
+}
+
+func (s *gatedStore) AllProviders() ([]*Provider, error) {
+	i := int(s.calls.Add(1)) - 1
+	providers, err := s.MemoryStore.AllProviders()
+	gate := s.gate(i)
+	s.entered <- i
+	<-gate
+	s.mu.Lock()
+	scriptedErr, scriptedPanic := s.errs[i], s.panics[i]
+	s.mu.Unlock()
+	if scriptedPanic {
+		panic("gated store panic")
+	}
+	if scriptedErr != nil {
+		return nil, scriptedErr
+	}
+	return providers, err
+}
+
+// awaitEntered waits for the next AllProviders call to reach its gate.
+func (s *gatedStore) awaitEntered(t *testing.T) int {
+	t.Helper()
+	select {
+	case i := <-s.entered:
+		return i
+	case <-time.After(testWait):
+		t.Fatal("timed out waiting for a store load to start")
+		return -1
+	}
+}
+
+// awaitWaiters waits until n reads have joined the resolver's in-flight load.
+func awaitWaiters(t *testing.T, r *Resolver, n int) {
+	t.Helper()
+	deadline := time.Now().Add(testWait)
+	for {
+		r.mu.Lock()
+		got := 0
+		if r.inflight != nil {
+			got = r.inflight.waiters
+		}
+		r.mu.Unlock()
+		if got >= n {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out: %d of %d reads joined the in-flight load", got, n)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+type allResult struct {
+	schemes []string
+	err     error
+}
+
+// goAll runs r.All in a goroutine and returns a channel with its result.
+func goAll(r *Resolver) <-chan allResult {
+	ch := make(chan allResult, 1)
+	go func() {
+		all, err := r.All()
+		ch <- allResult{schemes: schemes(all), err: err}
+	}()
+	return ch
+}
+
+func awaitAll(t *testing.T, ch <-chan allResult) allResult {
+	t.Helper()
+	select {
+	case res := <-ch:
+		return res
+	case <-time.After(testWait):
+		t.Fatal("timed out waiting for a read to return")
+		return allResult{}
+	}
+}
+
+// awaitReturn fails the test unless fn returns within the wait bound.
+func awaitReturn(t *testing.T, what string, fn func() error) {
+	t.Helper()
+	done := make(chan error, 1)
+	go func() { done <- fn() }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("%s: %v", what, err)
+		}
+	case <-time.After(testWait):
+		t.Fatalf("%s blocked while a store load was in flight", what)
+	}
+}
+
+func equalSchemes(got []string, want ...string) bool {
+	if len(got) != len(want) {
+		return false
+	}
+	for i := range got {
+		if got[i] != want[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func TestResolverCoalescesConcurrentColdLoads(t *testing.T) {
+	t.Parallel()
+
+	store := newGatedStore()
+	t.Cleanup(store.releaseAll)
+	_ = store.PutProvider(provider("a", true))
+	r := NewResolver(store, newFakeClock(), true, time.Minute)
+
+	first := goAll(r)
+	store.awaitEntered(t)
+	const joiners = 8
+	results := make([]<-chan allResult, 0, joiners)
+	for range joiners {
+		results = append(results, goAll(r))
+	}
+	awaitWaiters(t, r, joiners)
+	store.release(0)
+
+	for _, ch := range append(results, first) {
+		res := awaitAll(t, ch)
+		if res.err != nil || !equalSchemes(res.schemes, "a") {
+			t.Fatalf("coalesced read = %v,%v, want [a],nil", res.schemes, res.err)
+		}
+	}
+	if got := store.calls.Load(); got != 1 {
+		t.Fatalf("AllProviders calls = %d, want 1 (concurrent cold reads share one load)", got)
+	}
+}
+
+func TestResolverUncachedReadsLoadInParallel(t *testing.T) {
+	t.Parallel()
+
+	store := newGatedStore()
+	t.Cleanup(store.releaseAll)
+	_ = store.PutProvider(provider("a", true))
+	r := NewResolver(store, newFakeClock(), true, 0) // caching disabled
+
+	const readers = 4
+	results := make([]<-chan allResult, 0, readers)
+	for range readers {
+		results = append(results, goAll(r))
+	}
+	// Every reader must be inside AllProviders at the same time: none is
+	// serialized behind another's I/O.
+	for range readers {
+		store.awaitEntered(t)
+	}
+	store.releaseAll()
+	for _, ch := range results {
+		if res := awaitAll(t, ch); res.err != nil || !equalSchemes(res.schemes, "a") {
+			t.Fatalf("uncached read = %v,%v, want [a],nil", res.schemes, res.err)
+		}
+	}
+	if got := store.calls.Load(); got != readers {
+		t.Fatalf("AllProviders calls = %d, want %d (no coalescing without a cache)", got, readers)
+	}
+}
+
+func TestResolverWritesNotBlockedByLoadAndStaleLoadNotCached(t *testing.T) {
+	t.Parallel()
+
+	store := newGatedStore()
+	t.Cleanup(store.releaseAll)
+	_ = store.PutProvider(provider("a", true))
+	_ = store.PutProvider(provider("x", true))
+	r := NewResolver(store, newFakeClock(), true, time.Minute)
+
+	// A load reads {a, x} and blocks before returning.
+	stale := goAll(r)
+	store.awaitEntered(t)
+
+	// Register and Remove return while the load is still blocked.
+	awaitReturn(t, "Register", func() error { return r.Register(provider("b", true)) })
+	awaitReturn(t, "Remove", func() error { return r.Remove("x") })
+
+	// The stale load completes after the writes; its reader gets what it read.
+	store.release(0)
+	if res := awaitAll(t, stale); res.err != nil || !equalSchemes(res.schemes, "a", "x") {
+		t.Fatalf("stale read = %v,%v, want [a x],nil", res.schemes, res.err)
+	}
+
+	// A read after the writes must not be served the stale result from cache.
+	store.releaseAll()
+	all, err := r.All()
+	if err != nil || !equalSchemes(schemes(all), "a", "b") {
+		t.Fatalf("read after writes = %v,%v, want [a b],nil", schemes(all), err)
+	}
+	if got := store.calls.Load(); got != 2 {
+		t.Fatalf("AllProviders calls = %d, want 2 (stale load result must not be cached)", got)
+	}
+}
+
+func TestResolverReadAfterInvalidateStartsFreshLoad(t *testing.T) {
+	t.Parallel()
+
+	store := newGatedStore()
+	t.Cleanup(store.releaseAll)
+	_ = store.PutProvider(provider("a", true))
+	r := NewResolver(store, newFakeClock(), true, time.Minute)
+
+	old := goAll(r)
+	store.awaitEntered(t)
+	awaitReturn(t, "Register", func() error { return r.Register(provider("b", true)) })
+
+	// A read started after Register must not join the old-generation load: it
+	// starts its own load and completes while the old one is still blocked.
+	fresh := goAll(r)
+	if i := store.awaitEntered(t); i != 1 {
+		t.Fatalf("fresh read entered load %d, want 1", i)
+	}
+	store.release(1)
+	if res := awaitAll(t, fresh); res.err != nil || !equalSchemes(res.schemes, "a", "b") {
+		t.Fatalf("fresh read = %v,%v, want [a b],nil", res.schemes, res.err)
+	}
+
+	// The older load finishes last; it must not overwrite the newer cache.
+	store.release(0)
+	if res := awaitAll(t, old); res.err != nil || !equalSchemes(res.schemes, "a") {
+		t.Fatalf("old read = %v,%v, want [a],nil", res.schemes, res.err)
+	}
+	all, err := r.All()
+	if err != nil || !equalSchemes(schemes(all), "a", "b") {
+		t.Fatalf("cached read = %v,%v, want [a b],nil", schemes(all), err)
+	}
+	if got := store.calls.Load(); got != 2 {
+		t.Fatalf("AllProviders calls = %d, want 2 (newer cache served)", got)
+	}
+}
+
+func TestResolverStoreErrorSharedAndNotCached(t *testing.T) {
+	t.Parallel()
+
+	store := newGatedStore()
+	t.Cleanup(store.releaseAll)
+	_ = store.PutProvider(provider("a", true))
+	boom := errors.New("store unavailable")
+	store.errs[0] = boom
+	r := NewResolver(store, newFakeClock(), true, time.Minute)
+
+	first := goAll(r)
+	store.awaitEntered(t)
+	const joiners = 3
+	results := make([]<-chan allResult, 0, joiners)
+	for range joiners {
+		results = append(results, goAll(r))
+	}
+	awaitWaiters(t, r, joiners)
+	store.release(0)
+	for _, ch := range append(results, first) {
+		if res := awaitAll(t, ch); !errors.Is(res.err, boom) {
+			t.Fatalf("read during failing load err = %v, want %v", res.err, boom)
+		}
+	}
+
+	// The error is not cached: the next read retries and succeeds.
+	store.releaseAll()
+	all, err := r.All()
+	if err != nil || !equalSchemes(schemes(all), "a") {
+		t.Fatalf("retry read = %v,%v, want [a],nil", schemes(all), err)
+	}
+	if got := store.calls.Load(); got != 2 {
+		t.Fatalf("AllProviders calls = %d, want 2", got)
+	}
+}
+
+func TestResolverStorePanicReleasesWaiters(t *testing.T) {
+	t.Parallel()
+
+	store := newGatedStore()
+	t.Cleanup(store.releaseAll)
+	_ = store.PutProvider(provider("a", true))
+	store.panics[0] = true
+	r := NewResolver(store, newFakeClock(), true, time.Minute)
+
+	recovered := make(chan any, 1)
+	go func() {
+		defer func() { recovered <- recover() }()
+		_, _ = r.All()
+	}()
+	store.awaitEntered(t)
+	waiter := goAll(r)
+	awaitWaiters(t, r, 1)
+	store.release(0)
+
+	select {
+	case v := <-recovered:
+		if v == nil {
+			t.Fatal("initiating read should propagate the store panic")
+		}
+	case <-time.After(testWait):
+		t.Fatal("timed out waiting for the panicking read")
+	}
+	if res := awaitAll(t, waiter); !errors.Is(res.err, errLoadAborted) {
+		t.Fatalf("waiter of a panicked load err = %v, want %v", res.err, errLoadAborted)
+	}
+
+	// The in-flight registration is cleared: the next read retries.
+	store.releaseAll()
+	all, err := r.All()
+	if err != nil || !equalSchemes(schemes(all), "a") {
+		t.Fatalf("retry read = %v,%v, want [a],nil", schemes(all), err)
+	}
+	if got := store.calls.Load(); got != 2 {
+		t.Fatalf("AllProviders calls = %d, want 2", got)
+	}
+}
+
+func TestResolverDetachedLoadServesItsWaiters(t *testing.T) {
+	t.Parallel()
+
+	store := newGatedStore()
+	t.Cleanup(store.releaseAll)
+	_ = store.PutProvider(provider("a", true))
+	r := NewResolver(store, newFakeClock(), true, time.Minute)
+
+	first := goAll(r)
+	store.awaitEntered(t)
+	const joiners = 3
+	results := []<-chan allResult{first}
+	for range joiners {
+		results = append(results, goAll(r))
+	}
+	awaitWaiters(t, r, joiners)
+
+	// Register detaches the load the reads already joined.
+	awaitReturn(t, "Register", func() error { return r.Register(provider("b", true)) })
+	store.release(0)
+	for _, ch := range results {
+		if res := awaitAll(t, ch); res.err != nil || !equalSchemes(res.schemes, "a") {
+			t.Fatalf("detached-load read = %v,%v, want [a],nil", res.schemes, res.err)
+		}
+	}
+
+	// A later read loads again and sees the change.
+	store.releaseAll()
+	all, err := r.All()
+	if err != nil || !equalSchemes(schemes(all), "a", "b") {
+		t.Fatalf("read after Register = %v,%v, want [a b],nil", schemes(all), err)
+	}
+	if got := store.calls.Load(); got != 2 {
+		t.Fatalf("AllProviders calls = %d, want 2", got)
+	}
+}
+
+func TestResolverStaleLoadKeepsNewerRegistration(t *testing.T) {
+	t.Parallel()
+
+	store := newGatedStore()
+	t.Cleanup(store.releaseAll)
+	_ = store.PutProvider(provider("a", true))
+	r := NewResolver(store, newFakeClock(), true, time.Minute)
+
+	old := goAll(r) // L0, generation 0
+	store.awaitEntered(t)
+	awaitReturn(t, "Register", func() error { return r.Register(provider("b", true)) })
+	fresh := goAll(r) // L1, generation 1
+	if i := store.awaitEntered(t); i != 1 {
+		t.Fatalf("fresh read entered load %d, want 1", i)
+	}
+
+	// L0 finishes first; it must not clear L1's registration.
+	store.release(0)
+	if res := awaitAll(t, old); res.err != nil || !equalSchemes(res.schemes, "a") {
+		t.Fatalf("old read = %v,%v, want [a],nil", res.schemes, res.err)
+	}
+	third := goAll(r)
+	awaitWaiters(t, r, 1)
+	if got := store.calls.Load(); got != 2 {
+		t.Fatalf("AllProviders calls = %d, want 2 (third read joins L1)", got)
+	}
+
+	store.release(1)
+	for _, ch := range []<-chan allResult{fresh, third} {
+		if res := awaitAll(t, ch); res.err != nil || !equalSchemes(res.schemes, "a", "b") {
+			t.Fatalf("L1 read = %v,%v, want [a b],nil", res.schemes, res.err)
+		}
+	}
+	if got := store.calls.Load(); got != 2 {
+		t.Fatalf("AllProviders calls = %d, want 2", got)
 	}
 }

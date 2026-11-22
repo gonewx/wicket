@@ -39,7 +39,9 @@ func (p *Provider) clone() *Provider {
 // GetProvider returns (nil, nil) when a scheme is absent; AllProviders returns
 // every record including individually-disabled ones; PutProvider inserts or
 // replaces by scheme; DeleteProvider is a no-op when the scheme is absent. A
-// server-global store has no subject or tenant dimension.
+// server-global store has no subject or tenant dimension. Implementations must
+// be safe for concurrent use by multiple goroutines, including concurrent
+// AllProviders calls: the Resolver calls the store without holding its own lock.
 type ProviderStore interface {
 	GetProvider(scheme string) (*Provider, error)
 	AllProviders() ([]*Provider, error)
