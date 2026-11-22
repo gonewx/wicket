@@ -295,3 +295,180 @@ func TestMiddlewarePublishesAuthenticatedRequestToAccessor(t *testing.T) {
 		})
 	}
 }
+
+// TestMiddlewareRequestHandlerWarningsDeduplicated verifies that the wiring
+// diagnostics of the request-handler dispatch are logged once per middleware
+// instance and per cause — a missing scope once, a missing HandlerProvider
+// once, a contract mismatch once per scheme — while every request still passes
+// through to downstream, and that a pipeline without request-handler schemes
+// logs nothing even without a scope.
+func TestMiddlewareRequestHandlerWarningsDeduplicated(t *testing.T) {
+	t.Parallel()
+	const (
+		noScope     = "no scope"     // request without a service scope
+		noHandlers  = "no handlers"  // scope without auth.HandlerProvider
+		withHandler = "with handler" // scope exposing auth.HandlerProvider
+	)
+	cases := map[string]struct {
+		requestHandlerSchemes []string // non-conforming request-handler schemes; none => a plain scheme
+		requests              []string // request kinds, served in order by one middleware instance
+		wantWarnings          map[string]int
+	}{
+		"contract mismatch warns once per scheme": {
+			requestHandlerSchemes: []string{"ext", "ext2"},
+			requests:              []string{withHandler, withHandler},
+			wantWarnings: map[string]int{
+				`msg="request-handler contract not implemented" scheme=ext `:  1,
+				`msg="request-handler contract not implemented" scheme=ext2 `: 1,
+			},
+		},
+		"missing scope warns once": {
+			requestHandlerSchemes: []string{"ext"},
+			requests:              []string{noScope, noScope},
+			wantWarnings:          map[string]int{"request has no service scope": 1},
+		},
+		"missing handler provider warns once": {
+			requestHandlerSchemes: []string{"ext"},
+			requests:              []string{noHandlers, noHandlers},
+			wantWarnings:          map[string]int{"request scope has no auth.HandlerProvider": 1},
+		},
+		"both missing causes warn once each": {
+			requestHandlerSchemes: []string{"ext"},
+			requests:              []string{noScope, noHandlers, noScope, noHandlers},
+			wantWarnings: map[string]int{
+				"request has no service scope":              1,
+				"request scope has no auth.HandlerProvider": 1,
+			},
+		},
+		"no request-handler scheme without scope is silent": {
+			requests: []string{noScope, noScope},
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			schemes := NewSchemeProvider(auth.NewOptions())
+			withHandlers := newKeyedProvider()
+			for _, scheme := range tc.requestHandlerSchemes {
+				require.NoError(t, schemes.AddScheme(auth.NewRequestHandlerScheme(scheme, "handler")))
+				withHandlers.factories[scheme] = func() auth.Handler { return plainHandler{} }
+			}
+			if len(tc.requestHandlerSchemes) == 0 {
+				require.NoError(t, schemes.AddScheme(auth.NewScheme("plain", "handler")))
+			}
+			handlers := NewHandlerProvider(schemes, withHandlers)
+			withHandlers.services[reflect.TypeFor[auth.HandlerProvider]()] = auth.HandlerProvider(handlers)
+			withoutHandlers := newKeyedProvider()
+
+			var logBuf bytes.Buffer
+			logger := slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelWarn}))
+			nextCalls := 0
+			downstream := http.HandlerFunc(func(http.ResponseWriter, *http.Request) { nextCalls++ })
+			pipeline := Middleware(schemes, logger, "")(downstream)
+
+			for _, kind := range tc.requests {
+				request := httptest.NewRequest(http.MethodGet, "/signin-ext", nil)
+				switch kind {
+				case noHandlers:
+					request = request.WithContext(hosting.ContextWithScope(request.Context(), withoutHandlers))
+				case withHandler:
+					request = request.WithContext(hosting.ContextWithScope(request.Context(), withHandlers))
+				}
+				pipeline.ServeHTTP(httptest.NewRecorder(), request)
+			}
+
+			require.Equal(t, len(tc.requests), nextCalls, "every request must reach downstream")
+			logs := logBuf.String()
+			if len(tc.wantWarnings) == 0 {
+				require.Zero(t, logBuf.Len(), "unexpected log output: %s", logs)
+				return
+			}
+			total := 0
+			for text, want := range tc.wantWarnings {
+				require.Equal(t, want, strings.Count(logs, text), "occurrences of %q in log: %s", text, logs)
+				total += want
+			}
+			require.Equal(t, total, strings.Count(logs, "level=WARN"), "unexpected extra warnings: %s", logs)
+		})
+	}
+}
+
+// verbCaptureHandler records authenticate, challenge and forbid invocations so
+// a test can assert which scheme the service routed each verb to.
+type verbCaptureHandler struct {
+	authenticated bool
+	challenged    bool
+	forbidden     bool
+}
+
+func (h *verbCaptureHandler) Initialize(*http.Request, http.ResponseWriter, *auth.Scheme) error {
+	return nil
+}
+func (h *verbCaptureHandler) Authenticate() (*auth.Result, error) {
+	h.authenticated = true
+	return auth.NoResult(), nil
+}
+func (h *verbCaptureHandler) Challenge(*auth.Properties) error { h.challenged = true; return nil }
+func (h *verbCaptureHandler) Forbid(*auth.Properties) error    { h.forbidden = true; return nil }
+
+// TestServiceEmptySchemeVerbsResolveToDefault verifies that authenticate,
+// challenge and forbid with an empty scheme resolve to their own configured
+// default scheme, symmetric with sign-in and sign-out, and stay a no-op when
+// no default is configured.
+func TestServiceEmptySchemeVerbsResolveToDefault(t *testing.T) {
+	t.Parallel()
+
+	t.Run("routes to each verb's default", func(t *testing.T) {
+		t.Parallel()
+
+		options := auth.NewOptions()
+		options.DefaultAuthenticateScheme = "authn"
+		options.DefaultChallengeScheme = "chal"
+		options.DefaultForbidScheme = "forb"
+		schemes := NewSchemeProvider(options)
+		spies := map[string]*verbCaptureHandler{}
+		provider := newKeyedProvider()
+		for _, name := range []string{"authn", "chal", "forb"} {
+			require.NoError(t, schemes.AddScheme(auth.NewScheme(name, "handler")))
+			spy := &verbCaptureHandler{}
+			spies[name] = spy
+			provider.factories[name] = func() auth.Handler { return spy }
+		}
+		service := NewService(schemes, NewHandlerProvider(schemes, provider))
+
+		r := httptest.NewRequest(http.MethodGet, "/", nil)
+		w := httptest.NewRecorder()
+
+		_, err := service.Authenticate(r, w, "")
+		require.NoError(t, err)
+		require.NoError(t, service.Challenge(r, w, "", auth.NewProperties()))
+		require.NoError(t, service.Forbid(r, w, "", auth.NewProperties()))
+
+		require.Equal(t, verbCaptureHandler{authenticated: true}, *spies["authn"], "authenticate default")
+		require.Equal(t, verbCaptureHandler{challenged: true}, *spies["chal"], "challenge default")
+		require.Equal(t, verbCaptureHandler{forbidden: true}, *spies["forb"], "forbid default")
+	})
+
+	t.Run("no default stays a no-op", func(t *testing.T) {
+		t.Parallel()
+
+		schemes := NewSchemeProvider(auth.NewOptions())
+		require.NoError(t, schemes.AddScheme(auth.NewScheme("other", "handler")))
+		spy := &verbCaptureHandler{}
+		provider := newKeyedProvider()
+		provider.factories["other"] = func() auth.Handler { return spy }
+		service := NewService(schemes, NewHandlerProvider(schemes, provider))
+
+		r := httptest.NewRequest(http.MethodGet, "/", nil)
+		w := httptest.NewRecorder()
+
+		result, err := service.Authenticate(r, w, "")
+		require.NoError(t, err)
+		require.NotNil(t, result)
+		require.True(t, result.None, "authenticate without a default yields no result")
+		require.NoError(t, service.Challenge(r, w, "", auth.NewProperties()))
+		require.NoError(t, service.Forbid(r, w, "", auth.NewProperties()))
+		require.Equal(t, verbCaptureHandler{}, *spy, "no handler may be invoked")
+	})
+}

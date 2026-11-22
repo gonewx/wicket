@@ -139,6 +139,16 @@ func (h *RemoteHandler[T]) HandleRequest() (bool, error) {
 
 	}
 
+	// A RemoteFailure event may clear Failure without setting a Result, and a
+	// success result may carry no ticket; either way there is nothing to sign
+	// in, so report the failure instead of dereferencing a nil ticket.
+	if ticket == nil {
+		if err != nil {
+			return false, fmt.Errorf("No authentication ticket is available: the RemoteFailure event cleared the failure without a terminal result (Handled, Skipped or Failure) (%w). %w", err, wicket.InvalidOperationException)
+		}
+		return false, fmt.Errorf("No authentication ticket is available. %w", wicket.InvalidOperationException)
+	}
+
 	// We have a ticket if we get here
 	ticketContext := authevents.NewTicketReceivedContext(h.Request(), h.Response(), h.Scheme, h.Options, ticket)
 
@@ -186,6 +196,16 @@ func (h *RemoteHandler[T]) HandleRequest() (bool, error) {
 }
 
 func (h *RemoteHandler[T]) HandleAuthenticate() (*auth.Result, error) {
+	fail := auth.Fail(fmt.Errorf("Remote authentication does not directly support AuthenticateAsync"))
+
+	// An empty sign-in scheme would make the service fall back to the default
+	// authenticate scheme, which may be this remote scheme itself; resolving
+	// it would re-enter this handler before its result is cached and recurse
+	// without bound. There is no sign-in scheme to read the identity from.
+	if h.SignInScheme() == "" {
+		return fail, nil
+	}
+
 	svc, err := service(h.Request().Context())
 	if err != nil {
 		return nil, err
@@ -195,8 +215,6 @@ func (h *RemoteHandler[T]) HandleAuthenticate() (*auth.Result, error) {
 	if err != nil {
 		return nil, err
 	}
-
-	fail := auth.Fail(fmt.Errorf("Remote authentication does not directly support AuthenticateAsync"))
 
 	if result == nil {
 		return fail, nil
