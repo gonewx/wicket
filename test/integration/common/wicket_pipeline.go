@@ -104,6 +104,10 @@ type WicketPipeline struct {
 	ConsentWasCalled bool
 	ConsentRequest   *messages.AuthorizationRequest
 	ConsentResponse  *messages.ConsentResponse
+	// ConsentDenied, when set, makes the consent page refuse the request via
+	// InteractionService.DenyAuthorization instead of granting ConsentResponse.
+	// Deny takes precedence: a set ConsentResponse is discarded, not granted.
+	ConsentDenied bool
 
 	CustomWasCalled bool
 	CustomRequest   *messages.AuthorizationRequest
@@ -255,17 +259,23 @@ func (p *WicketPipeline) readConsentRequest(r *http.Request, w http.ResponseWrit
 }
 
 func (p *WicketPipeline) createConsentResponse(r *http.Request, w http.ResponseWriter) {
-	if p.ConsentRequest == nil || p.ConsentResponse == nil {
+	if p.ConsentRequest == nil || (p.ConsentResponse == nil && !p.ConsentDenied) {
 		return
 	}
 
 	interaction := p.createInteractionService(r)
-	err := interaction.GrantConsent(r.Context(), p.ConsentRequest, p.ConsentResponse, "")
-	if err != nil {
-		panic(err)
+	if p.ConsentDenied {
+		if err := interaction.DenyAuthorization(r.Context(), p.ConsentRequest, ""); err != nil {
+			panic(err)
+		}
+		p.ConsentDenied = false
+		p.ConsentResponse = nil
+	} else {
+		if err := interaction.GrantConsent(r.Context(), p.ConsentRequest, p.ConsentResponse, ""); err != nil {
+			panic(err)
+		}
+		p.ConsentResponse = nil
 	}
-
-	p.ConsentResponse = nil
 
 	url := r.URL.Query().Get(p.Options.UserInteraction.ConsentReturnUrlParameter)
 	if url != "" {

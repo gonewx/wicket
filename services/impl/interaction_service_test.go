@@ -5,6 +5,7 @@ package impl
 
 import (
 	"context"
+	"errors"
 	"net/url"
 	"testing"
 
@@ -130,6 +131,118 @@ func TestInteractionServiceGrantConsentWithoutStoreDoesNotFail(t *testing.T) {
 				t.Fatalf("GrantConsent: %v", err)
 			}
 		})
+	}
+}
+
+// failingConsentStore rejects every write with a fixed error.
+type failingConsentStore struct{ err error }
+
+func (s *failingConsentStore) Write(ctx context.Context, id string, message *messages.Message[*messages.ConsentResponse]) error {
+	return s.err
+}
+
+func (s *failingConsentStore) Read(ctx context.Context, id string) (*messages.Message[*messages.ConsentResponse], error) {
+	return nil, nil
+}
+
+func (s *failingConsentStore) Delete(ctx context.Context, id string) error { return nil }
+
+// TestInteractionServiceDenyAuthorizationStoresAccessDenied verifies a refusal is
+// written under the same subject+parameters key GrantConsent uses, carrying
+// AccessDenied and no consented scopes, so the authorize callback answers the
+// client with access_denied instead of re-entering the consent page.
+func TestInteractionServiceDenyAuthorizationStoresAccessDenied(t *testing.T) {
+	t.Parallel()
+
+	store := &recordingConsentStore{}
+	clock := newSessionStateClock()
+	svc := &InteractionService{consent: NewConsentService(), consentStore: store, clock: clock}
+
+	parameters := url.Values{"client_id": {"client"}, "scope": {"openid profile"}}
+	if err := svc.DenyAuthorization(context.Background(), consentRequestWithParameters(parameters), "alice"); err != nil {
+		t.Fatalf("DenyAuthorization: %v", err)
+	}
+	if store.writes != 1 {
+		t.Fatalf("writes = %d, want 1", store.writes)
+	}
+	if want := storage.ConsentMessageKey("alice", parameters); store.key != want {
+		t.Fatalf("stored key = %q, want %q", store.key, want)
+	}
+	if store.message == nil || store.message.Data == nil {
+		t.Fatalf("stored message does not carry a consent response")
+	}
+	response := store.message.Data
+	if response.Error == nil || *response.Error != messages.AccessDenied {
+		t.Fatalf("response.Error = %v, want AccessDenied", response.Error)
+	}
+	if len(response.ScopesValuesConsented) != 0 {
+		t.Fatalf("ScopesValuesConsented = %v, want empty", response.ScopesValuesConsented)
+	}
+	if response.Granted() {
+		t.Fatalf("denied response reports Granted")
+	}
+	if want := clock.Now().Unix(); store.message.Created != want {
+		t.Fatalf("message.Created = %d, want %d", store.message.Created, want)
+	}
+}
+
+// TestInteractionServiceDenyAuthorizationFallsBackToSessionSubject verifies an
+// empty subject resolves from the session, matching GrantConsent's key.
+func TestInteractionServiceDenyAuthorizationFallsBackToSessionSubject(t *testing.T) {
+	t.Parallel()
+
+	store := &recordingConsentStore{}
+	svc := &InteractionService{
+		consent:      NewConsentService(),
+		consentStore: store,
+		clock:        newSessionStateClock(),
+		user:         &subjectOnlySession{user: principalWithSubject("bob")},
+	}
+
+	parameters := url.Values{"client_id": {"client"}}
+	if err := svc.DenyAuthorization(context.Background(), consentRequestWithParameters(parameters), ""); err != nil {
+		t.Fatalf("DenyAuthorization: %v", err)
+	}
+	if want := storage.ConsentMessageKey("bob", parameters); store.key != want {
+		t.Fatalf("stored key = %q, want %q", store.key, want)
+	}
+}
+
+// TestInteractionServiceDenyAuthorizationWithoutStoreDoesNotFail verifies the
+// degraded wiring (no consent store or no request) delegates without writing.
+func TestInteractionServiceDenyAuthorizationWithoutStoreDoesNotFail(t *testing.T) {
+	t.Parallel()
+
+	t.Run("nil store", func(t *testing.T) {
+		t.Parallel()
+		svc := &InteractionService{consent: NewConsentService()}
+		if err := svc.DenyAuthorization(context.Background(), consentRequestWithParameters(url.Values{}), "alice"); err != nil {
+			t.Fatalf("DenyAuthorization: %v", err)
+		}
+	})
+	t.Run("nil request", func(t *testing.T) {
+		t.Parallel()
+		store := &recordingConsentStore{}
+		svc := &InteractionService{consent: NewConsentService(), consentStore: store}
+		if err := svc.DenyAuthorization(context.Background(), nil, "alice"); err != nil {
+			t.Fatalf("DenyAuthorization: %v", err)
+		}
+		if store.writes != 0 {
+			t.Fatalf("writes = %d, want 0", store.writes)
+		}
+	})
+}
+
+// TestInteractionServiceDenyAuthorizationPropagatesStoreError verifies a store
+// write failure is returned unchanged to the host.
+func TestInteractionServiceDenyAuthorizationPropagatesStoreError(t *testing.T) {
+	t.Parallel()
+
+	want := errors.New("store unavailable")
+	svc := &InteractionService{consent: NewConsentService(), consentStore: &failingConsentStore{err: want}}
+	err := svc.DenyAuthorization(context.Background(), consentRequestWithParameters(url.Values{"client_id": {"client"}}), "alice")
+	if !errors.Is(err, want) {
+		t.Fatalf("DenyAuthorization error = %v, want %v", err, want)
 	}
 }
 
