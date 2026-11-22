@@ -85,8 +85,15 @@ func (m *MessageCookie[T]) cookieFullName(id string) string {
 	return m.cookiePrefix + id
 }
 
+// cookiePath returns the explicit Path shared by Write and clearByCookieName.
+// An empty base path maps to "/" so both Set-Cookie headers carry the same
+// Path instead of each falling back to its own request-derived default.
 func (m *MessageCookie[T]) cookiePath() string {
-	return utils.CleanUrlPath(m.urls.BasePath())
+	path := utils.CleanUrlPath(m.urls.BasePath())
+	if path == "" {
+		return "/"
+	}
+	return path
 }
 
 func (m *MessageCookie[T]) cookieNames() []string {
