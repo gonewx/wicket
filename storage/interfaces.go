@@ -82,7 +82,8 @@ var ErrInvalidClientConfiguration = errors.New("storage: invalid client configur
 // MessageStore persists an opaque message value by generated handle. Message
 // data is either self-contained in a protected payload or held by the client,
 // so the store keeps no server-side lifecycle and carries no reclamation
-// method.
+// method. A Write that returns a nil error must return a non-empty handle;
+// callers treat an empty handle as a contract violation.
 type MessageStore[T any] interface {
 	Write(ctx context.Context, message *messages.Message[*T]) (string, error)
 	Read(ctx context.Context, handle string) (*messages.Message[*T], error)
