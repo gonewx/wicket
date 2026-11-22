@@ -205,7 +205,7 @@ client 被删除、禁用或配置失效后，它已签发的凭证随之失效�
 
 令牌响应生成阶段在认证成功之后同一请求内会再次加载 client，仅竞态窗口可达，任何错误均为 5xx，保持不动。
 
-经 RFC 7592 删除 client 时（见 [API 契约 · 删除](./api-contracts.md#删除)），注册记录先删除并立墓碑，闸门即刻生效；随后的级联撤销若有 store 失败，失败那一类记录留在 store 中，注册删除不回滚：授权码、refresh token、reference token 的残留由本闸门挡住；用户同意与 persisted grant 不是可兑换的凭证，不受本闸门覆盖，只能由宿主用 `services/impl.ClientGrantRevoker` 重试级联删除。设备码与 PAR 请求不级联删除，同样只靠本闸门。
+经 RFC 7592 删除 client 时（见 [API 契约 · 删除](./api-contracts.md#删除)），注册记录先删除并立墓碑，闸门即刻生效；随后的级联撤销若有 store 失败，失败那一类记录留在 store 中，注册删除不回滚：授权码、refresh token、reference token 的残留由本闸门挡住；用户同意与 persisted grant 不是可兑换的凭证，不受本闸门覆盖，只能由宿主用 `services/impl.ClientGrantRevoker` 重试级联删除。设备码、PAR 请求与 CIBA 请求不级联删除，同样只靠本闸门。
 
 **离线校验的外部资源服务器不受此闸门约束：** 资源服务器若自行用公开密钥验签 JWT access token 而不调用内省端点，则 client 删除后它仍会接受该 JWT，直到 `exp` 过期为止。需要及时失效时，缩短 access token 生命周期，或改用 reference token / 内省。
 
@@ -453,7 +453,7 @@ v0.5.0 把一批端口变更合在一个大版本里发出：`storagetest`、`se
 6. **`ConformsTo()` 改返回 `2.0.0`。** 通过 2.0.0 套件后，每个 `storage` / `session` / `keymgmt` store 类型都改返回 `2.0.0`。
 7. **`replaytest` 不变。** 重放登记适配器继续返回 `replaytest.SuiteVersion`（`1.0.0`），宿主对它单独比较。
 
-宿主侧（不涉及适配器）：client store 缝与 authorization parameters message store 缝为可选缝；PAR 与 client 注册的缝为特性条件必需缝，`AllowInMemoryFallback()` 不豁免；PAR 数据保护缝拒绝默认实现且无回退；`ValidatingClientStore` 对缺失返回 `storage.ErrNotFound`、校验失败返回包 `storage.ErrInvalidClientConfiguration` 的错误；凭证兑换与内省路径据此做存在性闸门。RFC 7592 的读取（读时轮换 secret）与更新都经可写 client 端口的「带期望 `Revision` 的更新」写回，冲突时重新加载重试，见 [API 契约](./api-contracts.md)「客户端配置的读取与更新（RFC 7592）」。
+宿主侧（不涉及适配器）：client store 缝与 authorization parameters message store 缝为可选缝；PAR 与 client 注册的缝为特性条件必需缝，`AllowInMemoryFallback()` 不豁免；PAR 数据保护缝拒绝默认实现且无回退；`ValidatingClientStore` 对缺失返回 `storage.ErrNotFound`、校验失败返回包 `storage.ErrInvalidClientConfiguration` 的错误；凭证兑换与内省路径据此做存在性闸门。RFC 7592 的读取（读时轮换 secret）与更新都经可写 client 端口的「带期望 `Revision` 的更新」写回，删除经 `RemoveClientRegistration` 同样带期望 `Revision`，冲突时都重新加载重试，见 [API 契约](./api-contracts.md)「客户端配置的读取、更新与删除（RFC 7592）」。
 
 ## AD-21 约束：为多 issuer 留余地
 

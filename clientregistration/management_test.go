@@ -187,6 +187,62 @@ func TestReadRotatesTheSecretOfASecretClient(t *testing.T) {
 	requireLogsHold(t, f, c.token, c.secret, secret)
 }
 
+// TestReadRotationKeepsTheHostSettings pins that while a read rotates the
+// secret, RequireConsent, AllowedCorsOrigins and Enabled keep their stored
+// values, whether they are the registration defaults or values the host set.
+func TestReadRotationKeepsTheHostSettings(t *testing.T) {
+	t.Parallel()
+	tests := map[string]struct {
+		publicClientCors bool
+		hostSettings     bool
+	}{
+		// A secret client never gets derived CORS origins, so with the
+		// switch on only the host settings row can detect a re-derivation;
+		// the defaults row checks that turning the switch on derives
+		// nothing for a secret client on read.
+		"defaults":                              {},
+		"defaults with public client CORS":      {publicClientCors: true},
+		"host settings":                         {hostSettings: true},
+		"host settings with public client CORS": {publicClientCors: true, hostSettings: true},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t, fixtureOptions{publicClientCors: tt.publicClientCors})
+			c := f.registerClient(t, secretClientMetadata)
+			if tt.hostSettings {
+				f.setRegistration(t, func(registration *models.ClientRegistration) {
+					registration.Client.RequireConsent = false
+					registration.Client.AllowedCorsOrigins = []string{"https://host.example"}
+					registration.Client.Enabled = false
+				})
+			}
+			before := f.registration(t, c.clientId)
+
+			r := f.read(t, c.clientId, bearer(c.token))
+			requireInformation(t, r)
+			secret, _ := r.field("client_secret").(string)
+			if secret == "" || secret == c.secret {
+				t.Fatalf("client_secret = %q, want a new secret", secret)
+			}
+
+			after := f.registration(t, c.clientId)
+			if after.Revision != before.Revision+1 {
+				t.Fatalf("Revision = %d, want %d", after.Revision, before.Revision+1)
+			}
+			if after.Client.RequireConsent != before.Client.RequireConsent {
+				t.Fatalf("RequireConsent = %v, want %v", after.Client.RequireConsent, before.Client.RequireConsent)
+			}
+			if !slices.Equal(after.Client.AllowedCorsOrigins, before.Client.AllowedCorsOrigins) {
+				t.Fatalf("AllowedCorsOrigins = %v, want %v", after.Client.AllowedCorsOrigins, before.Client.AllowedCorsOrigins)
+			}
+			if after.Client.Enabled != before.Client.Enabled {
+				t.Fatalf("Enabled = %v, want %v", after.Client.Enabled, before.Client.Enabled)
+			}
+		})
+	}
+}
+
 func TestReadOfAClientWithoutSecret(t *testing.T) {
 	t.Parallel()
 	tests := map[string]string{
