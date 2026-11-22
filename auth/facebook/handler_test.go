@@ -5,6 +5,7 @@ package facebook_test
 
 import (
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -934,6 +935,63 @@ func TestFacebookCreateTicketUserInfoSizeLimit(t *testing.T) {
 			claim := ticket.Principal.FindFirst(claimspkg.NameIdentifier)
 			require.NotNil(t, claim)
 			assert.Equal(t, "u1", claim.Value)
+		})
+	}
+}
+
+func TestFacebookCreateTicketCreatingTicketEvent(t *testing.T) {
+	t.Parallel()
+
+	errVeto := errors.New("email domain rejected")
+
+	tests := map[string]struct {
+		onCreatingTicket func(*oauthcore.CreatingTicketContext[*facebook.Options]) error
+		wantErr          error
+	}{
+		"default event issues a ticket": {},
+		"event error vetoes the ticket": {
+			onCreatingTicket: func(*oauthcore.CreatingTicketContext[*facebook.Options]) error {
+				return errVeto
+			},
+			wantErr: errVeto,
+		},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			mockFacebook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"id":"u1","email":"u1@example.com"}`))
+			}))
+			defer mockFacebook.Close()
+
+			opts := newTestOptions(func(o *facebook.Options) {
+				o.SetBackchannelHttpHandler(mockTransport(mockFacebook.URL))
+				evts := oauthcore.NewEvents[*facebook.Options]()
+				if tc.onCreatingTicket != nil {
+					evts.OnCreatingTicket = tc.onCreatingTicket
+				}
+				o.SetEvents(evts)
+			})
+			h := newTestHandler(opts)
+			initHandler(t, h)
+
+			identity := claimspkg.NewClaimsIdentity(claimspkg.WithAuthenticationType("Facebook"))
+			tokens := &oauth.TokenResponse{AccessToken: "tok", TokenType: "Bearer"}
+			ticket, err := h.CreateTicket(identity, auth.NewProperties(), tokens)
+
+			if tc.wantErr != nil {
+				require.Error(t, err)
+				assert.Nil(t, ticket)
+				assert.ErrorIs(t, err, tc.wantErr)
+				assert.True(t, strings.HasPrefix(err.Error(), "facebook: "), "error %q must carry the facebook: prefix", err.Error())
+				return
+			}
+			require.NoError(t, err)
+			require.NotNil(t, ticket)
+			assert.Equal(t, "Facebook", ticket.Scheme)
 		})
 	}
 }

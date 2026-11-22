@@ -279,7 +279,9 @@ func (h *Handler[T]) CreateTicket(identity *claimspkg.ClaimsIdentity, properties
 		return nil, err
 	}
 
-	_ = h.Events().CreatingTicket(ctx)
+	if err := h.Events().CreatingTicket(ctx); err != nil {
+		return nil, err
+	}
 
 	return auth.NewTicket(ctx.Principal, h.Scheme.Name, ctx.Properties()), nil
 }

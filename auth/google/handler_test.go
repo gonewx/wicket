@@ -17,6 +17,8 @@ import (
 	"time"
 
 	"github.com/gonewx/wicket/auth"
+	authcore "github.com/gonewx/wicket/auth/core"
+	authevents "github.com/gonewx/wicket/auth/core/events"
 	"github.com/gonewx/wicket/auth/google"
 	"github.com/gonewx/wicket/auth/oauth"
 	oauthcore "github.com/gonewx/wicket/auth/oauth/core"
@@ -958,3 +960,120 @@ func TestGoogleClaimActionsMappings(t *testing.T) {
 }
 
 func ptr(s string) *string { return &s }
+
+func TestGoogleCreateTicketCreatingTicketEvent(t *testing.T) {
+	t.Parallel()
+
+	errVeto := errors.New("email domain rejected")
+
+	tests := map[string]struct {
+		onCreatingTicket func(*oauthcore.CreatingTicketContext[*google.Options]) error
+		wantErr          error
+	}{
+		"default event issues a ticket": {},
+		"event error vetoes the ticket": {
+			onCreatingTicket: func(*oauthcore.CreatingTicketContext[*google.Options]) error {
+				return errVeto
+			},
+			wantErr: errVeto,
+		},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			mockGoogle := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"id":"u1","email":"u1@example.com"}`))
+			}))
+			defer mockGoogle.Close()
+
+			opts := newTestOptions(func(o *google.Options) {
+				o.SetBackchannelHttpHandler(mockTransport(mockGoogle.URL))
+				evts := oauthcore.NewEvents[*google.Options]()
+				if tc.onCreatingTicket != nil {
+					evts.OnCreatingTicket = tc.onCreatingTicket
+				}
+				o.SetEvents(evts)
+			})
+			h := newTestHandler(opts)
+			initHandler(t, h)
+
+			identity := claimspkg.NewClaimsIdentity(claimspkg.WithAuthenticationType("Google"))
+			tokens := &oauth.TokenResponse{AccessToken: "tok", TokenType: "Bearer"}
+			ticket, err := h.CreateTicket(identity, auth.NewProperties(), tokens)
+
+			if tc.wantErr != nil {
+				require.Error(t, err)
+				assert.Nil(t, ticket)
+				assert.ErrorIs(t, err, tc.wantErr)
+				assert.True(t, strings.HasPrefix(err.Error(), "google: "), "error %q lacks google prefix", err.Error())
+				return
+			}
+			require.NoError(t, err)
+			require.NotNil(t, ticket)
+			require.NotNil(t, ticket.Principal.FindFirst(claimspkg.NameIdentifier))
+		})
+	}
+}
+
+func TestGoogleCallbackCreatingTicketVetoRoutesToRemoteFailure(t *testing.T) {
+	t.Parallel()
+
+	errVeto := errors.New("email domain rejected")
+
+	mockGoogle := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodPost {
+			_, _ = w.Write([]byte(`{"access_token":"at","token_type":"Bearer","expires_in":3600}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"id":"u1","email":"u1@blocked.example"}`))
+	}))
+	defer mockGoogle.Close()
+
+	var creatingTicketCalls, ticketReceivedCalls int
+	var remoteFailure error
+	opts := newTestOptions(func(o *google.Options) {
+		o.SetBackchannelHttpHandler(mockTransport(mockGoogle.URL))
+		evts := oauthcore.NewEvents[*google.Options]()
+		evts.OnCreatingTicket = func(*oauthcore.CreatingTicketContext[*google.Options]) error {
+			creatingTicketCalls++
+			return errVeto
+		}
+		evts.OnTicketReceived = func(*authevents.TicketReceivedContext[*google.Options]) error {
+			ticketReceivedCalls++
+			return nil
+		}
+		evts.OnRemoteFailure = func(ctx *authevents.RemoteFailureContext[*google.Options]) error {
+			remoteFailure = ctx.Failure
+			return nil
+		}
+		o.SetEvents(evts)
+	})
+	h := newTestHandler(opts)
+
+	const correlationId = "corr-id"
+	props := auth.NewProperties()
+	props.Items[authcore.CorrelationProperty] = correlationId
+	state := opts.StateDataFormat().Protect(props)
+
+	query := url.Values{}
+	query.Set("state", state)
+	query.Set("code", "auth-code")
+	req := httptest.NewRequest(http.MethodGet, "http://testhost"+opts.CallbackPath()+"?"+query.Encode(), nil)
+	req.AddCookie(&http.Cookie{Name: opts.CorrelationCookie().Name() + correlationId, Value: authcore.CorrelationMarker})
+	w := httptest.NewRecorder()
+	require.NoError(t, h.Initialize(req, w, &auth.Scheme{Name: "Google", HandlerType: "GoogleHandler"}))
+
+	handled, err := h.HandleRequest()
+	require.Error(t, err)
+	assert.False(t, handled)
+	assert.ErrorIs(t, err, errVeto)
+
+	assert.Equal(t, 1, creatingTicketCalls)
+	require.Error(t, remoteFailure, "OnRemoteFailure must be invoked")
+	assert.ErrorIs(t, remoteFailure, errVeto)
+	assert.Zero(t, ticketReceivedCalls, "OnTicketReceived must not fire when CreatingTicket vetoes")
+}

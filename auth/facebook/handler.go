@@ -96,7 +96,9 @@ func (h *Handler) CreateTicket(identity *claimspkg.ClaimsIdentity, properties *a
 		return nil, fmt.Errorf("facebook: creating ticket context: %w", err)
 	}
 	ctx.RunClaimActions()
-	_ = h.Events().CreatingTicket(ctx)
+	if err := h.Events().CreatingTicket(ctx); err != nil {
+		return nil, fmt.Errorf("facebook: creating ticket event: %w", err)
+	}
 
 	return auth.NewTicket(ctx.Principal, h.Scheme.Name, ctx.Properties()), nil
 }
