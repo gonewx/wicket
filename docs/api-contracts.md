@@ -863,7 +863,7 @@ token=<refresh_token_or_reference_access_token>
 - 撤销 refresh token 时，同一用户、同一客户端的 reference access token 一并失效；撤销 reference access token 后，内省返回 `active=false`。reference access token 指配置了 `AccessTokenType=Reference` 的 client 取得的句柄（见上文"令牌响应"），以及宿主自行写入 store 的令牌；默认形态的 client 取得的是 JWT。JWT access token 无服务端状态，不能撤销：提交 JWT 形态的令牌返回 400 `unsupported_token_type`，不触碰任何令牌 store，该令牌在过期前仍然有效。判定方式：令牌字符串含 `.` 即视为 JWT 形态，与 access token 校验区分 JWT 与 reference 句柄的规则相同；不验证签名，不看 `token_type_hint`；因此其他客户端的、已过期的、伪造的含 `.` 字符串同样得到 400。对无效、伪造、过期的含 `.` 字符串返回 400，是对 RFC 7009 §2.2 的已知偏离（该节规定客户端提交无效令牌时返回 200），范围仅限含 `.` 的字符串。由此带来一条限制：句柄不得含 `.`。宿主自行写入 store 的 refresh 或 reference 句柄若含 `.`，在撤销端点得到 400，无法经此端点撤销；默认装配生成的句柄不含 `.`，不受影响。
 - 以下查找规则只适用于不含 `.` 的令牌。不带 `token_type_hint` 时，先按 reference access token 查找，未找到再按 refresh token 查找。带 hint 时只在该类型中查找：hint 与令牌实际类型不符时不撤销（已知限制，RFC 7009 §2.1 要求扩展到其他类型）。
 - 成功响应为 200、空响应体，带 `Cache-Control: no-store` 等禁止缓存的头。不含 `.` 的未知令牌、已撤销令牌、属于其他客户端的令牌同样返回 200；属于其他客户端的令牌静默不撤销。
-- 请求校验与撤销阶段的存储故障等基础设施错误不按协议错误处理，由中间件统一写出。客户端认证阶段读取客户端存储失败时，按认证失败返回 `invalid_client`。
+- 请求校验与撤销阶段的存储故障等基础设施错误不按协议错误处理，由中间件统一写出。客户端认证基础设施不可用（读取客户端存储失败，或 `private_key_jwt` 断言 `jti` 重放登记失败）时，由端点直接写出 500 固定体，不经中间件（`text/plain; charset=utf-8`，响应体 `Internal Server Error` 且末尾带换行，带 `Cache-Control: no-store`），不看 `Authorization` 头，不带 `WWW-Authenticate`；client 不存在、已停用或配置校验失败（被拒 client）仍按认证失败答 `invalid_client`。
 
 ### JWT 形式的内省响应（RFC 9701）
 
