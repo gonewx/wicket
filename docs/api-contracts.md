@@ -905,7 +905,8 @@ client_id=<client_id>
 }
 ```
 
-  `expires_in` 取客户端的 `DeviceCodeLifetime`，`interval` 取 `DeviceFlow.Interval`（默认 5）。`verification_uri` 取 `UserInteraction.DeviceVerificationUrl`（相对路径时拼上服务器 base URL）；`DeviceVerificationUserCodeParameter` 为空时不输出 `verification_uri_complete`。
+  `expires_in` 取客户端的 `DeviceCodeLifetime`。`interval` 取客户端的 `PollingInterval`（设置即原样采用，含 0），未设时取 `DeviceFlow.Interval`（默认 5），与令牌端点节流判定所用的间隔一致。`verification_uri` 取 `UserInteraction.DeviceVerificationUrl`（相对路径时拼上服务器 base URL）；`verification_uri_complete` 为 `verification_uri?<参数名>=<user_code>`，参数名（`DeviceVerificationUserCodeParameter`）与 user code 各自经 URL 查询编码（`url.QueryEscape`），参数名为空时不输出 `verification_uri_complete`。
+- user code 默认为 9 位数字（`[100000000, 999999999]`），由 `crypto/rand` 生成。生成后按 user code 查询 store 判断是否已被占用：store 返回 `storage.ErrNotFound` 或空记录时采用；已被占用则重新生成，达到生成器的重试上限仍未得到可用 user code 时请求失败；查询时的其他存储错误按基础设施错误（包装后）上抛，不再重试，也不写入 device code。
 - 设备随后在令牌端点轮询：
 
 ```
@@ -918,7 +919,7 @@ grant_type=urn:ietf:params:oauth:grant-type:device_code
 &client_secret=<secret>
 ```
 
-  用户尚未处理时返回 400 `authorization_pending`；同一 device_code 在轮询间隔内再次轮询返回 `slow_down`（间隔取客户端的 `PollingInterval`，未设时取 `DeviceFlow.Interval`）；用户拒绝后返回 `access_denied`；过期后返回 `expired_token`；未知或属于其他客户端的 device_code 返回 `invalid_grant`。用户批准后返回令牌，`scope` 为用户批准的 scope；批准范围含 `offline_access` 时同时签发 refresh token，用它刷新得到的 scope 不超出批准范围。兑换成功后记录即删除，再次兑换返回 `invalid_grant`。令牌端点先判定轮询间隔，再判定过期与拒绝：在间隔内再次轮询已过期或已拒绝的 device code 时，返回 `slow_down` 而不是 `expired_token` 或 `access_denied`。
+  用户尚未处理时返回 400 `authorization_pending`；同一 device_code 在轮询间隔内再次轮询返回 `slow_down`（间隔取客户端的 `PollingInterval`，未设时取 `DeviceFlow.Interval`）；用户拒绝后记录不会立即删除，在过期前每次轮询都返回 `access_denied`；过期后返回 `expired_token`；未知或属于其他客户端的 device_code 返回 `invalid_grant`。用户批准后返回令牌，`scope` 为用户批准的 scope；批准范围含 `offline_access` 时同时签发 refresh token，用它刷新得到的 scope 不超出批准范围。兑换成功后记录即删除，再次兑换返回 `invalid_grant`。令牌端点先判定轮询间隔，再判定过期与拒绝：在间隔内再次轮询已过期或已拒绝的 device code 时，返回 `slow_down` 而不是 `expired_token` 或 `access_denied`。
 - 请求校验与生成阶段的存储故障等基础设施错误不按协议错误处理，由中间件统一写出。
 
 #### 宿主验证页面：`services.DeviceFlowInteractionService`
@@ -940,15 +941,12 @@ err = interaction.Deny(ctx, userCode)
 - `Approve` 另返回 `ErrDeviceFlowInvalidApproval`：主体为 nil 或没有 `sub`；scope 为空；含有未请求的 scope；OpenID Connect 请求的批准范围不含 `openid`。批准范围去重后写入，并同时作为该授权的请求范围，因此 refresh token 不会放宽回原请求。
 - 传入的主体应为已认证用户：`sub` 必需，建议同时带 `auth_time`、`idp`、`amr`。主体的 claim 原样进入 access token 与 id_token。`sessionId` 可以为空。
 - 开启 server-side sessions（`ServerSideSessions.Enabled`）且 `sessionId` 非空时，`Approve` 在写入设备码之前先读取该会话，并把设备客户端记入会话的客户端列表（`session.Store.AddClientID`，去重），因此 end-session 收集的客户端与 back-channel logout 都会包含它，设备换出的 id_token 带 `sid`。会话不存在、已过期（按服务时钟判定）或会话主体与批准主体的 `sub` 不符时，丢弃会话标识（设备码记录写空串，id_token 不带 `sid`，登出时不通知该设备客户端），记一条 Warn 日志（带 `clientId`），批准照常完成。会话存储读写失败（`session.ErrSessionNotFound` 之外的错误）以包装后的错误返回，不写设备码。未开启 server-side sessions 时 `sessionId` 原样写入，不访问会话存储。
+- wicket 不对 user code 的尝试次数限速（RFC 8628 §5.1）：交互服务对每次查询都如实作答，防暴力猜测的限速由宿主验证页面负责。
 - 不提供"记住同意"：交互服务不读写同意存储，每次设备授权都须用户在页面上明确批准。按 RFC 8628 §5.4，页面应告知用户正在授权一台设备，并显示 `ClientName` 等设备相关信息。
 - 写入失败（含 store 报告记录不存在）以包装后的错误返回，不映射为上述哨兵错误。
 
 #### 已知限制
 
-- 宣告的 `interval` 取 `DeviceFlow.Interval`，而节流优先取客户端的 `PollingInterval`，两者可能不一致。
-- user code 默认为 9 位数字，由 `math/rand` 生成；wicket 不对 user code 的尝试次数限速（RFC 8628 §5.1），限速由宿主验证页面负责。
-- `verification_uri_complete` 中的 user code 未做 URL 编码。
-- 拒绝后的记录不会立即删除，在过期前每次轮询都返回 `access_denied`。
 - 令牌端点按 device_code 查找记录与删除记录不是原子操作，并发轮询可能重复兑换；交互服务的读取—写回同样不是原子操作。
 - 令牌响应对所有授权类型都写出 `refresh_token` 成员，未签发时为空字符串。
 

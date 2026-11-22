@@ -70,7 +70,7 @@ func (s *DistributedDeviceFlowThrottlingService) ShouldSlowDown(ctx context.Cont
 		}
 
 		interval := 0
-		if client != nil && client.PollingInterval != nil {
+		if client.PollingInterval != nil {
 			interval = *client.PollingInterval
 		} else {
 			interval = s.options.DeviceFlow.Interval

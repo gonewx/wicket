@@ -32,10 +32,14 @@ const (
 	deviceClient       = "device.client"
 	publicDeviceClient = "device.public"
 	shortLivedClient   = "device.short"
+	fastPollingClient  = "device.fast"
 	codeClient         = "code.client"
 	secret             = "secret"
 	subjectId          = "1"
 	pollingInterval    = 5
+	// fastPollingIntervalSeconds is the client-level PollingInterval of
+	// fastPollingClient, deliberately different from the server default.
+	fastPollingIntervalSeconds = 1
 )
 
 func newClient(id string, grantTypes []string) *storage_models.Client {
@@ -63,10 +67,14 @@ func newDevicePipeline() *integration_common.WicketPipeline {
 	public.RequireClientSecret = false
 	shortLived := newClient(shortLivedClient, wicket.GrantTypesDeviceFlow)
 	shortLived.DeviceCodeLifetime = 1
+	fastPolling := newClient(fastPollingClient, wicket.GrantTypesDeviceFlow)
+	fastPollingInterval := fastPollingIntervalSeconds
+	fastPolling.PollingInterval = &fastPollingInterval
 	pipeline.Clients = append(pipeline.Clients,
 		newClient(deviceClient, wicket.GrantTypesDeviceFlow),
 		public,
 		shortLived,
+		fastPolling,
 		newClient(codeClient, wicket.GrantTypesCode),
 	)
 
@@ -332,6 +340,26 @@ func TestDeviceFlowPollingBeforeDecision(t *testing.T) {
 		expireDeviceAuthorization(t, pipeline, device)
 		requirePollError(t, poll(t, pipeline, shortLivedClient, device.json("device_code").String()), "expired_token")
 	})
+}
+
+// TestDeviceFlowAdvertisedIntervalMatchesThrottle proves the interval a client
+// is told to wait is the interval the polling throttle enforces when the client
+// overrides the server default.
+func TestDeviceFlowAdvertisedIntervalMatchesThrottle(t *testing.T) {
+	pipeline := newDevicePipeline()
+	require.Equal(t, pollingInterval, pipeline.Options.DeviceFlow.Interval)
+
+	device := authorizeDevice(t, pipeline, fastPollingClient, "openid api1")
+	advertised := device.json("interval").Int()
+	require.Equal(t, int64(fastPollingIntervalSeconds), advertised)
+	deviceCode := device.json("device_code").String()
+
+	requirePollError(t, poll(t, pipeline, fastPollingClient, deviceCode), "authorization_pending")
+	requirePollError(t, poll(t, pipeline, fastPollingClient, deviceCode), "slow_down")
+
+	// Waiting the advertised interval (plus slack) must satisfy the throttle.
+	time.Sleep(time.Duration(advertised)*time.Second + 100*time.Millisecond)
+	requirePollError(t, poll(t, pipeline, fastPollingClient, deviceCode), "authorization_pending")
 }
 
 func TestDeviceFlowDenied(t *testing.T) {
