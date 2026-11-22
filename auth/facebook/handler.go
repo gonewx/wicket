@@ -5,16 +5,16 @@
 package facebook
 
 import (
-	"bytes"
 	"crypto/hmac"
 	"crypto/sha256"
+	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
-	"unicode/utf16"
 
 	"github.com/gonewx/wicket/auth"
 	"github.com/gonewx/wicket/auth/oauth"
@@ -23,6 +23,9 @@ import (
 	optspkg "github.com/gonewx/wicket/di/options"
 	"github.com/gonewx/wicket/services"
 )
+
+// maxUserInformationBytes bounds the userinfo response body read by CreateTicket.
+const maxUserInformationBytes = 1 << 20
 
 type Handler struct {
 	*oauthcore.Handler[*Options]
@@ -43,7 +46,11 @@ func NewHandler(
 func (h *Handler) CreateTicket(identity *claimspkg.ClaimsIdentity, properties *auth.Properties, tokens *oauth.TokenResponse) (*auth.Ticket, error) {
 	endpoint, err := url.Parse(h.Options.UserInformationEndpoint())
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("facebook: parsing user information endpoint: %w", err)
+	}
+
+	if tokens == nil || strings.TrimSpace(tokens.AccessToken) == "" {
+		return nil, errors.New("facebook: access token must be provided to retrieve user information")
 	}
 
 	query := endpoint.Query()
@@ -53,36 +60,40 @@ func (h *Handler) CreateTicket(identity *claimspkg.ClaimsIdentity, properties *a
 		query.Add("appsecret_proof", h.generateAppSecretProof(tokens.AccessToken))
 	}
 
-	if len(h.Options.Fields()) > 0 {
-		query.Add("fields", strings.Join(h.Options.Fields(), ", "))
+	if fields := h.Options.Fields(); len(fields) > 0 && query.Get("fields") == "" {
+		query.Set("fields", strings.Join(fields, ","))
 	}
 
 	endpoint.RawQuery = query.Encode()
 
 	req, err := http.NewRequest(http.MethodGet, endpoint.String(), nil)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("facebook: creating user information request: %w", err)
 	}
 
 	resp, err := h.Options.Backchannel().Do(req)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("facebook: retrieving user information: %w", err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("An error occurred when retrieving Facebook user information (%d). Please check if the authentication information is correct and the corresponding Facebook Graph API is enabled.", resp.StatusCode)
+		return nil, fmt.Errorf("facebook: retrieving user information failed with status %d", resp.StatusCode)
 	}
 
-	payload, err := io.ReadAll(resp.Body)
+	payload, err := io.ReadAll(io.LimitReader(resp.Body, maxUserInformationBytes+1))
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("facebook: reading user information: %w", err)
 	}
+	if len(payload) > maxUserInformationBytes {
+		return nil, fmt.Errorf("facebook: user information response exceeds %d bytes", maxUserInformationBytes)
+	}
+
 	ctx, err := oauthcore.NewCreatingTicketContext(claimspkg.NewClaimsPrincipal(
 		claimspkg.WithClaimsPrincipalIdentity(identity),
 	), properties, h.Request(), h.Response(), h.Scheme, h.Options, h.Options.Backchannel(), tokens, string(payload))
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("facebook: creating ticket context: %w", err)
 	}
 	ctx.RunClaimActions()
 	_ = h.Events().CreatingTicket(ctx)
@@ -90,25 +101,15 @@ func (h *Handler) CreateTicket(identity *claimspkg.ClaimsIdentity, properties *a
 	return auth.NewTicket(ctx.Principal, h.Scheme.Name, ctx.Properties()), nil
 }
 
+// generateAppSecretProof returns the lowercase hex HMAC-SHA256 of the access token keyed by the app secret.
+// See https://developers.facebook.com/docs/graph-api/securing-requests/#appsecret_proof.
 func (h *Handler) generateAppSecretProof(accessToken string) string {
-	algorithm := hmac.New(sha256.New, []byte(h.Options.AppSecret()))
-
-	algorithm.Write([]byte(accessToken))
-
-	proofBytes := algorithm.Sum(nil)
-
-	proof := utf16.Encode([]rune(string(proofBytes)))
-
-	var buf bytes.Buffer
-	defer buf.Reset()
-	for _, num := range proof {
-		buf.WriteString(fmt.Sprintf("%04X", num))
-	}
-
-	return buf.String()
+	mac := hmac.New(sha256.New, []byte(h.Options.AppSecret()))
+	mac.Write([]byte(accessToken))
+	return hex.EncodeToString(mac.Sum(nil))
 }
 
-func (h *Handler) formatScope(scope []string) *string {
-	r := h.Handler.FormatScope(scope)
-	return &r
+// FormatScope joins scopes with commas, the separator Facebook expects instead of the OAuth2 space.
+func (h *Handler) FormatScope(scopes []string) string {
+	return strings.Join(scopes, ",")
 }
