@@ -2493,7 +2493,7 @@ func (r *Root) NewConsentService() services.ConsentService {
 }
 
 func (r *Root) NewLogoutNotificationService() services.LogoutNotificationService {
-	return impl.NewLogoutNotificationService(r.NewClientStore(), r.NewIssuerNameService(), r.get_Ptr_Logger())
+	return impl.NewLogoutNotificationService(r.NewClientStore(), r.NewIssuerNameService(), r.get_lazySessionStore(), r.get_SystemClock(), r.get_Ptr_WicketOptions(), r.get_Ptr_Logger())
 }
 
 func (r *Root) NewBackchannelLogoutService() services.BackchannelLogoutService {
@@ -5932,7 +5932,7 @@ func (s *scope) NewConsentService() services.ConsentService {
 }
 
 func (s *scope) NewLogoutNotificationService() services.LogoutNotificationService {
-	return impl.NewLogoutNotificationService(s.NewClientStore(), s.NewIssuerNameService(), s.root.get_Ptr_Logger())
+	return impl.NewLogoutNotificationService(s.NewClientStore(), s.NewIssuerNameService(), s.root.get_lazySessionStore(), s.root.get_SystemClock(), s.root.get_Ptr_WicketOptions(), s.root.get_Ptr_Logger())
 }
 
 func (s *scope) NewBackchannelLogoutService() services.BackchannelLogoutService {

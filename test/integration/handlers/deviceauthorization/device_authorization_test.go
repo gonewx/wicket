@@ -542,3 +542,32 @@ func TestDeviceAuthorizationSwitchedOff(t *testing.T) {
 	require.False(t, gjson.Get(document, "device_authorization_endpoint").Exists())
 	require.NotContains(t, advertisedGrantTypes(document), wicket.GrantTypeDeviceCode)
 }
+
+// With the device authorization endpoint switched off, a host's custom
+// device_authorization_endpoint entry is not advertised, whether it points
+// back at this server's route or at an absolute URL elsewhere; device_code
+// leaves grant_types_supported and the route answers 404.
+func TestDeviceAuthorizationSwitchedOffCustomEntryIsNotAdvertised(t *testing.T) {
+	for name, entry := range map[string]func(pipeline *integration_common.WicketPipeline) string{
+		"relative path": func(*integration_common.WicketPipeline) string { return "~" + integration_common.DeviceAuthorization },
+		"absolute URL": func(pipeline *integration_common.WicketPipeline) string {
+			return pipeline.TestServer.URL + integration_common.DeviceAuthorization
+		},
+		"external absolute": func(*integration_common.WicketPipeline) string {
+			return "https://elsewhere.example" + integration_common.DeviceAuthorization
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			pipeline := newDevicePipeline()
+			pipeline.Options.Endpoints.EnableDeviceAuthorizationEndpoint = false
+			pipeline.Options.Discovery.CustomEntries["device_authorization_endpoint"] = entry(pipeline)
+
+			document := discoveryDocument(t, pipeline)
+			require.False(t, gjson.Get(document, "device_authorization_endpoint").Exists(), "discovery: %s", document)
+			require.NotContains(t, advertisedGrantTypes(document), wicket.GrantTypeDeviceCode)
+
+			got := call(t, pipeline, integration_common.DeviceAuthorization, deviceCall{form: url.Values{"client_id": {deviceClient}, "client_secret": {secret}}})
+			require.Equal(t, http.StatusNotFound, got.status)
+		})
+	}
+}

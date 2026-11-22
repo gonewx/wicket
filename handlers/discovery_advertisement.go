@@ -112,6 +112,30 @@ func filterDiscoveryAdvertisement(
 	baseUrl = utils.RemoveTrailingSlash(baseUrl)
 	filter := &discoveryFilter{document: document, baseUrl: baseUrl, options: options}
 
+	// endpoint switches: every protocol route is registered whatever its
+	// switch, so a switched-off endpoint is withdrawn by key, together with
+	// the capabilities that depend on it, whatever the value (a custom entry
+	// pointing at the local route or at an absolute URL elsewhere). This runs
+	// first so that the rules below see the endpoints already withdrawn.
+	if options.Endpoints != nil {
+		for _, endpoint := range endpointSwitchKeys {
+			if endpoint.enabled(options.Endpoints) {
+				continue
+			}
+			for _, key := range endpoint.keys {
+				filter.remove(key)
+			}
+		}
+	}
+
+	// front-channel logout notifies only the clients recorded for a
+	// server-side session, so it is advertised only while server-side
+	// sessions are enabled.
+	if options.ServerSideSessions == nil || !options.ServerSideSessions.Enabled {
+		filter.remove(wicket.DiscoveryFrontChannelLogoutSupported)
+		filter.remove(wicket.DiscoveryFrontChannelLogoutSessionSupported)
+	}
+
 	// endpoints: a URL under baseUrl must resolve to a registered route, and
 	// a value that is not an absolute URL cannot be resolved by a client.
 	for key, value := range document {
@@ -137,6 +161,14 @@ func filterDiscoveryAdvertisement(
 	if _, ok := document[wicket.DiscoveryDeviceAuthorizationEndpoint]; !ok {
 		filter.removeListValues(wicket.DiscoveryGrantTypesSupported, func(value string) bool {
 			return value == wicket.GrantTypeDeviceCode
+		})
+	}
+
+	// the CIBA grant is reachable only through the back-channel
+	// authentication endpoint.
+	if _, ok := document[wicket.DiscoveryBackchannelAuthenticationEndpoint]; !ok {
+		filter.removeListValues(wicket.DiscoveryGrantTypesSupported, func(value string) bool {
+			return value == wicket.GrantTypeBackchannelAuthentication
 		})
 	}
 
@@ -230,23 +262,15 @@ func (f *discoveryFilter) keepAsymmetricRequestObjectAlgorithms() {
 // custom entry with the same name is discarded when the generator writes the
 // key but lands in the document when it does not. The filter cannot tell
 // these two cases apart after generation, so every value under one of these
-// names gets the same rules as a generated value: endpoint URLs, device_code
-// in grant_types_supported, back-channel logout, iss, mutual TLS and request
-// object algorithms are checked against the assembly (registered routes,
-// secret parsers, services); a key without a rule, or a value its rule does
-// not inspect (a non-string endpoint value), is kept as it is. The rules do
-// not look at the Endpoints.Enable* switches. Known limitation: every
-// protocol route is registered whatever its switch, so
-// while a switch is off (the generator then skips the key) a custom entry
-// under its key that points at that route or at an absolute URL outside the
-// base URL, or a custom capability value the filter has no rule against, is
-// still advertised; the local endpoint answers 404. See
-// TestRevocationKnownLimitationSwitchedOffCustomEntryIsStillAdvertised,
-// TestEndpointSwitchKnownLimitationSwitchedOffCustomEndpointEntryIsStillAdvertised
-// and
-// TestEndpointSwitchKnownLimitationSwitchedOffCustomCapabilityEntriesAreStillAdvertised.
-// A key the generator never writes (registration_endpoint, for example) can
-// only come from the host.
+// names gets the same rules as a generated value: a key whose
+// Endpoints.Enable* switch is off is withdrawn whatever its value (see
+// endpointSwitchKeys); endpoint URLs, device_code and the CIBA grant in
+// grant_types_supported, front-channel and back-channel logout, iss, mutual
+// TLS and request object algorithms are checked against the options and the
+// assembly (registered routes, secret parsers, services); a key without a
+// rule, or a value its rule does not inspect (a non-string endpoint value),
+// is kept as it is. A key the generator never writes (registration_endpoint,
+// for example) can only come from the host.
 // The set only tells where a value comes from; it does not decide whether
 // anything can be served.
 var generatedDiscoveryKeys = map[string]struct{}{
@@ -282,6 +306,73 @@ var generatedDiscoveryKeys = map[string]struct{}{
 	wicket.DiscoveryTokenEndpoint:                               {},
 	wicket.DiscoveryTokenEndpointAuthenticationMethodsSupported: {},
 	wicket.DiscoveryUserInfoEndpoint:                            {},
+}
+
+// endpointSwitchKeys maps each Endpoints.Enable* switch to the keys the
+// generator writes only while the switch is on: the endpoint key and the
+// capability keys that depend on that endpoint. While a switch is off these
+// keys are withdrawn whatever their value, so a custom entry under one of
+// them is never advertised; a host advertising an external service uses a key
+// the generator never writes. Every key is in generatedDiscoveryKeys.
+var endpointSwitchKeys = []struct {
+	enabled func(*config_options.EndpointsOptions) bool
+	keys    []string
+}{
+	{
+		func(e *config_options.EndpointsOptions) bool { return e.EnableAuthorizeEndpoint },
+		[]string{
+			wicket.DiscoveryAuthorizationEndpoint,
+			wicket.DiscoveryRequestParameterSupported,
+			wicket.DiscoveryRequestObjectSigningAlgorithmsSupported,
+			wicket.DiscoveryRequestUriParameterSupported,
+		},
+	},
+	{
+		func(e *config_options.EndpointsOptions) bool { return e.EnableJwtRequestUri },
+		[]string{wicket.DiscoveryRequestUriParameterSupported},
+	},
+	{
+		func(e *config_options.EndpointsOptions) bool { return e.EnableTokenEndpoint },
+		[]string{wicket.DiscoveryTokenEndpoint},
+	},
+	{
+		func(e *config_options.EndpointsOptions) bool { return e.EnableUserInfoEndpoint },
+		[]string{wicket.DiscoveryUserInfoEndpoint},
+	},
+	{
+		func(e *config_options.EndpointsOptions) bool { return e.EnableCheckSessionEndpoint },
+		[]string{wicket.DiscoveryCheckSessionIframe},
+	},
+	{
+		func(e *config_options.EndpointsOptions) bool { return e.EnableTokenRevocationEndpoint },
+		[]string{wicket.DiscoveryRevocationEndpoint},
+	},
+	{
+		func(e *config_options.EndpointsOptions) bool { return e.EnableIntrospectionEndpoint },
+		[]string{wicket.DiscoveryIntrospectionEndpoint},
+	},
+	{
+		func(e *config_options.EndpointsOptions) bool { return e.EnableDeviceAuthorizationEndpoint },
+		[]string{wicket.DiscoveryDeviceAuthorizationEndpoint},
+	},
+	{
+		func(e *config_options.EndpointsOptions) bool { return e.EnableEndSessionEndpoint },
+		[]string{
+			wicket.DiscoveryEndSessionEndpoint,
+			wicket.DiscoveryFrontChannelLogoutSupported,
+			wicket.DiscoveryFrontChannelLogoutSessionSupported,
+			wicket.DiscoveryBackchannelLogoutSupported,
+			wicket.DiscoveryBackchannelLogoutSessionSupported,
+		},
+	},
+	{
+		func(e *config_options.EndpointsOptions) bool { return e.EnableBackchannelAuthenticationEndpoint },
+		[]string{
+			wicket.DiscoveryBackchannelAuthenticationEndpoint,
+			wicket.DiscoveryBackchannelTokenDeliveryModesSupported,
+			wicket.DiscoveryBackchannelUserCodeParameterSupported,
+		},
+	},
 }
 
 // handlerWrittenDiscoveryKeys holds the keys the discovery handler itself
@@ -341,9 +432,9 @@ func isAbsoluteUrl(raw string) bool {
 // host's custom entries rather than by the generator: the key is a custom
 // entry and is not a key the generator writes. A custom entry named
 // like a generated key never overrides the generated value and gets the same
-// rules as a generated entry. Those rules ignore the Endpoints.Enable*
-// switches, so while a switch is off such an entry can still be advertised;
-// see generatedDiscoveryKeys for this known limitation.
+// rules as a generated entry, including the Endpoints.Enable* switch rule:
+// while a switch is off such an entry is withdrawn with the generated keys of
+// that switch (see endpointSwitchKeys).
 func (f *discoveryFilter) isHostEntry(key string) bool {
 	if _, ok := f.options.Discovery.CustomEntries[key]; !ok {
 		return false

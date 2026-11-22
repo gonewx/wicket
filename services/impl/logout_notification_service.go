@@ -12,9 +12,11 @@ import (
 
 	"github.com/gonewx/wicket"
 
+	config_options "github.com/gonewx/wicket/config/options"
 	"github.com/gonewx/wicket/extensions"
 	"github.com/gonewx/wicket/models/contexts"
 	"github.com/gonewx/wicket/services"
+	sessionpkg "github.com/gonewx/wicket/session"
 	storage "github.com/gonewx/wicket/storage"
 	"github.com/gonewx/wicket/utils"
 )
@@ -23,20 +25,57 @@ import (
 type LogoutNotificationService struct {
 	clientStore       storage.ClientStore
 	issuerNameService services.IssuerNameService
+	sessions          sessionpkg.Store
+	clock             services.SystemClock
+	options           *config_options.WicketOptions
 	logger            *slog.Logger
 }
 
-func NewLogoutNotificationService(clientStore storage.ClientStore, issuerNameService services.IssuerNameService, logger *slog.Logger) *LogoutNotificationService {
+// NewLogoutNotificationService builds the default logout notification
+// service. Nil options, or server-side sessions not enabled, build no
+// front-channel URL; a nil clock skips the session expiry check; a nil session
+// store with server-side sessions enabled builds no front-channel URL and logs
+// a warning on every callback.
+func NewLogoutNotificationService(
+	clientStore storage.ClientStore,
+	issuerNameService services.IssuerNameService,
+	sessions sessionpkg.Store,
+	clock services.SystemClock,
+	options *config_options.WicketOptions,
+	logger *slog.Logger,
+) *LogoutNotificationService {
 	return &LogoutNotificationService{
 		clientStore:       clientStore,
 		issuerNameService: issuerNameService,
+		sessions:          sessions,
+		clock:             clock,
+		options:           options,
 		logger:            logger,
 	}
 }
 
 // GetFrontChannelLogoutNotificationsUrls Builds the URLs needed for front-channel logout notification.
+// The URLs are built only from a logout context verified against the session
+// store, with the same rules as back-channel logout: server-side sessions must
+// be enabled, the session must exist and be current, a subject named by the
+// context must be the session's subject, and only clients recorded for the
+// session are notified. A context that fails the check, or a session that
+// cannot be read, yields no URL and no error; the failure is logged. This is
+// the same session check (same function and rules) back-channel delivery
+// runs; back-channel delivery additionally requires the check-session
+// endpoint and the 300 second context age bound, so the two can differ.
 func (s *LogoutNotificationService) GetFrontChannelLogoutNotificationsUrls(ctx context.Context, notification *contexts.LogoutNotificationContext) ([]string, error) {
 	frontChannelUrls := make([]string, 0)
+	if notification == nil || !s.serverSideSessionsEnabled() {
+		s.log().Debug("No client front-channel logout URLs")
+		return frontChannelUrls, nil
+	}
+	verified, ok := verifyLogoutContext(ctx, s.sessions, s.clock, s.log(), "front-channel logout", notification)
+	if !ok {
+		return frontChannelUrls, nil
+	}
+	notification = verified
+
 	for _, clientId := range notification.ClientIds {
 		client, err := extensions.FindEnabledClientById(ctx, s.clientStore, clientId)
 
@@ -50,7 +89,7 @@ func (s *LogoutNotificationService) GetFrontChannelLogoutNotificationsUrls(ctx c
 
 		url, err := urlpkg.Parse(client.FrontChannelLogoutUri)
 		if err != nil {
-			s.logger.Debug("FrontChannelLogoutUri parse fail", slog.String("FrontChannelLogoutUri", client.FrontChannelLogoutUri))
+			s.log().Debug("FrontChannelLogoutUri parse fail", slog.String("FrontChannelLogoutUri", client.FrontChannelLogoutUri))
 			continue
 		}
 
@@ -75,9 +114,9 @@ func (s *LogoutNotificationService) GetFrontChannelLogoutNotificationsUrls(ctx c
 
 	if len(frontChannelUrls) > 0 {
 		msg := strings.Join(frontChannelUrls, ", ")
-		s.logger.Debug("Client front-channel logout URLs", slog.String("msg", msg))
+		s.log().Debug("Client front-channel logout URLs", slog.String("msg", msg))
 	} else {
-		s.logger.Debug("No client front-channel logout URLs")
+		s.log().Debug("No client front-channel logout URLs")
 
 	}
 	return frontChannelUrls, nil
@@ -111,11 +150,24 @@ func (s *LogoutNotificationService) GetBackchannelLogoutNotifications(ctx contex
 
 	if len(backChannelLogouts) > 0 {
 		msg := strings.Join(utils.Select(backChannelLogouts, func(x *services.BackchannelLogoutRequest) string { return x.LogoutUri }), ", ")
-		s.logger.Debug("Client back-channel logout URLs", slog.String("msg", msg))
+		s.log().Debug("Client back-channel logout URLs", slog.String("msg", msg))
 	} else {
-		s.logger.Debug("No Client back-channel logout URLs")
+		s.log().Debug("No Client back-channel logout URLs")
 
 	}
 
 	return backChannelLogouts, nil
+}
+
+// serverSideSessionsEnabled reports whether server-side sessions record the
+// clients a session signed in to, which front-channel logout relies on.
+func (s *LogoutNotificationService) serverSideSessionsEnabled() bool {
+	return s.options != nil && s.options.ServerSideSessions != nil && s.options.ServerSideSessions.Enabled
+}
+
+func (s *LogoutNotificationService) log() *slog.Logger {
+	if s.logger != nil {
+		return s.logger
+	}
+	return slog.Default()
 }

@@ -157,34 +157,56 @@ func (s *BackchannelLogoutService) SendLogoutNotificationsAsync(notification *co
 }
 
 // verify checks the logout context against the session store and returns a
-// narrowed copy of it: the session must exist and be current, a subject named
-// by the context must be the session's subject, and only clients recorded for
-// the session remain. The copy's subject is the session's subject. The
-// caller's context is left untouched.
+// narrowed copy of it; see verifyLogoutContext.
 func (s *BackchannelLogoutService) verify(ctx context.Context, notification *contexts.LogoutNotificationContext) (*contexts.LogoutNotificationContext, bool) {
+	return verifyLogoutContext(ctx, s.sessions, s.clock, s.log(), "back-channel logout", notification)
+}
+
+// verifyLogoutContext checks a logout context against the session store and
+// returns a narrowed copy of it: the session must exist and be current, a
+// subject named by the context must be the session's subject, and only
+// clients recorded for the session remain. The copy's subject is the
+// session's subject and its session id the context's. The caller's context is
+// left untouched. Front-channel and back-channel logout run this same session
+// check (same function, same rules), each reading the session store on its
+// own; back-channel delivery additionally requires the check-session endpoint
+// and the 300 second age bound of the logout context, so the two channels can
+// notify different clients. Each failure is logged as a warning whose message
+// starts with prefix.
+func verifyLogoutContext(
+	ctx context.Context,
+	sessions sessionpkg.Store,
+	clock services.SystemClock,
+	logger *slog.Logger,
+	prefix string,
+	notification *contexts.LogoutNotificationContext,
+) (*contexts.LogoutNotificationContext, bool) {
+	if logger == nil {
+		logger = slog.Default()
+	}
 	if notification.SessionId == "" {
-		s.log().Warn("back-channel logout: skipped, logout context names no session")
+		logger.Warn(prefix + ": skipped, logout context names no session")
 		return nil, false
 	}
-	if s.sessions == nil {
-		s.log().Warn("back-channel logout: skipped, no session store")
+	if sessions == nil {
+		logger.Warn(prefix + ": skipped, no session store")
 		return nil, false
 	}
-	record, err := s.sessions.GetSession(ctx, notification.SessionId)
+	record, err := sessions.GetSession(ctx, notification.SessionId)
 	if err != nil && !errors.Is(err, sessionpkg.ErrSessionNotFound) {
-		s.log().Warn("back-channel logout: skipped, cannot read the session", slog.String("error", err.Error()))
+		logger.Warn(prefix+": skipped, cannot read the session", slog.String("error", err.Error()))
 		return nil, false
 	}
 	if err != nil || record == nil {
-		s.log().Warn("back-channel logout: skipped, logout context names an unknown session")
+		logger.Warn(prefix + ": skipped, logout context names an unknown session")
 		return nil, false
 	}
-	if s.clock != nil && record.IsExpired(s.clock.Now()) {
-		s.log().Warn("back-channel logout: skipped, logout context names an expired session")
+	if clock != nil && record.IsExpired(clock.Now()) {
+		logger.Warn(prefix + ": skipped, logout context names an expired session")
 		return nil, false
 	}
 	if notification.SubjectId != "" && notification.SubjectId != record.SubjectID {
-		s.log().Warn("back-channel logout: skipped, logout context subject does not match the session")
+		logger.Warn(prefix + ": skipped, logout context subject does not match the session")
 		return nil, false
 	}
 
@@ -195,7 +217,7 @@ func (s *BackchannelLogoutService) verify(ctx context.Context, notification *con
 		}
 	}
 	if len(clientIds) == 0 {
-		s.log().Warn("back-channel logout: skipped, no client of the logout context is recorded for the session")
+		logger.Warn(prefix + ": skipped, no client of the logout context is recorded for the session")
 		return nil, false
 	}
 	// An issuer named by the logout context cannot be verified against the

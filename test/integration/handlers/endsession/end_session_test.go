@@ -12,6 +12,7 @@ import (
 	urlpkg "net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gonewx/godi"
 	"github.com/stretchr/testify/require"
@@ -21,6 +22,7 @@ import (
 	"github.com/gonewx/wicket/models/contexts"
 	"github.com/gonewx/wicket/models/messages"
 	"github.com/gonewx/wicket/services"
+	sessionpkg "github.com/gonewx/wicket/session"
 	storage_models "github.com/gonewx/wicket/storage/models"
 	"github.com/gonewx/wicket/test"
 	integration_common "github.com/gonewx/wicket/test/integration/common"
@@ -322,22 +324,56 @@ func TestSignoutCallbackWithoutParametersIsBadRequest(t *testing.T) {
 	a.Equal(http.StatusBadRequest, response.StatusCode)
 }
 
-// signoutFrameUrl publishes a front-channel notification context directly and
+// signoutFrameUrl records a server-side session for bob signed in to the
+// listed clients, publishes a front-channel notification context naming it and
 // returns the callback iframe address carrying its handle, standing in for the
 // session state a full sign-out would have accumulated.
 func signoutFrameUrl(t *testing.T, pipeline *integration_common.WicketPipeline, sessionId string, clientIds ...string) string {
 	t.Helper()
 
+	clock := godi.GetRequired[services.SystemClock](pipeline.Root)
+	at := clock.Now()
+	require.NoError(t, godi.GetRequired[sessionpkg.Store](pipeline.Root).CreateSession(context.Background(), &sessionpkg.Record{
+		SessionID: sessionId,
+		SubjectID: "bob",
+		Created:   at,
+		Renewed:   at,
+		Expires:   at.Add(time.Hour),
+		ClientIDs: clientIds,
+	}))
+	return publishedSignoutFrameUrl(t, pipeline, "bob", sessionId, clientIds...)
+}
+
+// publishedSignoutFrameUrl publishes a front-channel notification context
+// directly, without recording any session, and returns the callback iframe
+// address carrying its handle.
+func publishedSignoutFrameUrl(t *testing.T, pipeline *integration_common.WicketPipeline, subjectId string, sessionId string, clientIds ...string) string {
+	t.Helper()
+
 	store := pipeline.Root.NewMessageStore_contexts_LogoutNotificationContext()
 	clock := godi.GetRequired[services.SystemClock](pipeline.Root)
 	handle, err := store.Write(context.Background(), messages.NewMessageWithCreated(&contexts.LogoutNotificationContext{
-		SubjectId: "bob",
+		SubjectId: subjectId,
 		SessionId: sessionId,
 		ClientIds: clientIds,
 	}, clock.Now().Unix()))
 	require.NoError(t, err)
 
 	return pipeline.TestServer.URL + integration_common.EndSessionCallbackEndpoint + "?endSessionId=" + urlpkg.QueryEscape(handle)
+}
+
+// signoutFrame loads a callback iframe address and returns its HTML after
+// checking that the page rendered.
+func signoutFrame(t *testing.T, pipeline *integration_common.WicketPipeline, frameUrl string) string {
+	t.Helper()
+
+	response, err := pipeline.BrowserClient.Get(frameUrl)
+	require.NoError(t, err)
+	html, err := io.ReadAll(response.Body)
+	require.NoError(t, err)
+	_ = response.Body.Close()
+	require.Equal(t, http.StatusOK, response.StatusCode, "callback page: %s", html)
+	return string(html)
 }
 
 func TestValidSignoutCallbackReturnsHtml(t *testing.T) {
@@ -390,4 +426,70 @@ func TestSignoutCallbackUsesCleanupParameterForNonOidcClient(t *testing.T) {
 	a.NoError(err)
 
 	a.Contains(string(html), htmlpkg.EscapeString("https://client4/signout?wa=wsignoutcleanup1.0"))
+}
+
+func TestSignoutCallbackRendersOnlyClientsRecordedForTheSession(t *testing.T) {
+	a := require.New(t)
+
+	pipeline := newEndSessionPipeline()
+
+	sid := "session-1"
+	signoutFrameUrl(t, pipeline, sid, "client1")
+	// The published context names a client the session never signed in to.
+	frameUrl := publishedSignoutFrameUrl(t, pipeline, "bob", sid, "client1", "client2")
+
+	html := signoutFrame(t, pipeline, frameUrl)
+
+	query := "iss=" + urlpkg.QueryEscape(pipeline.TestServer.URL) + "&sid=" + urlpkg.QueryEscape(sid)
+	a.Contains(html, htmlpkg.EscapeString("https://client1/signout?"+query))
+	a.NotContains(html, "https://client2/signout")
+}
+
+func TestSignoutCallbackWithoutAVerifiedSessionRendersNoFrontChannelIframe(t *testing.T) {
+	for name, frameUrl := range map[string]func(t *testing.T, pipeline *integration_common.WicketPipeline) string{
+		"unknown session": func(t *testing.T, pipeline *integration_common.WicketPipeline) string {
+			return publishedSignoutFrameUrl(t, pipeline, "bob", "session-unknown", "client1", "client2")
+		},
+		"expired session": func(t *testing.T, pipeline *integration_common.WicketPipeline) string {
+			clock := godi.GetRequired[services.SystemClock](pipeline.Root)
+			at := clock.Now().Add(-2 * time.Hour)
+			require.NoError(t, godi.GetRequired[sessionpkg.Store](pipeline.Root).CreateSession(context.Background(), &sessionpkg.Record{
+				SessionID: "session-expired",
+				SubjectID: "bob",
+				Created:   at,
+				Renewed:   at,
+				Expires:   at.Add(time.Hour),
+				ClientIDs: []string{"client1", "client2"},
+			}))
+			return publishedSignoutFrameUrl(t, pipeline, "bob", "session-expired", "client1", "client2")
+		},
+		"subject mismatch": func(t *testing.T, pipeline *integration_common.WicketPipeline) string {
+			signoutFrameUrl(t, pipeline, "session-1", "client1", "client2")
+			return publishedSignoutFrameUrl(t, pipeline, "alice", "session-1", "client1", "client2")
+		},
+		"client not recorded for the session": func(t *testing.T, pipeline *integration_common.WicketPipeline) string {
+			signoutFrameUrl(t, pipeline, "session-1", "client4")
+			return publishedSignoutFrameUrl(t, pipeline, "bob", "session-1", "client1", "client2")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			pipeline := newEndSessionPipeline()
+
+			html := signoutFrame(t, pipeline, frameUrl(t, pipeline))
+
+			require.NotContains(t, html, "https://client1/signout")
+			require.NotContains(t, html, "https://client2/signout")
+		})
+	}
+}
+
+func TestSignoutCallbackWithoutServerSideSessionsRendersNoFrontChannelIframe(t *testing.T) {
+	pipeline := newEndSessionPipeline()
+	frameUrl := signoutFrameUrl(t, pipeline, "session-1", "client1", "client2")
+	pipeline.Options.ServerSideSessions.Enabled = false
+
+	html := signoutFrame(t, pipeline, frameUrl)
+
+	require.NotContains(t, html, "https://client1/signout")
+	require.NotContains(t, html, "https://client2/signout")
 }

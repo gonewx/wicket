@@ -18,10 +18,12 @@ import (
 )
 
 // DiscoveryHandler serves the OpenID Provider configuration document. The
-// generated document is filtered against the running assembly: endpoint URLs
-// without a registered route, back-channel logout without a delivering
-// service, and mutual TLS without a tls client authentication parser are not
-// advertised.
+// generated document is filtered against the options and the running
+// assembly: endpoints whose Endpoints.Enable* switch is off together with the
+// capabilities that depend on them, endpoint URLs without a registered route,
+// front-channel logout while server-side sessions are not enabled,
+// back-channel logout without a delivering service, and mutual TLS without a
+// tls client authentication parser are not advertised.
 type DiscoveryHandler struct {
 	generator responses.DiscoveryResponseGenerator
 	urls      services.ServerUrls

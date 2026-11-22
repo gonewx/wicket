@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -151,13 +152,13 @@ func TestFilterDiscoveryAdvertisement(t *testing.T) {
 				wicket.DiscoveryCheckSessionIframe,
 				wicket.DiscoveryIntrospectionEndpoint,
 				wicket.DiscoveryBackchannelAuthenticationEndpoint,
-				wicket.DiscoveryFrontChannelLogoutSupported,
-				wicket.DiscoveryFrontChannelLogoutSessionSupported,
 				wicket.DiscoveryAuthorizationResponseIssParameterSupported,
 			},
 			absent: []string{
 				wicket.DiscoveryRevocationEndpoint,
 				wicket.DiscoveryDeviceAuthorizationEndpoint,
+				wicket.DiscoveryFrontChannelLogoutSupported,
+				wicket.DiscoveryFrontChannelLogoutSessionSupported,
 				wicket.DiscoveryBackchannelLogoutSupported,
 				wicket.DiscoveryBackchannelLogoutSessionSupported,
 			},
@@ -171,6 +172,43 @@ func TestFilterDiscoveryAdvertisement(t *testing.T) {
 			authMethods: []string{
 				wicket.EndpointAuthenticationMethodsBasicAuthentication,
 				wicket.EndpointAuthenticationMethodsPostBody,
+			},
+		},
+		{
+			name:      "server-side sessions enabled advertise front-channel logout",
+			configure: func(o *config_options.WicketOptions) { o.ServerSideSessions.Enabled = true },
+			values: map[string]any{
+				wicket.DiscoveryFrontChannelLogoutSupported:        true,
+				wicket.DiscoveryFrontChannelLogoutSessionSupported: true,
+			},
+		},
+		{
+			name: "server-side sessions enabled with end session switched off",
+			configure: func(o *config_options.WicketOptions) {
+				o.ServerSideSessions.Enabled = true
+				o.Endpoints.EnableEndSessionEndpoint = false
+			},
+			absent: []string{
+				wicket.DiscoveryEndSessionEndpoint,
+				wicket.DiscoveryFrontChannelLogoutSupported,
+				wicket.DiscoveryFrontChannelLogoutSessionSupported,
+			},
+		},
+		{
+			name:      "server-side session options missing withdraw front-channel logout",
+			configure: func(o *config_options.WicketOptions) { o.ServerSideSessions = nil },
+			absent: []string{
+				wicket.DiscoveryFrontChannelLogoutSupported,
+				wicket.DiscoveryFrontChannelLogoutSessionSupported,
+			},
+		},
+		{
+			name:      "endpoint options missing skip the switch rules",
+			configure: func(o *config_options.WicketOptions) { o.Endpoints = nil },
+			present: []string{
+				wicket.DiscoveryAuthorizationEndpoint,
+				wicket.DiscoveryTokenEndpoint,
+				wicket.DiscoveryEndSessionEndpoint,
 			},
 		},
 		{
@@ -600,6 +638,376 @@ func TestFilterDiscoveryAdvertisement(t *testing.T) {
 			}
 			if got := strings.Count(logs.String(), "level=WARN"); got != tt.wantWarnings {
 				t.Errorf("warnings = %d, want %d: %s", got, tt.wantWarnings, logs.String())
+			}
+		})
+	}
+}
+
+// switchedOffDiscoveryCase describes one Endpoints.Enable* switch for the
+// switch rule matrix: the endpoint key, its registered route and the
+// capability keys that depend on it.
+type switchedOffDiscoveryCase struct {
+	name         string
+	disable      func(*config_options.EndpointsOptions)
+	endpointKey  string
+	route        string
+	capabilities map[string]any
+}
+
+var switchedOffDiscoveryCases = []switchedOffDiscoveryCase{
+	{
+		name:        "authorize",
+		disable:     func(e *config_options.EndpointsOptions) { e.EnableAuthorizeEndpoint = false },
+		endpointKey: wicket.DiscoveryAuthorizationEndpoint,
+		route:       wicket.ProtocolRoutePathsAuthorize,
+		capabilities: map[string]any{
+			wicket.DiscoveryRequestParameterSupported:               true,
+			wicket.DiscoveryRequestObjectSigningAlgorithmsSupported: []string{wicket.SecurityAlgorithmsRsaSha256},
+			wicket.DiscoveryRequestUriParameterSupported:            true,
+		},
+	},
+	{
+		name:        "token",
+		disable:     func(e *config_options.EndpointsOptions) { e.EnableTokenEndpoint = false },
+		endpointKey: wicket.DiscoveryTokenEndpoint,
+		route:       wicket.ProtocolRoutePathsToken,
+	},
+	{
+		name:        "userinfo",
+		disable:     func(e *config_options.EndpointsOptions) { e.EnableUserInfoEndpoint = false },
+		endpointKey: wicket.DiscoveryUserInfoEndpoint,
+		route:       wicket.ProtocolRoutePathsUserInfo,
+	},
+	{
+		name:        "check session",
+		disable:     func(e *config_options.EndpointsOptions) { e.EnableCheckSessionEndpoint = false },
+		endpointKey: wicket.DiscoveryCheckSessionIframe,
+		route:       wicket.ProtocolRoutePathsCheckSession,
+	},
+	{
+		name:        "revocation",
+		disable:     func(e *config_options.EndpointsOptions) { e.EnableTokenRevocationEndpoint = false },
+		endpointKey: wicket.DiscoveryRevocationEndpoint,
+		route:       wicket.ProtocolRoutePathsRevocation,
+	},
+	{
+		name:        "introspection",
+		disable:     func(e *config_options.EndpointsOptions) { e.EnableIntrospectionEndpoint = false },
+		endpointKey: wicket.DiscoveryIntrospectionEndpoint,
+		route:       wicket.ProtocolRoutePathsIntrospection,
+	},
+	{
+		name:        "device authorization",
+		disable:     func(e *config_options.EndpointsOptions) { e.EnableDeviceAuthorizationEndpoint = false },
+		endpointKey: wicket.DiscoveryDeviceAuthorizationEndpoint,
+		route:       wicket.ProtocolRoutePathsDeviceAuthorization,
+	},
+	{
+		name:        "end session",
+		disable:     func(e *config_options.EndpointsOptions) { e.EnableEndSessionEndpoint = false },
+		endpointKey: wicket.DiscoveryEndSessionEndpoint,
+		route:       wicket.ProtocolRoutePathsEndSession,
+		capabilities: map[string]any{
+			wicket.DiscoveryFrontChannelLogoutSupported:        true,
+			wicket.DiscoveryFrontChannelLogoutSessionSupported: true,
+			wicket.DiscoveryBackchannelLogoutSupported:         true,
+			wicket.DiscoveryBackchannelLogoutSessionSupported:  true,
+		},
+	},
+	{
+		name:        "backchannel authentication",
+		disable:     func(e *config_options.EndpointsOptions) { e.EnableBackchannelAuthenticationEndpoint = false },
+		endpointKey: wicket.DiscoveryBackchannelAuthenticationEndpoint,
+		route:       wicket.ProtocolRoutePathsBackchannelAuthentication,
+		capabilities: map[string]any{
+			wicket.DiscoveryBackchannelTokenDeliveryModesSupported: []string{"poll"},
+			wicket.DiscoveryBackchannelUserCodeParameterSupported:  true,
+		},
+	},
+}
+
+// TestFilterDiscoveryAdvertisementWithdrawsSwitchedOffEndpoints checks every
+// Endpoints.Enable* switch against custom entries under its keys: while the
+// switch is off the generator skips the keys, the custom values land in the
+// document and the filter withdraws them whatever their shape; while it is on
+// the generated values stay.
+func TestFilterDiscoveryAdvertisementWithdrawsSwitchedOffEndpoints(t *testing.T) {
+	t.Parallel()
+
+	// every route registered, with a delivering back-channel logout service,
+	// so that only the switch rule can withdraw the keys.
+	assembly := func() discoveryAssembly {
+		paths := slices.Clone(registeredEndpointPaths)
+		paths = append(paths,
+			"/"+wicket.ProtocolRoutePathsRevocation,
+			"/"+wicket.ProtocolRoutePathsDeviceAuthorization,
+		)
+		return discoveryAssembly{
+			endpointPaths:     paths,
+			backChannelLogout: markedBackChannelLogout{delivers: true},
+		}
+	}
+
+	for _, tc := range switchedOffDiscoveryCases {
+		values := map[string]any{
+			"relative":        "~/" + tc.route,
+			"local absolute":  advertisementUrl(tc.route),
+			"external":        "https://elsewhere.example/x",
+			"external cased":  "HTTPS://ELSEWHERE.EXAMPLE/" + tc.route,
+			"unresolved path": "/" + tc.route,
+			// only the switch rule withdraws a value that is not a string
+			"non-string": true,
+		}
+		for shape, value := range values {
+			t.Run(tc.name+" off with "+shape+" custom endpoint", func(t *testing.T) {
+				t.Parallel()
+
+				options := config_options.NewWicketOptions()
+				options.ServerSideSessions.Enabled = true
+				options.Endpoints.EnableJwtRequestUri = true
+				tc.disable(options.Endpoints)
+				options.Discovery.CustomEntries = map[string]any{tc.endpointKey: value}
+				for key, capability := range tc.capabilities {
+					options.Discovery.CustomEntries[key] = capability
+				}
+				document := generatedDocument(false)
+				delete(document, tc.endpointKey)
+				for key := range tc.capabilities {
+					delete(document, key)
+				}
+				// the generator skips the keys, so the custom values land
+				for key, custom := range options.Discovery.CustomEntries {
+					if raw, ok := custom.(string); ok && strings.HasPrefix(raw, "~/") {
+						custom = advertisementBaseUrl + "/" + strings.TrimPrefix(raw, "~/")
+					}
+					document[key] = custom
+				}
+
+				filterDiscoveryAdvertisement(document, advertisementBaseUrl, options, assembly(), quietLogger())
+
+				for key := range options.Discovery.CustomEntries {
+					if got, ok := document[key]; ok {
+						t.Errorf("%s = %v, want it withdrawn while the switch is off", key, got)
+					}
+				}
+			})
+		}
+
+		t.Run(tc.name+" on keeps the generated values", func(t *testing.T) {
+			t.Parallel()
+
+			options := config_options.NewWicketOptions()
+			options.ServerSideSessions.Enabled = true
+			options.Endpoints.EnableJwtRequestUri = true
+			options.Discovery.CustomEntries = map[string]any{tc.endpointKey: "https://elsewhere.example/x"}
+			for key := range tc.capabilities {
+				options.Discovery.CustomEntries[key] = "custom"
+			}
+			document := generatedDocument(false)
+			// the generator writes the keys and discards the custom values
+			generated := map[string]any{tc.endpointKey: advertisementUrl(tc.route)}
+			for key, capability := range tc.capabilities {
+				generated[key] = capability
+				document[key] = capability
+			}
+			document[tc.endpointKey] = advertisementUrl(tc.route)
+
+			filterDiscoveryAdvertisement(document, advertisementBaseUrl, options, assembly(), quietLogger())
+
+			for key, want := range generated {
+				got, ok := document[key]
+				if !ok {
+					t.Errorf("%s missing, want the generated %v", key, want)
+					continue
+				}
+				if !equalJson(t, got, want) {
+					t.Errorf("%s = %v, want the generated %v", key, got, want)
+				}
+			}
+		})
+	}
+
+	t.Run("jwt request uri off withdraws a custom request_uri_parameter_supported", func(t *testing.T) {
+		t.Parallel()
+
+		options := config_options.NewWicketOptions()
+		options.Endpoints.EnableJwtRequestUri = false
+		options.Discovery.CustomEntries = map[string]any{wicket.DiscoveryRequestUriParameterSupported: true}
+		document := generatedDocument(false)
+		document[wicket.DiscoveryRequestParameterSupported] = true
+		document[wicket.DiscoveryRequestUriParameterSupported] = true
+
+		filterDiscoveryAdvertisement(document, advertisementBaseUrl, options, assembly(), quietLogger())
+
+		if got, ok := document[wicket.DiscoveryRequestUriParameterSupported]; ok {
+			t.Errorf("%s = %v, want it withdrawn", wicket.DiscoveryRequestUriParameterSupported, got)
+		}
+		if _, ok := document[wicket.DiscoveryRequestParameterSupported]; !ok {
+			t.Errorf("%s missing, want it kept while authorize is on", wicket.DiscoveryRequestParameterSupported)
+		}
+	})
+}
+
+// TestFilterDiscoveryAdvertisementWithdrawsSwitchesBeforeTheGrantRules pins
+// the order of the rules: the switch rule withdraws a custom endpoint entry
+// before the device_code and CIBA grant rules look for that endpoint, so the
+// grant leaves a custom grant list even though the entry pointed at a
+// registered route or at an external URL.
+func TestFilterDiscoveryAdvertisementWithdrawsSwitchesBeforeTheGrantRules(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name        string
+		disable     func(*config_options.EndpointsOptions)
+		endpointKey string
+		route       string
+		grant       string
+	}{
+		{
+			name:        "device authorization",
+			disable:     func(e *config_options.EndpointsOptions) { e.EnableDeviceAuthorizationEndpoint = false },
+			endpointKey: wicket.DiscoveryDeviceAuthorizationEndpoint,
+			route:       wicket.ProtocolRoutePathsDeviceAuthorization,
+			grant:       wicket.GrantTypeDeviceCode,
+		},
+		{
+			name:        "backchannel authentication",
+			disable:     func(e *config_options.EndpointsOptions) { e.EnableBackchannelAuthenticationEndpoint = false },
+			endpointKey: wicket.DiscoveryBackchannelAuthenticationEndpoint,
+			route:       wicket.ProtocolRoutePathsBackchannelAuthentication,
+			grant:       wicket.GrantTypeBackchannelAuthentication,
+		},
+	} {
+		for shape, entry := range map[string]struct{ custom, document string }{
+			"local relative": {custom: "~/" + tc.route, document: advertisementUrl(tc.route)},
+			"external":       {custom: "https://elsewhere.example/" + tc.route, document: "https://elsewhere.example/" + tc.route},
+		} {
+			t.Run(tc.name+" with "+shape+" custom endpoint", func(t *testing.T) {
+				t.Parallel()
+
+				grants := []any{wicket.GrantTypeAuthorizationCode, tc.grant, wicket.GrantTypeRefreshToken}
+				options := config_options.NewWicketOptions()
+				options.Discovery.ShowGrantTypes = false
+				tc.disable(options.Endpoints)
+				options.Discovery.CustomEntries = map[string]any{
+					tc.endpointKey:                      entry.custom,
+					wicket.DiscoveryGrantTypesSupported: grants,
+				}
+				document := generatedDocument(false)
+				document[tc.endpointKey] = entry.document
+				document[wicket.DiscoveryGrantTypesSupported] = slices.Clone(grants)
+				paths := append(slices.Clone(registeredEndpointPaths), "/"+wicket.ProtocolRoutePathsDeviceAuthorization)
+
+				filterDiscoveryAdvertisement(document, advertisementBaseUrl, options, discoveryAssembly{endpointPaths: paths}, quietLogger())
+
+				if got, ok := document[tc.endpointKey]; ok {
+					t.Errorf("%s = %v, want it withdrawn", tc.endpointKey, got)
+				}
+				want := []any{wicket.GrantTypeAuthorizationCode, wicket.GrantTypeRefreshToken}
+				if got := document[wicket.DiscoveryGrantTypesSupported]; !equalJson(t, got, want) {
+					t.Errorf("grant types = %v, want %v", got, want)
+				}
+			})
+		}
+	}
+}
+
+// TestEndpointSwitchKeysCoverEveryEndpointSwitch keeps endpointSwitchKeys in
+// step with the generator and the options: every key is a generated key, and
+// every Endpoints.Enable* switch except the discovery one has exactly the
+// entries that read it.
+func TestEndpointSwitchKeysCoverEveryEndpointSwitch(t *testing.T) {
+	t.Parallel()
+
+	for _, entry := range endpointSwitchKeys {
+		for _, key := range entry.keys {
+			if _, ok := generatedDiscoveryKeys[key]; !ok {
+				t.Errorf("endpointSwitchKeys holds %q which is not in generatedDiscoveryKeys", key)
+			}
+		}
+	}
+
+	allOn := func() *config_options.EndpointsOptions {
+		endpoints := &config_options.EndpointsOptions{}
+		value := reflect.ValueOf(endpoints).Elem()
+		for i := 0; i < value.NumField(); i++ {
+			if value.Field(i).Kind() == reflect.Bool {
+				value.Field(i).SetBool(true)
+			}
+		}
+		return endpoints
+	}
+	for i, entry := range endpointSwitchKeys {
+		if !entry.enabled(allOn()) {
+			t.Errorf("endpointSwitchKeys[%d] %v reports disabled with every switch on", i, entry.keys)
+		}
+	}
+
+	fields := reflect.TypeOf(config_options.EndpointsOptions{})
+	for i := 0; i < fields.NumField(); i++ {
+		field := fields.Field(i)
+		if field.Type.Kind() != reflect.Bool || !strings.HasPrefix(field.Name, "Enable") || field.Name == "EnableDiscoveryEndpoint" {
+			continue
+		}
+		endpoints := allOn()
+		reflect.ValueOf(endpoints).Elem().Field(i).SetBool(false)
+		disabled := 0
+		for _, entry := range endpointSwitchKeys {
+			if !entry.enabled(endpoints) {
+				disabled++
+			}
+		}
+		if disabled != 1 {
+			t.Errorf("%s off disables %d endpointSwitchKeys entries, want exactly 1", field.Name, disabled)
+		}
+	}
+}
+
+func TestFilterDiscoveryAdvertisementDropsTheCibaGrantWithoutItsEndpoint(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name   string
+		list   any
+		want   any
+		enable bool
+	}{
+		{
+			name: "custom list decoded from configuration",
+			list: []any{wicket.GrantTypeAuthorizationCode, wicket.GrantTypeBackchannelAuthentication, 7},
+			want: []any{wicket.GrantTypeAuthorizationCode, 7},
+		},
+		{
+			name: "string list",
+			list: []string{wicket.GrantTypeBackchannelAuthentication, wicket.GrantTypeRefreshToken},
+			want: []string{wicket.GrantTypeRefreshToken},
+		},
+		{
+			name:   "endpoint switched on keeps the grant",
+			list:   []string{wicket.GrantTypeBackchannelAuthentication, wicket.GrantTypeRefreshToken},
+			want:   []string{wicket.GrantTypeBackchannelAuthentication, wicket.GrantTypeRefreshToken},
+			enable: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			options := config_options.NewWicketOptions()
+			options.Discovery.ShowGrantTypes = false
+			options.Endpoints.EnableBackchannelAuthenticationEndpoint = tc.enable
+			options.Discovery.CustomEntries = map[string]any{wicket.DiscoveryGrantTypesSupported: tc.list}
+			document := generatedDocument(false)
+			document[wicket.DiscoveryGrantTypesSupported] = tc.list
+			if !tc.enable {
+				delete(document, wicket.DiscoveryBackchannelAuthenticationEndpoint)
+			}
+
+			filterDiscoveryAdvertisement(document, advertisementBaseUrl, options, discoveryAssembly{
+				endpointPaths: slices.Clone(registeredEndpointPaths),
+			}, quietLogger())
+
+			if got := document[wicket.DiscoveryGrantTypesSupported]; !equalJson(t, got, tc.want) {
+				t.Errorf("grant types = %v, want %v", got, tc.want)
 			}
 		})
 	}

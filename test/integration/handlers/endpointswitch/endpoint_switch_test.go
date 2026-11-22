@@ -695,60 +695,67 @@ func TestSwitchingOneEndpointOffLeavesTheOthersServing(t *testing.T) {
 	}
 }
 
-// Known limitation, to be fixed in the discovery filter: the filter keeps a
-// host's custom entry by where its value points and does not look at the
-// endpoint switch. With an endpoint switched off, a custom entry under the
-// endpoint's own key that points back at this server's route therefore stays
-// in the document although the route answers 404. Update this test together
-// with the filter.
-func TestEndpointSwitchKnownLimitationSwitchedOffCustomEndpointEntryIsStillAdvertised(t *testing.T) {
+// With an endpoint switched off, a host's custom entry under the endpoint's
+// own key is not advertised, whether it points back at this server's route
+// (relative or absolute) or at an absolute URL elsewhere: the key is
+// withdrawn while the switch is off, and the local route answers 404.
+func TestEndpointSwitchSwitchedOffCustomEndpointEntryIsNotAdvertised(t *testing.T) {
 	for _, group := range switchedGroups() {
 		for name, entry := range map[string]func(fixture *switchFixture) string{
-			"relative path": func(*switchFixture) string { return "~" + group.keyPath },
-			"absolute URL":  func(fixture *switchFixture) string { return fixture.TestServer.URL + group.keyPath },
+			"relative path":     func(*switchFixture) string { return "~" + group.keyPath },
+			"absolute URL":      func(fixture *switchFixture) string { return fixture.TestServer.URL + group.keyPath },
+			"external absolute": func(*switchFixture) string { return "https://elsewhere.example" + group.keyPath },
 		} {
 			t.Run(group.key+"/"+name, func(t *testing.T) {
 				fixture := newSwitchPipeline()
-				request := call{method: http.MethodPost, path: "", contentType: formType}
+				request := call{method: http.MethodPost, path: fixture.TestServer.URL + group.keyPath, contentType: formType}
 
 				// Switch on: the route serves, and the document carries the
 				// generated value.
 				document := fixture.discovery(t)
 				generated := gjson.Get(document, group.key)
 				require.Equal(t, fixture.TestServer.URL+group.keyPath, generated.String(), "discovery: %s", document)
-				request.path = generated.String()
 				require.NotEqual(t, http.StatusNotFound, fixture.send(t, request).status)
 
 				group.toggle(fixture.Options.Endpoints, false)
 				fixture.Options.Discovery.CustomEntries[group.key] = entry(fixture)
 
 				document = fixture.discovery(t)
-				advertised := gjson.Get(document, group.key)
-				require.True(t, advertised.Exists(), "discovery: %s", document)
-				require.Equal(t, fixture.TestServer.URL+group.keyPath, advertised.String())
+				require.False(t, gjson.Get(document, group.key).Exists(), "discovery: %s", document)
 
-				request.path = advertised.String()
 				requireNotFound(t, fixture.send(t, request))
 			})
 		}
 	}
 }
 
-// Known limitation, to be fixed in the discovery filter: the filter has no
-// rule for the capability keys that the generator writes only while the
-// authorize or backchannel authentication endpoint is on. With the endpoint
-// switched off, a host's custom entries under those keys therefore enter the
-// document. Update this test together with the filter.
-func TestEndpointSwitchKnownLimitationSwitchedOffCustomCapabilityEntriesAreStillAdvertised(t *testing.T) {
+// With an endpoint switched off, a host's custom entries under the capability
+// keys that the generator writes only while the endpoint is on are not
+// advertised either.
+func TestEndpointSwitchSwitchedOffCustomCapabilityEntriesAreNotAdvertised(t *testing.T) {
 	for name, tt := range map[string]struct {
+		setup   func(options *config_options.WicketOptions)
 		toggle  func(endpoints *config_options.EndpointsOptions)
 		entries map[string]any
 	}{
 		"authorize": {
-			toggle: func(endpoints *config_options.EndpointsOptions) { endpoints.EnableAuthorizeEndpoint = false },
+			setup: func(options *config_options.WicketOptions) { options.Endpoints.EnableJwtRequestUri = true },
+			toggle: func(endpoints *config_options.EndpointsOptions) {
+				endpoints.EnableAuthorizeEndpoint = false
+			},
 			entries: map[string]any{
 				"request_parameter_supported":                 true,
 				"request_object_signing_alg_values_supported": []string{"RS256"},
+				"request_uri_parameter_supported":             true,
+			},
+		},
+		"jwt request uri": {
+			setup: func(options *config_options.WicketOptions) { options.Endpoints.EnableJwtRequestUri = true },
+			toggle: func(endpoints *config_options.EndpointsOptions) {
+				endpoints.EnableJwtRequestUri = false
+			},
+			entries: map[string]any{
+				"request_uri_parameter_supported": true,
 			},
 		},
 		"backchannel authentication": {
@@ -760,9 +767,24 @@ func TestEndpointSwitchKnownLimitationSwitchedOffCustomCapabilityEntriesAreStill
 				"backchannel_user_code_parameter_supported":  true,
 			},
 		},
+		"end session": {
+			setup: func(options *config_options.WicketOptions) { options.ServerSideSessions.Enabled = true },
+			toggle: func(endpoints *config_options.EndpointsOptions) {
+				endpoints.EnableEndSessionEndpoint = false
+			},
+			entries: map[string]any{
+				"frontchannel_logout_supported":         true,
+				"frontchannel_logout_session_supported": true,
+				"backchannel_logout_supported":          true,
+				"backchannel_logout_session_supported":  true,
+			},
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			fixture := newSwitchPipeline()
+			if tt.setup != nil {
+				tt.setup(fixture.Options)
+			}
 
 			// Switch on: the generator writes every one of these keys.
 			document := fixture.discovery(t)
@@ -777,12 +799,13 @@ func TestEndpointSwitchKnownLimitationSwitchedOffCustomCapabilityEntriesAreStill
 				require.False(t, gjson.Get(document, key).Exists(), "%s present: %s", key, document)
 			}
 
+			// Switch off, with custom entries: the keys stay absent.
 			for key, value := range tt.entries {
 				fixture.Options.Discovery.CustomEntries[key] = value
 			}
 			document = fixture.discovery(t)
 			for key := range tt.entries {
-				require.True(t, gjson.Get(document, key).Exists(), "%s missing: %s", key, document)
+				require.False(t, gjson.Get(document, key).Exists(), "%s present: %s", key, document)
 			}
 		})
 	}
