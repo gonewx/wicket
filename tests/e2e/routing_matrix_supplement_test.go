@@ -2,6 +2,7 @@ package e2e_test
 
 import (
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strings"
 	"testing"
@@ -46,6 +47,25 @@ var blockedFinalStatuses = map[string]struct{}{
 	"blocked-rewrite":     {},
 	"blocked-backfill":    {},
 	"rolled-back-blocked": {},
+}
+
+// normalizeLandingPaths splits a raw wicket_landing_path cell into the landing
+// paths it actually names. The cell holds zero or more project-relative paths
+// separated by ";". By evidence-repository convention a lone "-" is a
+// placeholder meaning "no landing path", exactly like an empty cell, so every
+// segment is trimmed and both empty segments and "-" sentinels are dropped.
+// The remaining paths are returned in their original order. Every landing
+// check in this package goes through here so "-" and "" never diverge.
+func normalizeLandingPaths(raw string) []string {
+	var paths []string
+	for _, segment := range strings.Split(raw, ";") {
+		segment = strings.TrimSpace(segment)
+		if segment == "" || segment == "-" {
+			continue
+		}
+		paths = append(paths, segment)
+	}
+	return paths
 }
 
 // routingMatrixRow is one row of the synthesized final view: a base-matrix row
@@ -171,7 +191,7 @@ func applyRoutingMatrixRegressionFulfillments(t *testing.T, path string, rows []
 			t.Fatalf("%s row %d moves gois_path %q to non-disposed status %q", base, rowNo+2, gois, status)
 		}
 		landing := strings.TrimSpace(record[landingIndex])
-		if landing == "" || landing == "-" {
+		if len(normalizeLandingPaths(landing)) == 0 {
 			t.Fatalf("%s row %d fulfills gois_path %q but names no landing path", base, rowNo+2, gois)
 		}
 		note := strings.TrimSpace(record[noteIndex])
@@ -231,7 +251,7 @@ func applyRoutingMatrixExclusions(t *testing.T, path string, rows []routingMatri
 		if _, exclusion := exclusionFinalStatuses[status]; !exclusion {
 			t.Fatalf("%s row %d moves gois_path %q to non-exclusion status %q", base, rowNo+2, gois, status)
 		}
-		if landing := strings.TrimSpace(record[landingIndex]); landing != "" && landing != "-" {
+		if landing := strings.TrimSpace(record[landingIndex]); len(normalizeLandingPaths(landing)) > 0 {
 			t.Fatalf("%s row %d excludes gois_path %q but carries landing path %q", base, rowNo+2, gois, landing)
 		}
 		note := strings.TrimSpace(record[noteIndex])
@@ -286,10 +306,109 @@ func applyRoutingMatrixSupplement(t *testing.T, path string, rows []routingMatri
 			t.Fatalf("%s row %d transitions gois_path %q to non-disposed status %q", base, rowNo+2, gois, status)
 		}
 		landing := strings.TrimSpace(record[landingIndex])
-		if landing == "" || landing == "-" {
+		if len(normalizeLandingPaths(landing)) == 0 {
 			t.Fatalf("%s row %d disposes gois_path %q but names no landing path", base, rowNo+2, gois)
 		}
 		rows[idx].FinalStatus = status
 		rows[idx].LandingPath = landing
+	}
+}
+
+func TestNormalizeLandingPaths(t *testing.T) {
+	cases := []struct {
+		name string
+		raw  string
+		want []string
+	}{
+		{name: "empty", raw: "", want: nil},
+		{name: "lone sentinel", raw: "-", want: nil},
+		{name: "padded sentinel", raw: " - ", want: nil},
+		{name: "single path", raw: " a_test.go ", want: []string{"a_test.go"}},
+		{name: "multiple paths keep order", raw: "a_test.go; b_test.go", want: []string{"a_test.go", "b_test.go"}},
+		{name: "mixed sentinels and empty segments", raw: "-;a_test.go; ;-", want: []string{"a_test.go"}},
+		{name: "separator only", raw: ";", want: nil},
+		{name: "padded separators only", raw: " ; ; ", want: nil},
+		{name: "dash inside path is kept", raw: "a-b_test.go;-x_test.go", want: []string{"a-b_test.go", "-x_test.go"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := normalizeLandingPaths(tc.raw)
+			if len(tc.want) == 0 {
+				if len(got) != 0 {
+					t.Fatalf("normalizeLandingPaths(%q) = %q, want no paths", tc.raw, got)
+				}
+				return
+			}
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("normalizeLandingPaths(%q) = %q, want %q", tc.raw, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestCollectRoutingMatrixLandingPaths(t *testing.T) {
+	backed := routingMatrixRow{GoisPath: "backed_test.go", FinalStatus: "migrated", LandingPath: "landing_test.go"}
+	cases := []struct {
+		name    string
+		rows    []routingMatrixRow
+		want    map[string]struct{}
+		wantErr string
+	}{
+		{
+			name: "disposed row with only sentinel",
+			rows: []routingMatrixRow{
+				backed,
+				{GoisPath: "dash_test.go", FinalStatus: "migrated", LandingPath: "-"},
+			},
+			wantErr: "names no landing path",
+		},
+		{
+			name: "undisposed row with sentinel",
+			rows: []routingMatrixRow{
+				backed,
+				{GoisPath: "blocked_test.go", FinalStatus: "blocked-rewrite", LandingPath: "-"},
+			},
+			want: map[string]struct{}{"landing_test.go": {}},
+		},
+		{
+			name: "undisposed row with real path",
+			rows: []routingMatrixRow{
+				backed,
+				{GoisPath: "blocked_test.go", FinalStatus: "blocked-rewrite", LandingPath: "a_test.go"},
+			},
+			wantErr: "under undisposed status",
+		},
+		{
+			name: "only undisposed sentinel rows",
+			rows: []routingMatrixRow{
+				{GoisPath: "blocked_test.go", FinalStatus: "blocked-rewrite", LandingPath: "-"},
+			},
+			wantErr: "names no landing paths",
+		},
+		{
+			name: "disposed row with mixed paths and sentinel",
+			rows: []routingMatrixRow{
+				backed,
+				{GoisPath: "multi_test.go", FinalStatus: "migrated", LandingPath: "a_test.go; -; b_test.go"},
+			},
+			want: map[string]struct{}{"landing_test.go": {}, "a_test.go": {}, "b_test.go": {}},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := collectRoutingMatrixLandingPaths(tc.rows)
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("collectRoutingMatrixLandingPaths error = %v, want one containing %q", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("collectRoutingMatrixLandingPaths: %v", err)
+			}
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("collectRoutingMatrixLandingPaths = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }
