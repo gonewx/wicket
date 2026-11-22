@@ -121,10 +121,14 @@ type Root struct {
 	st_UnnamedOptionsManager__google_Options                  uint8
 	f_PostConfigureOptions__google_Options                    options2.PostConfigureOptions[*google.Options]
 	st_PostConfigureOptions__google_Options                   uint8
+	f_ValidateOptions__google_Options                         options2.ValidateOptions[*google.Options]
+	st_ValidateOptions__google_Options                        uint8
 	f_UnnamedOptionsManager__facebook_Options                 options2.Options[*facebook.Options]
 	st_UnnamedOptionsManager__facebook_Options                uint8
 	f_PostConfigureOptions__facebook_Options                  options2.PostConfigureOptions[*facebook.Options]
 	st_PostConfigureOptions__facebook_Options                 uint8
+	f_ValidateOptions__facebook_Options                       options2.ValidateOptions[*facebook.Options]
+	st_ValidateOptions__facebook_Options                      uint8
 	f_UnnamedOptionsManager__jwt_Options                      options2.Options[*jwt.Options]
 	st_UnnamedOptionsManager__jwt_Options                     uint8
 	f_NoopClaimsTransformation                                auth.ClaimsTransformation
@@ -241,8 +245,10 @@ func NewRoot() (root *Root, err error) {
 	r.get_UnnamedOptionsManager__core_Options()
 	r.get_UnnamedOptionsManager__google_Options()
 	r.get_PostConfigureOptions__google_Options()
+	r.get_ValidateOptions__google_Options()
 	r.get_UnnamedOptionsManager__facebook_Options()
 	r.get_PostConfigureOptions__facebook_Options()
+	r.get_ValidateOptions__facebook_Options()
 	r.get_UnnamedOptionsManager__jwt_Options()
 	r.get_NoopClaimsTransformation()
 	r.get_ConfigureOptions__auth_Options()
@@ -1002,6 +1008,30 @@ func (r *Root) get_PostConfigureOptions__google_Options() options2.PostConfigure
 	return v
 }
 
+func (r *Root) get_ValidateOptions__google_Options() options2.ValidateOptions[*google.Options] {
+	if r.st_ValidateOptions__google_Options == 2 {
+		return r.f_ValidateOptions__google_Options
+	}
+	if r.st_ValidateOptions__google_Options == 1 {
+		panic(godi.CircularDependencyError("ValidateOptions__google_Options"))
+	}
+	r.st_ValidateOptions__google_Options = 1
+	defer func() {
+		if r.st_ValidateOptions__google_Options != 2 {
+			r.st_ValidateOptions__google_Options = 0
+		}
+	}()
+	v := (func(p godi.Provider) options2.ValidateOptions[*google.Options] {
+		return options2.NewValidateOptions(wicket.GoogleAuthenticationScheme,
+			func(o *google.Options) error { return o.Validate() },
+			options2.DefaultValidationFailureMessage)
+	})(r)
+	r.f_ValidateOptions__google_Options = v
+	r.disp.TrackAny(v)
+	r.st_ValidateOptions__google_Options = 2
+	return v
+}
+
 func (r *Root) get_UnnamedOptionsManager__facebook_Options() options2.Options[*facebook.Options] {
 	if r.st_UnnamedOptionsManager__facebook_Options == 2 {
 		return r.f_UnnamedOptionsManager__facebook_Options
@@ -1040,6 +1070,30 @@ func (r *Root) get_PostConfigureOptions__facebook_Options() options2.PostConfigu
 	r.f_PostConfigureOptions__facebook_Options = v
 	r.disp.TrackAny(v)
 	r.st_PostConfigureOptions__facebook_Options = 2
+	return v
+}
+
+func (r *Root) get_ValidateOptions__facebook_Options() options2.ValidateOptions[*facebook.Options] {
+	if r.st_ValidateOptions__facebook_Options == 2 {
+		return r.f_ValidateOptions__facebook_Options
+	}
+	if r.st_ValidateOptions__facebook_Options == 1 {
+		panic(godi.CircularDependencyError("ValidateOptions__facebook_Options"))
+	}
+	r.st_ValidateOptions__facebook_Options = 1
+	defer func() {
+		if r.st_ValidateOptions__facebook_Options != 2 {
+			r.st_ValidateOptions__facebook_Options = 0
+		}
+	}()
+	v := (func(p godi.Provider) options2.ValidateOptions[*facebook.Options] {
+		return options2.NewValidateOptions(wicket.FacebookAuthenticationScheme,
+			func(o *facebook.Options) error { return o.Validate() },
+			options2.DefaultValidationFailureMessage)
+	})(r)
+	r.f_ValidateOptions__facebook_Options = v
+	r.disp.TrackAny(v)
+	r.st_ValidateOptions__facebook_Options = 2
 	return v
 }
 
@@ -2875,12 +2929,20 @@ func (r *Root) PostConfigureOptions__google_Options() options2.PostConfigureOpti
 	return r.get_PostConfigureOptions__google_Options()
 }
 
+func (r *Root) ValidateOptions__google_Options() options2.ValidateOptions[*google.Options] {
+	return r.get_ValidateOptions__google_Options()
+}
+
 func (r *Root) UnnamedOptionsManager__facebook_Options() options2.Options[*facebook.Options] {
 	return r.get_UnnamedOptionsManager__facebook_Options()
 }
 
 func (r *Root) PostConfigureOptions__facebook_Options() options2.PostConfigureOptions[*facebook.Options] {
 	return r.get_PostConfigureOptions__facebook_Options()
+}
+
+func (r *Root) ValidateOptions__facebook_Options() options2.ValidateOptions[*facebook.Options] {
+	return r.get_ValidateOptions__facebook_Options()
 }
 
 func (r *Root) UnnamedOptionsManager__jwt_Options() options2.Options[*jwt.Options] {
@@ -3115,6 +3177,8 @@ func (r *Root) GetService(t reflect.Type) any {
 		return r.get_PostConfigureOptions__google_Options()
 	case reflect.TypeFor[options2.OptionsMonitor[*google.Options]]():
 		return r.NewOptionsMonitor__google_Options()
+	case reflect.TypeFor[options2.ValidateOptions[*google.Options]]():
+		return r.get_ValidateOptions__google_Options()
 	case reflect.TypeFor[options2.Options[*facebook.Options]]():
 		return r.get_UnnamedOptionsManager__facebook_Options()
 	case reflect.TypeFor[options2.OptionsFactory[*facebook.Options]]():
@@ -3123,6 +3187,8 @@ func (r *Root) GetService(t reflect.Type) any {
 		return r.get_PostConfigureOptions__facebook_Options()
 	case reflect.TypeFor[options2.OptionsMonitor[*facebook.Options]]():
 		return r.NewOptionsMonitor__facebook_Options()
+	case reflect.TypeFor[options2.ValidateOptions[*facebook.Options]]():
+		return r.get_ValidateOptions__facebook_Options()
 	case reflect.TypeFor[options2.Options[*jwt.Options]]():
 		return r.get_UnnamedOptionsManager__jwt_Options()
 	case reflect.TypeFor[options2.OptionsFactory[*jwt.Options]]():
@@ -3433,6 +3499,8 @@ func (r *Root) IsService(t reflect.Type) bool {
 		return true
 	case reflect.TypeFor[options2.OptionsMonitor[*google.Options]]():
 		return true
+	case reflect.TypeFor[options2.ValidateOptions[*google.Options]]():
+		return true
 	case reflect.TypeFor[options2.Options[*facebook.Options]]():
 		return true
 	case reflect.TypeFor[options2.OptionsFactory[*facebook.Options]]():
@@ -3440,6 +3508,8 @@ func (r *Root) IsService(t reflect.Type) bool {
 	case reflect.TypeFor[options2.PostConfigureOptions[*facebook.Options]]():
 		return true
 	case reflect.TypeFor[options2.OptionsMonitor[*facebook.Options]]():
+		return true
+	case reflect.TypeFor[options2.ValidateOptions[*facebook.Options]]():
 		return true
 	case reflect.TypeFor[options2.Options[*jwt.Options]]():
 		return true
@@ -3808,6 +3878,8 @@ func (r *Root) GetKeyedServices(t reflect.Type, key any) []any {
 			return []any{r.get_PostConfigureOptions__google_Options()}
 		case reflect.TypeFor[options2.OptionsMonitor[*google.Options]]():
 			return []any{r.NewOptionsMonitor__google_Options()}
+		case reflect.TypeFor[options2.ValidateOptions[*google.Options]]():
+			return []any{r.get_ValidateOptions__google_Options()}
 		case reflect.TypeFor[options2.Options[*facebook.Options]]():
 			return []any{r.get_UnnamedOptionsManager__facebook_Options()}
 		case reflect.TypeFor[options2.OptionsFactory[*facebook.Options]]():
@@ -3816,6 +3888,8 @@ func (r *Root) GetKeyedServices(t reflect.Type, key any) []any {
 			return []any{r.get_PostConfigureOptions__facebook_Options()}
 		case reflect.TypeFor[options2.OptionsMonitor[*facebook.Options]]():
 			return []any{r.NewOptionsMonitor__facebook_Options()}
+		case reflect.TypeFor[options2.ValidateOptions[*facebook.Options]]():
+			return []any{r.get_ValidateOptions__facebook_Options()}
 		case reflect.TypeFor[options2.Options[*jwt.Options]]():
 			return []any{r.get_UnnamedOptionsManager__jwt_Options()}
 		case reflect.TypeFor[options2.OptionsFactory[*jwt.Options]]():
@@ -4184,6 +4258,8 @@ func (s *scope) GetService(t reflect.Type) any {
 		return s.root.get_PostConfigureOptions__google_Options()
 	case reflect.TypeFor[options2.OptionsMonitor[*google.Options]]():
 		return s.NewOptionsMonitor__google_Options()
+	case reflect.TypeFor[options2.ValidateOptions[*google.Options]]():
+		return s.root.get_ValidateOptions__google_Options()
 	case reflect.TypeFor[options2.Options[*facebook.Options]]():
 		return s.root.get_UnnamedOptionsManager__facebook_Options()
 	case reflect.TypeFor[options2.OptionsFactory[*facebook.Options]]():
@@ -4192,6 +4268,8 @@ func (s *scope) GetService(t reflect.Type) any {
 		return s.root.get_PostConfigureOptions__facebook_Options()
 	case reflect.TypeFor[options2.OptionsMonitor[*facebook.Options]]():
 		return s.NewOptionsMonitor__facebook_Options()
+	case reflect.TypeFor[options2.ValidateOptions[*facebook.Options]]():
+		return s.root.get_ValidateOptions__facebook_Options()
 	case reflect.TypeFor[options2.Options[*jwt.Options]]():
 		return s.root.get_UnnamedOptionsManager__jwt_Options()
 	case reflect.TypeFor[options2.OptionsFactory[*jwt.Options]]():
@@ -4502,6 +4580,8 @@ func (s *scope) IsService(t reflect.Type) bool {
 		return true
 	case reflect.TypeFor[options2.OptionsMonitor[*google.Options]]():
 		return true
+	case reflect.TypeFor[options2.ValidateOptions[*google.Options]]():
+		return true
 	case reflect.TypeFor[options2.Options[*facebook.Options]]():
 		return true
 	case reflect.TypeFor[options2.OptionsFactory[*facebook.Options]]():
@@ -4509,6 +4589,8 @@ func (s *scope) IsService(t reflect.Type) bool {
 	case reflect.TypeFor[options2.PostConfigureOptions[*facebook.Options]]():
 		return true
 	case reflect.TypeFor[options2.OptionsMonitor[*facebook.Options]]():
+		return true
+	case reflect.TypeFor[options2.ValidateOptions[*facebook.Options]]():
 		return true
 	case reflect.TypeFor[options2.Options[*jwt.Options]]():
 		return true
@@ -4856,6 +4938,8 @@ func (s *scope) GetKeyedServices(t reflect.Type, key any) []any {
 			return []any{s.root.get_PostConfigureOptions__google_Options()}
 		case reflect.TypeFor[options2.OptionsMonitor[*google.Options]]():
 			return []any{s.NewOptionsMonitor__google_Options()}
+		case reflect.TypeFor[options2.ValidateOptions[*google.Options]]():
+			return []any{s.root.get_ValidateOptions__google_Options()}
 		case reflect.TypeFor[options2.Options[*facebook.Options]]():
 			return []any{s.root.get_UnnamedOptionsManager__facebook_Options()}
 		case reflect.TypeFor[options2.OptionsFactory[*facebook.Options]]():
@@ -4864,6 +4948,8 @@ func (s *scope) GetKeyedServices(t reflect.Type, key any) []any {
 			return []any{s.root.get_PostConfigureOptions__facebook_Options()}
 		case reflect.TypeFor[options2.OptionsMonitor[*facebook.Options]]():
 			return []any{s.NewOptionsMonitor__facebook_Options()}
+		case reflect.TypeFor[options2.ValidateOptions[*facebook.Options]]():
+			return []any{s.root.get_ValidateOptions__facebook_Options()}
 		case reflect.TypeFor[options2.Options[*jwt.Options]]():
 			return []any{s.root.get_UnnamedOptionsManager__jwt_Options()}
 		case reflect.TypeFor[options2.OptionsFactory[*jwt.Options]]():
@@ -6282,12 +6368,20 @@ func (s *scope) PostConfigureOptions__google_Options() options2.PostConfigureOpt
 	return s.root.get_PostConfigureOptions__google_Options()
 }
 
+func (s *scope) ValidateOptions__google_Options() options2.ValidateOptions[*google.Options] {
+	return s.root.get_ValidateOptions__google_Options()
+}
+
 func (s *scope) UnnamedOptionsManager__facebook_Options() options2.Options[*facebook.Options] {
 	return s.root.get_UnnamedOptionsManager__facebook_Options()
 }
 
 func (s *scope) PostConfigureOptions__facebook_Options() options2.PostConfigureOptions[*facebook.Options] {
 	return s.root.get_PostConfigureOptions__facebook_Options()
+}
+
+func (s *scope) ValidateOptions__facebook_Options() options2.ValidateOptions[*facebook.Options] {
+	return s.root.get_ValidateOptions__facebook_Options()
 }
 
 func (s *scope) UnnamedOptionsManager__jwt_Options() options2.Options[*jwt.Options] {

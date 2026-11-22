@@ -19,7 +19,8 @@ func NewChallengeProperties() *ChallengeProperties {
 }
 
 func (cp *ChallengeProperties) AccessType() string {
-	return cp.GetParameter(AccessTypeKey).(string)
+	v, _ := cp.GetParameter(AccessTypeKey).(string)
+	return v
 }
 
 func (cp *ChallengeProperties) SetAccessType(accessType string) {
@@ -27,7 +28,8 @@ func (cp *ChallengeProperties) SetAccessType(accessType string) {
 }
 
 func (cp *ChallengeProperties) ApprovalPrompt() string {
-	return cp.GetParameter(ApprovalPromptKey).(string)
+	v, _ := cp.GetParameter(ApprovalPromptKey).(string)
+	return v
 }
 
 func (cp *ChallengeProperties) SetApprovalPrompt(approvalPrompt string) {
@@ -35,7 +37,8 @@ func (cp *ChallengeProperties) SetApprovalPrompt(approvalPrompt string) {
 }
 
 func (cp *ChallengeProperties) IncludeGrantedScopes() bool {
-	return cp.GetParameter(IncludeGrantedScopesKey).(bool)
+	v, _ := cp.GetParameter(IncludeGrantedScopesKey).(bool)
+	return v
 }
 
 func (cp *ChallengeProperties) SetIncludeGrantedScopes(includeGrantedScopes bool) {
@@ -43,7 +46,8 @@ func (cp *ChallengeProperties) SetIncludeGrantedScopes(includeGrantedScopes bool
 }
 
 func (cp *ChallengeProperties) LoginHint() string {
-	return cp.GetParameter(LoginHintKey).(string)
+	v, _ := cp.GetParameter(LoginHintKey).(string)
+	return v
 }
 
 func (cp *ChallengeProperties) SetLoginHint(loginHint string) {
@@ -51,7 +55,8 @@ func (cp *ChallengeProperties) SetLoginHint(loginHint string) {
 }
 
 func (cp *ChallengeProperties) Prompt() string {
-	return cp.GetParameter(PromptParameterKey).(string)
+	v, _ := cp.GetParameter(PromptParameterKey).(string)
+	return v
 }
 
 func (cp *ChallengeProperties) SetPrompt(prompt string) {
