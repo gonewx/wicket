@@ -241,6 +241,13 @@ func registerCore() {
 	godi.AddTransientFactory[optspkg.OptionsMonitor[*google.Options]](&r, func(p godi.Provider) optspkg.OptionsMonitor[*google.Options] {
 		return optspkg.NewOptionsMonitor[*google.Options](godi.GetRequired[optspkg.OptionsFactory[*google.Options]](p))
 	})
+	// Fail fast on missing credentials for the default Google scheme; other
+	// names (including the default options name) are not validated here.
+	godi.AddSingletonFactory[optspkg.ValidateOptions[*google.Options]](&r, func(p godi.Provider) optspkg.ValidateOptions[*google.Options] {
+		return optspkg.NewValidateOptions(wicket.GoogleAuthenticationScheme,
+			func(o *google.Options) error { return o.Validate() },
+			optspkg.DefaultValidationFailureMessage)
+	})
 	godi.AddKeyedTransientFactory[auth.Handler](&r, wicket.GoogleAuthenticationScheme, func(p godi.Provider) auth.Handler {
 		if provider := godi.GetRequired[*ServerConfig](p).AuthenticationHandlerProvider(wicket.GoogleAuthenticationScheme); provider != nil {
 			if h := provider(p); h != nil {
@@ -260,6 +267,13 @@ func registerCore() {
 	})
 	godi.AddTransientFactory[optspkg.OptionsMonitor[*facebook.Options]](&r, func(p godi.Provider) optspkg.OptionsMonitor[*facebook.Options] {
 		return optspkg.NewOptionsMonitor[*facebook.Options](godi.GetRequired[optspkg.OptionsFactory[*facebook.Options]](p))
+	})
+	// Fail fast on missing credentials for the default Facebook scheme; other
+	// names (including the default options name) are not validated here.
+	godi.AddSingletonFactory[optspkg.ValidateOptions[*facebook.Options]](&r, func(p godi.Provider) optspkg.ValidateOptions[*facebook.Options] {
+		return optspkg.NewValidateOptions(wicket.FacebookAuthenticationScheme,
+			func(o *facebook.Options) error { return o.Validate() },
+			optspkg.DefaultValidationFailureMessage)
 	})
 	godi.AddKeyedTransientFactory[auth.Handler](&r, wicket.FacebookAuthenticationScheme, func(p godi.Provider) auth.Handler {
 		if provider := godi.GetRequired[*ServerConfig](p).AuthenticationHandlerProvider(wicket.FacebookAuthenticationScheme); provider != nil {

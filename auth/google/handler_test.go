@@ -4,13 +4,17 @@
 package google_test
 
 import (
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gonewx/wicket/auth"
 	"github.com/gonewx/wicket/auth/google"
@@ -48,10 +52,17 @@ func newTestOptions(configure func(*google.Options)) *google.Options {
 	return opts
 }
 
+// fixedClock pins the handler's time source so tests never read the wall clock.
+type fixedClock struct {
+	at time.Time
+}
+
+func (c fixedClock) Now() time.Time { return c.at }
+
 func newTestHandler(opts *google.Options) *google.Handler {
 	mon := &staticOptionsMonitor{opts: opts}
 	logger := slog.Default()
-	clock := svcimpl.SystemClock{}
+	clock := fixedClock{at: time.Date(2026, 11, 22, 12, 0, 0, 0, time.UTC)}
 	return google.NewHandler(mon, logger, clock)
 }
 
@@ -169,6 +180,26 @@ func TestGoogleChallengeProperties(t *testing.T) {
 			cp := google.NewChallengeProperties()
 			tc.setup(cp)
 			tc.check(t, cp)
+		})
+	}
+}
+
+func TestGoogleChallengePropertiesMissingKeys(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]func(*testing.T, *google.ChallengeProperties){
+		"access type":            func(t *testing.T, cp *google.ChallengeProperties) { assert.Empty(t, cp.AccessType()) },
+		"approval prompt":        func(t *testing.T, cp *google.ChallengeProperties) { assert.Empty(t, cp.ApprovalPrompt()) },
+		"include granted scopes": func(t *testing.T, cp *google.ChallengeProperties) { assert.False(t, cp.IncludeGrantedScopes()) },
+		"login hint":             func(t *testing.T, cp *google.ChallengeProperties) { assert.Empty(t, cp.LoginHint()) },
+		"prompt":                 func(t *testing.T, cp *google.ChallengeProperties) { assert.Empty(t, cp.Prompt()) },
+	}
+
+	for name, check := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			cp := google.NewChallengeProperties()
+			assert.NotPanics(t, func() { check(t, cp) })
 		})
 	}
 }
@@ -343,12 +374,166 @@ func TestGoogleBuildChallengeUrl(t *testing.T) {
 	}
 }
 
+func TestGoogleBuildChallengeUrlErrors(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct {
+		configure       func(*google.Options)
+		properties      func() *auth.Properties
+		wantErrContains string
+	}{
+		"empty authorization endpoint": {
+			configure:       func(o *google.Options) { o.SetAuthorizationEndpoint("") },
+			properties:      func() *auth.Properties { return auth.NewProperties() },
+			wantErrContains: "authorization endpoint",
+		},
+		"relative authorization endpoint": {
+			configure:       func(o *google.Options) { o.SetAuthorizationEndpoint("/auth") },
+			properties:      func() *auth.Properties { return auth.NewProperties() },
+			wantErrContains: "authorization endpoint",
+		},
+		"login hint of wrong type": {
+			properties: func() *auth.Properties {
+				p := auth.NewProperties()
+				p.SetParameter(google.LoginHintKey, 123)
+				return p
+			},
+			wantErrContains: google.LoginHintKey,
+		},
+		"prompt of wrong type": {
+			properties: func() *auth.Properties {
+				p := auth.NewProperties()
+				p.SetParameter(google.PromptParameterKey, true)
+				return p
+			},
+			wantErrContains: google.PromptParameterKey,
+		},
+		"approval prompt of wrong type": {
+			properties: func() *auth.Properties {
+				p := auth.NewProperties()
+				p.SetParameter(google.ApprovalPromptKey, 1)
+				return p
+			},
+			wantErrContains: google.ApprovalPromptKey,
+		},
+		"access type of wrong type": {
+			properties: func() *auth.Properties {
+				p := auth.NewProperties()
+				p.SetParameter(google.AccessTypeKey, []string{"offline"})
+				return p
+			},
+			wantErrContains: google.AccessTypeKey,
+		},
+		"scope as string": {
+			properties: func() *auth.Properties {
+				p := auth.NewProperties()
+				p.SetParameter(oauth.ScopeKey, "openid email")
+				return p
+			},
+			wantErrContains: oauth.ScopeKey,
+		},
+		"include granted scopes as string": {
+			properties: func() *auth.Properties {
+				p := auth.NewProperties()
+				p.SetParameter(google.IncludeGrantedScopesKey, "true")
+				return p
+			},
+			wantErrContains: google.IncludeGrantedScopesKey,
+		},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			opts := newTestOptions(tc.configure)
+			h := newTestHandler(opts)
+			initHandler(t, h)
+
+			challengeUrl, err := h.BuildChallengeUrl(tc.properties(), "http://testhost/signin-google")
+			require.Error(t, err)
+			assert.Empty(t, challengeUrl)
+			assert.Contains(t, err.Error(), tc.wantErrContains)
+			assert.True(t, strings.HasPrefix(err.Error(), "google: "), "error %q lacks google prefix", err.Error())
+		})
+	}
+}
+
+func TestGoogleBuildChallengeUrlNilParameterFallsBack(t *testing.T) {
+	t.Parallel()
+
+	opts := newTestOptions(nil)
+	h := newTestHandler(opts)
+	initHandler(t, h)
+
+	p := auth.NewProperties()
+	p.SetParameter(google.LoginHintKey, nil)
+	p.Items[google.LoginHintKey] = "item@example.com"
+
+	challengeUrl, err := h.BuildChallengeUrl(p, "http://testhost/signin-google")
+	require.NoError(t, err)
+	parsed, err := url.Parse(challengeUrl)
+	require.NoError(t, err)
+	assert.Equal(t, "item@example.com", parsed.Query().Get(google.LoginHintKey))
+}
+
+func TestGoogleBuildChallengeUrlPkce(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct {
+		usePkce bool
+	}{
+		"pkce enabled":             {usePkce: true},
+		"pkce disabled by default": {usePkce: false},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			opts := newTestOptions(func(o *google.Options) {
+				if tc.usePkce {
+					o.SetUsePkce(true)
+				}
+			})
+			h := newTestHandler(opts)
+			initHandler(t, h)
+
+			challengeUrl, err := h.BuildChallengeUrl(auth.NewProperties(), "http://testhost/signin-google")
+			require.NoError(t, err)
+			parsed, err := url.Parse(challengeUrl)
+			require.NoError(t, err)
+			q := parsed.Query()
+
+			stateProps := opts.StateDataFormat().Unprotect(q.Get("state"))
+			require.NotNil(t, stateProps)
+
+			if !tc.usePkce {
+				assert.False(t, q.Has(oauth.CodeChallengeKey))
+				assert.False(t, q.Has(oauth.CodeChallengeMethodKey))
+				assert.NotContains(t, stateProps.Items, oauth.CodeVerifierKey)
+				return
+			}
+
+			verifier := stateProps.Items[oauth.CodeVerifierKey]
+			require.NotEmpty(t, verifier)
+			raw, err := base64.RawURLEncoding.DecodeString(verifier)
+			require.NoError(t, err)
+			assert.Len(t, raw, 32)
+
+			sum := sha256.Sum256([]byte(verifier))
+			assert.Equal(t, base64.RawURLEncoding.EncodeToString(sum[:]), q.Get(oauth.CodeChallengeKey))
+			assert.Equal(t, oauth.CodeChallengeMethodS256, q.Get(oauth.CodeChallengeMethodKey))
+		})
+	}
+}
+
 func TestGoogleCreateTicket(t *testing.T) {
 	t.Parallel()
 
 	tests := map[string]struct {
 		userinfoStatus  int
 		userinfoPayload map[string]any
+		rawBody         *string
+		configure       func(*google.Options)
 		wantErr         bool
 		wantErrContains string
 		checkTicket     func(*testing.T, *auth.Ticket)
@@ -396,13 +581,96 @@ func TestGoogleCreateTicket(t *testing.T) {
 			wantErr:         true,
 			wantErrContains: "500",
 		},
-		"handles empty userinfo gracefully": {
+		"rejects empty userinfo object": {
 			userinfoStatus:  http.StatusOK,
 			userinfoPayload: map[string]any{},
+			wantErr:         true,
+			wantErrContains: "user id",
+		},
+		"rejects empty userinfo body": {
+			userinfoStatus:  http.StatusOK,
+			rawBody:         ptr(""),
+			wantErr:         true,
+			wantErrContains: "empty",
+		},
+		"rejects non-JSON userinfo body": {
+			userinfoStatus:  http.StatusOK,
+			rawBody:         ptr("<html>not json</html>"),
+			wantErr:         true,
+			wantErrContains: "JSON object",
+		},
+		"rejects JSON array userinfo body": {
+			userinfoStatus:  http.StatusOK,
+			rawBody:         ptr(`[{"id":"u1"}]`),
+			wantErr:         true,
+			wantErrContains: "JSON object",
+		},
+		"rejects JSON null userinfo body": {
+			userinfoStatus:  http.StatusOK,
+			rawBody:         ptr("null"),
+			wantErr:         true,
+			wantErrContains: "JSON object",
+		},
+		"rejects userinfo without id": {
+			userinfoStatus:  http.StatusOK,
+			userinfoPayload: map[string]any{"name": "No Id"},
+			wantErr:         true,
+			wantErrContains: "user id",
+		},
+		"rejects userinfo with empty id": {
+			userinfoStatus:  http.StatusOK,
+			userinfoPayload: map[string]any{"id": ""},
+			wantErr:         true,
+			wantErrContains: "user id",
+		},
+		"rejects userinfo with null id": {
+			userinfoStatus:  http.StatusOK,
+			rawBody:         ptr(`{"id":null,"name":"Null Id"}`),
+			wantErr:         true,
+			wantErrContains: "user id",
+		},
+		"rejects userinfo with numeric id": {
+			userinfoStatus:  http.StatusOK,
+			rawBody:         ptr(`{"id":123}`),
+			wantErr:         true,
+			wantErrContains: "user id",
+		},
+		"rejects userinfo with boolean id": {
+			userinfoStatus:  http.StatusOK,
+			rawBody:         ptr(`{"id":true}`),
+			wantErr:         true,
+			wantErrContains: "user id",
+		},
+		"rejects userinfo with object id": {
+			userinfoStatus:  http.StatusOK,
+			rawBody:         ptr(`{"id":{}}`),
+			wantErr:         true,
+			wantErrContains: "user id",
+		},
+		"rejects userinfo whose first duplicate id is empty": {
+			userinfoStatus:  http.StatusOK,
+			rawBody:         ptr(`{"id":"","id":"u1"}`),
+			wantErr:         true,
+			wantErrContains: "user id",
+		},
+		"accepts remapped name identifier claim action": {
+			userinfoStatus: http.StatusOK,
+			rawBody:        ptr(`{"sub":"s1"}`),
+			configure: func(o *google.Options) {
+				o.SetClaimActions([]oauth.ClaimAction{oauth.NewJsonKeyClaimAction(claimspkg.NameIdentifier, "sub")})
+			},
 			checkTicket: func(t *testing.T, ticket *auth.Ticket) {
 				require.NotNil(t, ticket)
-				assert.Equal(t, "Google", ticket.Scheme)
+				claim := ticket.Principal.FindFirst(claimspkg.NameIdentifier)
+				require.NotNil(t, claim)
+				assert.Equal(t, "s1", claim.Value)
 			},
+		},
+		"rejects oversized userinfo body": {
+			userinfoStatus:  http.StatusOK,
+			rawBody:         ptr(`{"id":"u1","pad":"` + strings.Repeat("a", 1<<20) + `"}`),
+			wantErr:         true,
+			wantErrContains: "exceeds",
 		},
 		"ticket has correct authentication scheme": {
 			userinfoStatus: http.StatusOK,
@@ -423,6 +691,10 @@ func TestGoogleCreateTicket(t *testing.T) {
 			mockGoogle := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(tc.userinfoStatus)
+				if tc.rawBody != nil {
+					_, _ = w.Write([]byte(*tc.rawBody))
+					return
+				}
 				body, _ := json.Marshal(tc.userinfoPayload)
 				_, _ = w.Write(body)
 			}))
@@ -430,6 +702,9 @@ func TestGoogleCreateTicket(t *testing.T) {
 
 			opts := newTestOptions(func(o *google.Options) {
 				o.SetBackchannelHttpHandler(mockTransport(mockGoogle.URL))
+				if tc.configure != nil {
+					tc.configure(o)
+				}
 			})
 
 			h := newTestHandler(opts)
@@ -444,6 +719,8 @@ func TestGoogleCreateTicket(t *testing.T) {
 			ticket, err := h.CreateTicket(identity, props, tokens)
 			if tc.wantErr {
 				require.Error(t, err)
+				assert.Nil(t, ticket)
+				assert.True(t, strings.HasPrefix(err.Error(), "google: "), "error %q lacks google prefix", err.Error())
 				if tc.wantErrContains != "" {
 					assert.Contains(t, err.Error(), tc.wantErrContains)
 				}
@@ -455,6 +732,72 @@ func TestGoogleCreateTicket(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestGoogleCreateTicketBackchannelFailure(t *testing.T) {
+	t.Parallel()
+
+	failing := mockTransportFunc(func(*http.Request) (*http.Response, error) {
+		return nil, errors.New("backchannel unavailable")
+	})
+
+	opts := newTestOptions(func(o *google.Options) {
+		o.SetBackchannelHttpHandler(failing)
+	})
+	h := newTestHandler(opts)
+	initHandler(t, h)
+
+	identity := claimspkg.NewClaimsIdentity(claimspkg.WithAuthenticationType("Google"))
+	tokens := &oauth.TokenResponse{AccessToken: "tok", TokenType: "Bearer"}
+	ticket, err := h.CreateTicket(identity, auth.NewProperties(), tokens)
+	require.Error(t, err)
+	assert.Nil(t, ticket)
+	assert.True(t, strings.HasPrefix(err.Error(), "google: "), "error %q lacks google prefix", err.Error())
+}
+
+func TestGoogleExchangeCodeSendsPkceVerifier(t *testing.T) {
+	t.Parallel()
+
+	var postedForm url.Values
+	mockToken := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := r.ParseForm(); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		postedForm = r.PostForm
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"access_token":"at","token_type":"Bearer","expires_in":3600}`))
+	}))
+	defer mockToken.Close()
+
+	opts := newTestOptions(func(o *google.Options) {
+		o.SetUsePkce(true)
+		o.SetBackchannelHttpHandler(mockTransport(mockToken.URL))
+	})
+	h := newTestHandler(opts)
+	initHandler(t, h)
+
+	redirectUri := "http://testhost/signin-google"
+	challengeUrl, err := h.BuildChallengeUrl(auth.NewProperties(), redirectUri)
+	require.NoError(t, err)
+	parsed, err := url.Parse(challengeUrl)
+	require.NoError(t, err)
+	codeChallenge := parsed.Query().Get(oauth.CodeChallengeKey)
+	require.NotEmpty(t, codeChallenge)
+
+	props := opts.StateDataFormat().Unprotect(parsed.Query().Get("state"))
+	require.NotNil(t, props)
+	require.Contains(t, props.Items, oauth.CodeVerifierKey)
+
+	_, err = h.ExchangeCode(oauthcore.NewCodeExchangeContext(props, "auth-code", redirectUri))
+	require.NoError(t, err)
+
+	require.NotNil(t, postedForm)
+	verifier := postedForm.Get(oauth.CodeVerifierKey)
+	require.NotEmpty(t, verifier)
+	sum := sha256.Sum256([]byte(verifier))
+	assert.Equal(t, codeChallenge, base64.RawURLEncoding.EncodeToString(sum[:]))
+	assert.NotContains(t, props.Items, oauth.CodeVerifierKey)
 }
 
 func TestGoogleHandlerConstruction(t *testing.T) {
@@ -613,3 +956,5 @@ func TestGoogleClaimActionsMappings(t *testing.T) {
 		})
 	}
 }
+
+func ptr(s string) *string { return &s }
