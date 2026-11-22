@@ -20,6 +20,14 @@ func NewMiddleware(logger *slog.Logger, router EndpointRouter) *Middleware {
 	return &Middleware{logger: logger, router: router}
 }
 
+// closeLogger returns the injected logger, or slog.Default when none was injected.
+func (m *Middleware) closeLogger() *slog.Logger {
+	if m.logger != nil {
+		return m.logger
+	}
+	return slog.Default()
+}
+
 func (m *Middleware) Use(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		parent := ScopeFrom(r.Context())
@@ -28,7 +36,7 @@ func (m *Middleware) Use(next http.Handler) http.Handler {
 			return
 		}
 		scope := parent.CreateScope()
-		defer scope.Close()
+		defer closeRequestScope(scope, m.closeLogger, r)
 
 		if httpAccessor, ok := godi.Get[accessor.HttpContextAccessor](scope); ok {
 			httpAccessor.SetRequest(r)
