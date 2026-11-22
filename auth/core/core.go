@@ -5,6 +5,7 @@ package core
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -227,6 +228,11 @@ func NewService(schemes auth.SchemeProvider, handlers auth.HandlerProvider) *Ser
 }
 
 func (s *Service) Authenticate(r *http.Request, w http.ResponseWriter, scheme string) (*auth.Result, error) {
+	if scheme == "" {
+		if def := s.schemes.GetDefaultAuthenticateScheme(); def != nil {
+			scheme = def.Name
+		}
+	}
 	handler, err := s.handlers.GetHandler(r, w, scheme)
 	if err != nil || handler == nil {
 		return auth.NoResult(), err
@@ -235,6 +241,11 @@ func (s *Service) Authenticate(r *http.Request, w http.ResponseWriter, scheme st
 }
 
 func (s *Service) Challenge(r *http.Request, w http.ResponseWriter, scheme string, properties *auth.Properties) error {
+	if scheme == "" {
+		if def := s.schemes.GetDefaultChallengeScheme(); def != nil {
+			scheme = def.Name
+		}
+	}
 	handler, err := s.handlers.GetHandler(r, w, scheme)
 	if err != nil || handler == nil {
 		return err
@@ -243,6 +254,11 @@ func (s *Service) Challenge(r *http.Request, w http.ResponseWriter, scheme strin
 }
 
 func (s *Service) Forbid(r *http.Request, w http.ResponseWriter, scheme string, properties *auth.Properties) error {
+	if scheme == "" {
+		if def := s.schemes.GetDefaultForbidScheme(); def != nil {
+			scheme = def.Name
+		}
+	}
 	handler, err := s.handlers.GetHandler(r, w, scheme)
 	if err != nil || handler == nil {
 		return err
@@ -305,6 +321,13 @@ func ResultFromContext(ctx context.Context) *auth.Result {
 // when empty, it terminates the request with a 500 so the failure surfaces
 // rather than falling through to a bare 404.
 func Middleware(provider auth.SchemeProvider, logger *slog.Logger, failurePath string) func(http.Handler) http.Handler {
+	// Wiring diagnostics for the request-handler dispatch are deduplicated per
+	// middleware instance, each cause tracked on its own: a missing scope and a
+	// missing HandlerProvider warn once each, a handler missing the
+	// auth.RequestHandler contract once per scheme. They are constant wiring
+	// errors, so warning on every request would only flood the log.
+	var missingScopeOnce, missingHandlersOnce sync.Once
+	var contractWarned sync.Map // scheme name -> struct{}
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if scheme := provider.GetDefaultAuthenticateScheme(); scheme != nil {
@@ -342,46 +365,60 @@ func Middleware(provider auth.SchemeProvider, logger *slog.Logger, failurePath s
 			// pipeline; a processing failure — a leg that owns the request but
 			// cannot complete it — terminates the request with a definite
 			// failure response so it never falls through to a bare 404.
+			// A missing request scope or HandlerProvider, and a resolved
+			// handler missing the auth.RequestHandler contract, also pass
+			// through; each is warned once per middleware instance (the
+			// contract warning once per scheme) rather than on every request.
 			if schemes, err := provider.GetRequestHandlerSchemes(); err != nil {
 				logWarn(logger, "request-handler scheme enumeration failed", "", err)
 			} else if len(schemes) > 0 {
-				if scope := hosting.ScopeFrom(r.Context()); scope != nil {
-					if handlers, ok := godi.Get[auth.HandlerProvider](scope); ok && handlers != nil {
-						for _, scheme := range schemes {
-							handler, err := handlers.GetHandler(r, w, scheme.Name)
-							if err != nil {
-								logWarn(logger, "request-handler resolution failed", scheme.Name, err)
-								continue
-							}
-							if handler == nil {
-								continue
-							}
-							requestHandler, ok := handler.(auth.RequestHandler)
-							if !ok {
+				if scope := hosting.ScopeFrom(r.Context()); scope == nil {
+					missingScopeOnce.Do(func() {
+						logWarn(logger, "request-handler dispatch skipped", "",
+							errors.New("request has no service scope"))
+					})
+				} else if handlers, ok := godi.Get[auth.HandlerProvider](scope); !ok || handlers == nil {
+					missingHandlersOnce.Do(func() {
+						logWarn(logger, "request-handler dispatch skipped", "",
+							errors.New("request scope has no auth.HandlerProvider"))
+					})
+				} else {
+					for _, scheme := range schemes {
+						handler, err := handlers.GetHandler(r, w, scheme.Name)
+						if err != nil {
+							logWarn(logger, "request-handler resolution failed", scheme.Name, err)
+							continue
+						}
+						if handler == nil {
+							continue
+						}
+						requestHandler, ok := handler.(auth.RequestHandler)
+						if !ok {
+							if _, warned := contractWarned.LoadOrStore(scheme.Name, struct{}{}); !warned {
 								logWarn(logger, "request-handler contract not implemented", scheme.Name,
 									fmt.Errorf("handler type %T does not implement auth.RequestHandler", handler))
-								continue
 							}
-							if !requestHandler.ShouldHandleRequest() {
-								continue
-							}
-							handled, err := requestHandler.HandleRequest()
-							if err != nil {
-								logWarn(logger, "request-handler processing failed", scheme.Name, err)
-							}
-							// A handled leg wrote its own response, so it
-							// short-circuits regardless of any post-write error
-							// and must not be written over. An unhandled leg
-							// that errored owns the request but could not
-							// complete it, so it terminates with a definite
-							// failure response rather than falling through.
-							if handled {
-								return
-							}
-							if err != nil {
-								writeExternalFailure(w, r, failurePath)
-								return
-							}
+							continue
+						}
+						if !requestHandler.ShouldHandleRequest() {
+							continue
+						}
+						handled, err := requestHandler.HandleRequest()
+						if err != nil {
+							logWarn(logger, "request-handler processing failed", scheme.Name, err)
+						}
+						// A handled leg wrote its own response, so it
+						// short-circuits regardless of any post-write error
+						// and must not be written over. An unhandled leg
+						// that errored owns the request but could not
+						// complete it, so it terminates with a definite
+						// failure response rather than falling through.
+						if handled {
+							return
+						}
+						if err != nil {
+							writeExternalFailure(w, r, failurePath)
+							return
 						}
 					}
 				}

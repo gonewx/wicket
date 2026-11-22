@@ -4,13 +4,16 @@
 package core
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/gonewx/wicket"
 	"github.com/gonewx/wicket/auth"
+	authevents "github.com/gonewx/wicket/auth/core/events"
 	"github.com/gonewx/wicket/test/common"
 )
 
@@ -211,5 +214,95 @@ func TestValidateCorrelationIdRejectsMissingCookie(t *testing.T) {
 	}
 	if valid {
 		t.Fatal("expected correlation validation to fail when the cookie is absent")
+	}
+}
+
+// failingRemoteOverride is an auth.RemoteHandlerOverride whose remote
+// authenticate step always fails, driving HandleRequest into the
+// RemoteFailure event path.
+type failingRemoteOverride struct{}
+
+func (failingRemoteOverride) HandleRemoteAuthenticate() (*auth.HandleRequestResult, error) {
+	return nil, errors.New("token exchange failed")
+}
+
+func (failingRemoteOverride) CreateEvents() any { return NewRemoteEvents[*RemoteOptions]() }
+
+// TestHandleRequestRemoteFailureClearedWithoutResult covers a RemoteFailure
+// event that clears Failure without setting a Result: no ticket is available,
+// so HandleRequest must return an InvalidOperationException error (leaving the
+// middleware to write the external failure response) instead of dereferencing
+// the nil ticket.
+func TestHandleRequestRemoteFailureClearedWithoutResult(t *testing.T) {
+	t.Parallel()
+
+	clock := common.NewMockSystemClock()
+	req := httptest.NewRequest(http.MethodGet, "http://example.com/signin-ext", nil)
+	rec := httptest.NewRecorder()
+	h := newCorrelationTestHandler(clock, req, rec)
+	h.Options.SetCallbackPath("/signin-ext")
+	h.Scheme = auth.NewScheme("ext", "handler")
+	h.remoteOverride = failingRemoteOverride{}
+	eventCalled := false
+	h.Handler.Events = &RemoteEvents[*RemoteOptions]{
+		OnRemoteFailure: func(ctx *authevents.RemoteFailureContext[*RemoteOptions]) error {
+			eventCalled = true
+			ctx.Failure = nil
+			return nil
+		},
+	}
+
+	var (
+		handled bool
+		err     error
+	)
+	func() {
+		defer func() {
+			if r := recover(); r != nil {
+				t.Fatalf("HandleRequest panicked: %v", r)
+			}
+		}()
+		handled, err = h.HandleRequest()
+	}()
+
+	if !eventCalled {
+		t.Fatal("expected the RemoteFailure event to run")
+	}
+	if handled {
+		t.Fatal("expected HandleRequest to report the request as not handled")
+	}
+	if err == nil {
+		t.Fatal("expected an error when no authentication ticket is available")
+	}
+	if !errors.Is(err, wicket.InvalidOperationException) {
+		t.Fatalf("expected error wrapping InvalidOperationException, got %v", err)
+	}
+}
+
+// TestHandleAuthenticateEmptySignInSchemeFails covers a remote handler with no
+// sign-in scheme: it must return the remote-authenticate failure result
+// directly instead of handing the empty scheme to the service, which would
+// fall back to the default authenticate scheme — possibly this remote scheme
+// itself — and re-enter the handler without bound. The request carries no
+// scope, so reaching the service at all would surface as an error here.
+func TestHandleAuthenticateEmptySignInSchemeFails(t *testing.T) {
+	t.Parallel()
+
+	req := httptest.NewRequest(http.MethodGet, "http://example.com/", nil)
+	h := newCorrelationTestHandler(common.NewMockSystemClock(), req, httptest.NewRecorder())
+	h.Scheme = auth.NewScheme("ext", "handler")
+	if h.SignInScheme() != "" {
+		t.Fatalf("expected an empty sign-in scheme, got %q", h.SignInScheme())
+	}
+
+	result, err := h.HandleAuthenticate()
+	if err != nil {
+		t.Fatalf("HandleAuthenticate returned error: %v", err)
+	}
+	if result == nil || result.Failure == nil {
+		t.Fatalf("expected a failure result, got %+v", result)
+	}
+	if !strings.Contains(result.Failure.Error(), "does not directly support AuthenticateAsync") {
+		t.Fatalf("unexpected failure: %v", result.Failure)
 	}
 }
