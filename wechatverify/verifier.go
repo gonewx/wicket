@@ -26,6 +26,11 @@ import (
 // different response shapes.
 const DefaultEndpoint = "https://api.weixin.qq.com/sns/oauth2/access_token"
 
+// minAppSecretLength is the shortest application secret NewVerifier accepts.
+// Real secrets are far longer; the floor exists so that redacting the secret
+// out of error text cannot become a side channel that reveals it.
+const minAppSecretLength = 16
+
 // defaultTimeout bounds a single exchange when the caller supplies no client
 // of its own.
 const defaultTimeout = 10 * time.Second
@@ -78,9 +83,12 @@ type Config struct {
 	// AppID is the mobile application identifier. Required.
 	AppID string
 
-	// AppSecret is the application secret. Required. It travels in the
-	// request query string, which is why every error path in this package
-	// is redacted before it reaches a caller.
+	// AppSecret is the application secret. Required, and at least
+	// minAppSecretLength (16) bytes long. It travels in the request query
+	// string, which is why every error path in this package is redacted
+	// before it reaches a caller. A very short value would make that
+	// redaction shred unrelated error text and, worse, let the pattern of
+	// what got replaced hint at the secret, so it is refused outright.
 	AppSecret string
 
 	// Endpoint overrides DefaultEndpoint. Empty means DefaultEndpoint.
@@ -190,6 +198,10 @@ func NewVerifier(cfg Config) (Verifier, error) {
 	}
 	if cfg.AppSecret == "" {
 		return nil, fmt.Errorf("%w: application secret is not configured", ErrUnavailable)
+	}
+	if len(cfg.AppSecret) < minAppSecretLength {
+		return nil, fmt.Errorf("%w: application secret is shorter than %d bytes",
+			ErrUnavailable, minAppSecretLength)
 	}
 
 	endpoint := cfg.Endpoint

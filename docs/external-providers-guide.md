@@ -406,7 +406,7 @@ wicket 提供两类「后端直调验证能力」，机制不同，适用场景�
 | 字段 | 类型 | 说明 |
 |------|------|------|
 | `AppID` | `string` | 移动应用标识。**必填**，缺失时 `NewVerifier` 返回 `ErrUnavailable` |
-| `AppSecret` | `string` | 应用密钥。**必填**，同上 |
+| `AppSecret` | `string` | 应用密钥。**必填**，同上；且长度**不少于 16 字节**，过短时 `NewVerifier` 返回 `ErrUnavailable`（错误文本不含密钥）。过短的密钥会让脱敏把无关错误文本撕碎，被替换的位置本身也构成反推密钥的侧信道 |
 | `Endpoint` | `string` | 覆盖默认端点；留空取 `DefaultEndpoint` |
 | `HTTPClient` | `*http.Client` | 覆盖内建客户端；留空时按 `Timeout` 构造 |
 | `Timeout` | `time.Duration` | 内建客户端超时（默认 10 秒），提供 `HTTPClient` 时忽略 |
@@ -427,14 +427,19 @@ type VerifiedIdentity struct {
 
 ### 错误类别
 
-四个 sentinel 用 `errors.Is` 判别；厂商原始返回码用 `errors.As` 取 `*VendorError` 详情。
+五个 sentinel 用 `errors.Is` 判别；厂商原始返回码用 `errors.As` 取 `*VendorError` 详情。
 
 | Sentinel | 触发条件 |
 |------|------|
-| `ErrInvalidCredential` | code 已使用 / 无效 / 过期、应用密钥或标识不匹配、缺少 code，**以及任何无法识别的非零返回码** |
+| `ErrMisconfigured` | 厂商拒绝**本方**应用标识或密钥：40013（AppID 无效）、40125（AppSecret 无效）、40001（凭据不匹配）。用户的 code 没有问题，需运维介入。此类错误**同时满足** `ErrInvalidCredential`，只判后者的旧代码行为不变 |
+| `ErrInvalidCredential` | code 已使用 / 无效 / 过期、缺少 code、上述配置类码，**以及任何无法识别的非零返回码** |
 | `ErrRetryable` | 传输失败、上游 5xx、服务繁忙、频率超限 |
-| `ErrMalformedResponse` | 响应体无法解码、返回码为 0 但缺少标识、非预期的 4xx 状态 |
-| `ErrUnavailable` | 未配置 `AppID` 或 `AppSecret`；`Endpoint` 形态非法；请求无法构造 |
+| `ErrMalformedResponse` | 响应体无法解码（且无法从中读出非零返回码）、返回码为 0 但缺少标识、非预期的 4xx 状态 |
+| `ErrUnavailable` | 未配置 `AppID` 或 `AppSecret`；`AppSecret` 短于 16 字节；`Endpoint` 形态非法；请求无法构造 |
+
+`*VendorError` 的 `Unwrap` 签名为 `Unwrap() []error`：配置类码同时展开为 `ErrMisconfigured` 与 `ErrInvalidCredential`。因此 `errors.Unwrap(vendorErr)` 返回 `nil`，判别请一律用 `errors.Is` / `errors.As`。
+
+**返回码形态容忍**：`errcode` 接受 JSON 整数与内容为严格十进制整数的 JSON 字符串（如 `"40029"`），`null` 视同缺省；小数、指数、溢出值、空串、带符号或补零的零、对象、数组等一律使响应判为 `ErrMalformedResponse`——只有精确的 `0` 或 `"0"` 才会进入成功路径。响应中其他字段类型漂移（如 `"expires_in":"7200"`）导致整体解码失败时，会再单独读取 `errcode` / `errmsg`：读出非零码仍按厂商码分类返回 `*VendorError`（`errmsg` 不是字符串时 `Msg` 为空），否则判 `ErrMalformedResponse`，**不会签发身份**。
 
 `ErrRetryable` 另覆盖 HTTP 429 / 408——网关级限流与超时与厂商侧 45011 / -1 是同一类瞬时条件。
 
@@ -442,9 +447,11 @@ type VerifiedIdentity struct {
 
 无法识别的返回码归入 `ErrInvalidCredential` 是**刻意的收紧默认**：把一个读不懂的响应当成可重试条件，可能把一次拒绝重试成一次意外放行。
 
-### appsecret 不外泄
+### appsecret 与 code 不外泄
 
-密钥随请求 query 传输，因此包内所有对外文本都经过脱敏：错误信息、`Config.String()`、验证器的 `%v` 输出中密钥一律显示为 `[REDACTED]`。脱敏同时匹配密钥的**原始形态与 query 编码形态**——传输失败返回的 `*url.Error` 内嵌的是编码后的 URL，只匹配原文会让它整条漏过。
+密钥与用户的一次性授权 code 都随请求 query 传输，因此包内所有对外文本都经过脱敏：错误信息、`Config.String()`、验证器的 `%v` 输出中密钥一律显示为 `[REDACTED]`；每次 `Verify` 的错误文本（含 `VendorError.Msg`）还会把**当次 code** 一并替换为 `[REDACTED]`——code 在有效期内可被重放，泄漏到日志与泄漏密钥同样危险。脱敏同时匹配两者的**原始形态与 query 编码形态**——传输失败返回的 `*url.Error` 内嵌的是编码后的 URL，只匹配原文会让它整条漏过。脱敏先在原文中找出所有模式的全部匹配区间：密钥的区间无条件保留，与密钥区间重叠的 code 匹配一律丢弃（完全落在密钥内的部分本已被密钥占位符覆盖），其余相互重叠或相邻的区间合并，再单遍输出、每个合并区间写一个占位符。这样 code 既不能吃掉密钥的一部分而让其余部分以明文留下，也不能借"猜中密钥边界字节时占位符位置随之变化"逐字符确认密钥——密钥占位符的位置与 code 无关；已写入的占位符也不会被二次改写；先脱敏后截断，截断边界不会留下半截密钥或 code。
+
+code 不做长度校验：极短的 code 只会撕碎该次请求自身的错误文本；密钥区间优先、重叠的 code 匹配丢弃，保证密钥的任何部分都不会因此外泄，也不能借此逐字符猜测密钥（若 code 本身包含完整密钥，输出仍可能因猜中与否而不同，但这要求调用方已掌握整段密钥，不构成反推途径）。代价是：文本中 code 与密钥直接粘连（URL 中两者以 `&…=` 隔开，不会出现）时，code 与密钥重叠之外的部分可能可见。
 
 `Config` 另实现了 `json.Marshaler` 与 `slog.LogValuer`，因此 `json.Marshal(cfg)` 与结构化日志记录 `cfg` 输出的同样是 `[REDACTED]`；反序列化方向未做改动，配置仍可从 JSON 读入。
 
@@ -471,6 +478,10 @@ case err == nil:
         // 跨应用标识不可用，按业务策略处理
     }
     return lookupOrCreateUser(identity.Subject)
+case errors.Is(err, wechatverify.ErrMisconfigured):
+    // 本方 AppID / AppSecret 被厂商拒绝：告警运维，对用户返回 503
+    // 必须排在 ErrInvalidCredential 之前——配置类错误同时满足后者
+    return nil, status503(err)
 case errors.Is(err, wechatverify.ErrInvalidCredential):
     return nil, status401(err)
 case errors.Is(err, wechatverify.ErrRetryable):
@@ -543,7 +554,7 @@ type VerifiedPhone struct {
 | `ErrMalformedResponse` | 响应体无法解码；返回码为 `OK` 但缺手机号 |
 | `ErrUnavailable` | 未配置 `AppKey` / `AccessKeyID` / `AccessKeySecret`；`Endpoint` 形态非法；请求无法构造；**以及本方配置类厂商码**：`isv.RAM_PERMISSION_DENY`、`isv.FORBIDDEN_ACTION`、`isv.PRODUCT_UNSUBSCRIBE`、`isv.VERIFY_SCHEME_NOT_EXIST`、`SignatureDoesNotMatch`、`IncompleteSignature` |
 
-**配置类厂商码为何归 `ErrUnavailable` 而非 `ErrInvalidCredential`**：这些码说的是「本方凭据、权限或开通状态有问题」，与「用户的 token 无效」是两回事。归入前者会让消费方对着一个完全正常的用户返回 401，把一次运维故障藏在用户身上；归入 `ErrUnavailable` 仍然 fail-closed（无人被放行），但指对了原因。此处与微信能力的分类口径不同，是因为本厂商有权威码表可精确区分。
+**配置类厂商码为何归 `ErrUnavailable` 而非 `ErrInvalidCredential`**：这些码说的是「本方凭据、权限或开通状态有问题」，与「用户的 token 无效」是两回事。归入前者会让消费方对着一个完全正常的用户返回 401，把一次运维故障藏在用户身上；归入 `ErrUnavailable` 仍然 fail-closed（无人被放行），但指对了原因。微信能力对同类码的处理是新增 `ErrMisconfigured` 并**同时满足** `ErrInvalidCredential`（兼容既有判定）；本能力则直接归 `ErrUnavailable`，两者都 fail-closed 且都能让消费方单独识别配置故障，口径差异源于各自的兼容历史。
 
 无法识别的返回码归入 `ErrInvalidCredential` 是**刻意的收紧默认**：把一个读不懂的响应当成可重试条件，可能把一次拒绝重试成一次意外放行。唯一的放宽是未识别码**随失败 HTTP 状态到达**时：5xx / 429 / 408 说的是「厂商侧故障」而非「读不懂的拒绝」，此时按状态判 `ErrRetryable`，其余状态仍收紧。返回码采用**字符串全等**匹配，不做前缀归类——厂商的 `isv.` 前缀下同时存在凭据类与配置类两种语义，前缀归类必然把两者混为一谈。
 

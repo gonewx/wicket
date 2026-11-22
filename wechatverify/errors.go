@@ -4,9 +4,11 @@
 package wechatverify
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 )
 
@@ -18,6 +20,15 @@ var (
 	// codes also land here so an unrecognised response can never be mistaken
 	// for a transient condition and retried into an accidental success.
 	ErrInvalidCredential = errors.New("wechatverify: invalid credential")
+
+	// ErrMisconfigured means the provider rejected this side's own
+	// application identity or secret (vendor codes 40013, 40125, 40001).
+	// Nothing is wrong with the user's code; the configuration needs an
+	// operator. Every error that satisfies ErrMisconfigured also satisfies
+	// ErrInvalidCredential, so a consumer that only checks the latter keeps
+	// its previous behaviour; test for ErrMisconfigured first to tell the
+	// two apart.
+	ErrMisconfigured = errors.New("wechatverify: application identity or secret rejected by provider")
 
 	// ErrRetryable means the exchange failed for a condition that may clear
 	// on its own: transport failure, upstream 5xx, provider busy or rate
@@ -47,8 +58,8 @@ const (
 	codeRateLimited      = 45011
 )
 
-// VendorError carries the provider's raw return code and message alongside a
-// category sentinel, so a consumer can branch on the category yet still log or
+// VendorError carries the provider's raw return code and message alongside its
+// category sentinels, so a consumer can branch on the category yet still log or
 // surface the original detail.
 type VendorError struct {
 	// Code is the provider's numeric return code.
@@ -58,55 +69,162 @@ type VendorError struct {
 	// callers and every such path in this package is redacted rather than
 	// trusted.
 	Msg string
-	// category is the sentinel this code maps to.
-	category error
+	// categories are the sentinels this code maps to.
+	categories []error
 }
 
 func (e *VendorError) Error() string {
 	return fmt.Sprintf("wechatverify: provider returned errcode %d: %s", e.Code, e.Msg)
 }
 
-// Unwrap exposes the category sentinel so errors.Is(err, ErrInvalidCredential)
-// and errors.As(err, &vendorErr) both hold for the same value.
-func (e *VendorError) Unwrap() error { return e.category }
+// Unwrap exposes the category sentinels so errors.Is(err, ErrInvalidCredential)
+// and errors.As(err, &vendorErr) both hold for the same value. A configuration
+// code exposes both ErrMisconfigured and ErrInvalidCredential.
+//
+// Because Unwrap returns a slice, errors.Unwrap(vendorErr) yields nil; use
+// errors.Is and errors.As instead.
+func (e *VendorError) Unwrap() []error { return slices.Clone(e.categories) }
 
-// classifyVendorCode maps a provider return code onto a category sentinel.
+// classifyVendorCode maps a provider return code onto its category sentinels.
 // Unrecognised non-zero codes deliberately fall through to
 // ErrInvalidCredential: refusing an ambiguous response is the safe default.
-func classifyVendorCode(code int) error {
+func classifyVendorCode(code int) []error {
 	switch code {
 	case codeSystemBusy, codeRateLimited:
-		return ErrRetryable
-	case codeInvalidAppID, codeInvalidAppSecret, codeInvalidCredsPair,
-		codeInvalidCode, codeCodeAlreadyUsed, codeMissingCode:
-		return ErrInvalidCredential
+		return []error{ErrRetryable}
+	case codeInvalidAppID, codeInvalidAppSecret, codeInvalidCredsPair:
+		// The provider rejected this side's own identity. It is still a
+		// refusal, so ErrInvalidCredential holds too, but an operator alert
+		// can key on ErrMisconfigured without matching every bad user code.
+		return []error{ErrMisconfigured, ErrInvalidCredential}
+	case codeInvalidCode, codeCodeAlreadyUsed, codeMissingCode:
+		return []error{ErrInvalidCredential}
 	default:
-		return ErrInvalidCredential
+		return []error{ErrInvalidCredential}
 	}
 }
 
-// redactionPlaceholder replaces the application secret wherever it would
-// otherwise reach a caller.
+// redactionPlaceholder replaces a sensitive value wherever it would otherwise
+// reach a caller.
 const redactionPlaceholder = "[REDACTED]"
 
-// redactSecret strips every occurrence of secret from s. The request URL
-// carries the secret as a query parameter, so any text derived from a
-// transport error, a response echo, or a struct dump must pass through here
-// before it leaves the package.
+// redactor strips sensitive values from text bound for a caller. The request
+// URL carries both the application secret and the user's one-time code as
+// query parameters, so any text derived from a transport error, a response
+// echo, or a struct dump must pass through one before it leaves the package.
 //
-// The secret is stripped in both the form it was configured in and the form it
-// takes once query-encoded. Those two differ whenever the secret contains a
+// Each value is stripped in both the form it was supplied in and the form it
+// takes once query-encoded. Those two differ whenever the value contains a
 // character the encoder escapes, and it is the encoded form that appears in a
-// transport error — matching only the configured form would let exactly the
-// text this function exists to remove pass through untouched.
-func redactSecret(s, secret string) string {
-	if secret == "" {
+// transport error — matching only the supplied form would let exactly the text
+// this type exists to remove pass through untouched.
+//
+// The secret is protected and the other values are not trusted. The code is
+// chosen by whoever calls the consumer's login endpoint, so a code match that
+// overlaps a secret match is discarded rather than merged: merging would let
+// the placeholder grow past the secret exactly when a guessed code agreed with
+// the secret's boundary bytes, and comparing outputs would then confirm the
+// guess one character at a time. With overlaps discarded, where the secret's
+// placeholder falls never depends on the code. A code match lying wholly
+// inside the secret is covered by the secret's placeholder anyway.
+//
+// Every surviving match is located in the original text first, matches that
+// overlap or touch are merged into one span, and the text is then written out
+// in a single pass with one placeholder per merged span. Because matching only
+// ever looks at the original text, a placeholder already written is never
+// scanned again, so a value that happens to be a substring of the placeholder
+// cannot turn it into garbage.
+type redactor struct {
+	protected []string
+	others    []string
+}
+
+// newRedactor builds a redactor that protects secret and also strips others.
+// Empty values are ignored.
+func newRedactor(secret string, others ...string) redactor {
+	return redactor{
+		protected: redactionPatterns(secret),
+		others:    redactionPatterns(others...),
+	}
+}
+
+// redactionPatterns returns the supplied and query-encoded forms of values,
+// without empties or duplicates.
+func redactionPatterns(values ...string) []string {
+	patterns := make([]string, 0, 2*len(values))
+	for _, value := range values {
+		if value == "" {
+			continue
+		}
+		patterns = append(patterns, value, url.QueryEscape(value))
+	}
+	slices.Sort(patterns)
+	return slices.Compact(patterns)
+}
+
+// span is a half-open byte range [start, end) of text to be redacted.
+type span struct{ start, end int }
+
+// matchSpans returns every occurrence of every pattern in s, overlapping ones
+// included: the search resumes one byte after each match start rather than
+// after its end.
+func matchSpans(s string, patterns []string) []span {
+	var spans []span
+	for _, pattern := range patterns {
+		for from := 0; from < len(s); {
+			idx := strings.Index(s[from:], pattern)
+			if idx < 0 {
+				break
+			}
+			start := from + idx
+			spans = append(spans, span{start: start, end: start + len(pattern)})
+			from = start + 1
+		}
+	}
+	return spans
+}
+
+// apply returns s with every sensitive value replaced by the placeholder.
+func (r redactor) apply(s string) string {
+	spans := matchSpans(s, r.protected)
+	secretSpans := slices.Clone(spans)
+	for _, candidate := range matchSpans(s, r.others) {
+		overlapsSecret := slices.ContainsFunc(secretSpans, func(secret span) bool {
+			return candidate.start < secret.end && secret.start < candidate.end
+		})
+		if !overlapsSecret {
+			spans = append(spans, candidate)
+		}
+	}
+	if len(spans) == 0 {
 		return s
 	}
 
-	out := strings.ReplaceAll(s, secret, redactionPlaceholder)
-	if encoded := url.QueryEscape(secret); encoded != secret {
-		out = strings.ReplaceAll(out, encoded, redactionPlaceholder)
+	slices.SortFunc(spans, func(a, b span) int { return cmp.Compare(a.start, b.start) })
+
+	var out strings.Builder
+	out.Grow(len(s))
+	written := 0
+	current := spans[0]
+	flush := func() {
+		out.WriteString(s[written:current.start])
+		out.WriteString(redactionPlaceholder)
+		written = current.end
 	}
-	return out
+	for _, next := range spans[1:] {
+		if next.start <= current.end {
+			current.end = max(current.end, next.end)
+			continue
+		}
+		flush()
+		current = next
+	}
+	flush()
+	out.WriteString(s[written:])
+	return out.String()
+}
+
+// redactValues strips secret and others from s; see redactor.
+func redactValues(s, secret string, others ...string) string {
+	return newRedactor(secret, others...).apply(s)
 }

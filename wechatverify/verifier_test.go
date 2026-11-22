@@ -124,6 +124,11 @@ func TestVerifyExchangeOutcomes(t *testing.T) {
 		wantOpenID      string
 		wantScope       string
 		wantVendorError bool
+		// wantMisconfigured states whether ErrMisconfigured must hold. It
+		// is checked for every vendor error, so a credential code that
+		// starts matching it fails as loudly as a configuration code that
+		// stops.
+		wantMisconfigured bool
 	}{
 		"cross application identifier present": {
 			status:      http.StatusOK,
@@ -165,18 +170,20 @@ func TestVerifyExchangeOutcomes(t *testing.T) {
 			wantVendorError: true,
 		},
 		"application secret does not match": {
-			status:          http.StatusOK,
-			body:            fixtureSecretMismatch,
-			wantErr:         ErrInvalidCredential,
-			wantVendorCode:  40125,
-			wantVendorError: true,
+			status:            http.StatusOK,
+			body:              fixtureSecretMismatch,
+			wantErr:           ErrInvalidCredential,
+			wantVendorCode:    40125,
+			wantVendorError:   true,
+			wantMisconfigured: true,
 		},
 		"credential pair does not match": {
-			status:          http.StatusOK,
-			body:            fixtureCredsMismatch,
-			wantErr:         ErrInvalidCredential,
-			wantVendorCode:  40001,
-			wantVendorError: true,
+			status:            http.StatusOK,
+			body:              fixtureCredsMismatch,
+			wantErr:           ErrInvalidCredential,
+			wantVendorCode:    40001,
+			wantVendorError:   true,
+			wantMisconfigured: true,
 		},
 		"provider busy is retryable": {
 			status:          http.StatusOK,
@@ -190,6 +197,21 @@ func TestVerifyExchangeOutcomes(t *testing.T) {
 			body:            fixtureRateLimited,
 			wantErr:         ErrRetryable,
 			wantVendorCode:  45011,
+			wantVendorError: true,
+		},
+		"application id does not match": {
+			status:            http.StatusOK,
+			body:              `{"errcode":40013,"errmsg":"invalid appid"}`,
+			wantErr:           ErrInvalidCredential,
+			wantVendorCode:    40013,
+			wantVendorError:   true,
+			wantMisconfigured: true,
+		},
+		"code missing": {
+			status:          http.StatusOK,
+			body:            `{"errcode":41008,"errmsg":"missing code"}`,
+			wantErr:         ErrInvalidCredential,
+			wantVendorCode:  41008,
 			wantVendorError: true,
 		},
 		"unrecognised code fails closed": {
@@ -290,6 +312,9 @@ func TestVerifyExchangeOutcomes(t *testing.T) {
 					}
 					if ve.Msg == "" {
 						t.Error("VendorError.Msg is empty, want the provider message preserved")
+					}
+					if got := errors.Is(err, ErrMisconfigured); got != tc.wantMisconfigured {
+						t.Errorf("errors.Is(err, ErrMisconfigured) = %v, want %v", got, tc.wantMisconfigured)
 					}
 				}
 				return
@@ -765,33 +790,106 @@ func TestRenderingNeverRevealsTheSecret(t *testing.T) {
 	}
 }
 
-func TestRedactSecret(t *testing.T) {
+func TestRedactValues(t *testing.T) {
 	t.Parallel()
 
 	cases := map[string]struct {
 		in     string
-		secret string
+		values []string
 		want   string
 	}{
 		"single occurrence": {
 			in:     "https://host/path?secret=" + testSecret,
-			secret: testSecret,
+			values: []string{testSecret},
 			want:   "https://host/path?secret=" + redactionPlaceholder,
 		},
 		"repeated occurrence": {
 			in:     testSecret + " and " + testSecret,
-			secret: testSecret,
+			values: []string{testSecret},
 			want:   redactionPlaceholder + " and " + redactionPlaceholder,
 		},
-		"empty secret leaves text untouched": {
+		"no values leaves text untouched": {
+			in:   "nothing to hide",
+			want: "nothing to hide",
+		},
+		"empty values leave text untouched": {
 			in:     "nothing to hide",
-			secret: "",
+			values: []string{"", ""},
 			want:   "nothing to hide",
 		},
-		"absent secret leaves text untouched": {
+		"absent values leave text untouched": {
 			in:     "nothing to hide",
-			secret: testSecret,
+			values: []string{testSecret, testCode},
 			want:   "nothing to hide",
+		},
+		// The text a failed request construction would carry: the whole
+		// URL, both the secret and the code in it.
+		"secret and code in a request url": {
+			in: "parse \"https://host/path?appid=a&code=" + url.QueryEscape("c+d/e") +
+				"&secret=" + url.QueryEscape(testSecret) + "\": invalid",
+			values: []string{testSecret, "c+d/e"},
+			want: "parse \"https://host/path?appid=a&code=" + redactionPlaceholder +
+				"&secret=" + redactionPlaceholder + "\": invalid",
+		},
+		"raw and encoded forms both stripped": {
+			in:     "raw c+d/e encoded " + url.QueryEscape("c+d/e"),
+			values: []string{"c+d/e"},
+			want:   "raw " + redactionPlaceholder + " encoded " + redactionPlaceholder,
+		},
+		// A code inside the secret is covered by the secret's own
+		// placeholder, so no part of the secret is left around it.
+		"code inside the secret": {
+			in:     "secret=" + testSecret + "&code=" + testSecret[2:10],
+			values: []string{testSecret, testSecret[2:10]},
+			want:   "secret=" + redactionPlaceholder + "&code=" + redactionPlaceholder,
+		},
+		// A single pass never rescans the placeholder it wrote, so a value
+		// that occurs inside the placeholder cannot rewrite it.
+		"value inside the placeholder": {
+			in:     "secret=" + testSecret + "&code=RED",
+			values: []string{testSecret, "RED"},
+			want:   "secret=" + redactionPlaceholder + "&code=" + redactionPlaceholder,
+		},
+		"single character value": {
+			in:     "secret=" + testSecret + "&code=E",
+			values: []string{testSecret, "E"},
+			want:   "secret=" + redactionPlaceholder + "&code=" + redactionPlaceholder,
+		},
+		// A code that overlaps the secret from either side neither
+		// consumes part of it nor widens its placeholder: the output is
+		// exactly what a code that does not match at all produces.
+		"code crossing the secret's left boundary": {
+			in:     "secret=" + testSecret,
+			values: []string{testSecret, "t=" + testSecret[:1]},
+			want:   "secret=" + redactionPlaceholder,
+		},
+		"code crossing the secret's right boundary": {
+			in:     "secret=" + testSecret + "&x=1",
+			values: []string{testSecret, testSecret[len(testSecret)-4:] + "&x"},
+			want:   "secret=" + redactionPlaceholder + "&x=1",
+		},
+		// A code that touches the secret without overlapping it is not
+		// discarded: it is merged with the secret into one placeholder, so
+		// neither value shows.
+		"code touching the secret's left edge": {
+			in:     "x=CODEVAL" + testSecret + "&y",
+			values: []string{testSecret, "CODEVAL"},
+			want:   "x=" + redactionPlaceholder + "&y",
+		},
+		"code touching the secret's right edge": {
+			in:     "x=" + testSecret + "CODEVAL&y",
+			values: []string{testSecret, "CODEVAL"},
+			want:   "x=" + redactionPlaceholder + "&y",
+		},
+		"code that is a prefix of the secret": {
+			in:     "secret=" + testSecret,
+			values: []string{testSecret, testSecret[:12]},
+			want:   "secret=" + redactionPlaceholder,
+		},
+		"duplicate values": {
+			in:     "x " + testCode + " y",
+			values: []string{testCode, testCode},
+			want:   "x " + redactionPlaceholder + " y",
 		},
 	}
 
@@ -799,8 +897,13 @@ func TestRedactSecret(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			if got := redactSecret(tc.in, tc.secret); got != tc.want {
-				t.Errorf("redactSecret() = %q, want %q", got, tc.want)
+			var secret string
+			var others []string
+			if len(tc.values) > 0 {
+				secret, others = tc.values[0], tc.values[1:]
+			}
+			if got := redactValues(tc.in, secret, others...); got != tc.want {
+				t.Errorf("redactValues() = %q, want %q", got, tc.want)
 			}
 		})
 	}
@@ -810,14 +913,15 @@ func TestClassifyVendorCode(t *testing.T) {
 	t.Parallel()
 
 	cases := map[string]struct {
-		code int
-		want error
+		code              int
+		want              error
+		wantMisconfigured bool
 	}{
 		"code already used":     {code: codeCodeAlreadyUsed, want: ErrInvalidCredential},
 		"code invalid":          {code: codeInvalidCode, want: ErrInvalidCredential},
-		"application secret":    {code: codeInvalidAppSecret, want: ErrInvalidCredential},
-		"credential pair":       {code: codeInvalidCredsPair, want: ErrInvalidCredential},
-		"application id":        {code: codeInvalidAppID, want: ErrInvalidCredential},
+		"application secret":    {code: codeInvalidAppSecret, want: ErrInvalidCredential, wantMisconfigured: true},
+		"credential pair":       {code: codeInvalidCredsPair, want: ErrInvalidCredential, wantMisconfigured: true},
+		"application id":        {code: codeInvalidAppID, want: ErrInvalidCredential, wantMisconfigured: true},
 		"code missing":          {code: codeMissingCode, want: ErrInvalidCredential},
 		"provider busy":         {code: codeSystemBusy, want: ErrRetryable},
 		"rate limited":          {code: codeRateLimited, want: ErrRetryable},
@@ -829,9 +933,555 @@ func TestClassifyVendorCode(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			if got := classifyVendorCode(tc.code); !errors.Is(got, tc.want) {
-				t.Errorf("classifyVendorCode(%d) = %v, want %v", tc.code, got, tc.want)
+			err := newVendorError(tc.code, "msg", newRedactor("").apply)
+			if !errors.Is(err, tc.want) {
+				t.Errorf("code %d: errors.Is(err, %v) = false, want true", tc.code, tc.want)
+			}
+			if got := errors.Is(err, ErrMisconfigured); got != tc.wantMisconfigured {
+				t.Errorf("code %d: errors.Is(err, ErrMisconfigured) = %v, want %v",
+					tc.code, got, tc.wantMisconfigured)
+			}
+			var ve *VendorError
+			if !errors.As(err, &ve) || ve.Code != tc.code {
+				t.Errorf("code %d: errors.As did not yield the *VendorError", tc.code)
 			}
 		})
+	}
+}
+
+// TestVerifyToleratesErrcodeDrift covers the shapes a refusal can arrive in
+// when the provider's types drift: an explicit refusal must stay a refusal
+// rather than be downgraded to a malformed response, and nothing that is not an
+// exact zero may let an identity through.
+// driftCase is one response body for TestVerifyToleratesErrcodeDrift and the
+// outcome it must produce.
+type driftCase struct {
+	body              string
+	wantErr           error
+	wantVendorCode    int
+	wantMsg           string
+	wantMisconfigured bool
+	wantSubject       string
+}
+
+func TestVerifyToleratesErrcodeDrift(t *testing.T) {
+	t.Parallel()
+
+	cases := map[string]driftCase{
+		"errcode as a string": {
+			body:           `{"errcode":"40029","errmsg":"invalid code"}`,
+			wantErr:        ErrInvalidCredential,
+			wantVendorCode: 40029,
+			wantMsg:        "invalid code",
+		},
+		"configuration errcode as a string": {
+			body:              `{"errcode":"40125","errmsg":"invalid appsecret"}`,
+			wantErr:           ErrInvalidCredential,
+			wantVendorCode:    40125,
+			wantMsg:           "invalid appsecret",
+			wantMisconfigured: true,
+		},
+		"negative errcode as a string": {
+			body:           `{"errcode":"-1","errmsg":"system error"}`,
+			wantErr:        ErrRetryable,
+			wantVendorCode: -1,
+			wantMsg:        "system error",
+		},
+		"another field drifts type": {
+			body:           `{"errcode":40029,"expires_in":"7200","errmsg":"invalid code"}`,
+			wantErr:        ErrInvalidCredential,
+			wantVendorCode: 40029,
+			wantMsg:        "invalid code",
+		},
+		"configuration errcode with another field drifting": {
+			body:              `{"errcode":"40001","openid":42,"errmsg":"invalid credential"}`,
+			wantErr:           ErrInvalidCredential,
+			wantVendorCode:    40001,
+			wantMsg:           "invalid credential",
+			wantMisconfigured: true,
+		},
+		"errmsg is not a string": {
+			body:           `{"errcode":40029,"errmsg":123}`,
+			wantErr:        ErrInvalidCredential,
+			wantVendorCode: 40029,
+			wantMsg:        "",
+		},
+		"success with a field drifting type": {
+			body:    `{"openid":"X","expires_in":"7200"}`,
+			wantErr: ErrMalformedResponse,
+		},
+		"errcode zero with a field drifting type": {
+			body:    `{"errcode":0,"openid":"X","expires_in":"7200"}`,
+			wantErr: ErrMalformedResponse,
+		},
+		"errcode null is absent": {
+			body:        `{"errcode":null,"openid":"OPENID-N"}`,
+			wantSubject: "OPENID-N",
+		},
+		"errcode string zero is zero": {
+			body:        `{"errcode":"0","errmsg":"ok","openid":"OPENID-Z"}`,
+			wantSubject: "OPENID-Z",
+		},
+		"errcode number zero is zero": {
+			body:        `{"errcode":0,"openid":"OPENID-0"}`,
+			wantSubject: "OPENID-0",
+		},
+	}
+
+	// Every one of these carries an identifier, so a decode that read any of
+	// them as zero would issue an identity.
+	for name, errcode := range map[string]string{
+		"alphabetic string":     `"abc"`,
+		"empty string":          `""`,
+		"fractional number":     `40029.0`,
+		"exponent number":       `4e4`,
+		"overflowing number":    `99999999999999999999`,
+		"overflowing string":    `"99999999999999999999"`,
+		"fractional string":     `"40029.0"`,
+		"exponent string":       `"4e4"`,
+		"padded string":         `" 40029"`,
+		"plus-signed string":    `"+40029"`,
+		"object":                `{}`,
+		"array":                 `[]`,
+		"boolean":               `false`,
+		"negative zero number":  `-0`,
+		"negative zero string":  `"-0"`,
+		"plus zero string":      `"+0"`,
+		"zero padded string":    `"00"`,
+		"zero fraction number":  `0.0`,
+		"zero exponent number":  `0e0`,
+		"leading zero string":   `"040029"`,
+		"string with null byte": `"0\u0000"`,
+	} {
+		cases["errcode "+name] = driftCase{
+			body:    `{"errcode":` + errcode + `,"errmsg":"x","openid":"OPENID-BAD"}`,
+			wantErr: ErrMalformedResponse,
+		}
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			srv, _ := newStubServer(t, http.StatusOK, tc.body)
+			v := newTestVerifier(t, srv.URL+exchangePath)
+
+			identity, err := v.Verify(context.Background(), testCode)
+			if tc.wantErr == nil {
+				if err != nil {
+					t.Fatalf("Verify returned an unexpected error: %v", err)
+				}
+				if identity.Subject != tc.wantSubject {
+					t.Errorf("Subject = %q, want %q", identity.Subject, tc.wantSubject)
+				}
+				return
+			}
+
+			if identity != nil {
+				t.Fatalf("Verify issued an identity for %s: %+v", tc.body, identity)
+			}
+			if !errors.Is(err, tc.wantErr) {
+				t.Fatalf("Verify error = %v, want category %v", err, tc.wantErr)
+			}
+			if got := errors.Is(err, ErrMisconfigured); got != tc.wantMisconfigured {
+				t.Errorf("errors.Is(err, ErrMisconfigured) = %v, want %v", got, tc.wantMisconfigured)
+			}
+
+			var ve *VendorError
+			isVendor := errors.As(err, &ve)
+			if tc.wantErr == ErrMalformedResponse {
+				if isVendor {
+					t.Errorf("Verify error = %v, want a malformed response, not a vendor error", err)
+				}
+				return
+			}
+			if !isVendor {
+				t.Fatalf("Verify error = %v, want a *VendorError", err)
+			}
+			if ve.Code != tc.wantVendorCode {
+				t.Errorf("VendorError.Code = %d, want %d", ve.Code, tc.wantVendorCode)
+			}
+			if ve.Msg != tc.wantMsg {
+				t.Errorf("VendorError.Msg = %q, want %q", ve.Msg, tc.wantMsg)
+			}
+		})
+	}
+}
+
+// assertNoLeak fails when text carries a sensitive value in either the form it
+// was supplied in or its query-encoded form.
+func assertNoLeak(t *testing.T, text string, values ...string) {
+	t.Helper()
+
+	for _, value := range values {
+		if strings.Contains(text, value) {
+			t.Errorf("error text leaked %q: %s", value, text)
+		}
+		if encoded := url.QueryEscape(value); strings.Contains(text, encoded) {
+			t.Errorf("error text leaked the encoded form %q: %s", encoded, text)
+		}
+	}
+}
+
+// TestVerifyTransportFailureRedactsCode covers the one-time code in the URL a
+// *url.Error embeds. The code is replayable until it expires, so it is as much
+// a leak as the secret.
+func TestVerifyTransportFailureRedactsCode(t *testing.T) {
+	t.Parallel()
+
+	const awkwardCode = "co+de/val=ue &more-code"
+
+	srv, _ := newStubServer(t, http.StatusOK, fixtureSuccessWithUnionID)
+	endpoint := srv.URL + exchangePath
+	srv.Close()
+
+	v := newTestVerifier(t, endpoint)
+
+	_, err := v.Verify(context.Background(), awkwardCode)
+	if !errors.Is(err, ErrRetryable) {
+		t.Fatalf("Verify error = %v, want category %v", err, ErrRetryable)
+	}
+	assertNoLeak(t, err.Error(), awkwardCode, testSecret)
+	if !strings.Contains(err.Error(), redactionPlaceholder) {
+		t.Errorf("transport error did not mark the redaction: %v", err)
+	}
+}
+
+// TestVerifyBodyReadFailureIsRetryableAndRedacted covers a response that
+// promises more bytes than it delivers.
+func TestVerifyBodyReadFailureIsRetryableAndRedacted(t *testing.T) {
+	t.Parallel()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		conn, buf, err := w.(http.Hijacker).Hijack()
+		if err != nil {
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		_, _ = buf.WriteString("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n" +
+			"Content-Length: 4096\r\n\r\n{\"errcode\":")
+		_ = buf.Flush()
+	}))
+	t.Cleanup(srv.Close)
+
+	v := newTestVerifier(t, srv.URL+exchangePath)
+
+	identity, err := v.Verify(context.Background(), testCode)
+	if identity != nil {
+		t.Errorf("Verify returned an identity for a truncated body: %+v", identity)
+	}
+	if !errors.Is(err, ErrRetryable) {
+		t.Fatalf("Verify error = %v, want category %v", err, ErrRetryable)
+	}
+	assertNoLeak(t, err.Error(), testCode, testSecret)
+}
+
+// TestVerifyRedactsCodeEchoedInBody covers a provider or gateway that quotes
+// the request back in an undecodable body, including the case where the cut
+// falls inside the code.
+func TestVerifyRedactsCodeEchoedInBody(t *testing.T) {
+	t.Parallel()
+
+	const longCode = "echoed-code-0123456789abcdefghijklmnop"
+
+	for name, body := range map[string]string{
+		"whole body": "gateway error for code=" + longCode + " and code=" +
+			url.QueryEscape(longCode),
+		"across the truncation boundary": strings.Repeat("y", maxErrorBodyBytes-len(longCode)/2) +
+			longCode + strings.Repeat("z", maxErrorBodyBytes),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			srv, _ := newStubServer(t, http.StatusOK, body)
+			v := newTestVerifier(t, srv.URL+exchangePath)
+
+			_, err := v.Verify(context.Background(), longCode)
+			if !errors.Is(err, ErrMalformedResponse) {
+				t.Fatalf("Verify error = %v, want category %v", err, ErrMalformedResponse)
+			}
+			assertNoLeak(t, err.Error(), longCode)
+			if prefix := longCode[:len(longCode)/2]; strings.Contains(err.Error(), prefix) {
+				t.Errorf("error leaked a code prefix: %v", err)
+			}
+		})
+	}
+}
+
+// TestVerifyRedactsCodeEchoedInErrmsg covers the provider message on both
+// decode paths: the primary one and the failure-fields-only fallback.
+func TestVerifyRedactsCodeEchoedInErrmsg(t *testing.T) {
+	t.Parallel()
+
+	const echoedCode = "echoed+code/value"
+
+	msg := "invalid code " + echoedCode + " (" + url.QueryEscape(echoedCode) + ") secret " + testSecret
+	quoted, err := json.Marshal(msg)
+	if err != nil {
+		t.Fatalf("json.Marshal returned an unexpected error: %v", err)
+	}
+
+	for name, body := range map[string]string{
+		"primary decode":  `{"errcode":40029,"errmsg":` + string(quoted) + `}`,
+		"fallback decode": `{"errcode":40029,"expires_in":"7200","errmsg":` + string(quoted) + `}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			srv, _ := newStubServer(t, http.StatusOK, body)
+			v := newTestVerifier(t, srv.URL+exchangePath)
+
+			_, err := v.Verify(context.Background(), echoedCode)
+			var ve *VendorError
+			if !errors.As(err, &ve) {
+				t.Fatalf("Verify error = %v, want a *VendorError", err)
+			}
+			if ve.Code != 40029 {
+				t.Errorf("VendorError.Code = %d, want 40029", ve.Code)
+			}
+			assertNoLeak(t, ve.Msg, echoedCode, testSecret)
+			assertNoLeak(t, err.Error(), echoedCode, testSecret)
+			if !strings.Contains(ve.Msg, redactionPlaceholder) {
+				t.Errorf("VendorError.Msg did not mark the redaction: %q", ve.Msg)
+			}
+		})
+	}
+}
+
+// TestVerifyRedactsCodeOverlappingSecretOrPlaceholder covers codes that are
+// substrings of the placeholder or of the secret. Neither value may leak, and
+// the placeholder must survive intact rather than be rewritten into garbage.
+func TestVerifyRedactsCodeOverlappingSecretOrPlaceholder(t *testing.T) {
+	t.Parallel()
+
+	for name, code := range map[string]string{
+		"code inside the placeholder":  "RED",
+		"single character code":        "E",
+		"code inside the secret":       testSecret[2:10],
+		"code at the secret's start":   testSecret[:12],
+		"code at the secret's end":     testSecret[len(testSecret)-12:],
+		"code that is half the secret": testSecret[:len(testSecret)/2],
+		// The URL carries "...&secret=<secret>", so this code overlaps the
+		// secret's first byte from the left in the transport error.
+		"code crossing the secret's left boundary": "t=" + testSecret[:1],
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			check := func(t *testing.T, text string) {
+				t.Helper()
+
+				if strings.Contains(text, testSecret) {
+					t.Errorf("text leaked the secret: %s", text)
+				}
+				// Any run of 8 bytes or more is a leak, not just the
+				// whole secret.
+				const fragment = 8
+				for i := 0; i+fragment <= len(testSecret); i++ {
+					if part := testSecret[i : i+fragment]; strings.Contains(text, part) {
+						t.Errorf("text leaked the secret fragment %q: %s", part, text)
+						break
+					}
+				}
+				// A code that is itself part of the placeholder cannot be
+				// absent from the text; what matters is that the
+				// placeholder is still whole and that no secret fragment
+				// survives next to it.
+				if !strings.Contains(redactionPlaceholder, code) && strings.Contains(text, code) {
+					t.Errorf("text leaked the code %q: %s", code, text)
+				}
+				if !strings.Contains(text, redactionPlaceholder) {
+					t.Errorf("text lost the placeholder: %s", text)
+				}
+				for _, garbage := range []string{"[[", "]]", "[REDACTED]ACTED", "[RE[REDACTED]"} {
+					if strings.Contains(text, garbage) {
+						t.Errorf("placeholder rewritten into %q: %s", garbage, text)
+					}
+				}
+			}
+
+			t.Run("transport failure", func(t *testing.T) {
+				t.Parallel()
+
+				srv, _ := newStubServer(t, http.StatusOK, fixtureSuccessWithUnionID)
+				endpoint := srv.URL + exchangePath
+				srv.Close()
+
+				v := newTestVerifier(t, endpoint)
+				_, err := v.Verify(context.Background(), code)
+				if !errors.Is(err, ErrRetryable) {
+					t.Fatalf("Verify error = %v, want category %v", err, ErrRetryable)
+				}
+				check(t, err.Error())
+			})
+
+			t.Run("errmsg echo", func(t *testing.T) {
+				t.Parallel()
+
+				srv, _ := newStubServer(t, http.StatusOK,
+					`{"errcode":40029,"errmsg":"secret=`+testSecret+` code=`+code+`"}`)
+				v := newTestVerifier(t, srv.URL+exchangePath)
+				_, err := v.Verify(context.Background(), code)
+				var ve *VendorError
+				if !errors.As(err, &ve) {
+					t.Fatalf("Verify error = %v, want a *VendorError", err)
+				}
+				check(t, ve.Msg)
+				check(t, err.Error())
+			})
+		})
+	}
+}
+
+func TestNewVerifierRefusesShortSecret(t *testing.T) {
+	t.Parallel()
+
+	for name, secret := range map[string]string{
+		"one byte":      "k",
+		"fifteen bytes": "0123456789abcde",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			v, err := NewVerifier(Config{AppID: testAppID, AppSecret: secret})
+			if v != nil {
+				t.Error("NewVerifier returned a verifier for a short secret")
+			}
+			if !errors.Is(err, ErrUnavailable) {
+				t.Fatalf("NewVerifier error = %v, want category %v", err, ErrUnavailable)
+			}
+			if strings.Contains(err.Error(), secret) {
+				t.Errorf("construction error leaked the secret: %v", err)
+			}
+		})
+	}
+
+	t.Run("sixteen bytes is accepted", func(t *testing.T) {
+		t.Parallel()
+
+		if _, err := NewVerifier(Config{AppID: testAppID, AppSecret: "0123456789abcdef"}); err != nil {
+			t.Fatalf("NewVerifier rejected a secret at the minimum length: %v", err)
+		}
+	})
+}
+
+// TestRedactionIsNotAGuessingOracle pins that the redacted text never depends
+// on whether a caller-chosen code agrees with the secret's bytes. If it did, a
+// caller able to read the error could confirm a guessed secret one character
+// at a time by comparing the outputs for a right and a wrong guess.
+func TestRedactionIsNotAGuessingOracle(t *testing.T) {
+	t.Parallel()
+
+	in := "code=x&grant_type=authorization_code&secret=" + testSecret + "&tail"
+	last := testSecret[len(testSecret)-1:]
+	pairs := map[string][2]string{
+		"left boundary":            {"=" + testSecret[:1], "=" + "#"},
+		"left boundary, two bytes": {"t=" + testSecret[:2], "t=" + testSecret[:1] + "#"},
+		"right boundary":           {last + "&t", "#" + "&t"},
+		"prefix":                   {testSecret[:3], testSecret[:2] + "#"},
+	}
+	for name, pair := range pairs {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			right := redactValues(in, testSecret, pair[0])
+			wrong := redactValues(in, testSecret, pair[1])
+			if right != wrong {
+				t.Errorf("output reveals the guess:\n right guess %q -> %q\n wrong guess %q -> %q",
+					pair[0], right, pair[1], wrong)
+			}
+		})
+	}
+}
+
+// TestVerifyIsNotAGuessingOracle pins the same property as
+// TestRedactionIsNotAGuessingOracle at the surface a caller actually sees:
+// the error Verify returns for a right and a wrong guess of the secret's
+// boundary bytes must read the same.
+func TestVerifyIsNotAGuessingOracle(t *testing.T) {
+	t.Parallel()
+
+	last := testSecret[len(testSecret)-1:]
+	pairs := map[string][2]string{
+		"left boundary":            {"=" + testSecret[:1], "=" + "#"},
+		"left boundary, two bytes": {"t=" + testSecret[:2], "t=" + testSecret[:1] + "#"},
+		"prefix":                   {testSecret[:3], testSecret[:2] + "#"},
+	}
+
+	t.Run("transport failure", func(t *testing.T) {
+		t.Parallel()
+
+		srv, _ := newStubServer(t, http.StatusOK, fixtureSuccessWithUnionID)
+		endpoint := srv.URL + exchangePath
+		srv.Close()
+		v := newTestVerifier(t, endpoint)
+
+		// The secret is the last query parameter, so the URL's closing
+		// quote follows it in the transport error.
+		cases := map[string][2]string{"right boundary": {last + `"`, "#" + `"`}}
+		for name, pair := range pairs {
+			cases[name] = pair
+		}
+		for name, pair := range cases {
+			_, right := v.Verify(context.Background(), pair[0])
+			_, wrong := v.Verify(context.Background(), pair[1])
+			if right == nil || wrong == nil {
+				t.Fatalf("%s: Verify succeeded against a closed server", name)
+			}
+			if right.Error() != wrong.Error() {
+				t.Errorf("%s: error reveals the guess:\n right guess %q -> %q\n wrong guess %q -> %q",
+					name, pair[0], right, pair[1], wrong)
+			}
+		}
+	})
+
+	t.Run("errmsg echo", func(t *testing.T) {
+		t.Parallel()
+
+		srv, _ := newStubServer(t, http.StatusOK,
+			`{"errcode":40029,"errmsg":"grant_type=x&secret=`+testSecret+`&tail"}`)
+		v := newTestVerifier(t, srv.URL+exchangePath)
+
+		cases := map[string][2]string{"right boundary": {last + "&t", "#" + "&t"}}
+		for name, pair := range pairs {
+			cases[name] = pair
+		}
+		for name, pair := range cases {
+			_, right := v.Verify(context.Background(), pair[0])
+			_, wrong := v.Verify(context.Background(), pair[1])
+			if right == nil || wrong == nil {
+				t.Fatalf("%s: Verify accepted a refused exchange", name)
+			}
+			if right.Error() != wrong.Error() {
+				t.Errorf("%s: error reveals the guess:\n right guess %q -> %q\n wrong guess %q -> %q",
+					name, pair[0], right, pair[1], wrong)
+			}
+		}
+	})
+}
+
+// TestVendorErrorUnwrapIsACopy pins the multi-error unwrap contract the guide
+// documents: errors.Unwrap finds nothing, and changing the slice Unwrap
+// returns does not change what the error matches.
+func TestVendorErrorUnwrapIsACopy(t *testing.T) {
+	t.Parallel()
+
+	srv, _ := newStubServer(t, http.StatusOK, fixtureSecretMismatch)
+	v := newTestVerifier(t, srv.URL+exchangePath)
+
+	_, err := v.Verify(context.Background(), testCode)
+	var ve *VendorError
+	if !errors.As(err, &ve) {
+		t.Fatalf("Verify error = %v, want a *VendorError", err)
+	}
+	if got := errors.Unwrap(ve); got != nil {
+		t.Errorf("errors.Unwrap(*VendorError) = %v, want nil", got)
+	}
+	categories := ve.Unwrap()
+	for i := range categories {
+		categories[i] = nil
+	}
+	if !errors.Is(ve, ErrMisconfigured) || !errors.Is(ve, ErrInvalidCredential) {
+		t.Errorf("mutating the Unwrap result changed the error's categories: %v", ve)
 	}
 }
