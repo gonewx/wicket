@@ -2,6 +2,8 @@ package e2e_test
 
 import (
 	"encoding/csv"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -115,34 +117,40 @@ var disposedFinalStatuses = map[string]struct{}{
 func readRoutingMatrixLandingPaths(t *testing.T) map[string]struct{} {
 	t.Helper()
 
+	landings, err := collectRoutingMatrixLandingPaths(synthesizedRoutingMatrix(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return landings
+}
+
+// collectRoutingMatrixLandingPaths is the pure per-row admission logic behind
+// readRoutingMatrixLandingPaths. Landing cells are read through
+// normalizeLandingPaths, so a "-" placeholder counts as "no landing path" on
+// both the undisposed and the disposed branch.
+func collectRoutingMatrixLandingPaths(rows []routingMatrixRow) (map[string]struct{}, error) {
 	landings := map[string]struct{}{}
-	for _, row := range synthesizedRoutingMatrix(t) {
-		named := strings.Split(row.LandingPath, ";")
+	for _, row := range rows {
+		named := normalizeLandingPaths(row.LandingPath)
 		if _, disposed := disposedFinalStatuses[row.FinalStatus]; !disposed {
-			for _, landing := range named {
-				if strings.TrimSpace(landing) != "" {
-					t.Fatalf("routing matrix row %s names a landing path under undisposed status %q", row.GoisPath, row.FinalStatus)
-				}
+			if len(named) > 0 {
+				return nil, fmt.Errorf("routing matrix row %s names a landing path under undisposed status %q", row.GoisPath, row.FinalStatus)
 			}
 			continue
 		}
-		rowLandings := 0
-		for _, landing := range named {
-			if landing = strings.TrimSpace(landing); landing != "" {
-				landings[landing] = struct{}{}
-				rowLandings++
-			}
-		}
 		// A disposed row must point at the file carrying its behavior;
 		// otherwise the disposition is an unbacked claim.
-		if rowLandings == 0 {
-			t.Fatalf("routing matrix row %s is disposed as %q but names no landing path", row.GoisPath, row.FinalStatus)
+		if len(named) == 0 {
+			return nil, fmt.Errorf("routing matrix row %s is disposed as %q but names no landing path", row.GoisPath, row.FinalStatus)
+		}
+		for _, landing := range named {
+			landings[landing] = struct{}{}
 		}
 	}
 	if len(landings) == 0 {
-		t.Fatal("routing matrix names no landing paths")
+		return nil, errors.New("routing matrix names no landing paths")
 	}
-	return landings
+	return landings, nil
 }
 
 func readCsvRecords(t *testing.T, path string) [][]string {
