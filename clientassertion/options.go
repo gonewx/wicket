@@ -76,6 +76,14 @@ type Options struct {
 	HTTPClient *http.Client
 	// AllowInsecureJwksUri permits http JWK Set addresses.
 	AllowInsecureJwksUri bool
+	// RefusePrivateNetworkAddresses makes the dedicated transport refuse a
+	// connection to a loopback, private, link-local or other non-public
+	// address, judged on the address the connection is actually made to
+	// (see package netguard), and use no proxy. It has no effect on the
+	// Transport of HTTPClient, which is used as it is. The server
+	// configuration turns it on while dynamic client registration refuses
+	// private network URIs.
+	RefusePrivateNetworkAddresses bool
 }
 
 // DefaultOptions returns the defaults a zero field of Options takes.

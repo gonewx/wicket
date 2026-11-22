@@ -20,6 +20,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/gonewx/wicket/netguard"
 	"github.com/gonewx/wicket/services"
 )
 
@@ -276,6 +277,9 @@ type KeySource struct {
 	transportOnce sync.Once
 	transport     http.RoundTripper
 
+	guardedTransportOnce sync.Once
+	guardedTransport     http.RoundTripper
+
 	mu      sync.Mutex
 	entries map[string]*jwksEntry
 }
@@ -434,6 +438,9 @@ func (s *KeySource) fetch(ctx context.Context, options Options, address *url.URL
 	}
 	response, err := client.Do(request)
 	if err != nil {
+		if errors.Is(err, netguard.ErrRefusedAddress) {
+			return nil, "refused_address", err
+		}
 		if errors.Is(err, context.DeadlineExceeded) {
 			return nil, "timeout", err
 		}
@@ -460,9 +467,20 @@ func (s *KeySource) fetch(ctx context.Context, options Options, address *url.URL
 	return keys, "", nil
 }
 
+// transportFor returns the transport of the host's client when it has one;
+// otherwise the dedicated transport, which refuses non-public addresses and
+// uses no proxy while RefusePrivateNetworkAddresses is set.
 func (s *KeySource) transportFor(options Options) http.RoundTripper {
 	if options.HTTPClient != nil && options.HTTPClient.Transport != nil {
 		return options.HTTPClient.Transport
+	}
+	if options.RefusePrivateNetworkAddresses {
+		s.guardedTransportOnce.Do(func() {
+			t := netguard.NewTransport()
+			t.MaxIdleConns = 16
+			s.guardedTransport = t
+		})
+		return s.guardedTransport
 	}
 	s.transportOnce.Do(func() {
 		s.transport = &http.Transport{

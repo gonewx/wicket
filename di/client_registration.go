@@ -95,6 +95,30 @@ func (c *ServerConfig) ClientRegistrationEnabled() bool {
 	return c != nil && c.clientRegistrationHandlerFactory != nil
 }
 
+// RefuseClientRegistrationPrivateNetworkUris declares that dynamic client
+// registration refuses private network URIs. It is meant to be called by the
+// client registration package, not by hosts directly; a host turns
+// clientregistration.Options.RefusePrivateNetworkUris on instead. While
+// ClientRegistrationOutboundFilteringEnabled reports true, the server's own
+// outbound clients refuse non-public addresses. It panics after Freeze. A
+// repeated call has no further effect.
+func (c *ServerConfig) RefuseClientRegistrationPrivateNetworkUris() {
+	if c.frozen {
+		panic("RefuseClientRegistrationPrivateNetworkUris must not be called after Freeze")
+	}
+	c.clientRegistrationRefusesPrivateNetworkUris = true
+}
+
+// ClientRegistrationOutboundFilteringEnabled reports whether the outbound
+// clients wicket builds itself refuse non-public addresses: dynamic client
+// registration is enabled and either refuses private network URIs or the
+// high security profile is enabled. The default back-channel logout client
+// and the dedicated JWK Set transport of private_key_jwt read it; a client or
+// transport the host injected is used as it is.
+func (c *ServerConfig) ClientRegistrationOutboundFilteringEnabled() bool {
+	return c.ClientRegistrationEnabled() && (c.clientRegistrationRefusesPrivateNetworkUris || c.HighSecurityProfileEnabled())
+}
+
 // errClientRegistrationUnavailable is what the client registration route
 // reports when the enabled feature cannot be served; the detail is logged.
 var errClientRegistrationUnavailable = errors.New("client registration is enabled but cannot be served")
