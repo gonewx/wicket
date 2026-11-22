@@ -114,9 +114,28 @@ func (h *RemoteHandler[T]) HandleRequest() (bool, error) {
 
 	if err != nil {
 		h.Logger.Info("Error from RemoteAuthentication", slog.String("error", err.Error()))
-		errorContext := authevents.NewRemoteFailureContext(h.Request(), h.Response(), h.Scheme, h.Options, err)
+		// Track whether the event commits a response through its context. An
+		// event that writes a response but leaves Result short of Handled would
+		// otherwise return (false, err) and the middleware would write its own
+		// failure response over it. Only writes made through ctx.Response are
+		// visible here: an event closure writing to some other writer it holds
+		// directly still double-writes.
+		tracker := &responseCommitTracker{ResponseWriter: h.Response()}
+		errorContext := authevents.NewRemoteFailureContext(h.Request(), tracker, h.Scheme, h.Options, err)
 		errorContext.Properties = properties
 		_ = h.Events().RemoteFailure(errorContext)
+
+		if tracker.committed && (errorContext.Result == nil || !errorContext.Result.Handled) {
+			// The response is already written, so neither the middleware's
+			// failure write nor a fall-through downstream may follow: report it
+			// handled, keeping the failure for the caller's log.
+			if errorContext.Result != nil && errorContext.Result.Failure != nil {
+				err = fmt.Errorf("An error was returned from the RemoteFailure event. %w", errorContext.Result.Failure)
+			}
+			h.Logger.Warn("The RemoteFailure event wrote a response without marking the result Handled; treating the request as handled.",
+				slog.String("scheme", h.Scheme.Name))
+			return true, err
+		}
 
 		if errorContext.Result != nil {
 			if errorContext.Result.Handled {
@@ -388,4 +407,47 @@ func (h *RemoteHandler[T]) HandleAccessDeniedError(properties *auth.Properties) 
 	}
 
 	return auth.HandleRequestNoResult(), nil
+}
+
+// responseCommitTracker wraps the response writer handed to the RemoteFailure
+// event and records whether the event committed a response through it.
+// Informational 1xx headers (other than 101 Switching Protocols) do not commit
+// the response.
+type responseCommitTracker struct {
+	http.ResponseWriter
+	committed bool
+}
+
+func (w *responseCommitTracker) WriteHeader(code int) {
+	if code < 100 || code >= 200 || code == http.StatusSwitchingProtocols {
+		w.committed = true
+	}
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *responseCommitTracker) Write(b []byte) (int, error) {
+	w.committed = true
+	return w.ResponseWriter.Write(b)
+}
+
+// Flush flushes the underlying writer when it supports flushing; a successful
+// flush sends the headers and so commits the response.
+func (w *responseCommitTracker) Flush() {
+	_ = w.FlushError()
+}
+
+// FlushError is the variant http.ResponseController prefers over Flush, so a
+// controller flush through the tracker reports when the underlying writer
+// cannot flush instead of silently succeeding.
+func (w *responseCommitTracker) FlushError() error {
+	err := http.NewResponseController(w.ResponseWriter).Flush()
+	if err == nil {
+		w.committed = true
+	}
+	return err
+}
+
+// Unwrap exposes the underlying writer to http.ResponseController.
+func (w *responseCommitTracker) Unwrap() http.ResponseWriter {
+	return w.ResponseWriter
 }

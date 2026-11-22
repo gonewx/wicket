@@ -148,6 +148,18 @@ type SignOutHandler interface {
 // case. The middleware asks ShouldHandleRequest whether the handler owns the
 // current request, then drives HandleRequest, whose bool reports whether the
 // response was written (handled) and the pipeline should short-circuit.
+//
+// HandleRequest contract:
+//   - handled=true means the response has been written; the caller
+//     short-circuits and writes nothing further, even when a (post-write)
+//     error is returned alongside it.
+//   - handled=false, whatever the error, means the response is untouched.
+//     Returning (false, err) makes the caller write its own failure response;
+//     returning (false, nil) lets the request fall through to the downstream
+//     pipeline.
+//   - Once anything has been written to the response, HandleRequest must
+//     return handled=true (optionally with an error); returning handled=false
+//     after writing leads to a second, conflicting response write.
 type RequestHandler interface {
 	Handler
 	ShouldHandleRequest() bool
