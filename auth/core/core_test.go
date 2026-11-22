@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/gonewx/wicket/accessor"
 	"github.com/gonewx/wicket/auth"
 	"github.com/gonewx/wicket/claims"
 	"github.com/gonewx/wicket/hosting"
@@ -234,4 +235,63 @@ func TestServiceEmptySchemeResolvesToDefault(t *testing.T) {
 
 	require.NoError(t, service.SignOut(r, w, "", auth.NewProperties()))
 	require.True(t, spy.signedOut, "empty sign-out scheme must resolve to the default sign-out scheme")
+}
+
+// TestMiddlewarePublishesAuthenticatedRequestToAccessor verifies that a
+// successful default-scheme authentication is written back to the scope's
+// HttpContextAccessor so scoped services reading the request through it see
+// the result, and that a scope without an accessor still passes through.
+func TestMiddlewarePublishesAuthenticatedRequestToAccessor(t *testing.T) {
+	t.Parallel()
+
+	for name, withAccessor := range map[string]bool{
+		"accessor present": true,
+		"accessor absent":  false,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			options := auth.NewOptions()
+			options.DefaultScheme = "def"
+			schemes := NewSchemeProvider(options)
+			if err := schemes.AddScheme(auth.NewScheme("def", "handler")); err != nil {
+				t.Fatalf("AddScheme: %v", err)
+			}
+			principal := claims.NewClaimsPrincipal()
+			provider := newKeyedProvider()
+			provider.factories["def"] = func() auth.Handler {
+				return &spyHandler{result: &auth.Result{Principal: principal}}
+			}
+			handlers := NewHandlerProvider(schemes, provider)
+			provider.services[reflect.TypeFor[auth.HandlerProvider]()] = auth.HandlerProvider(handlers)
+
+			request := httptest.NewRequest(http.MethodGet, "/", nil)
+			request = request.WithContext(hosting.ContextWithScope(request.Context(), provider))
+
+			acc := accessor.NewDefaultHttpContextAccessor()
+			if withAccessor {
+				acc.SetRequest(request)
+				provider.services[reflect.TypeFor[accessor.HttpContextAccessor]()] = accessor.HttpContextAccessor(acc)
+			}
+
+			reached := false
+			var viaContext, viaAccessor *auth.Result
+			downstream := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				reached = true
+				viaContext = ResultFromContext(r.Context())
+				if withAccessor {
+					viaAccessor = ResultFromContext(acc.Request().Context())
+				}
+			})
+
+			Middleware(schemes, nil, "")(downstream).ServeHTTP(httptest.NewRecorder(), request)
+
+			require.True(t, reached, "downstream must be reached")
+			require.NotNil(t, viaContext, "downstream request must carry the result")
+			if withAccessor {
+				require.NotNil(t, viaAccessor, "accessor request must carry the result")
+				require.Same(t, principal, viaAccessor.Principal)
+			}
+		})
+	}
 }

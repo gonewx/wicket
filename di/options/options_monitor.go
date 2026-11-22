@@ -3,6 +3,8 @@
 
 package options
 
+import "sync"
+
 type OptionsMonitor[T Entity[T]] interface {
 	CurrentValue() (T, error)
 	Get(name string) (T, error)
@@ -10,6 +12,7 @@ type OptionsMonitor[T Entity[T]] interface {
 
 type optionsMonitor[T Entity[T]] struct {
 	factory OptionsFactory[T]
+	mu      sync.RWMutex
 	cache   map[string]T
 }
 
@@ -28,6 +31,14 @@ func (m *optionsMonitor[T]) Get(name string) (T, error) {
 	if name == "" {
 		name = DefaultName
 	}
+	m.mu.RLock()
+	cached, ok := m.cache[name]
+	m.mu.RUnlock()
+	if ok {
+		return cached, nil
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	if cached, ok := m.cache[name]; ok {
 		return cached, nil
 	}
