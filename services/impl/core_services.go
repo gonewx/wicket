@@ -1055,7 +1055,17 @@ func (s *RefreshTokenService) UpdateRefreshToken(ctx context.Context, request *r
 	if request.RefreshToken != nil && request.AccessToken != nil {
 		request.RefreshToken.SetAccessToken(request.AccessToken, request.RequestedResourceGap)
 	}
-	return request.Handle, s.store.UpdateRefreshToken(ctx, request.Handle, request.RefreshToken, expected)
+	if err := s.store.UpdateRefreshToken(ctx, request.Handle, request.RefreshToken, expected); err != nil {
+		// A record removed since validation (revoked, or removed
+		// concurrently) is answered as the rotation answers one removed
+		// under it: as already redeemed, which the token endpoint refuses
+		// with invalid_grant. The update never recreates the record.
+		if errors.Is(err, storage.ErrNotFound) {
+			return "", fmt.Errorf("update refresh token: removed since validation: %w", storage.ErrVersionConflict)
+		}
+		return "", err
+	}
+	return request.Handle, nil
 }
 
 func (s *RefreshTokenService) ValidateRefreshToken(ctx context.Context, handle string, client *storage_models.Client) *validators_models.TokenValidationResult {
