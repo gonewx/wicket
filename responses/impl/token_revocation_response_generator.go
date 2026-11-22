@@ -120,10 +120,13 @@ func (g *TokenRevocationResponseGenerator) revokeRefreshToken(ctx context.Contex
 
 	if token.ClientId == validationResult.Client.ClientId {
 		g.logger.Debug("Refresh token revoked")
-		if err := g.refreshTokenStore.RemoveRefreshToken(ctx, validationResult.Token); err != nil {
+		// Remove the pair's reference tokens first: if that fails the refresh
+		// token is still stored, so a retried revocation finds it and repeats
+		// the cascade instead of leaving the reference tokens behind.
+		if err := g.referenceTokenStore.RemoveReferenceTokens(ctx, token.SubjectId(), token.ClientId); err != nil {
 			return false, err
 		}
-		if err := g.referenceTokenStore.RemoveReferenceTokens(ctx, token.SubjectId(), token.ClientId); err != nil {
+		if err := g.refreshTokenStore.RemoveRefreshToken(ctx, validationResult.Token); err != nil {
 			return false, err
 		}
 	} else {

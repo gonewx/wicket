@@ -361,8 +361,9 @@ type ReferenceTokenStore interface {
 	RemoveReferenceToken(ctx context.Context, handle string) error
 	// RemoveReferenceTokens deletes every token whose SubjectId() and
 	// ClientId match the pair. A pair that matches nothing returns nil:
-	// refresh-token revocation calls this right after removing the refresh
-	// token, and under concurrent revocation the tokens may already be gone.
+	// refresh-token revocation calls this before removing the refresh token,
+	// and under concurrent revocation or a retried revocation the tokens may
+	// already be gone.
 	RemoveReferenceTokens(ctx context.Context, subjectId, clientId string) error
 	// RemoveReferenceTokensByClient deletes every token whose ClientId equals
 	// clientId and returns how many were removed. Zero matches return (0,
