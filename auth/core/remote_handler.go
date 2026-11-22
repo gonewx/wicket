@@ -181,7 +181,7 @@ func (h *RemoteHandler[T]) HandleRequest() (bool, error) {
 		ticketContext.ReturnUri = "/"
 	}
 
-	http.Redirect(h.Response(), h.Request(), ticketContext.ReturnUri, http.StatusFound)
+	http.Redirect(h.Response(), h.Request(), ticketContext.ReturnUri, ExternalRedirectStatusCode(h.Request().Context()))
 	return true, nil
 }
 
@@ -364,7 +364,7 @@ func (h *RemoteHandler[T]) HandleAccessDeniedError(properties *auth.Properties) 
 
 			uri = utils.AddQuery(uri, ctx.ReturnUrlParameter, ctx.ReturnUrl)
 		}
-		http.Redirect(h.Response(), h.Request(), h.BuildRedirectUri(uri), http.StatusFound)
+		http.Redirect(h.Response(), h.Request(), h.BuildRedirectUri(uri), ExternalRedirectStatusCode(h.Request().Context()))
 
 		return auth.Handle(), nil
 	}

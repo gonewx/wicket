@@ -85,6 +85,8 @@ type ServerConfig struct {
 
 	externalFailurePath string
 
+	externalLoginSeeOtherRedirects bool
+
 	// Replay registry seam, see replay_registry.go. The seam is required
 	// exactly when replayDependentFeatures is non-empty.
 	replayRegistryProvider              func() replay.Registry
@@ -724,4 +726,21 @@ func (c *ServerConfig) ExternalFailurePath() string {
 		return ""
 	}
 	return c.externalFailurePath
+}
+
+// SetExternalLoginSeeOtherRedirects makes the auth package's external login
+// browser redirects (successful callback, access_denied, middleware failure,
+// and the default challenge redirect) use 303 See Other instead of 302 Found.
+// It feeds auth.Options.UseSeeOtherRedirects and is independent of
+// WicketOptions.UseSeeOtherRedirects.
+func (c *ServerConfig) SetExternalLoginSeeOtherRedirects(enabled bool) {
+	c.externalLoginSeeOtherRedirects = enabled
+}
+
+// ExternalLoginSeeOtherRedirects reports whether the external login 303 switch is on; false on a nil config.
+func (c *ServerConfig) ExternalLoginSeeOtherRedirects() bool {
+	if c == nil {
+		return false
+	}
+	return c.externalLoginSeeOtherRedirects
 }

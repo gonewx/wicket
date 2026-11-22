@@ -6,9 +6,11 @@ package core
 import (
 	"context"
 	"fmt"
+	"net/http"
 
 	"github.com/gonewx/godi"
 	"github.com/gonewx/wicket/auth"
+	optspkg "github.com/gonewx/wicket/di/options"
 	"github.com/gonewx/wicket/hosting"
 )
 
@@ -38,4 +40,29 @@ func service(ctx context.Context) (auth.Service, error) {
 		return nil, fmt.Errorf("auth service not available in request scope")
 	}
 	return svc, nil
+}
+
+// ExternalRedirectStatusCode returns the status code for a browser redirect the
+// auth package issues on the host side of an external login. It resolves
+// auth.Options from the request scope and returns 303 See Other when
+// UseSeeOtherRedirects is set; in every other case — no context, no request
+// scope, options not registered, or options resolution failing — it falls back
+// to 302 Found without reporting an error.
+func ExternalRedirectStatusCode(ctx context.Context) int {
+	if ctx == nil {
+		return http.StatusFound
+	}
+	scope := hosting.ScopeFrom(ctx)
+	if scope == nil {
+		return http.StatusFound
+	}
+	opts, ok := godi.Get[optspkg.Options[*auth.Options]](scope)
+	if !ok || opts == nil {
+		return http.StatusFound
+	}
+	value, err := opts.Value()
+	if err != nil || value == nil || !value.UseSeeOtherRedirects {
+		return http.StatusFound
+	}
+	return http.StatusSeeOther
 }

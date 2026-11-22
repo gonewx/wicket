@@ -775,6 +775,8 @@ cfg.Freeze()
 
 `WicketOptions` 在构建根容器时就已物化，早于宿主调用开关；因此档位只在物化时登记该值，303 与 `iss` 两项在 `Freeze` 时置真。
 
+档位的「浏览器重定向 303」只覆盖协议端点，不覆盖 auth 包的外部登录重定向（回调成功、`access_denied`、外部登录失败、默认质询跳转），档位也不会代开该项；启用档位的宿主建议同时调用 `SetExternalLoginSeeOtherRedirects(true)`，详见 [外部提供者指南 · 外部登录重定向使用 303 See Other](./external-providers-guide.md#外部登录重定向使用-303-see-other)。
+
 **client 冲突**（`validators/impl.HighSecurityProfileConflicts` 判定，`ClientConfigurationValidator` 在其他检查之后报 `client conflicts with the high security profile: ...`）：
 
 - `TokenEndpointAuthMethod` 不是 `private_key_jwt`、`tls_client_auth`、`self_signed_tls_client_auth`（包括只配共享 secret 的 client 与公开 client）；

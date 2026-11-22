@@ -26,7 +26,7 @@ func NewEvents[T oauth.Options[T]]() *Events[T] {
 			return nil
 		},
 		OnRedirectToAuthorizationEndpoint: func(ctx *authevents.RedirectContext[T]) error {
-			http.Redirect(ctx.Response, ctx.Request, ctx.RedirectUri, http.StatusFound)
+			http.Redirect(ctx.Response, ctx.Request, ctx.RedirectUri, authcore.ExternalRedirectStatusCode(ctx.Request.Context()))
 			return nil
 		},
 	}
