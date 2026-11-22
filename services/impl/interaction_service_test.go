@@ -7,10 +7,12 @@ import (
 	"context"
 	"errors"
 	"net/url"
+	"strings"
 	"testing"
 
 	"github.com/gonewx/wicket/auth"
 	"github.com/gonewx/wicket/claims"
+	"github.com/gonewx/wicket/models/contexts"
 	"github.com/gonewx/wicket/models/messages"
 	"github.com/gonewx/wicket/storage"
 )
@@ -258,5 +260,109 @@ func TestInteractionServiceGetAuthorizationContextWithoutParser(t *testing.T) {
 	}
 	if request != nil {
 		t.Fatalf("request = %+v, want nil without a parser", request)
+	}
+}
+
+// fixedLogoutStore returns a fixed logout message for any handle.
+type fixedLogoutStore struct{ message *messages.LogoutMessage }
+
+func (s fixedLogoutStore) Write(ctx context.Context, message *messages.Message[*messages.LogoutMessage]) (string, error) {
+	return "", nil
+}
+
+func (s fixedLogoutStore) Read(ctx context.Context, handle string) (*messages.Message[*messages.LogoutMessage], error) {
+	return messages.NewMessage(s.message), nil
+}
+
+// scriptedNotificationStore returns a configured handle/error from Write and
+// counts invocations.
+type scriptedNotificationStore struct {
+	handle string
+	err    error
+	writes int
+}
+
+func (s *scriptedNotificationStore) Write(ctx context.Context, message *messages.Message[*contexts.LogoutNotificationContext]) (string, error) {
+	s.writes++
+	return s.handle, s.err
+}
+
+func (s *scriptedNotificationStore) Read(ctx context.Context, handle string) (*messages.Message[*contexts.LogoutNotificationContext], error) {
+	return nil, nil
+}
+
+// fixedServerUrls is a ServerUrls fake with a fixed base URL.
+type fixedServerUrls struct{ base string }
+
+func (u fixedServerUrls) Origin() string                       { return u.base }
+func (u fixedServerUrls) BasePath() string                     { return "" }
+func (u fixedServerUrls) BaseUrl() string                      { return u.base }
+func (u fixedServerUrls) GetWicketRelativeUrl(p string) string { return u.base + p }
+
+// TestInteractionServiceGetLogoutContextSignOutIframe covers the front-channel
+// iframe URL outcomes, including a store that violates its contract by
+// returning an empty handle without an error.
+func TestInteractionServiceGetLogoutContextSignOutIframe(t *testing.T) {
+	storeErr := errors.New("store down")
+	withSession := &messages.LogoutMessage{SubjectId: "alice", SessionId: "sid", ClientIds: []string{"client"}}
+	cases := []struct {
+		name       string
+		message    *messages.LogoutMessage
+		handle     string
+		err        error
+		wantURL    string
+		wantErr    bool
+		wantErrIs  error
+		wantErrSub string
+		wantWrites int
+	}{
+		{name: "normal handle", message: withSession, handle: "h1", wantURL: "https://idp.example/connect/endsession/callback?endSessionId=h1", wantWrites: 1},
+		{name: "empty handle", message: withSession, handle: "", wantErr: true, wantErrSub: "empty handle", wantWrites: 1},
+		{name: "write error", message: withSession, err: storeErr, wantErr: true, wantErrIs: storeErr, wantWrites: 1},
+		{name: "no front-channel work", message: &messages.LogoutMessage{SubjectId: "alice", ClientIds: []string{"client"}}, handle: "h1", wantWrites: 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			notifications := &scriptedNotificationStore{handle: tc.handle, err: tc.err}
+			service := &InteractionService{
+				logout:        fixedLogoutStore{message: tc.message},
+				clock:         fixedClock{},
+				urls:          fixedServerUrls{base: "https://idp.example/"},
+				notifications: notifications,
+			}
+
+			request, err := service.GetLogoutContext(context.Background(), "logout-id")
+
+			if notifications.writes != tc.wantWrites {
+				t.Fatalf("notification writes = %d, want %d", notifications.writes, tc.wantWrites)
+			}
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("expected error, got request %+v", request)
+				}
+				if request != nil {
+					t.Fatalf("expected nil request on error, got %+v", request)
+				}
+				if !strings.Contains(err.Error(), "end-session notification") {
+					t.Fatalf("error %q lacks end-session notification context", err)
+				}
+				if tc.wantErrSub != "" && !strings.Contains(err.Error(), tc.wantErrSub) {
+					t.Fatalf("error %q does not contain %q", err, tc.wantErrSub)
+				}
+				if tc.wantErrIs != nil && !errors.Is(err, tc.wantErrIs) {
+					t.Fatalf("errors.Is(%v, %v) = false", err, tc.wantErrIs)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if request == nil {
+				t.Fatal("expected request, got nil")
+			}
+			if request.SignOutIFrameUrl != tc.wantURL {
+				t.Fatalf("SignOutIFrameUrl = %q, want %q", request.SignOutIFrameUrl, tc.wantURL)
+			}
+		})
 	}
 }

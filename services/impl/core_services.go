@@ -1230,7 +1230,10 @@ func (s *InteractionService) GetLogoutContext(ctx context.Context, logoutId stri
 // signOutIframeUrl publishes the front-channel notification context for an
 // authenticated sign-out and returns the callback iframe address carrying its
 // handle. A logout without a session or without client participation has no
-// front-channel work, so no iframe is offered.
+// front-channel work, so no iframe is offered. A store that reports success
+// but yields an empty handle violates the MessageStore contract; that is
+// surfaced as an error rather than emitting a callback URL whose empty
+// endSessionId would silently drop the front-channel sign-out.
 func (s *InteractionService) signOutIframeUrl(ctx context.Context, logout *messages.LogoutMessage) (string, error) {
 	if logout == nil || s.notifications == nil || s.urls == nil {
 		return "", nil
@@ -1247,6 +1250,9 @@ func (s *InteractionService) signOutIframeUrl(ctx context.Context, logout *messa
 	handle, err := s.notifications.Write(ctx, messages.NewMessageWithCreated(&context, s.clock.Now().Unix()))
 	if err != nil {
 		return "", fmt.Errorf("write end-session notification: %w", err)
+	}
+	if handle == "" {
+		return "", errors.New("write end-session notification: store returned empty handle")
 	}
 
 	callback := strings.TrimRight(s.urls.BaseUrl(), "/") + utils.EnsureLeadingSlash(wicket.ProtocolRoutePathsEndSessionCallback)
