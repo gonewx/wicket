@@ -53,9 +53,9 @@ func TestCheckSessionResultshould_pass_results_in_body(t *testing.T) {
 	a.Equal(http.StatusOK, test.writer.Code)
 	a.True(strings.HasPrefix(test.writer.Header().Get("Content-Type"), "text/html"))
 	a.Contains(test.writer.Header().Get("Content-Security-Policy"), "default-src 'none';")
-	a.Contains(test.writer.Header().Get("Content-Security-Policy"), "script-src 'sha256-fa5rxHhZ799izGRP38+h4ud5QXNT0SFaFlh4eqDumBI='")
+	a.Contains(test.writer.Header().Get("Content-Security-Policy"), "script-src 'sha256-wpU5gk9TqNLowtAs7+h5BykmEak1ezJMdXVMhC2ZoKQ='")
 	a.Contains(test.writer.Header().Get("X-Content-Security-Policy"), "default-src 'none';")
-	a.Contains(test.writer.Header().Get("X-Content-Security-Policy"), "script-src 'sha256-fa5rxHhZ799izGRP38+h4ud5QXNT0SFaFlh4eqDumBI='")
+	a.Contains(test.writer.Header().Get("X-Content-Security-Policy"), "script-src 'sha256-wpU5gk9TqNLowtAs7+h5BykmEak1ezJMdXVMhC2ZoKQ='")
 
 	html := string(test.writer.Body.Bytes())
 	a.Contains(html, "<script id='cookie-name' type='application/json'>foobar</script>")
@@ -70,8 +70,8 @@ func TestCheckSessionResultform_post_mode_should_add_unsafe_inline_for_csp_level
 
 	_ = test.subject.Execute(test.writer, test.httpRequest)
 
-	a.Contains(test.writer.Header().Get("Content-Security-Policy"), "script-src 'unsafe-inline' 'sha256-fa5rxHhZ799izGRP38+h4ud5QXNT0SFaFlh4eqDumBI='")
-	a.Contains(test.writer.Header().Get("X-Content-Security-Policy"), "script-src 'unsafe-inline' 'sha256-fa5rxHhZ799izGRP38+h4ud5QXNT0SFaFlh4eqDumBI='")
+	a.Contains(test.writer.Header().Get("Content-Security-Policy"), "script-src 'unsafe-inline' 'sha256-wpU5gk9TqNLowtAs7+h5BykmEak1ezJMdXVMhC2ZoKQ='")
+	a.Contains(test.writer.Header().Get("X-Content-Security-Policy"), "script-src 'unsafe-inline' 'sha256-wpU5gk9TqNLowtAs7+h5BykmEak1ezJMdXVMhC2ZoKQ='")
 }
 
 func TestCheckSessionResultform_post_mode_should_not_add_deprecated_header_when_it_is_disabled(t *testing.T) {
@@ -83,15 +83,15 @@ func TestCheckSessionResultform_post_mode_should_not_add_deprecated_header_when_
 
 	_ = test.subject.Execute(test.writer, test.httpRequest)
 
-	a.Contains(test.writer.Header().Get("Content-Security-Policy"), "script-src 'sha256-fa5rxHhZ799izGRP38+h4ud5QXNT0SFaFlh4eqDumBI='")
+	a.Contains(test.writer.Header().Get("Content-Security-Policy"), "script-src 'sha256-wpU5gk9TqNLowtAs7+h5BykmEak1ezJMdXVMhC2ZoKQ='")
 	a.Empty(test.writer.Header().Get("X-Content-Security-Policy"))
 }
 
 func TestCheckSessionResultcan_change_cached_cookiename(t *testing.T) {
-	a := require.New(t)
-
 	for _, cookeName := range []string{"foobar", "morefoobar"} {
 		t.Run(cookeName, func(t *testing.T) {
+			a := require.New(t)
+
 			test := newCheckSessionResultTests()
 
 			test.options.Authentication.CheckSessionCookieName = cookeName

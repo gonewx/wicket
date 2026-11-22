@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gonewx/wicket"
 	config_options "github.com/gonewx/wicket/config/options"
@@ -84,6 +85,61 @@ func TestError_should_redirect_to_error_page_and_passs_info(t *testing.T) {
 
 	location := tc.writer.Header().Get("Location")
 	a.True(strings.HasPrefix(location, "https://server/error"))
+
+	u, err := url.Parse(location)
+	a.NoError(err)
+	a.Equal(tc.mockErrorMessageStore.Ids[0], u.Query().Get("errorId"))
+}
+
+func TestError_should_stamp_error_message_with_injected_clock(t *testing.T) {
+	a := require.New(t)
+
+	fixed := time.Date(2026, time.January, 2, 3, 4, 5, 0, time.UTC)
+
+	tc := newAuthorizeResultTests()
+	tc.subject.clock = &test_common.StubClock{NowFunc: func() time.Time { return fixed }}
+	tc.response.Error = fmt.Errorf("some_error")
+
+	a.NoError(tc.subject.Execute(tc.writer, tc.httpRequest))
+
+	a.Len(tc.mockErrorMessageStore.Messages, 1)
+	a.Equal(fixed.Unix(), tc.mockErrorMessageStore.Messages[0].Created)
+}
+
+func TestError_should_redirect_to_external_absolute_error_url(t *testing.T) {
+	a := require.New(t)
+
+	tc := newAuthorizeResultTests()
+	tc.options.UserInteraction.ErrorUrl = "https://external.example/error"
+	tc.response.Error = fmt.Errorf("some_error")
+
+	a.NoError(tc.subject.Execute(tc.writer, tc.httpRequest))
+
+	a.Len(tc.mockErrorMessageStore.Messages, 1)
+	a.Equal(http.StatusFound, tc.writer.Code)
+
+	location := tc.writer.Header().Get("Location")
+	a.True(strings.HasPrefix(location, "https://external.example/error?"), location)
+
+	u, err := url.Parse(location)
+	a.NoError(err)
+	a.Equal(tc.mockErrorMessageStore.Ids[0], u.Query().Get("errorId"))
+}
+
+func TestError_should_redirect_to_local_non_tilde_error_url(t *testing.T) {
+	a := require.New(t)
+
+	tc := newAuthorizeResultTests()
+	tc.options.UserInteraction.ErrorUrl = "/error"
+	tc.response.Error = fmt.Errorf("some_error")
+
+	a.NoError(tc.subject.Execute(tc.writer, tc.httpRequest))
+
+	a.Len(tc.mockErrorMessageStore.Messages, 1)
+	a.Equal(http.StatusFound, tc.writer.Code)
+
+	location := tc.writer.Header().Get("Location")
+	a.True(strings.HasPrefix(location, "https://server/error?"), location)
 
 	u, err := url.Parse(location)
 	a.NoError(err)
