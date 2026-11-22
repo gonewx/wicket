@@ -21,32 +21,26 @@ import (
 	"github.com/gonewx/wicket/utils"
 )
 
-var (
-	now time.Time
-)
-
+// accessTokenValidationTest owns its clock state: clock.NowFunc reads the
+// per-test now field, so no mutable time state is shared across tests.
 type accessTokenValidationTest struct {
 	clients storage.ClientStore
 	options *config_options.WicketOptions
 	clock   *test_common.StubClock
-}
-
-func getNow() time.Time {
-	return now
+	now     time.Time
 }
 
 func newAccessTokenValidationTest() *accessTokenValidationTest {
 	clients, _ := createClientStore()
 
-	options := config_options.NewWicketOptions()
-	clock := test_common.NewStubClock()
-	clock.NowFunc = getNow
-
-	return &accessTokenValidationTest{
+	ti := &accessTokenValidationTest{
 		clients: clients,
-		options: options,
-		clock:   clock,
+		options: config_options.NewWicketOptions(),
+		clock:   test_common.NewStubClock(),
 	}
+	ti.clock.NowFunc = func() time.Time { return ti.now }
+
+	return ti
 }
 
 func TestValid_Reference_Token(t *testing.T) {
@@ -142,9 +136,9 @@ func TestReference_Token_Too_Long(t *testing.T) {
 	r := require.New(t)
 
 	validator := createTokenValidator()
-	options := config_options.NewWicketOptions()
 
-	longToken := strings.Repeat("x", options.InputLengthRestrictions.TokenHandle+1)
+	// Bind the threshold to the options the validator actually enforces.
+	longToken := strings.Repeat("x", validator.options.InputLengthRestrictions.TokenHandle+1)
 	result, err := validator.ValidateAccessToken(context.Background(), longToken, "")
 	r.NoError(err)
 
@@ -157,7 +151,7 @@ func TestExpired_Reference_Token(t *testing.T) {
 
 	ti := newAccessTokenValidationTest()
 
-	now = time.Now()
+	ti.now = time.Now()
 
 	store := createReferenceTokenStore()
 	validator := createTokenValidator(
@@ -169,13 +163,13 @@ func TestExpired_Reference_Token(t *testing.T) {
 	client.ClientId = "roclient"
 
 	token := createAccessToken(client, "valid", 2, []string{"read", "write"})
-	token.CreationTime = now
+	token.CreationTime = ti.now
 
 	handle := "ref-token"
 	err := store.StoreReferenceToken(context.Background(), handle, token)
 	r.NoError(err)
 
-	now = now.Add(3 * time.Second)
+	ti.now = ti.now.Add(3 * time.Second)
 
 	result, err := validator.ValidateAccessToken(context.Background(), handle, "")
 
@@ -213,6 +207,33 @@ func TestValid_JWT_Token(t *testing.T) {
 	r.NoError(err)
 
 	r.NoError(result.Error)
+}
+
+func TestExpired_JWT_Token(t *testing.T) {
+	r := require.New(t)
+
+	client := storage_models.NewClient()
+	client.ClientId = "roclient"
+
+	token := createAccessToken(client, "valid", 600, []string{"read", "write"})
+
+	// Issue an hour in the past: exp = issue time + 600s lies well before the
+	// wall clock that jwx verification uses (beyond any acceptable skew).
+	issueClock := test_common.NewStubClock()
+	issuedAt := time.Now().Add(-time.Hour)
+	issueClock.NowFunc = func() time.Time { return issuedAt }
+
+	signer := createTokenCreatorWithClock(nil, issueClock)
+	jwt, err := signer.CreateToken(context.Background(), token)
+	r.NoError(err)
+
+	validator := createTokenValidator()
+
+	result, err := validator.ValidateAccessToken(context.Background(), jwt, "")
+	r.NoError(err)
+
+	r.Error(result.Error)
+	r.ErrorIs(result.Error, wicket.ProtectedResourceErrorsExpiredToken)
 }
 
 func TestJWT_Token_with_scopes_have_expected_claims(t *testing.T) {
