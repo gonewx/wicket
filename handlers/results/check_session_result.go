@@ -47,7 +47,7 @@ func (csr *CheckSessionResult) init(ctx context.Context) {
 }
 
 func (csr *CheckSessionResult) addCspHeaders(w http.ResponseWriter) {
-	AddScriptCspHeaders(w, csr.options.Csp, "sha256-fa5rxHhZ799izGRP38+h4ud5QXNT0SFaFlh4eqDumBI=")
+	AddScriptCspHeaders(w, csr.options.Csp, "sha256-wpU5gk9TqNLowtAs7+h5BykmEak1ezJMdXVMhC2ZoKQ=")
 }
 
 func (csr *CheckSessionResult) getHtml(cookieName string) string {

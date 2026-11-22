@@ -15,7 +15,6 @@ import (
 	"strconv"
 	"strings"
 	"text/template"
-	"time"
 
 	"github.com/gonewx/godi"
 	"github.com/gonewx/wicket"
@@ -221,7 +220,7 @@ func (ar *AuthorizeResult) RedirectToErrorPage(w http.ResponseWriter, r *http.Re
 		errorUrl = ar.urls.GetWicketRelativeUrl(errorUrl)
 	}
 
-	message := messages.NewMessageWithCreated(errorModel, time.Now().Unix())
+	message := messages.NewMessageWithCreated(errorModel, ar.clock.Now().Unix())
 	id, err := ar.errorMessageStore.Write(r.Context(), message)
 	if err != nil {
 		return err

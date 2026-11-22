@@ -101,12 +101,12 @@ func TestEndSessionCallbackResultsuccess_should_render_html_and_iframes(t *testi
 	a.Contains(strings.Join(test.writer.Header().Values("Cache-Control"), ", "), "no-store")
 	a.Contains(strings.Join(test.writer.Header().Values("Cache-Control"), ", "), "no-cache")
 	a.Contains(strings.Join(test.writer.Header().Values("Cache-Control"), ", "), "max-age=0")
-	a.Contains(test.writer.Header().Get("Content-Security-Policy"), "default-src 'none';")
-	a.Contains(test.writer.Header().Get("Content-Security-Policy"), "style-src 'sha256-e6FQZewefmod2S/5T11pTXjzE2vn3/8GRwWOs917YE4=';")
-	a.Contains(test.writer.Header().Get("Content-Security-Policy"), "frame-src http://foo.com http://bar.com")
-	a.Contains(test.writer.Header().Get("X-Content-Security-Policy"), "default-src 'none';")
-	a.Contains(test.writer.Header().Get("X-Content-Security-Policy"), "style-src 'sha256-e6FQZewefmod2S/5T11pTXjzE2vn3/8GRwWOs917YE4=';")
-	a.Contains(test.writer.Header().Get("X-Content-Security-Policy"), "frame-src http://foo.com http://bar.com")
+	for _, name := range []string{"Content-Security-Policy", "X-Content-Security-Policy"} {
+		csp := parseCsp(test.writer.Header().Get(name))
+		a.Equal([]string{"'none'"}, csp["default-src"], name)
+		a.Equal([]string{"'sha256-e6FQZewefmod2S/5T11pTXjzE2vn3/8GRwWOs917YE4='"}, csp["style-src"], name)
+		a.Subset(csp["frame-src"], []string{"http://foo.com", "http://bar.com"}, name)
+	}
 
 	html := string(test.writer.Body.Bytes())
 	a.Contains(html, "<iframe loading='eager' allow='' src='http://foo.com'></iframe>")
