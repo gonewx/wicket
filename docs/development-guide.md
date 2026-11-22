@@ -72,6 +72,43 @@ GitHub Actions（`.github/workflows/ci.yml`）在每次 push 与 pull request �
 
 **CI 与本地门禁的关系：** CI 为干净检出，不受本地工具态目录影响；本地主工作树可能含工具态伪影（例如 `.rnix/` 下的缓存文件），个别命名规范类测试的跳过目录集较窄，可能据此误伤。本地需要全量验证时，用 `git worktree add` 建干净 worktree、在兄弟位置放置证据仓后复跑上述命令（含 `go test ./tests/e2e/...` 血缘门禁）。
 
+## 发布
+
+发布 tag 一经推送即被 proxy.golang.org 永久缓存（NFR13），不可改写、删除或重推。因此以下要求均为硬性要求，须在本地完成后才能推送。
+
+### 打 tag 前核对清单
+
+1. **锁定待打 tag 的提交：** 该提交即 `origin/main` 的当前提交——`git fetch origin` 后 `git rev-parse HEAD` 等于 `git rev-parse origin/main`，且该提交的 CI 已绿。以下各项均在该提交上执行，核对通过后直接在其上打 tag；核对期间若出现新提交，须从本项重来。
+2. **工作树干净：** `git status --porcelain` 为空。
+3. **CHANGELOG 已定版：** `CHANGELOG.md` 的 `[Unreleased]` 已改为 `[X.Y.Z] - 日期` 条目（含底部链接 `[X.Y.Z]: https://github.com/gonewx/wicket/releases/tag/vX.Y.Z`），并已随该提交合入。
+4. **生成零漂移：** 执行 `mise exec -- go generate ./...` 后 `git status --porcelain` 仍为空（同「提交前门禁」的漂移门禁）。生成器必须是 `go.mod` 中 `tool github.com/gonewx/godi/cmd/godi-gen` 指令锁定的版本——`di/root.go` 的 `//go:generate` 经 `go tool godi-gen` 调用即为该版本；不得改用 PATH 上另行安装的 godi-gen 手工生成，否则会以漂移产物发布。
+5. **构建与测试全绿：** `mise exec -- go build ./...`、`mise exec -- go test ./...`、`mise exec -- go test -tags=integration ./...`（带 `//go:build integration` 的集成测试不在 `go test ./...` 与 CI 中运行）；工具链变更后的首轮验证遵守「缓存纪律」。
+6. **血缘门禁：** 在发布窗口本地执行 `mise exec -- go test ./tests/e2e/...`（前提与干净 worktree 做法见「持续集成」）。
+
+### 打 tag
+
+发布 tag 一律为 annotated tag，且必须带 `-m` 消息。既有消息有两种形态：v0.1.0–v0.5.0（v0.1.3 除外）为「版本号: 摘要」（如 `v0.5.0: <摘要>`；v0.1.0、v0.1.1 另带 `wicket ` 前缀），v0.6.0 起为版本号本身；`-m "vX.Y.Z"` 与 `-m "vX.Y.Z: <摘要>"` 均可：
+
+```bash
+git tag -a vX.Y.Z -m "vX.Y.Z"
+```
+
+**禁止** 不带 `-a` 的 lightweight tag（`git tag vX.Y.Z`）。
+
+### 推送前自查
+
+```bash
+git cat-file -t vX.Y.Z   # 必须输出 tag
+```
+
+若输出 `commit`，说明误打成了 lightweight tag：**仅限尚未推送时**，执行 `git tag -d vX.Y.Z` 后按上一步重打，再次自查通过后才推送。一旦推送，即不可纠正。
+
+只按名推送单个 tag（`git push origin vX.Y.Z`），**禁止** `git push --tags`：它会把本地所有 tag（含误打的 lightweight tag 或临时 tag）一并推上去，且不可撤回。
+
+### 历史例外：v0.1.3
+
+`v0.1.3` 是 lightweight tag（`git cat-file -t v0.1.3` 输出 `commit`），其余已发布 tag 均为 annotated。它已推送并被 proxy.golang.org 永久缓存（NFR13），**不可改写、删除或重推**，作为历史例外保留。注意 `git describe`（默认只认 annotated tag）会跳过它。
+
 ## 开发工作流
 
 ### BMad Story 循环
