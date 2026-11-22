@@ -329,7 +329,7 @@ func TestDeviceFlowPollingBeforeDecision(t *testing.T) {
 	t.Run("expired device code", func(t *testing.T) {
 		device := authorizeDevice(t, pipeline, shortLivedClient, "openid api1")
 		require.Equal(t, int64(1), device.json("expires_in").Int())
-		time.Sleep(1500 * time.Millisecond)
+		expireDeviceAuthorization(t, pipeline, device)
 		requirePollError(t, poll(t, pipeline, shortLivedClient, device.json("device_code").String()), "expired_token")
 	})
 }
@@ -433,7 +433,7 @@ func TestDeviceFlowInteractionServiceAgainstTheStore(t *testing.T) {
 
 	t.Run("expired user code", func(t *testing.T) {
 		device := authorizeDevice(t, pipeline, shortLivedClient, "openid api1")
-		time.Sleep(1500 * time.Millisecond)
+		expireDeviceAuthorization(t, pipeline, device)
 		require.ErrorIs(t, service.Approve(context.Background(), device.json("user_code").String(), user, "", []string{"openid"}), services.ErrDeviceFlowUserCodeExpired)
 	})
 
@@ -445,10 +445,13 @@ func TestDeviceFlowInteractionServiceAgainstTheStore(t *testing.T) {
 	})
 
 	t.Run("handled and then expired user code reports expiry", func(t *testing.T) {
-		device := authorizeDevice(t, pipeline, shortLivedClient, "openid api1")
+		// The first Deny must land before expiry, so this case uses the
+		// default lifetime rather than the 1-second client the real clock
+		// could expire first; expireDeviceAuthorization then forces expiry.
+		device := authorizeDevice(t, pipeline, deviceClient, "openid api1")
 		userCode := device.json("user_code").String()
 		require.NoError(t, service.Deny(context.Background(), userCode))
-		time.Sleep(1500 * time.Millisecond)
+		expireDeviceAuthorization(t, pipeline, device)
 		require.ErrorIs(t, service.Deny(context.Background(), userCode), services.ErrDeviceFlowUserCodeExpired)
 	})
 
@@ -456,6 +459,25 @@ func TestDeviceFlowInteractionServiceAgainstTheStore(t *testing.T) {
 		device := authorizeDevice(t, pipeline, deviceClient, "openid api1")
 		require.ErrorIs(t, service.Approve(context.Background(), device.json("user_code").String(), user, "", []string{"openid", "profile"}), services.ErrDeviceFlowInvalidApproval)
 	})
+}
+
+// expireDeviceAuthorization moves the stored record's creation time back past
+// its lifetime, so expiry is decided against the real clock without the test
+// sleeping through the lifetime and racing it. The stored lifetime must match
+// the expires_in the authorize answer advertised. The margin is a minute, well
+// under the default 300-second lifetime, so a short-lived record only reads as
+// expired when the check honours the record's own lifetime.
+func expireDeviceAuthorization(t *testing.T, pipeline *integration_common.WicketPipeline, device answer) {
+	t.Helper()
+	userCode := device.json("user_code").String()
+	store := godi.GetRequired[storage.DeviceFlowStore](pipeline.Root)
+	record, err := store.FindByUserCode(context.Background(), userCode)
+	require.NoError(t, err)
+	require.NotNil(t, record)
+	require.Equal(t, device.json("expires_in").Int(), int64(record.Lifetime), "stored lifetime must match the advertised expires_in")
+	expired := *record
+	expired.CreationTime = record.CreationTime.Add(-time.Duration(record.Lifetime)*time.Second - time.Minute)
+	require.NoError(t, store.UpdateByUserCode(context.Background(), userCode, &expired))
 }
 
 func discoveryDocument(t *testing.T, pipeline *integration_common.WicketPipeline) string {

@@ -46,7 +46,7 @@ func TestMitNoticeScopeE2E(t *testing.T) {
 		t.Fatal("no MIT migration manifest files found in evidence repository")
 	}
 
-	mitHeaderFiles := scanMitHeaderFiles(t, projectRoot(t))
+	mitHeaderFiles := scanMitHeaderFiles(t)
 
 	for _, mp := range manifestPaths {
 		fullPath := filepath.Join(projectRoot(t), mp)
@@ -151,18 +151,18 @@ func readMitManifestPaths(t *testing.T, evidenceRoot string) []string {
 	return paths
 }
 
-func scanMitHeaderFiles(t *testing.T, root string) map[string]bool {
+func scanMitHeaderFiles(t *testing.T) map[string]bool {
 	t.Helper()
 	result := make(map[string]bool)
 	for _, rel := range projectFiles(t) {
 		if !strings.HasSuffix(rel, ".go") || rel == "vendor" || strings.HasPrefix(rel, "vendor/") {
 			continue
 		}
-		f, err := os.Open(filepath.Join(root, filepath.FromSlash(rel)))
-		if err != nil {
-			t.Fatalf("open %s: %v", rel, err)
+		content, ok := readWalkedProjectFile(t, rel)
+		if !ok {
+			continue
 		}
-		scanner := bufio.NewScanner(f)
+		scanner := bufio.NewScanner(strings.NewReader(content))
 		lineCount := 0
 		for scanner.Scan() && lineCount < 5 {
 			line := scanner.Text()
@@ -173,9 +173,7 @@ func scanMitHeaderFiles(t *testing.T, root string) map[string]bool {
 			}
 			lineCount++
 		}
-		scanErr := scanner.Err()
-		f.Close()
-		if scanErr != nil {
+		if scanErr := scanner.Err(); scanErr != nil {
 			t.Fatalf("read %s: %v", rel, scanErr)
 		}
 	}

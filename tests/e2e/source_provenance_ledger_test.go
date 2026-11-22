@@ -4,7 +4,9 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -191,7 +193,11 @@ func projectRoot(t *testing.T) string {
 // is still checked. .gitignore is the single source of truth for what is not
 // repository content (tool state, bmad-loop run directories, nested worktrees),
 // which keeps the content guards from drifting behind hand-kept skip lists.
+// The scratch packages that parallel e2e cases create and delete under
+// tests/e2e/scratch-*/ are excluded the same way, through .gitignore.
 // Files deleted from the working tree but still in the index are left out.
+// A listed file can still vanish before it is read, so loops over this list
+// read through readWalkedProjectFile, which skips such files.
 func projectFiles(t *testing.T) []string {
 	t.Helper()
 
@@ -217,6 +223,23 @@ func projectFiles(t *testing.T) []string {
 		files = append(files, rel)
 	}
 	return files
+}
+
+// readWalkedProjectFile reads a file obtained from projectFiles. It reports
+// false when the file no longer exists, because the working tree may change
+// between listing and reading; any other read error fails the test. Fixed
+// paths that must exist are read with readProjectFile instead.
+func readWalkedProjectFile(t *testing.T, rel string) (string, bool) {
+	t.Helper()
+
+	content, err := os.ReadFile(filepath.Join(projectRoot(t), filepath.FromSlash(rel)))
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", false
+	}
+	if err != nil {
+		t.Fatalf("read %s: %v", rel, err)
+	}
+	return string(content), true
 }
 
 func runGit(t *testing.T, dir string, args ...string) string {

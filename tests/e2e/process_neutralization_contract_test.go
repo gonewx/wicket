@@ -153,7 +153,11 @@ func trackedProjectPaths(t *testing.T) []string {
 func testFunctionNames(t *testing.T, rel string) []string {
 	t.Helper()
 
-	file, err := parser.ParseFile(token.NewFileSet(), filepath.Join(projectRoot(t), rel), nil, 0)
+	src, ok := readWalkedProjectFile(t, rel)
+	if !ok {
+		return nil
+	}
+	file, err := parser.ParseFile(token.NewFileSet(), filepath.Join(projectRoot(t), rel), src, 0)
 	if err != nil {
 		t.Fatalf("parse %s: %v", rel, err)
 	}

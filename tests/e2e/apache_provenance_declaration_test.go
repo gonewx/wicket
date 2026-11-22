@@ -92,7 +92,10 @@ func TestApacheFromCommentsAndForbiddenCodeE2E(t *testing.T) {
 		if _, ok := apacheRefs[rel]; !ok {
 			continue
 		}
-		content := readProjectFile(t, rel)
+		content, ok := readWalkedProjectFile(t, rel)
+		if !ok {
+			continue
+		}
 		for lineNo, line := range strings.Split(content, "\n") {
 			if !strings.HasPrefix(line, "// From:") {
 				continue
