@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"time"
 
 	"github.com/lestrrat-go/jwx/v3/jwk"
 	"github.com/lestrrat-go/jwx/v3/jws"
@@ -130,6 +131,8 @@ func (v *JwtRequestValidator) ValidateJwt(ctx *validators_contexts.JwtRequestVal
 		validateOpts = append(validateOpts, jwt.WithValidator(validator))
 	}
 
+	validateOpts = append(validateOpts, jwt.WithTruncation(time.Second))
+
 	// Note: jwx validates the expiration by default
 	err = jwt.Validate(token, validateOpts...)
 	if err != nil {
@@ -155,9 +158,12 @@ func (v *JwtRequestValidator) ProcessPayload(validationCtx *validators_contexts.
 
 	claims := make([]*claimspkg.Claim, 0)
 
-	var issuer any
-	if err := token.Get(tokjwt.JwtRegisteredClaimNamesSub, &issuer); err != nil {
-		issuer = claimspkg.DefaultIssuer
+	issuer := claimspkg.DefaultIssuer
+	var rawIssuer any
+	if err := token.Get(tokjwt.JwtRegisteredClaimNamesSub, &rawIssuer); err == nil {
+		if s, ok := rawIssuer.(string); ok {
+			issuer = s
+		}
 	}
 
 	for _, key := range token.Keys() {
@@ -173,8 +179,8 @@ func (v *JwtRequestValidator) ProcessPayload(validationCtx *validators_contexts.
 					claims = append(claims, claimspkg.NewClaim(
 						claimspkg.WithClaimType(key),
 						claimspkg.WithClaimValue(vv),
-						claimspkg.WithClaimIssuer(issuer.(string)),
-						claimspkg.WithClaimOriginalIssuer(issuer.(string)),
+						claimspkg.WithClaimIssuer(issuer),
+						claimspkg.WithClaimOriginalIssuer(issuer),
 					))
 				}
 				continue
@@ -183,8 +189,8 @@ func (v *JwtRequestValidator) ProcessPayload(validationCtx *validators_contexts.
 			claims = append(claims, claimspkg.NewClaim(
 				claimspkg.WithClaimType(key),
 				claimspkg.WithClaimValue(value),
-				claimspkg.WithClaimIssuer(issuer.(string)),
-				claimspkg.WithClaimOriginalIssuer(issuer.(string)),
+				claimspkg.WithClaimIssuer(issuer),
+				claimspkg.WithClaimOriginalIssuer(issuer),
 			))
 		}
 	}
