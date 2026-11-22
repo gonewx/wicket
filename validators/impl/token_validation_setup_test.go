@@ -96,10 +96,19 @@ func sharedKeyMaterial() *services_impl.KeyMaterialService {
 // key material. A nil options argument uses defaults. The clock is real so the
 // emitted iat/nbf/exp validate against jwx's wall-clock verification.
 func createDefaultTokenCreator(options *config_options.WicketOptions) services.TokenCreationService {
+	return createTokenCreatorWithClock(options, test_common.NewStubClock())
+}
+
+// createTokenCreatorWithClock is createDefaultTokenCreator with an injectable
+// issuing clock: iat/nbf/exp are derived from clock.Now(), so a clock set in
+// the past by more than the token's lifetime (so clock.Now() + lifetime is
+// before the wall clock) yields a JWT that jwx's wall-clock verification sees
+// as expired.
+func createTokenCreatorWithClock(options *config_options.WicketOptions, clock services.SystemClock) services.TokenCreationService {
 	if options == nil {
 		options = config_options.NewWicketOptions()
 	}
-	return services_impl.NewTokenCreationService(sharedKeyMaterial(), test_common.NewStubClock(), options, nil)
+	return services_impl.NewTokenCreationService(sharedKeyMaterial(), clock, options, nil)
 }
 
 // --- token model builders -------------------------------------------------

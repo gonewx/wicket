@@ -12,6 +12,7 @@ import (
 	"github.com/lestrrat-go/jwx/v3/jwk"
 	"github.com/lestrrat-go/jwx/v3/jws"
 	"github.com/lestrrat-go/jwx/v3/jwt"
+	"github.com/stretchr/testify/require"
 
 	"github.com/gonewx/wicket"
 	claimspkg "github.com/gonewx/wicket/claims"
@@ -66,6 +67,7 @@ func TestCreateTokenHeaderKidResolvesThroughValidationKeys(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse jws: %v", err)
 	}
+	require.NotEmpty(t, msg.Signatures())
 	headerKid, ok := msg.Signatures()[0].ProtectedHeaders().KeyID()
 	if !ok || headerKid == "" {
 		t.Fatal("signed token carries no kid header")
@@ -134,6 +136,7 @@ func TestCreateTokenTypHeaderPerTokenType(t *testing.T) {
 			if err != nil {
 				t.Fatalf("parse jws: %v", err)
 			}
+			require.NotEmpty(t, msg.Signatures())
 			typ, _ := msg.Signatures()[0].ProtectedHeaders().Type()
 			if typ != wantTyp {
 				t.Fatalf("typ = %q, want %q", typ, wantTyp)
