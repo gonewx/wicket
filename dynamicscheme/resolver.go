@@ -4,6 +4,7 @@
 package dynamicscheme
 
 import (
+	"errors"
 	"fmt"
 	"sort"
 	"sync"
@@ -25,6 +26,16 @@ type snapshot struct {
 // clock; a read after expiry reloads from the store, and Register/Remove
 // invalidate the cache immediately so a runtime change is visible without waiting
 // for the TTL. A non-positive cacheTTL disables caching.
+//
+// The store is never called while r.mu is held: the mutex only guards the cache
+// fields, the generation counter and the in-flight load, so a slow store does not
+// serialize readers or block Register/Remove. With caching enabled, concurrent
+// reads that miss the cache share one in-flight load; Register/Remove bump the
+// generation and detach that load, so its result reaches only the reads already
+// waiting on it and is never cached, and a read starting after Register/Remove
+// returns triggers a fresh load. With caching disabled every read loads on its
+// own, in parallel, so a store write completed before the read began is always
+// visible.
 type Resolver struct {
 	store    ProviderStore
 	clock    Clock
@@ -34,7 +45,30 @@ type Resolver struct {
 	mu        sync.Mutex
 	cached    *snapshot
 	expiresAt time.Time
+	// gen is bumped by invalidate; a load commits to the cache only when the
+	// generation it started under is still current.
+	gen uint64
+	// inflight is the load shared by cache-missing reads of the current
+	// generation (caching enabled only); nil when none is running.
+	inflight *loadCall
 }
+
+// loadCall is one in-flight store load shared by the reads that joined it. snap
+// and err are written by the initiating goroutine before done is closed and are
+// read by waiters only after done is closed.
+type loadCall struct {
+	done chan struct{}
+	gen  uint64
+	snap *snapshot
+	err  error
+	// waiters counts the reads that joined this load (guarded by Resolver.mu).
+	waiters int
+}
+
+// errLoadAborted is what reads waiting on a shared load receive when the store
+// panicked during that load; the panic itself propagates in the goroutine that
+// ran the load.
+var errLoadAborted = errors.New("dynamic provider store load aborted")
 
 // NewResolver builds a resolver over store and clock. When enabled is false the
 // resolver behaves as an empty dynamic source. A nil store falls back to an
@@ -89,7 +123,9 @@ func (r *Resolver) All() ([]*Provider, error) {
 }
 
 // Register upserts a provider and invalidates the cache. It errors when the
-// resolver is disabled.
+// resolver is disabled. The store write must precede invalidate: in the reverse
+// order a load that read the store before the write could register under the
+// new generation and cache the stale result.
 func (r *Resolver) Register(provider *Provider) error {
 	if !r.Enabled() {
 		return fmt.Errorf("dynamic provider subsystem is disabled")
@@ -102,7 +138,7 @@ func (r *Resolver) Register(provider *Provider) error {
 }
 
 // Remove deletes a provider by scheme and invalidates the cache. It errors when
-// the resolver is disabled.
+// the resolver is disabled. As in Register, the store write precedes invalidate.
 func (r *Resolver) Remove(scheme string) error {
 	if !r.Enabled() {
 		return fmt.Errorf("dynamic provider subsystem is disabled")
@@ -115,23 +151,87 @@ func (r *Resolver) Remove(scheme string) error {
 }
 
 // snapshot returns the current enabled-provider snapshot, reloading from the
-// store when the cache is empty, expired, or caching is disabled.
+// store when the cache is empty, expired, or caching is disabled. The store is
+// read and the snapshot built outside r.mu.
 func (r *Resolver) snapshot() (*snapshot, error) {
+	if r.cacheTTL <= 0 {
+		return r.load()
+	}
+
+	snap, call, owner := r.lookup()
+	if snap != nil {
+		return snap, nil
+	}
+	if !owner {
+		<-call.done
+		return call.snap, call.err
+	}
+
+	// The deferred commit and close run on success, error and panic alike
+	// (including a panic in the commit itself): waiters are always released, a
+	// panicking store leaves the preset errLoadAborted for them, and the
+	// registration is cleared so the next read retries.
+	defer close(call.done)
+	defer r.commit(call)
+
+	snap, err := r.load()
+	call.snap, call.err = snap, err
+	return snap, err
+}
+
+// lookup runs the locked part of a cached read. It returns the cached snapshot
+// on a hit; otherwise the in-flight load of the current generation, with owner
+// set when the caller registered it and must run it. r.mu is released by defer
+// so a panicking Clock cannot leave it held.
+func (r *Resolver) lookup() (snap *snapshot, call *loadCall, owner bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	if r.cacheTTL > 0 && r.cached != nil && !r.expired() {
-		return r.cached, nil
+	if r.cached != nil && !r.expired() {
+		return r.cached, nil, false
 	}
+	if r.inflight != nil {
+		// invalidate detaches the in-flight load, so a registered load always
+		// belongs to the current generation.
+		r.inflight.waiters++
+		return nil, r.inflight, false
+	}
+	r.inflight = &loadCall{done: make(chan struct{}), gen: r.gen, err: errLoadAborted}
+	return nil, r.inflight, true
+}
 
+// commit clears call's registration if it is still current and caches its
+// result when the load succeeded and its generation is still current. r.mu is
+// released by defer so a panicking Clock cannot leave it held.
+func (r *Resolver) commit(call *loadCall) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	if r.inflight == call {
+		r.inflight = nil
+	}
+	if call.err == nil && call.gen == r.gen {
+		expiresAt := r.clock.Now().Add(r.cacheTTL)
+		r.cached = call.snap
+		r.expiresAt = expiresAt
+	}
+}
+
+// load reads every record from the store and builds a snapshot. It must be
+// called without r.mu held.
+func (r *Resolver) load() (*snapshot, error) {
 	providers, err := r.store.AllProviders()
 	if err != nil {
 		return nil, err
 	}
+	return buildSnapshot(providers), nil
+}
 
-	// Build byScheme first, then derive ordered from it so the two views stay
-	// consistent (deduplicated, empty-scheme-filtered, scheme-ordered) even when
-	// a store implementation returns duplicate or unsorted records.
+// buildSnapshot normalizes a store listing into a snapshot. It builds byScheme
+// first, then derives ordered from it so the two views stay consistent
+// (deduplicated, nil/empty-scheme/disabled-filtered, scheme-ordered) even when a
+// store implementation returns duplicate or unsorted records.
+func buildSnapshot(providers []*Provider) *snapshot {
 	snap := &snapshot{byScheme: make(map[string]*Provider, len(providers))}
 	for _, provider := range providers {
 		if provider == nil || !provider.Enabled || provider.Scheme == "" {
@@ -148,26 +248,23 @@ func (r *Resolver) snapshot() (*snapshot, error) {
 	for _, scheme := range ordered {
 		snap.ordered = append(snap.ordered, snap.byScheme[scheme])
 	}
-
-	if r.cacheTTL > 0 {
-		r.cached = snap
-		r.expiresAt = r.clock.Now().Add(r.cacheTTL)
-	} else {
-		r.cached = nil
-		r.expiresAt = time.Time{}
-	}
-	return snap, nil
+	return snap
 }
 
 // expired reports whether the cached snapshot has passed its absolute expiry.
+// Callers hold r.mu.
 func (r *Resolver) expired() bool {
 	return !r.expiresAt.IsZero() && !r.clock.Now().Before(r.expiresAt)
 }
 
-// invalidate drops the cached snapshot so the next read reloads from the store.
+// invalidate drops the cached snapshot, bumps the generation so a load already
+// in flight cannot write its (possibly stale) result back, and detaches that
+// load so the next read starts a fresh one instead of joining it.
 func (r *Resolver) invalidate() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.cached = nil
 	r.expiresAt = time.Time{}
+	r.gen++
+	r.inflight = nil
 }
