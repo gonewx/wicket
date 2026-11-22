@@ -7,6 +7,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -582,4 +583,49 @@ func TestSessionCoordinationAdapterValidatePath(t *testing.T) {
 			t.Fatal("enabled missing session should be rejected (false)")
 		}
 	})
+}
+
+// countingHandlerProvider counts GetHandler calls and hands back a preset
+// handler, so a test can assert the provider was never consulted.
+type countingHandlerProvider struct {
+	calls   atomic.Int32
+	handler auth.Handler
+}
+
+func (p *countingHandlerProvider) GetHandler(*http.Request, http.ResponseWriter, string) (auth.Handler, error) {
+	p.calls.Add(1)
+	return p.handler, nil
+}
+
+// TestUserSessionGetUserWithoutRequest verifies GetUser returns nil without
+// consulting the handler provider when there is no accessor or the accessor
+// carries no request, so no handler is initialized with a nil request.
+func TestUserSessionGetUserWithoutRequest(t *testing.T) {
+	t.Parallel()
+
+	for name, acc := range map[string]accessor.HttpContextAccessor{
+		"nil accessor": nil,
+		"nil request":  &recordingAccessor{rw: httptest.NewRecorder()},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			clock := newSessionStateClock()
+			store := sessionpkg.NewMemoryStore(clock)
+			handlers := &countingHandlerProvider{
+				handler: &recoveryHandler{result: &auth.Result{Principal: principalWithSubject("bob")}},
+			}
+			opts := &config_options.WicketOptions{
+				ServerSideSessions: &config_options.ServerSideSessionOptions{},
+			}
+			us := NewUserSession(acc, handlers, opts, clock, nil, nil, recoverySchemes(t), store)
+
+			if user := us.GetUser(); user != nil {
+				t.Fatalf("GetUser = %v, want nil without a request", user)
+			}
+			if got := handlers.calls.Load(); got != 0 {
+				t.Fatalf("GetHandler calls = %d, want 0", got)
+			}
+		})
+	}
 }

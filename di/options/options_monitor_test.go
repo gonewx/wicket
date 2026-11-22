@@ -4,7 +4,10 @@
 package options
 
 import (
+	"errors"
 	"fmt"
+	"sync"
+	"sync/atomic"
 	"testing"
 )
 
@@ -125,5 +128,67 @@ func TestOptionsMonitorDistinctNamesCreateDistinctEntries(t *testing.T) {
 	}
 	if v1.Value != "created-a" || v2.Value != "created-b" {
 		t.Fatalf("unexpected values: a=%q, b=%q", v1.Value, v2.Value)
+	}
+}
+
+// atomicFactory is a concurrency-safe OptionsFactory whose call count is atomic;
+// names listed in fail return an error instead of a value.
+type atomicFactory struct {
+	calls atomic.Int32
+	fail  map[string]bool
+}
+
+func (f *atomicFactory) Create(name string) (*testEntity, error) {
+	f.calls.Add(1)
+	if f.fail[name] {
+		return &testEntity{}, errors.New("create failed: " + name)
+	}
+	return &testEntity{Value: "created-" + name}, nil
+}
+
+// TestOptionsMonitorConcurrentGet verifies concurrent Get calls for the same
+// name return the same cached value without a data race, and that a factory
+// error is returned to every caller and never cached.
+func TestOptionsMonitorConcurrentGet(t *testing.T) {
+	t.Parallel()
+
+	factory := &atomicFactory{fail: map[string]bool{"bad": true}}
+	monitor := NewOptionsMonitor[*testEntity](factory)
+
+	const workers = 32
+	values := make([]*testEntity, workers)
+	errs := make([]error, workers)
+	badErrs := make([]error, workers)
+	var start, done sync.WaitGroup
+	start.Add(1)
+	done.Add(workers)
+	for i := range workers {
+		go func() {
+			defer done.Done()
+			start.Wait()
+			values[i], errs[i] = monitor.Get("shared")
+			_, badErrs[i] = monitor.Get("bad")
+		}()
+	}
+	start.Done()
+	done.Wait()
+
+	for i := range workers {
+		if errs[i] != nil {
+			t.Fatalf("worker %d: unexpected error: %v", i, errs[i])
+		}
+		if values[i] != values[0] {
+			t.Fatalf("worker %d: got a different instance than worker 0", i)
+		}
+		if values[i].Value != "created-shared" {
+			t.Fatalf("worker %d: value = %q, want %q", i, values[i].Value, "created-shared")
+		}
+		if badErrs[i] == nil {
+			t.Fatalf("worker %d: expected factory error for %q", i, "bad")
+		}
+	}
+	// One creation for "shared" plus one per failing (uncached) "bad" call.
+	if got, want := factory.calls.Load(), int32(1+workers); got != want {
+		t.Fatalf("factory calls = %d, want %d", got, want)
 	}
 }

@@ -11,6 +11,7 @@ import (
 	"sync"
 
 	"github.com/gonewx/godi"
+	"github.com/gonewx/wicket/accessor"
 	"github.com/gonewx/wicket/auth"
 	"github.com/gonewx/wicket/claims"
 	"github.com/gonewx/wicket/hosting"
@@ -167,9 +168,13 @@ func (p *SchemeProvider) GetRequestHandlerSchemes() ([]*auth.Scheme, error) {
 	return schemes, nil
 }
 
+// HandlerProvider is request-scoped, but a request may fan out to goroutines
+// that share its scope, so the handler cache is guarded by a mutex held across
+// resolution, initialization, and caching — a scheme initializes once per scope.
 type HandlerProvider struct {
 	schemes  auth.SchemeProvider
 	provider godi.Provider
+	mu       sync.Mutex
 	handlers map[string]auth.Handler
 }
 
@@ -182,6 +187,8 @@ func NewHandlerProvider(schemes auth.SchemeProvider, provider godi.Provider) *Ha
 // the request. An unregistered scheme yields no handler and no error; a
 // registered scheme with no resolvable handler yields an error naming it.
 func (p *HandlerProvider) GetHandler(request *http.Request, response http.ResponseWriter, schemeName string) (auth.Handler, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	if cached, ok := p.handlers[schemeName]; ok {
 		return cached, nil
 	}
@@ -314,6 +321,12 @@ func Middleware(provider auth.SchemeProvider, logger *slog.Logger, failurePath s
 								logWarn(logger, "authentication failed for the default scheme", scheme.Name, err)
 							case result != nil && !result.None:
 								r = r.WithContext(ContextWithResult(r.Context(), result))
+								// Scoped services read the request through the
+								// accessor, so publish the authenticated request
+								// there too.
+								if httpAccessor, ok := godi.Get[accessor.HttpContextAccessor](scope); ok && httpAccessor != nil {
+									httpAccessor.SetRequest(r)
+								}
 							}
 						}
 					}

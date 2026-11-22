@@ -610,7 +610,8 @@ func (s *UserSession) GetClientList() ([]string, error) {
 // was created in this request, it restores the authenticated user from the
 // authentication ticket via the default authenticate scheme's handler. It is a
 // read-only recovery: no session is written and no cookie is emitted. A nil
-// handler provider, absent default scheme, or empty result yields nil.
+// handler provider, absent default scheme, absent request, or empty result
+// yields nil.
 func (s *UserSession) GetUser() *claims.ClaimsPrincipal {
 	if s.user != nil {
 		return s.user
@@ -622,13 +623,14 @@ func (s *UserSession) GetUser() *claims.ClaimsPrincipal {
 	if scheme == nil {
 		return nil
 	}
-	var request *http.Request
-	var response http.ResponseWriter
-	if s.accessor != nil {
-		request = s.accessor.Request()
+	if s.accessor == nil {
+		return nil
 	}
-	response = s.responseWriter()
-	handler, err := s.handlerProvider.GetHandler(request, response, scheme.Name)
+	request := s.accessor.Request()
+	if request == nil {
+		return nil
+	}
+	handler, err := s.handlerProvider.GetHandler(request, s.responseWriter(), scheme.Name)
 	if err != nil || handler == nil {
 		return nil
 	}

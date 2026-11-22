@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/gonewx/godi"
@@ -270,4 +272,58 @@ func TestMiddlewareNoDefaultSchemePassesThrough(t *testing.T) {
 
 	require.True(t, reached, "middleware must not block anonymous requests")
 	require.Nil(t, seen)
+}
+
+// countingHandler is a concurrency-safe handler whose Initialize calls are
+// tallied on a shared atomic counter across every instance the factory yields.
+type countingHandler struct {
+	initialized *atomic.Int32
+}
+
+func (h *countingHandler) Initialize(*http.Request, http.ResponseWriter, *auth.Scheme) error {
+	h.initialized.Add(1)
+	return nil
+}
+func (h *countingHandler) Authenticate() (*auth.Result, error) { return auth.NoResult(), nil }
+func (h *countingHandler) Challenge(*auth.Properties) error    { return nil }
+func (h *countingHandler) Forbid(*auth.Properties) error       { return nil }
+
+// TestHandlerProviderConcurrentGetHandler verifies that concurrent GetHandler
+// calls for one scheme in a shared scope all receive the same instance and the
+// scheme initializes exactly once, with no data race on the handler cache.
+func TestHandlerProviderConcurrentGetHandler(t *testing.T) {
+	t.Parallel()
+
+	schemes := NewSchemeProvider(auth.NewOptions())
+	if err := schemes.AddScheme(auth.NewScheme("k1", "handler")); err != nil {
+		t.Fatalf("AddScheme: %v", err)
+	}
+	var initialized atomic.Int32
+	provider := newKeyedProvider()
+	provider.factories["k1"] = func() auth.Handler { return &countingHandler{initialized: &initialized} }
+	handlers := NewHandlerProvider(schemes, provider)
+
+	const workers = 32
+	results := make([]auth.Handler, workers)
+	errs := make([]error, workers)
+	var start, done sync.WaitGroup
+	start.Add(1)
+	done.Add(workers)
+	for i := range workers {
+		go func() {
+			defer done.Done()
+			start.Wait()
+			request := httptest.NewRequest(http.MethodGet, "/", nil)
+			results[i], errs[i] = handlers.GetHandler(request, httptest.NewRecorder(), "k1")
+		}()
+	}
+	start.Done()
+	done.Wait()
+
+	for i := range workers {
+		require.NoError(t, errs[i])
+		require.NotNil(t, results[i])
+		require.Same(t, results[0], results[i], "every caller must share one handler instance")
+	}
+	require.Equal(t, int32(1), initialized.Load(), "the scheme must initialize exactly once")
 }

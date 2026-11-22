@@ -68,7 +68,7 @@ jobs:
             exit 1
           fi
           go test $pkgs
-          go test -race ./di/... ./dynamicscheme/...
+          go test -race ./di/... ./dynamicscheme/... ./auth/core/...
 
       # tests/e2e 整包在本地发布窗口执行（依赖兄弟证据仓，凭据不进 CI）。
       # CI 侧保留编译级覆盖：go build 不编译 _test.go，go vet 可捕获该包
