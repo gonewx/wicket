@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"time"
 
 	"github.com/gonewx/wicket/auth"
 	"github.com/gonewx/wicket/auth/core"
@@ -161,8 +162,9 @@ func (h *Handler) HandleAuthenticate() (*auth.Result, error) {
 		tokenValidatedContext.SetSecurityToken(validatedToken)
 		tokenValidatedContext.Principal = principal
 
-		validTo := validatedToken.ValidTo()
-		tokenValidatedContext.Properties().SetExpires(&validTo)
+		if expires, ok := tokenExpiration(validatedToken); ok {
+			tokenValidatedContext.Properties().SetExpires(&expires)
+		}
 		if provider, ok := validatedToken.(IssuedAtProvider); ok {
 			if issued, ok := provider.IssuedAt(); ok {
 				tokenValidatedContext.Properties().SetIssued(&issued)
@@ -211,4 +213,22 @@ func (h *Handler) HandleAuthenticate() (*auth.Result, error) {
 	}
 
 	return auth.Fail(fmt.Errorf("No SecurityTokenValidator available for token.")), nil
+}
+
+// expirationReporter is the package-private face of a SecurityToken that can
+// tell an absent exp claim apart from one that is present.
+type expirationReporter interface {
+	expiration() (time.Time, bool)
+}
+
+// tokenExpiration reports the expiry to record in the authentication
+// properties and whether one should be recorded at all. Tokens that report exp
+// presence are trusted on that; any other SecurityToken follows the public
+// contract that an absent claim reads as the zero time.
+func tokenExpiration(token SecurityToken) (time.Time, bool) {
+	if reporter, ok := token.(expirationReporter); ok {
+		return reporter.expiration()
+	}
+	validTo := token.ValidTo()
+	return validTo, !validTo.IsZero()
 }

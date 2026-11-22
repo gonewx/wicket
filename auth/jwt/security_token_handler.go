@@ -170,7 +170,14 @@ type validatedToken struct {
 func (t *validatedToken) ValidTo() time.Time   { exp, _ := t.token.Expiration(); return exp }
 func (t *validatedToken) ValidFrom() time.Time { nbf, _ := t.token.NotBefore(); return nbf }
 
-var _ IssuedAtProvider = (*validatedToken)(nil)
+var (
+	_ IssuedAtProvider   = (*validatedToken)(nil)
+	_ expirationReporter = (*validatedToken)(nil)
+)
+
+// expiration reports the token's exp claim and whether it is present, so a
+// present exp is recorded whatever its value.
+func (t *validatedToken) expiration() (time.Time, bool) { return t.token.Expiration() }
 
 // IssuedAt reports the token's iat claim and whether it is present.
 func (t *validatedToken) IssuedAt() (time.Time, bool) { return t.token.IssuedAt() }

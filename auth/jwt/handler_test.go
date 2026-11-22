@@ -715,6 +715,88 @@ func TestBearerIssuedUnsetForCustomToken(t *testing.T) {
 	require.Nil(t, result.Properties.Issued())
 }
 
+// zeroLifetimeToken is a custom SecurityToken whose lifetime claims are all
+// absent, which the public contract expresses as zero times.
+type zeroLifetimeToken struct{}
+
+func (zeroLifetimeToken) ValidTo() time.Time   { return time.Time{} }
+func (zeroLifetimeToken) ValidFrom() time.Time { return time.Time{} }
+
+// zeroLifetimeValidator accepts every token and returns a zeroLifetimeToken.
+type zeroLifetimeValidator struct{}
+
+func (zeroLifetimeValidator) CanReadToken(string) bool { return true }
+func (zeroLifetimeValidator) ValidateToken(string, *jwt.TokenValidationParameters) (*claims.ClaimsPrincipal, jwt.SecurityToken, error) {
+	identity := claims.NewClaimsIdentity(claims.WithAuthenticationType(jwt.AuthenticationScheme))
+	return claims.NewClaimsPrincipal(claims.WithClaimsPrincipalIdentity(identity)), zeroLifetimeToken{}, nil
+}
+
+// TestBearerExpiresFromExpiration covers DW-240: Properties.Expires mirrors a
+// present exp and stays unset when exp is absent, rather than carrying a zero
+// time that downstream consumers would read as already expired.
+func TestBearerExpiresFromExpiration(t *testing.T) {
+	t.Parallel()
+
+	signingKey := newSigningKey(t, strings.Repeat("a", 128), testKid)
+	exp := time.Now().Add(45 * time.Minute).Truncate(time.Second)
+
+	tests := map[string]struct {
+		validator   jwt.SecurityTokenValidator
+		mutate      func(jwxjwt.Token)
+		wantExpires *time.Time
+		wantSet     bool
+		noIssued    bool
+	}{
+		"exp present": {
+			mutate:      func(tok jwxjwt.Token) { _ = tok.Set(jwxjwt.ExpirationKey, exp) },
+			wantExpires: &exp,
+			wantSet:     true,
+		},
+		"exp nbf iat absent": {
+			mutate: func(tok jwxjwt.Token) {
+				_ = tok.Remove(jwxjwt.ExpirationKey)
+				_ = tok.Remove(jwxjwt.NotBeforeKey)
+				_ = tok.Remove(jwxjwt.IssuedAtKey)
+			},
+			noIssued: true,
+		},
+		"custom token zero ValidTo": {
+			validator: zeroLifetimeValidator{},
+		},
+		"custom token non-zero ValidTo": {
+			validator: plainValidator{},
+			wantSet:   true,
+		},
+	}
+
+	for name, tc := range tests {
+		tc := tc
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			opts := newTestOptions(t, keySet(t, signingKey), func(o *jwt.Options) {
+				if tc.validator != nil {
+					o.SecurityTokenValidators = []jwt.SecurityTokenValidator{tc.validator}
+				}
+			})
+			result, err := authenticate(t, opts, "Bearer "+signToken(t, signingKey, tc.mutate))
+			require.NoError(t, err)
+			require.True(t, result.Succeeded())
+			expires := result.Properties.Expires()
+			if tc.noIssued {
+				require.Nil(t, result.Properties.Issued())
+			}
+			if !tc.wantSet {
+				require.Nil(t, expires)
+				return
+			}
+			require.NotNil(t, expires)
+			if tc.wantExpires != nil {
+				require.True(t, expires.Equal(*tc.wantExpires), "Expires = %v, want %v", expires, tc.wantExpires)
+			}
+		})
+	}
+}
+
 // TestBearerFailureEventOptional covers an Events literal without
 // OnAuthenticationFailed: a failed validation still fails, without a panic.
 func TestBearerFailureEventOptional(t *testing.T) {

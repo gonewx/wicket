@@ -17,7 +17,8 @@ import (
 // successful sign-in.
 type SecurityToken interface {
 	// ValidTo reports the instant at which the token expires. Absent claims
-	// yield the zero time.
+	// yield the zero time. The bearer handler leaves the authentication
+	// properties' Expires unset when ValidTo returns the zero time.
 	ValidTo() time.Time
 	// ValidFrom reports the instant from which the token is valid. Absent
 	// claims yield the zero time.
