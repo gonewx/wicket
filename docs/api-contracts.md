@@ -677,8 +677,11 @@ RAT 轮换；`client_secret` 过期（恒为 0）；软件声明；`tos_uri`、`
 
 | 宣告 | 输出条件 |
 |------|----------|
+| 端点开关所属的键（见下表"开关 → 键"） | 对应 `Endpoints.Enable*` 开关打开。开关关闭时按键撤下，不论值指向本服务路由还是外部绝对 URL；此规则最先执行，其余规则看到的是撤下后的文档。`Endpoints` 为 nil 时跳过 |
 | `*_endpoint`、`check_session_iframe`、`jwks_uri`（位于本服务 base URL 下） | 路径已注册为端点路由（scheme 与主机不区分大小写）。指向外部主机的绝对 URL 原样保留；不是绝对 URL 的值（如未展开的 `~/` 相对路径）客户端无法解析，不输出 |
 | `grant_types_supported` 中的 `device_code` | `device_authorization_endpoint` 仍在文档中 |
+| `grant_types_supported` 中的 `urn:openid:params:grant-type:ciba` | `backchannel_authentication_endpoint` 仍在文档中 |
+| `frontchannel_logout_supported` / `frontchannel_logout_session_supported` | `ServerSideSessions` 非 nil 且 `Enabled=true`（另受 `EnableEndSessionEndpoint` 约束）。默认装配不开启 server-side sessions，因此默认不宣告 |
 | `backchannel_logout_supported` / `backchannel_logout_session_supported` | `BackchannelLogoutService` 实现了 `DeliversBackChannelLogout() bool` 且返回 `true`。默认实现在 `ServerSideSessions.Enabled` 与 `Endpoints.EnableCheckSessionEndpoint` 同时为 `true` 时返回 `true`；默认装配不开启 server-side sessions，因此默认不宣告（另受 generator 既有条件 `EnableEndSessionEndpoint` 约束）。见下文"Back-Channel Logout 发送" |
 | `authorization_response_iss_parameter_supported` | `EmitIssuerIdentificationResponseParameter` 为 `true` |
 | `introspection_signing_alg_values_supported` | 仅由 handler 写入：装配声明了签名内省响应（组合根总是声明），settle 后文档的 `introspection_endpoint` 是本服务 base URL 下的 `connect/introspect` 路由（路径不区分大小写），且 `KeyMaterialService.GetAllSigningCredentials` 至少有一个凭据时，写入全部凭据算法（去重，保持首次出现顺序，与 `id_token_signing_alg_values_supported` 同源）；否则不宣告。宿主同名自定义条目被删除并记录告警。读取凭据失败时 discovery 请求返回错误（中间件既有 5xx） |
@@ -688,7 +691,24 @@ RAT 轮换；`client_secret` 过期（恒为 0）；软件声明；`tos_uri`、`
 | `registration_endpoint` | 动态客户端注册已启用（`clientregistration.Enable`）且其路由已注册时，由 handler 写入 `{base URL}/connect/register`，覆盖宿主同名自定义条目；未启用时不动该键，宿主自定义条目原样保留 |
 | `prompt_values_supported` | 仅由 handler 写入：装配声明了账户创建页（`ServerConfig.SetAccountCreationUrl`）且 settle 后文档含 `authorization_endpoint` 时写入 `none`、`login`、`consent`、`select_account`、`create`；否则不宣告。宿主同名自定义条目被删除并记录告警。见「账户创建（`prompt=create`）」 |
 
-令牌撤销端点与设备授权端点已注册，`revocation_endpoint`、`device_authorization_endpoint` 以及 `grant_types_supported` 中的 `device_code` 在默认装配下照常输出；`EnableDeviceAuthorizationEndpoint=false` 时后两者不输出；`EnableTokenRevocationEndpoint=false` 时 generator 不输出 `revocation_endpoint`，宿主未配置同名自定义条目时文档中没有该键。授权、令牌、内省、CIBA 四个端点的开关同理，关闭时 generator 不输出下列键，宿主未配置同名自定义条目时文档中没有这些键：`EnableAuthorizeEndpoint=false` 时为 `authorization_endpoint`、`request_parameter_supported`、`request_object_signing_alg_values_supported`，以及 `EnableJwtRequestUri=true` 时才有的 `request_uri_parameter_supported`；`EnableTokenEndpoint=false` 时为 `token_endpoint`；`EnableIntrospectionEndpoint=false` 时为 `introspection_endpoint`；`EnableBackchannelAuthenticationEndpoint=false` 时为 `backchannel_authentication_endpoint`、`backchannel_token_delivery_modes_supported`、`backchannel_user_code_parameter_supported`，以及 `grant_types_supported` 中的 `urn:openid:params:grant-type:ciba`。authorize 或 token 端点关闭后，`response_types_supported`、`response_modes_supported`、`grant_types_supported`、`token_endpoint_auth_methods_supported` 等仍照常输出。`frontchannel_logout_*` 照常输出（不开启 server-side sessions 时 front-channel 通知不会发生，见下文 Back-Channel Logout 的已知限制）。宿主通过 `Discovery.CustomEntries` 添加的条目不参与过滤，但键名与生成键相同的除外。生成键指 generator 会写入文档的键，其中多数按开关写入：开关打开时 generator 丢弃同名自定义值；开关关闭时 generator 不写该键，同名自定义值会进入文档。两种情况下，这些键下的值一律按上表过滤（列表值无论是 `[]string` 还是从配置解码出的 `[]any` 都逐项判定）。上表按装配事实判定，端点开关不是过滤条件。被过滤撤下的能力，宿主无法借生成键名重新宣告：就端点而言，路径未注册为端点路由时，同名自定义值若指向本服务 base URL 下的该路径（包括宿主在 wicket 端点路由之外自行提供的路径），或不是绝对 URL，照样被撤下，即使自定义值与生成值相同。开关关闭而路由仍已注册时则不被撤下：`EnableTokenRevocationEndpoint=false` 时 generator 不写入 `revocation_endpoint`，端点对任何请求返回 404；宿主此时若以同名自定义条目写入指向本服务撤销路由的值，或任何外部绝对 URL，该值会出现在 discovery 文档中。其中指回本服务撤销路由的情形是已知限制：文档宣告了一个返回 404 的端点，开关关闭时，宿主不应以该键指回本服务的撤销路由。同一已知限制也适用于 `authorization_endpoint`、`token_endpoint`、`introspection_endpoint`、`backchannel_authentication_endpoint`：对应开关关闭而宿主以同名自定义条目指回本服务的对应路由时，条目仍出现在文档中，而该端点返回 404；开关关闭时，宿主不应以这些键指回本服务路由。`request_parameter_supported`、`request_object_signing_alg_values_supported`（authorize 关闭时）与 `backchannel_token_delivery_modes_supported`、`backchannel_user_code_parameter_supported`（CIBA 关闭时）的同名自定义值同样会进入文档。宿主自有的能力请用 generator 从不写入的键名宣告（例如未启用动态客户端注册时的 `registration_endpoint`），这类键只可能来自宿主，原样保留。
+开关 → 键（开关关闭时撤下这些键，含宿主经 `Discovery.CustomEntries` 写入的同名值，不论值的形状）：
+
+| 开关 | 撤下的键 |
+|------|----------|
+| `EnableAuthorizeEndpoint` | `authorization_endpoint`、`request_parameter_supported`、`request_object_signing_alg_values_supported`、`request_uri_parameter_supported` |
+| `EnableJwtRequestUri` | `request_uri_parameter_supported` |
+| `EnableTokenEndpoint` | `token_endpoint` |
+| `EnableUserInfoEndpoint` | `userinfo_endpoint` |
+| `EnableCheckSessionEndpoint` | `check_session_iframe` |
+| `EnableTokenRevocationEndpoint` | `revocation_endpoint` |
+| `EnableIntrospectionEndpoint` | `introspection_endpoint` |
+| `EnableDeviceAuthorizationEndpoint` | `device_authorization_endpoint`（随之 `grant_types_supported` 去掉 `device_code`） |
+| `EnableEndSessionEndpoint` | `end_session_endpoint`、`frontchannel_logout_supported`、`frontchannel_logout_session_supported`、`backchannel_logout_supported`、`backchannel_logout_session_supported` |
+| `EnableBackchannelAuthenticationEndpoint` | `backchannel_authentication_endpoint`、`backchannel_token_delivery_modes_supported`、`backchannel_user_code_parameter_supported`（随之 `grant_types_supported` 去掉 `urn:openid:params:grant-type:ciba`） |
+
+任一开关撤下的端点键若在 `mtls_endpoint_aliases` 中有别名（`token_endpoint`、`revocation_endpoint`、`introspection_endpoint`、`device_authorization_endpoint`），该别名随主端点一并去掉，删空后整个键移除。
+
+所有协议路由无论开关都会注册，开关关闭的端点返回 404（UserInfo、End Session、Check Session 先检查请求方法，见上文"端点列表"之后关于检查顺序的说明）；因此开关关闭时，上表的键一律不宣告：既包括指回本服务路由的同名自定义值（`~/` 相对路径或本服务绝对 URL），也包括指向外部主机的绝对 URL，以及依附该端点的能力键的同名自定义值。开关关闭表示本服务不提供该能力，宿主若要宣告外部服务，请用 generator 从不写入的键名。`grant_types_supported` 中的 `device_code` 与 `urn:openid:params:grant-type:ciba` 按上表规则随对应端点键消失，宿主以 `ShowGrantTypes=false` 并在同名自定义条目中写入的列表同样逐项判定，其余值保留。令牌撤销端点与设备授权端点已注册，`revocation_endpoint`、`device_authorization_endpoint` 以及 `grant_types_supported` 中的 `device_code` 在默认装配下照常输出。authorize 或 token 端点关闭后，`response_types_supported`、`response_modes_supported`、`grant_types_supported`（除上述两个值）、`token_endpoint_auth_methods_supported` 等仍照常输出。`frontchannel_logout_supported` / `frontchannel_logout_session_supported` 只在 end-session 端点开启且 server-side sessions 开启时宣告；front-channel 通知地址只按经会话存储核对后的登出上下文生成（见下文"Back-Channel Logout 发送"中的 front-channel 一段）。宿主通过 `Discovery.CustomEntries` 添加的条目不参与过滤，但键名与生成键相同的除外。生成键指 generator 会写入文档的键，其中多数按开关写入：开关打开时 generator 丢弃同名自定义值；开关关闭时 generator 不写该键，同名自定义值会进入生成结果，随即被开关规则撤下。这些键下的值一律按上表过滤（列表值无论是 `[]string` 还是从配置解码出的 `[]any` 都逐项判定）。被过滤撤下的能力，宿主无法借生成键名重新宣告：就端点而言，路径未注册为端点路由时，同名自定义值若指向本服务 base URL 下的该路径（包括宿主在 wicket 端点路由之外自行提供的路径），或不是绝对 URL，照样被撤下，即使自定义值与生成值相同。宿主自有的能力请用 generator 从不写入的键名宣告（例如未启用动态客户端注册时的 `registration_endpoint`），这类键只可能来自宿主，原样保留。
 
 `MutualTls.Enabled=true` 且有任何 mTLS 相关值（上表最后两行）被移除时，每生成一次文档记一条 `slog` Warn。
 
@@ -823,7 +843,7 @@ grant_type=authorization_code
 &code_verifier=<pkce_verifier>
 ```
 
-- `EnableTokenEndpoint=false` 时，端点对任何请求都返回 404，discovery 不宣告 `token_endpoint`（generator 不写入该键；宿主以同名自定义条目写入的情形见上文"Discovery 文档结构"一节"按装配事实过滤"的说明）。默认为 `true`。开关的检查顺序、不联动与直接构造 handler 的情形见上文"端点列表"之后关于端点开关的说明。
+- `EnableTokenEndpoint=false` 时，端点对任何请求都返回 404，discovery 不宣告 `token_endpoint`（generator 不写入该键，宿主以同名自定义条目写入的值同样被撤下，见上文"Discovery 文档结构"一节"按装配事实过滤"的说明）。默认为 `true`。开关的检查顺序、不联动与直接构造 handler 的情形见上文"端点列表"之后关于端点开关的说明。
 - 客户端认证失败（RFC 6749 §5.2）：认证结果为 `invalid_client` 且请求带 `Authorization` 头时，返回 **401**、`{"error":"invalid_client"}`（不含 `error_description`），带 `WWW-Authenticate`（Basic 方案或无法识别的方案为 `Basic realm="wicket"`，其他方案回写方案名）。三个认证器（共享密钥、`private_key_jwt`、mTLS）与 `RequireClientCredentialsAuthentication()` 的拒绝都适用；`RequireNonce` 下带 `DPoP` 头的请求同时带新 `DPoP-Nonce`。以下仍为 **400**：凭据在请求体或缺失（未带 `Authorization` 头）时的 `invalid_client`；客户端认证阶段的 `invalid_request`（请求中解析不出 client：`Authorization: Basic` 的 base64 无效时一律如此；缺 `:` 或 client id 为空的 Basic 头视为未带凭据，转而读取请求体，请求体也没有 client 时才落到这里，否则按请求体凭据认证，失败时因带 `Authorization` 头而答 401）；认证成功之后由请求校验或令牌签发产出的 `invalid_client`（如 client 的协议类型不符）。认证基础设施不可用 → 500 固定体，不看 `Authorization` 头。上述 401 与 400 响应都是 `application/json`，带 `Cache-Control: no-store` 等禁止缓存的头。
 
 ### 令牌响应
@@ -854,7 +874,7 @@ token=<refresh_token_or_reference_access_token>
 &token_type_hint=refresh_token
 ```
 
-- `EnableTokenRevocationEndpoint=false` 时，端点对任何请求都返回 404，discovery 不宣告 `revocation_endpoint`（generator 不写入该键；宿主以同名自定义条目写入的情形见上文"Discovery 文档结构"一节"按装配事实过滤"的说明）。默认为 `true`。以下各条均以开关打开为前提。
+- `EnableTokenRevocationEndpoint=false` 时，端点对任何请求都返回 404，discovery 不宣告 `revocation_endpoint`（generator 不写入该键，宿主以同名自定义条目写入的值同样被撤下，见上文"Discovery 文档结构"一节"按装配事实过滤"的说明）。默认为 `true`。以下各条均以开关打开为前提。
 - 只接受 `POST`（其他方法 405）与 `application/x-www-form-urlencoded` 请求体（其他内容类型 415）。参数只从请求体读取，查询串中的 `token` 不生效。
 - 客户端认证与令牌端点相同：经 DI 注册的 secret parser 解析凭据（默认含 `client_secret_basic`、`client_secret_post`），不要求密钥的公共客户端（`RequireClientSecret=false`）只凭 `client_id` 即可撤销自己的令牌。认证先于参数校验执行，认证失败一律返回 `{"error":"invalid_client"}`（`application/json`，带 `Cache-Control: no-store` 等禁止缓存的头；与令牌端点不同，解析不出 client 也答 `invalid_client`，令牌端点对此答 400 `invalid_request`）：请求带 `Authorization` 头时为 **401**，并带 `WWW-Authenticate`（Basic 方案或无法识别的方案为 `Basic realm="wicket"`，其他方案回写方案名）；未带该头（凭据在请求体或缺失）时为 **400**。例外：请求体无法按表单解析时，在认证之前即返回 400 `invalid_request`。
 - 撤销端点的其他 400 错误响应（表单解析失败、`token` 缺失、请求体为空、校验失败、`unsupported_token_type`）均为 `application/json`，带 `Cache-Control: no-store` 等禁止缓存的头。
@@ -964,6 +984,8 @@ err = interaction.Deny(ctx, userCode)
 
 **投递前核对**：上下文须指向会话存储中存在且未过期的会话；上下文若带 subject，须与会话记录一致；只通知同时出现在上下文与会话记录中的客户端。不满足时整轮不发送，记 Warn；会话存储读取失败时同样整轮不发送，Warn 中带存储错误。
 
+**front-channel 通知地址**：回调页的 front-channel iframe 地址（`LogoutNotificationService.GetFrontChannelLogoutNotificationsUrls`）同样只按核对后的上下文生成，与 back-channel 执行同一会话核对（同一函数、同一规则），两者各自读取会话存储；back-channel 投递另需 check-session 端点开启并受上下文 300 秒时限约束，因此两者通知的客户端可能不同；`sid` 取上下文的会话标识。未开启 server-side sessions 时不生成任何地址。核对失败或会话存储读取失败时返回空列表、不报错，记 Warn（前缀 `front-channel logout:`），回调页照常 200 渲染（不含 front-channel iframe）；上下文不含任何客户端时回调仍返回 400。
+
 **logout token**：
 - JOSE 头 `typ=logout+jwt`，用当前签名凭证签名，算法规则同该客户端的 ID Token（`AllowedIdentityTokenSigningAlgorithms`）。
 - claims 只含 `iss`（当前 issuer；登出上下文中携带的 issuer 不被采用）、`aud`（client_id，序列化为单元素数组，RFC 7519 下与字符串等价）、`iat`、`nbf`、`exp`（`iat`+120 秒）、`jti`（每个 token 新生成）、`events`（`{"http://schemas.openid.net/event/backchannel-logout":{}}`）、`sid`（会话标识）与 `sub`（会话记录的 subject）；不含 `nonce`。
@@ -980,7 +1002,6 @@ err = interaction.Deny(ctx, userCode)
 - server-side session 过期或被管理面删除时不发送。
 - 登出上下文句柄由默认数据保护实现编码，不具加密与完整性保护；投递前的会话核对只能挡住指向未知会话的伪造，知道某个会话 `sid` 的一方（如该会话的 RP）可以伪造上下文，让该会话的所有 RP 收到登出通知。
 - 不对 `BackChannelLogoutUri` 做内网地址过滤。
-- 默认装配下 `frontchannel_logout_supported` / `frontchannel_logout_session_supported` 照常宣告，但不开启 server-side sessions 时 front-channel 通知同样不会发生。
 - 宿主登录未经 `CreateSessionId` 时不建立会话，也就不会投递。
 
 ## 存储端口（宿主实现）

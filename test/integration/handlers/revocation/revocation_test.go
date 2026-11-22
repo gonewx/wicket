@@ -695,18 +695,17 @@ func TestRevocationSwitchedOff(t *testing.T) {
 	})
 }
 
-// Known limitation, to be fixed in the discovery filter: the filter keeps a
-// host's custom entry by where its value points and does not look at the
-// endpoint switch. With the revocation endpoint switched off, a custom
-// revocation_endpoint entry pointing back at this server's revocation route
-// therefore stays in the document although the route answers 404. Update this
-// test together with the filter.
-func TestRevocationKnownLimitationSwitchedOffCustomEntryIsStillAdvertised(t *testing.T) {
+// With the revocation endpoint switched off, a host's custom
+// revocation_endpoint entry is not advertised, whether it points back at this
+// server's revocation route or at an absolute URL elsewhere; the route answers
+// 404 and the refresh token stays usable.
+func TestRevocationSwitchedOffCustomEntryIsNotAdvertised(t *testing.T) {
 	for name, entry := range map[string]func(pipeline *revocationFixture) string{
 		"relative path": func(*revocationFixture) string { return "~/connect/revocation" },
 		"absolute URL": func(pipeline *revocationFixture) string {
 			return pipeline.TestServer.URL + "/connect/revocation"
 		},
+		"external absolute": func(*revocationFixture) string { return "https://elsewhere.example/connect/revocation" },
 	} {
 		t.Run(name, func(t *testing.T) {
 			pipeline := newRevocationPipeline()
@@ -714,9 +713,7 @@ func TestRevocationKnownLimitationSwitchedOffCustomEntryIsStillAdvertised(t *tes
 			pipeline.Options.Discovery.CustomEntries["revocation_endpoint"] = entry(pipeline)
 
 			document := discoveryDocument(t, pipeline.WicketPipeline)
-			advertised := gjson.Get(document, "revocation_endpoint")
-			require.True(t, advertised.Exists(), "discovery: %s", document)
-			require.Equal(t, pipeline.TestServer.URL+"/connect/revocation", advertised.String())
+			require.False(t, gjson.Get(document, "revocation_endpoint").Exists(), "discovery: %s", document)
 
 			tokens := issueTokens(t, pipeline, clientA)
 			form := url.Values{
@@ -725,7 +722,7 @@ func TestRevocationKnownLimitationSwitchedOffCustomEntryIsStillAdvertised(t *tes
 				"token":           {tokens.refresh},
 				"token_type_hint": {wicket.TokenTypeHintsRefreshToken},
 			}
-			response, err := pipeline.BackChannelClient.PostForm(advertised.String(), form)
+			response, err := pipeline.BackChannelClient.PostForm(pipeline.TestServer.URL+"/connect/revocation", form)
 			require.NoError(t, err)
 			_ = response.Body.Close()
 			require.Equal(t, http.StatusNotFound, response.StatusCode)

@@ -608,3 +608,135 @@ func TestBackchannelLogoutSignsWithTheClientsIdentityTokenAlgorithms(t *testing.
 	require.Equal(t, []string{"ES256"}, allowed["restricted"])
 	require.Empty(t, allowed["open"])
 }
+
+// frontChannelClient is an OIDC client with a front-channel logout URI that
+// requires the session id.
+func frontChannelClient(id string) *storage_models.Client {
+	client := logoutClient(id)
+	client.FrontChannelLogoutUri = "https://" + id + ".wicket.test/fc"
+	client.FrontChannelLogoutSessionRequired = true
+	return client
+}
+
+func TestFrontChannelLogoutUrlsComeFromTheVerifiedContext(t *testing.T) {
+	clock := fixedClock{}
+	newService := func(enabled bool, sessions sessionpkg.Store) (*LogoutNotificationService, *bytes.Buffer) {
+		options := config_options.NewWicketOptions()
+		options.ServerSideSessions.Enabled = enabled
+		logs := &bytes.Buffer{}
+		logger := slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+		clients := mapClientStore{
+			"rp1": frontChannelClient("rp1"),
+			"rp2": frontChannelClient("rp2"),
+		}
+		return NewLogoutNotificationService(clients, staticIssuerName("https://wicket.test"), sessions, clock, options, logger), logs
+	}
+	seeded := func(t *testing.T, subject string, clientIds ...string) *countingSessionStore {
+		t.Helper()
+		store := &countingSessionStore{Store: sessionpkg.NewMemoryStore(clock)}
+		require.NoError(t, store.Store.CreateSession(context.Background(), &sessionpkg.Record{
+			SessionID: "session-1",
+			SubjectID: subject,
+			Created:   clock.Now(),
+			Renewed:   clock.Now(),
+			Expires:   clock.Now().Add(time.Hour),
+			ClientIDs: clientIds,
+		}))
+		return store
+	}
+	notification := func() *contexts.LogoutNotificationContext {
+		return &contexts.LogoutNotificationContext{SubjectId: "bob", SessionId: "session-1", ClientIds: []string{"rp1", "rp2"}}
+	}
+
+	t.Run("verified context notifies only the clients recorded for the session", func(t *testing.T) {
+		service, logs := newService(true, seeded(t, "bob", "rp1"))
+
+		urls, err := service.GetFrontChannelLogoutNotificationsUrls(context.Background(), notification())
+
+		require.NoError(t, err)
+		require.Equal(t, []string{"https://rp1.wicket.test/fc?iss=https%3A%2F%2Fwicket.test&sid=session-1"}, urls)
+		require.NotContains(t, logs.String(), "level=WARN")
+	})
+
+	t.Run("server-side sessions disabled build nothing and leave the store unread", func(t *testing.T) {
+		store := seeded(t, "bob", "rp1", "rp2")
+		service, logs := newService(false, store)
+
+		urls, err := service.GetFrontChannelLogoutNotificationsUrls(context.Background(), notification())
+
+		require.NoError(t, err)
+		require.Empty(t, urls)
+		require.Zero(t, store.reads)
+		require.NotContains(t, logs.String(), "level=WARN")
+	})
+
+	for name, tc := range map[string]struct {
+		store   func(t *testing.T) sessionpkg.Store
+		context func() *contexts.LogoutNotificationContext
+		warning string
+	}{
+		"expired session": {
+			store: func(t *testing.T) sessionpkg.Store {
+				store := seeded(t, "bob", "rp1", "rp2")
+				expired, err := store.Store.GetSession(context.Background(), "session-1")
+				require.NoError(t, err)
+				expired.Expires = clock.Now().Add(-time.Second)
+				return &unreapedSessionStore{Store: store, record: expired}
+			},
+			warning: "front-channel logout: skipped, logout context names an expired session",
+		},
+		"no session id": {
+			store: func(t *testing.T) sessionpkg.Store { return seeded(t, "bob", "rp1", "rp2") },
+			context: func() *contexts.LogoutNotificationContext {
+				return &contexts.LogoutNotificationContext{SubjectId: "bob", ClientIds: []string{"rp1", "rp2"}}
+			},
+			warning: "front-channel logout: skipped, logout context names no session",
+		},
+		"session store failure": {
+			store: func(t *testing.T) sessionpkg.Store {
+				store := seeded(t, "bob", "rp1", "rp2")
+				store.err = errors.New("store unavailable")
+				return store
+			},
+			warning: "front-channel logout: skipped, cannot read the session",
+		},
+		"unknown session": {
+			store:   func(*testing.T) sessionpkg.Store { return sessionpkg.NewMemoryStore(clock) },
+			warning: "front-channel logout: skipped, logout context names an unknown session",
+		},
+		"subject differs from the session": {
+			store:   func(t *testing.T) sessionpkg.Store { return seeded(t, "alice", "rp1", "rp2") },
+			warning: "front-channel logout: skipped, logout context subject does not match the session",
+		},
+		"no client recorded for the session": {
+			store:   func(t *testing.T) sessionpkg.Store { return seeded(t, "bob", "other") },
+			warning: "front-channel logout: skipped, no client of the logout context is recorded for the session",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			service, logs := newService(true, tc.store(t))
+			logoutContext := notification()
+			if tc.context != nil {
+				logoutContext = tc.context()
+			}
+
+			urls, err := service.GetFrontChannelLogoutNotificationsUrls(context.Background(), logoutContext)
+
+			require.NoError(t, err)
+			require.Empty(t, urls)
+			require.Contains(t, logs.String(), "level=WARN")
+			require.Contains(t, logs.String(), tc.warning)
+			require.NotContains(t, logs.String(), "back-channel logout:")
+		})
+	}
+}
+
+func TestBackchannelLogoutVerificationKeepsItsLogPrefix(t *testing.T) {
+	f := newDeliveryFixture(&services.BackchannelLogoutRequest{ClientId: "rp", LogoutUri: "https://rp.wicket.test/bc", SessionId: "session-1"})
+	f.record = nil
+
+	f.sendContext(t, &contexts.LogoutNotificationContext{SessionId: "session-1", ClientIds: []string{"rp"}})
+
+	require.Contains(t, f.logs.String(), "back-channel logout: skipped, logout context names an unknown session")
+	require.NotContains(t, f.logs.String(), "front-channel logout:")
+}

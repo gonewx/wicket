@@ -90,10 +90,10 @@ func (g *advertisementGuard) authenticationMethods() []string {
 // is missing from this table fails the guard.
 var capabilityEvidence = map[string]func(*advertisementGuard) bool{
 	wicket.DiscoveryFrontChannelLogoutSupported: func(g *advertisementGuard) bool {
-		return g.advertised(wicket.DiscoveryEndSessionEndpoint) && g.routeRegistered(wicket.ProtocolRoutePathsEndSessionCallback)
+		return frontChannelLogoutServed(g)
 	},
 	wicket.DiscoveryFrontChannelLogoutSessionSupported: func(g *advertisementGuard) bool {
-		return g.advertised(wicket.DiscoveryEndSessionEndpoint) && g.routeRegistered(wicket.ProtocolRoutePathsEndSessionCallback)
+		return frontChannelLogoutServed(g)
 	},
 	wicket.DiscoveryBackchannelLogoutSupported: func(g *advertisementGuard) bool {
 		return deliversBackChannelLogout(g)
@@ -130,6 +130,17 @@ var capabilityEvidence = map[string]func(*advertisementGuard) bool{
 	},
 }
 
+// frontChannelLogoutServed reports whether the assembly notifies relying
+// parties through front-channel logout: the end session endpoint is
+// advertised, its callback route is registered, and server-side sessions are
+// enabled so that the notified clients are the ones recorded for the session.
+func frontChannelLogoutServed(g *advertisementGuard) bool {
+	sessions := g.options().ServerSideSessions
+	return g.advertised(wicket.DiscoveryEndSessionEndpoint) &&
+		g.routeRegistered(wicket.ProtocolRoutePathsEndSessionCallback) &&
+		sessions != nil && sessions.Enabled
+}
+
 func deliversBackChannelLogout(g *advertisementGuard) bool {
 	service := godi.GetRequired[services.BackchannelLogoutService](g.scope)
 	delivery, ok := service.(backChannelLogoutDelivery)
@@ -145,13 +156,14 @@ func isEndpointAdvertisement(key string) bool {
 func TestDiscoveryAdvertisementMatchesTheAssembly(t *testing.T) {
 	t.Parallel()
 
-	assemblies := []struct {
-		name      string
-		configure func(*config_options.WicketOptions)
-		// declare runs on the pipeline before it is initialized.
-		declare func(*integration_common.WicketPipeline)
-	}{
+	assemblies := []guardAssembly{
 		{name: "default assembly"},
+		{
+			name: "server-side sessions enabled",
+			configure: func(o *config_options.WicketOptions) {
+				o.ServerSideSessions.Enabled = true
+			},
+		},
 		{
 			name: "pushed authorization enabled",
 			declare: func(p *integration_common.WicketPipeline) {
@@ -205,6 +217,7 @@ func TestDiscoveryAdvertisementMatchesTheAssembly(t *testing.T) {
 			},
 		},
 	}
+	assemblies = append(assemblies, switchedOffCustomEntryAssemblies()...)
 
 	for _, assembly := range assemblies {
 		t.Run(assembly.name, func(t *testing.T) {
@@ -219,6 +232,9 @@ func TestDiscoveryAdvertisementMatchesTheAssembly(t *testing.T) {
 			if assembly.configure != nil {
 				assembly.configure(pipeline.Options)
 			}
+			if assembly.customEntries != nil {
+				maps.Copy(pipeline.Options.Discovery.CustomEntries, assembly.customEntries(pipeline.TestServer.URL))
+			}
 			scope := pipeline.Root.CreateScope()
 			t.Cleanup(func() { _ = scope.Close() })
 
@@ -228,6 +244,14 @@ func TestDiscoveryAdvertisementMatchesTheAssembly(t *testing.T) {
 			t.Run("both documents carry the same keys and values", func(t *testing.T) {
 				assertDocumentsAgree(t, configuration, metadata)
 			})
+			if assembly.customEntries != nil {
+				t.Run("switched-off custom entries are not advertised", func(t *testing.T) {
+					for key := range assembly.customEntries(pipeline.TestServer.URL) {
+						require.NotContainsf(t, configuration, key, "%s advertised in the openid configuration", key)
+						require.NotContainsf(t, metadata, key, "%s advertised in the authorization server metadata", key)
+					}
+				})
+			}
 
 			documents := []struct {
 				name     string
@@ -256,6 +280,174 @@ func TestDiscoveryAdvertisementMatchesTheAssembly(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Front-channel logout is advertised only while server-side sessions are
+// enabled, in both documents.
+func TestDiscoveryFrontChannelLogoutFollowsServerSideSessions(t *testing.T) {
+	t.Parallel()
+
+	pipeline := integration_common.NewWicketPipeline()
+	pipeline.Initialize()
+	t.Cleanup(pipeline.TestServer.Close)
+	keys := []string{wicket.DiscoveryFrontChannelLogoutSupported, wicket.DiscoveryFrontChannelLogoutSessionSupported}
+
+	for _, path := range []string{integration_common.DiscoveryEndpoint, wicket.ProtocolRoutePathsAuthorizationServerMetadata} {
+		document := fetchMetadataDocument(t, pipeline, path)
+		for _, key := range keys {
+			require.NotContainsf(t, document, key, "%s advertised by %s without server-side sessions", key, path)
+		}
+	}
+
+	pipeline.Options.ServerSideSessions.Enabled = true
+	for _, path := range []string{integration_common.DiscoveryEndpoint, wicket.ProtocolRoutePathsAuthorizationServerMetadata} {
+		document := fetchMetadataDocument(t, pipeline, path)
+		for _, key := range keys {
+			require.Equalf(t, true, document[key], "%s by %s with server-side sessions enabled", key, path)
+		}
+	}
+}
+
+// guardAssembly is one assembly the guard judges.
+type guardAssembly struct {
+	name      string
+	configure func(*config_options.WicketOptions)
+	// declare runs on the pipeline before it is initialized.
+	declare func(*integration_common.WicketPipeline)
+	// customEntries, when set, returns host custom discovery entries added
+	// after configure, given the test server URL; none of their keys may be
+	// advertised.
+	customEntries func(baseUrl string) map[string]any
+}
+
+// switchedOffCustomEntryAssemblies builds, for every endpoint switch, the
+// assemblies where the switch is off and the host writes custom entries under
+// the endpoint key (a relative path, an absolute URL of this server or an
+// external absolute URL) and under the capability keys depending on it.
+// Server-side sessions are enabled and the JWT request URI is on, so that
+// only the switch withdraws those keys.
+func switchedOffCustomEntryAssemblies() []guardAssembly {
+	switches := []struct {
+		name         string
+		disable      func(*config_options.EndpointsOptions)
+		endpointKey  string
+		route        string
+		capabilities map[string]any
+	}{
+		{
+			name:        "authorize",
+			disable:     func(e *config_options.EndpointsOptions) { e.EnableAuthorizeEndpoint = false },
+			endpointKey: wicket.DiscoveryAuthorizationEndpoint,
+			route:       wicket.ProtocolRoutePathsAuthorize,
+			capabilities: map[string]any{
+				wicket.DiscoveryRequestParameterSupported:               true,
+				wicket.DiscoveryRequestObjectSigningAlgorithmsSupported: []string{"RS256"},
+				wicket.DiscoveryRequestUriParameterSupported:            true,
+			},
+		},
+		{
+			name:    "jwt request uri",
+			disable: func(e *config_options.EndpointsOptions) { e.EnableJwtRequestUri = false },
+			capabilities: map[string]any{
+				wicket.DiscoveryRequestUriParameterSupported: true,
+			},
+		},
+		{
+			name:        "token",
+			disable:     func(e *config_options.EndpointsOptions) { e.EnableTokenEndpoint = false },
+			endpointKey: wicket.DiscoveryTokenEndpoint,
+			route:       wicket.ProtocolRoutePathsToken,
+		},
+		{
+			name:        "userinfo",
+			disable:     func(e *config_options.EndpointsOptions) { e.EnableUserInfoEndpoint = false },
+			endpointKey: wicket.DiscoveryUserInfoEndpoint,
+			route:       wicket.ProtocolRoutePathsUserInfo,
+		},
+		{
+			name:        "end session",
+			disable:     func(e *config_options.EndpointsOptions) { e.EnableEndSessionEndpoint = false },
+			endpointKey: wicket.DiscoveryEndSessionEndpoint,
+			route:       wicket.ProtocolRoutePathsEndSession,
+			capabilities: map[string]any{
+				wicket.DiscoveryFrontChannelLogoutSupported:        true,
+				wicket.DiscoveryFrontChannelLogoutSessionSupported: true,
+				wicket.DiscoveryBackchannelLogoutSupported:         true,
+				wicket.DiscoveryBackchannelLogoutSessionSupported:  true,
+			},
+		},
+		{
+			name:        "check session",
+			disable:     func(e *config_options.EndpointsOptions) { e.EnableCheckSessionEndpoint = false },
+			endpointKey: wicket.DiscoveryCheckSessionIframe,
+			route:       wicket.ProtocolRoutePathsCheckSession,
+		},
+		{
+			name:        "revocation",
+			disable:     func(e *config_options.EndpointsOptions) { e.EnableTokenRevocationEndpoint = false },
+			endpointKey: wicket.DiscoveryRevocationEndpoint,
+			route:       wicket.ProtocolRoutePathsRevocation,
+		},
+		{
+			name:        "introspection",
+			disable:     func(e *config_options.EndpointsOptions) { e.EnableIntrospectionEndpoint = false },
+			endpointKey: wicket.DiscoveryIntrospectionEndpoint,
+			route:       wicket.ProtocolRoutePathsIntrospection,
+		},
+		{
+			name:        "device authorization",
+			disable:     func(e *config_options.EndpointsOptions) { e.EnableDeviceAuthorizationEndpoint = false },
+			endpointKey: wicket.DiscoveryDeviceAuthorizationEndpoint,
+			route:       wicket.ProtocolRoutePathsDeviceAuthorization,
+		},
+		{
+			name:        "backchannel authentication",
+			disable:     func(e *config_options.EndpointsOptions) { e.EnableBackchannelAuthenticationEndpoint = false },
+			endpointKey: wicket.DiscoveryBackchannelAuthenticationEndpoint,
+			route:       wicket.ProtocolRoutePathsBackchannelAuthentication,
+			capabilities: map[string]any{
+				wicket.DiscoveryBackchannelTokenDeliveryModesSupported: []string{"poll"},
+				wicket.DiscoveryBackchannelUserCodeParameterSupported:  true,
+			},
+		},
+	}
+	shapes := []struct {
+		name  string
+		value func(baseUrl string, route string) string
+	}{
+		{name: "relative path", value: func(_ string, route string) string { return "~/" + route }},
+		{name: "absolute URL", value: func(baseUrl string, route string) string { return baseUrl + "/" + route }},
+		{name: "external absolute URL", value: func(_ string, route string) string { return "https://elsewhere.example/" + route }},
+	}
+
+	var assemblies []guardAssembly
+	for _, endpoint := range switches {
+		for _, shape := range shapes {
+			if endpoint.endpointKey == "" && shape.name != shapes[0].name {
+				// no endpoint key: one assembly covers the capabilities
+				continue
+			}
+			assemblies = append(assemblies, guardAssembly{
+				name: endpoint.name + " switched off with custom entries (" + shape.name + ")",
+				configure: func(o *config_options.WicketOptions) {
+					o.ServerSideSessions.Enabled = true
+					o.Endpoints.EnableJwtRequestUri = true
+					endpoint.disable(o.Endpoints)
+				},
+				customEntries: func(baseUrl string) map[string]any {
+					entries := maps.Clone(endpoint.capabilities)
+					if entries == nil {
+						entries = map[string]any{}
+					}
+					if endpoint.endpointKey != "" {
+						entries[endpoint.endpointKey] = shape.value(baseUrl, endpoint.route)
+					}
+					return entries
+				},
+			})
+		}
+	}
+	return assemblies
 }
 
 // assertDocumentsAgree requires the authorization server metadata document
@@ -450,24 +642,74 @@ var unadvertisedRoutes = []string{
 	"/" + wicket.ProtocolRoutePathsEndSessionCallback,
 }
 
-// switchedOffRoutes maps the routes covered by an assembly in this table
-// whose endpoint switch can be turned off onto the check reading that switch.
-var switchedOffRoutes = map[string]func(*config_options.WicketOptions) bool{
-	wicket.ProtocolRoutePathsAuthorize: func(o *config_options.WicketOptions) bool {
-		return !o.Endpoints.EnableAuthorizeEndpoint
+// switchedOffRoute is a route whose endpoint switch can be turned off: the
+// check reading that switch and the method of the request proving that the
+// route answers 404. A handler that checks the method before the switch is
+// probed with a method it accepts.
+type switchedOffRoute struct {
+	switchedOff func(*config_options.WicketOptions) bool
+	method      string
+}
+
+// switchedOffRoutes maps every route whose endpoint switch can be turned off
+// onto its switch and probe method.
+var switchedOffRoutes = map[string]switchedOffRoute{
+	wicket.ProtocolRoutePathsAuthorize: {
+		switchedOff: func(o *config_options.WicketOptions) bool { return !o.Endpoints.EnableAuthorizeEndpoint },
+		method:      http.MethodPost,
 	},
-	wicket.ProtocolRoutePathsIntrospection: func(o *config_options.WicketOptions) bool {
-		return !o.Endpoints.EnableIntrospectionEndpoint
+	wicket.ProtocolRoutePathsToken: {
+		switchedOff: func(o *config_options.WicketOptions) bool { return !o.Endpoints.EnableTokenEndpoint },
+		method:      http.MethodPost,
+	},
+	wicket.ProtocolRoutePathsUserInfo: {
+		switchedOff: func(o *config_options.WicketOptions) bool { return !o.Endpoints.EnableUserInfoEndpoint },
+		method:      http.MethodGet,
+	},
+	wicket.ProtocolRoutePathsEndSession: {
+		switchedOff: func(o *config_options.WicketOptions) bool { return !o.Endpoints.EnableEndSessionEndpoint },
+		method:      http.MethodGet,
+	},
+	wicket.ProtocolRoutePathsCheckSession: {
+		switchedOff: func(o *config_options.WicketOptions) bool { return !o.Endpoints.EnableCheckSessionEndpoint },
+		method:      http.MethodGet,
+	},
+	wicket.ProtocolRoutePathsRevocation: {
+		switchedOff: func(o *config_options.WicketOptions) bool { return !o.Endpoints.EnableTokenRevocationEndpoint },
+		method:      http.MethodPost,
+	},
+	wicket.ProtocolRoutePathsIntrospection: {
+		switchedOff: func(o *config_options.WicketOptions) bool { return !o.Endpoints.EnableIntrospectionEndpoint },
+		method:      http.MethodPost,
+	},
+	wicket.ProtocolRoutePathsDeviceAuthorization: {
+		switchedOff: func(o *config_options.WicketOptions) bool { return !o.Endpoints.EnableDeviceAuthorizationEndpoint },
+		method:      http.MethodPost,
+	},
+	wicket.ProtocolRoutePathsBackchannelAuthentication: {
+		switchedOff: func(o *config_options.WicketOptions) bool {
+			return !o.Endpoints.EnableBackchannelAuthenticationEndpoint
+		},
+		method: http.MethodPost,
 	},
 }
 
-func requireNotServed(t *testing.T, guard *advertisementGuard, path string) {
+func requireNotServed(t *testing.T, guard *advertisementGuard, path string, method string) {
 	t.Helper()
-	response, err := guard.testServer.Client().Post(guard.testServer.URL+path, "application/x-www-form-urlencoded", strings.NewReader(""))
+	var body io.Reader
+	if method == http.MethodPost {
+		body = strings.NewReader("")
+	}
+	request, err := http.NewRequest(method, guard.testServer.URL+path, body)
+	require.NoError(t, err)
+	if method == http.MethodPost {
+		request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	}
+	response, err := guard.testServer.Client().Do(request)
 	require.NoError(t, err)
 	_, _ = io.Copy(io.Discard, response.Body)
 	_ = response.Body.Close()
-	require.Equalf(t, http.StatusNotFound, response.StatusCode, "switched off route %s is still served", path)
+	require.Equalf(t, http.StatusNotFound, response.StatusCode, "switched off route %s (%s) is still served", path, method)
 }
 
 func assertRegisteredRoutesAdvertised(t *testing.T, guard *advertisementGuard) {
@@ -523,8 +765,8 @@ func assertRegisteredRoutesAdvertised(t *testing.T, guard *advertisementGuard) {
 		// A route switched off through its endpoint switch answers 404 and
 		// is not served by this assembly; it is exempted only while the
 		// switch is off and the route does answer 404.
-		if switchedOff, gated := switchedOffRoutes[strings.TrimLeft(endpoint.Path, "/")]; gated && switchedOff(guard.options()) {
-			requireNotServed(t, guard, endpoint.Path)
+		if route, gated := switchedOffRoutes[strings.TrimLeft(endpoint.Path, "/")]; gated && route.switchedOff(guard.options()) {
+			requireNotServed(t, guard, endpoint.Path, route.method)
 			continue
 		}
 		want := guard.testServer.URL + endpoint.Path
