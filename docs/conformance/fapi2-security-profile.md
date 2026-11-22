@@ -10,6 +10,8 @@
 | Go 版本 | `go1.27.4` |
 | 测试宿主 | [`test/conformance/fapi2host`](../../test/conformance/fapi2host/main.go)（wicket 仓内的测试程序，不是部署模板） |
 
+Go 版本说明：被测提交的 `go.mod` 声明 `go 1.27`（语言版本，没有 `toolchain` 行），`mise.toml` 钉住 `1.27` 系列（`go = "1.27"`），两者都不指定补丁版，`go1.27.4` 是该系列中的一个补丁版。`mise.toml` 自 `358aaed`（2026-11-13）起钉住 `1.27` 系列（此前为精确的 `1.27.0`），早于本文记录的各轮。补丁版只含标准库与工具链的缺陷与安全修复，不改语言语义与 API；suite 观察的是 HTTP 层的协议行为，测试宿主显式配置了 TLS 最低版本（1.2）与 TLS 1.2 的密码套件（TLS 1.3 的套件由 Go 决定、不可配置）；据此预期补丁版本的选择不影响本文结论。本轮未在其他 1.27.x 补丁版上重跑验证。
+
 本轮在发布候选提交上运行，与 0.8.0 发布的代码一致。上一轮（plan `VbfQfECdTU3JQ`，提交 `83e43b0060b16108fcdeee663bf80fa56ebdda5e`，`go1.27.4`，即 0.7.1 发布的代码）之后的改动包括：动态客户端注册（`clientregistration` 子包，测试宿主不启用）、会话主体变化时的撤销一并删除会话内未兑换的设备码（测试宿主不启用该撤销）、存储契约套件 3.0.0 与 `PersistedGrantFilter.Validate()` 的订正。两轮的 53 个模块顺序相同，在状态、结果与失败、警告、截图评审、跳过各项条件上逐一相同，只有日志 id 不同。0.7.0 那轮（plan `qtTCXhbPuiGNc`，提交 `fbe493f1332afaa5d8ee8fc4187e6656f916fd85`）与 0.7.1 那轮之间，`ensure-mismatched-dpop-jkt-fails` 由 FINISHED / FAILED 变为 FINISHED / PASSED，`ensure-token-endpoint-fails-with-mismatched-dpop-proof-jkt` 由 FINISHED / FAILED 变为 FINISHED / WARNING（见第 7 节第 4 条）。
 
 宿主配置要点：
@@ -196,7 +198,7 @@ suite 在本地运行，各模块的日志 id 见下文结果表。suite 导出�
 
 ## 7. 自测中发现并已修复的缺陷
 
-以下缺陷在自测中发现，已在被测提交中修复，各带回归测试（被测提交之后的提交见第 1 节的说明）：
+以下缺陷在自测中发现，已在被测提交中修复，各带回归测试：
 
 1. **token 端点错误响应不是 JSON。** 此前错误响应在写出状态码之后才设置响应头，`Content-Type` 与 `Cache-Control` 未被发送，客户端收到的是 `text/plain`；`Custom` 中的附加条目被嵌套在 `custom` 键下，描述为空时仍发送空的 `error_description`。现在错误响应以 `Content-Type: application/json` 与 `Cache-Control: no-store` 发送（RFC 6749 §5.2），附加条目与 `error` 并列（不覆盖 `error`），空描述省略。
 2. **discovery 未宣告 `claims_supported`。** discovery 文档把支持的 claim 列表放在拼写错误的键 `claims._supported` 下，现在改为 `claims_supported`。
