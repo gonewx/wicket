@@ -60,21 +60,7 @@ func (p AuthSchemeProvider) GetAllSchemes() []*auth.Scheme {
 		p.logDynamicError("list dynamic schemes", err)
 		return static
 	}
-	seen := make(map[string]struct{}, len(static))
-	merged := make([]*auth.Scheme, 0, len(static)+len(providers))
-	for _, scheme := range static {
-		if scheme != nil {
-			seen[scheme.Name] = struct{}{}
-		}
-		merged = append(merged, scheme)
-	}
-	for _, provider := range providers {
-		if _, ok := seen[provider.Scheme]; ok {
-			continue
-		}
-		merged = append(merged, schemeFromProvider(provider))
-	}
-	return merged
+	return mergeDynamic(static, providers)
 }
 
 func (p AuthSchemeProvider) GetScheme(name string) *auth.Scheme {
@@ -146,21 +132,7 @@ func (p AuthSchemeProvider) GetRequestHandlerSchemes() ([]*auth.Scheme, error) {
 		p.logDynamicError("list dynamic request handler schemes", resolveErr)
 		return static, nil
 	}
-	seen := make(map[string]struct{}, len(static))
-	merged := make([]*auth.Scheme, 0, len(static)+len(providers))
-	for _, scheme := range static {
-		if scheme != nil {
-			seen[scheme.Name] = struct{}{}
-		}
-		merged = append(merged, scheme)
-	}
-	for _, provider := range providers {
-		if _, ok := seen[provider.Scheme]; ok {
-			continue
-		}
-		merged = append(merged, schemeFromProvider(provider))
-	}
-	return merged, nil
+	return mergeDynamic(static, providers), nil
 }
 
 // innerDefault delegates a default-scheme lookup to the static registry.
@@ -181,6 +153,34 @@ func (p AuthSchemeProvider) logDynamicError(action string, err error) {
 			slog.Any("error", err),
 		)
 	}
+}
+
+// mergeDynamic folds dynamic providers into the static scheme view. Static
+// entries are kept verbatim and in order (including any nil entry) and win on a
+// name conflict; dynamic providers follow in resolver order. Only a nil
+// provider is guarded here, skipped silently by the same rule buildSnapshot
+// applies to nil, as defence in depth should the resolver ever hand a nil
+// through. GetAllSchemes and GetRequestHandlerSchemes share this helper so both
+// views stay symmetric.
+func mergeDynamic(static []*auth.Scheme, providers []*dynamicscheme.Provider) []*auth.Scheme {
+	seen := make(map[string]struct{}, len(static))
+	merged := make([]*auth.Scheme, 0, len(static)+len(providers))
+	for _, scheme := range static {
+		if scheme != nil {
+			seen[scheme.Name] = struct{}{}
+		}
+		merged = append(merged, scheme)
+	}
+	for _, provider := range providers {
+		if provider == nil {
+			continue
+		}
+		if _, ok := seen[provider.Scheme]; ok {
+			continue
+		}
+		merged = append(merged, schemeFromProvider(provider))
+	}
+	return merged
 }
 
 // schemeFromProvider adapts a dynamic provider record to an authentication
