@@ -80,6 +80,8 @@ func accountCreationUrlFromProvider(p godi.Provider) string {
 //
 // The wrapped validator is built exactly as the core registration builds it;
 // a setter added there must be added here as well.
+// TestAccountCreationFactorySettersMatchCoreSource and
+// TestAccountCreationFactoryFingerprintsMatchCore guard this.
 func authorizeRequestValidatorFromProvider(p godi.Provider) validators.AuthorizeRequestValidator {
 	validator := validators_impl.NewAuthorizeRequestValidator(
 		godi.GetRequired[*slog.Logger](p),
@@ -108,6 +110,8 @@ func authorizeRequestValidatorFromProvider(p godi.Provider) validators.Authorize
 //
 // The generator is built exactly as the core registration builds it; a
 // setter added there must be added here as well.
+// TestAccountCreationFactorySettersMatchCoreSource and
+// TestAccountCreationFactoryFingerprintsMatchCore guard this.
 func authorizeInteractionResponseGeneratorFromProvider(p godi.Provider) responses.AuthorizeInteractionResponseGenerator {
 	generator := responses_impl.NewAuthorizeInteractionResponseGenerator(
 		godi.GetRequired[*slog.Logger](p),
