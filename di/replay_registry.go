@@ -110,7 +110,7 @@ var _ io.Closer = (*lazyReplayRegistry)(nil)
 
 // NewlazyReplayRegistry returns the lazy wrapper for the replay registry
 // seam. The name follows the "New" + type name convention described in
-// lifecycle.go. Nothing registers the wrapper with the container yet.
+// lifecycle.go.
 func NewlazyReplayRegistry(cfg *ServerConfig, logger *slog.Logger) *lazyReplayRegistry {
 	return &lazyReplayRegistry{cfg: cfg, logger: logger}
 }
