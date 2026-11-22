@@ -78,7 +78,9 @@ func (h *Handler) CreateTicket(identity *claimspkg.ClaimsIdentity, properties *a
 		return nil, fmt.Errorf("google: creating ticket context: %w", err)
 	}
 	ctx.RunClaimActions()
-	_ = h.Events().CreatingTicket(ctx)
+	if err := h.Events().CreatingTicket(ctx); err != nil {
+		return nil, fmt.Errorf("google: creating ticket event: %w", err)
+	}
 
 	// The NameIdentifier is checked on the mapped principal rather than on the
 	// raw payload so the claim actions (and any host remapping) decide its source.

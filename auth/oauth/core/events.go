@@ -15,6 +15,9 @@ import (
 type Events[T oauth.Options[T]] struct {
 	*authcore.RemoteEvents[T]
 
+	// OnCreatingTicket runs before the ticket is issued. Returning a non-nil error vetoes
+	// sign-in: CreateTicket fails with no ticket and the callback goes through the
+	// RemoteFailure path. The default returns nil.
 	OnCreatingTicket                  func(ctx *CreatingTicketContext[T]) error
 	OnRedirectToAuthorizationEndpoint func(ctx *authevents.RedirectContext[T]) error
 }
