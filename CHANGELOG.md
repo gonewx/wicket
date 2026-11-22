@@ -16,6 +16,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Breaking**: `services/impl.NewDeviceFlowInteractionService` takes a `session.Store` after the client store; nil means server-side sessions are not enabled and leaves approvals off the session records. The composition root passes the session store only when `ServerSideSessions.Enabled` is set; hosts assembled through it need no change. Hosts that call the constructor directly pass the session store when `ServerSideSessions.Enabled` is set and nil otherwise; passing nil with server-side sessions enabled leaves device clients unrecorded in the session, so they receive no logout notification.
 
+### Documentation
+
+- Discovery: corrects the 0.2.1 entry stating that "a custom entry cannot re-advertise a withdrawn capability". A custom entry under a key the generator writes gets the same rules as a generated value; those rules check endpoint URLs, `device_code` in `grant_types_supported`, back-channel logout, `iss`, mutual TLS and request object algorithms against the assembly, and do not look at the `Endpoints.Enable*` switches. Every protocol route is registered whatever its switch, so while a switch is off (the generator then skips the key) a custom entry under its key that points at that route or at an absolute URL outside the base URL, or a custom capability value the filter has no rule against (for example `request_parameter_supported` or `backchannel_user_code_parameter_supported`), is still advertised; the local endpoint answers 404. This is a known limitation; behavior is unchanged, and the released entry is not rewritten.
+
 ## [0.8.0] - 2026-11-21
 
 ### Added
