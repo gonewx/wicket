@@ -156,7 +156,7 @@ func (v *AuthorizeRequestValidator) loadClient(ctx context.Context, request *val
 	// client_id must be present
 	if clientId == "" ||
 		len(clientId) > v.options.InputLengthRestrictions.ClientId {
-		v.logger.Error("client_id is missing or too long", slog.Any("request", request))
+		v.logger.Error("client_id is missing or too long", slog.Int("clientIdLength", len(clientId)))
 		return invalid(request, wicket.AuthorizeErrorsInvalidRequest, "Invalid client_id")
 	}
 
@@ -165,7 +165,7 @@ func (v *AuthorizeRequestValidator) loadClient(ctx context.Context, request *val
 	// check for valid client
 	client, err := extensions.FindEnabledClientById(ctx, v.clients, clientId)
 	if err != nil || client == nil {
-		v.logger.Error("Unknown client or not enabled", slog.String("clientId", clientId), slog.Any("request", request))
+		v.logger.Error("Unknown client or not enabled", slog.String("clientId", clientId))
 		return invalid(request, wicket.AuthorizeErrorsUnauthorizedClient, "Unknown client or client not enabled")
 	}
 
@@ -230,8 +230,14 @@ func (v *AuthorizeRequestValidator) validateRequestObject(request *validators_mo
 		Client:         request.Client,
 		JwtTokenString: request.RequestObject,
 	})
-	if err != nil || jwtRequestValidationResult.Error != nil {
-		v.logger.Error("request JWT validation failure", slog.String("err", err.Error()))
+	if err != nil || jwtRequestValidationResult == nil || jwtRequestValidationResult.ValidationResult == nil || jwtRequestValidationResult.Error != nil {
+		errText := "no validation result"
+		if err != nil {
+			errText = err.Error()
+		} else if jwtRequestValidationResult != nil && jwtRequestValidationResult.ValidationResult != nil && jwtRequestValidationResult.Error != nil {
+			errText = jwtRequestValidationResult.Error.Error()
+		}
+		v.logger.Error("request JWT validation failure", slog.String("err", errText))
 		return invalid(request, wicket.AuthorizeErrorsInvalidRequestObject, "Invalid JWT request")
 	}
 
@@ -248,7 +254,7 @@ func (v *AuthorizeRequestValidator) validateRequestObject(request *validators_mo
 		if claim != nil {
 			payloadResponseType := claim.Value.(string)
 			if strings.TrimSpace(payloadResponseType) != "" && payloadResponseType != responseType {
-				v.logger.Error("response_type in JWT payload does not match response_type in request", slog.Any("request", request))
+				v.logger.Error("response_type in JWT payload does not match response_type in request", slog.String("clientId", request.ClientId))
 				return invalid(request, wicket.AuthorizeErrorsInvalidRequestObject, "Invalid JWT request")
 			}
 		}
@@ -269,11 +275,11 @@ func (v *AuthorizeRequestValidator) validateRequestObject(request *validators_mo
 
 	if strings.TrimSpace(payloadClientId) != "" {
 		if payloadClientId != request.Client.ClientId {
-			v.logger.Error("client_id in JWT payload does not match client_id in request", slog.Any("request", request))
+			v.logger.Error("client_id in JWT payload does not match client_id in request", slog.String("clientId", request.ClientId))
 			return invalid(request, wicket.AuthorizeErrorsInvalidRequest, "Invalid JWT request")
 		}
 	} else {
-		v.logger.Error("client_id is missing in JWT payload", slog.Any("request", request))
+		v.logger.Error("client_id is missing in JWT payload", slog.String("clientId", request.ClientId))
 		return invalid(request, wicket.AuthorizeErrorsInvalidRequestObject, "Invalid JWT request")
 	}
 
@@ -329,7 +335,7 @@ func (v *AuthorizeRequestValidator) validateClient(request *validators_models.Va
 
 	// check if redirect_uri is valid
 	if !v.uriValidator.IsRedirectUriValid(redirectUri, request.Client) {
-		v.logger.Debug("redirect_uri is not valid", slog.String("redirect_uri", redirectUri), slog.Any("client", request.Client))
+		v.logger.Debug("redirect_uri is not valid", slog.String("redirect_uri", redirectUri), slog.String("clientId", request.ClientId))
 		return invalid(request, wicket.AuthorizeErrorsInvalidRequest, "Invalid redirect_uri")
 	}
 	request.RedirectUri = redirectUri

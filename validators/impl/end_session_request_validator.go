@@ -138,13 +138,13 @@ func (v *EndSessionRequestValidator) Validate(ctx context.Context, parameters ur
 	uilocales := parameters.Get(wicket.EndSessionRequestUiLocales)
 	if uilocales != "" {
 		if len(uilocales) > v.options.InputLengthRestrictions.UiLocale {
-			v.logger.Warn("UI locale too long. It will be ignored.", slog.Any("request", validatedRequest))
+			v.logger.Warn("UI locale too long. It will be ignored.", slog.String("clientId", validatedRequest.ClientId), slog.Bool("hasPostLogoutRedirectUri", validatedRequest.PostLogOutUri != ""))
 		} else {
 			validatedRequest.UiLocales = uilocales
 		}
 	}
 
-	v.logger.Info("End session request validation success", slog.Any("request", validatedRequest))
+	v.logger.Info("End session request validation success", slog.String("clientId", validatedRequest.ClientId), slog.Bool("hasPostLogoutRedirectUri", validatedRequest.PostLogOutUri != ""))
 
 	return v.valid(validatedRequest), nil
 }
@@ -174,7 +174,7 @@ func (v *EndSessionRequestValidator) invalid(message string, request *validators
 	result := models.NewEndSessionValidationResult()
 
 	if request != nil {
-		v.logger.Info(message, slog.Any("request", request))
+		v.logger.Info(message, slog.String("clientId", request.ClientId), slog.Bool("hasPostLogoutRedirectUri", request.PostLogOutUri != ""))
 	} else {
 		v.logger.Info(message)
 	}

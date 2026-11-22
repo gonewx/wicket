@@ -214,10 +214,10 @@ func (s *TokenRequestValidator) validateAuthorizationCodeRequest(ctx context.Con
 	authZcode, err := s.AuthorizationCodeStore.TakeAuthorizationCode(ctx, code)
 	if err != nil {
 		if errors.Is(err, storage.ErrNotFound) {
-			s.Logger.Error("Invalid authorization code", slog.String("code", code))
+			s.Logger.Error("Invalid authorization code")
 			return s.invalid(wicket.TokenErrorsInvalidGrant, ""), nil
 		}
-		s.Logger.Error("Error loading authorization code", slog.String("code", code), slog.String("err", err.Error()))
+		s.Logger.Error("Error loading authorization code", slog.String("err", err.Error()))
 		return nil, err
 	}
 
@@ -232,7 +232,7 @@ func (s *TokenRequestValidator) validateAuthorizationCodeRequest(ctx context.Con
 	}
 
 	if authZcode.CreationTime.Add(time.Duration(authZcode.Lifetime) * time.Second).Before(s.Clock.Now()) {
-		s.Logger.Error("Authorization code expired", slog.String("code", code))
+		s.Logger.Error("Authorization code expired")
 		return s.invalid(wicket.TokenErrorsInvalidGrant, ""), nil
 	}
 
@@ -243,7 +243,7 @@ func (s *TokenRequestValidator) validateAuthorizationCodeRequest(ctx context.Con
 
 	// validate code expiration
 	if authZcode.CreationTime.Add(time.Duration(s.validatedRequest.Client.AuthorizationCodeLifetime) * time.Second).Before(s.Clock.Now()) {
-		s.Logger.Error("Authorization code is expired", slog.String("code", code))
+		s.Logger.Error("Authorization code is expired")
 		return s.invalid(wicket.TokenErrorsInvalidGrant, ""), nil
 	}
 
