@@ -1099,6 +1099,7 @@ func (r *Root) get_ConfigureOptions__auth_Options() options2.ConfigureOptions[*a
 		return options2.NewConfigureNameOptions(options2.DefaultName, func(o *auth.Options) error {
 			o.DefaultScheme = wicket.DefaultCookieAuthenticationScheme
 			o.ExternalFailurePath = serverConfig.ExternalFailurePath()
+			o.UseSeeOtherRedirects = serverConfig.ExternalLoginSeeOtherRedirects()
 			return nil
 		})
 	})(r)

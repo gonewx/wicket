@@ -96,6 +96,18 @@ type Options struct {
 	// Empty keeps the default terminal 500 response so an unconfigured failure
 	// path is observable at deploy time rather than silently redirecting.
 	ExternalFailurePath string
+	// UseSeeOtherRedirects, when true, makes the browser redirects the auth
+	// package issues on the host side of an external login — the successful
+	// callback redirect, the access_denied redirect, the middleware failure
+	// redirect, and the default challenge redirect to the authorization
+	// endpoint — use 303 See Other instead of 302 Found, so a user agent
+	// returning from an upstream form_post never re-submits the POST. It is
+	// independent of WicketOptions.UseSeeOtherRedirects, which covers the
+	// protocol endpoints only. False keeps the 302 default. The switch is read
+	// per request from the wicket request scope (see
+	// core.ExternalRedirectStatusCode), so a request outside that scope
+	// silently stays 302.
+	UseSeeOtherRedirects bool
 }
 
 func NewOptions() *Options {

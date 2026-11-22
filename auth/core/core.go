@@ -386,7 +386,7 @@ func Middleware(provider auth.SchemeProvider, logger *slog.Logger, failurePath s
 // does not leak internals to the caller.
 func writeExternalFailure(w http.ResponseWriter, r *http.Request, failurePath string) {
 	if failurePath != "" {
-		http.Redirect(w, r, utils.AddQuery(failurePath, "error", auth.ExternalLoginFailedError), http.StatusFound)
+		http.Redirect(w, r, utils.AddQuery(failurePath, "error", auth.ExternalLoginFailedError), ExternalRedirectStatusCode(r.Context()))
 		return
 	}
 	http.Error(w, "External login failed.", http.StatusInternalServerError)

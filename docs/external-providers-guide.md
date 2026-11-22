@@ -670,6 +670,24 @@ cfg.SetExternalFailurePath("/account/external-failure")
 
 该路径通过 `auth.Options.ExternalFailurePath` 传递到核心认证中间件。
 
+### 外部登录重定向使用 303 See Other
+
+上游 IdP 以 `form_post` 回到回调地址时，后续跳转若用 302，部分用户代理可能沿用 POST。宿主可让 auth 包发出的外部登录跳转改用 303：
+
+```go
+cfg.SetExternalLoginSeeOtherRedirects(true)
+```
+
+- 默认关闭，下列跳转均为 302 Found；开启后均为 303 See Other，`Location` 不变。
+- 覆盖的四个跳转：
+  - 外部登录回调成功后跳回 `ReturnUri`；
+  - 上游返回 `access_denied` 时跳到 `AccessDeniedPath`；
+  - 中间件把失败的外部登录跳到 `ExternalFailurePath`；
+  - OAuth 质询默认事件 `OnRedirectToAuthorizationEndpoint` 跳到上游授权端点。
+- 开关经 `auth.Options.UseSeeOtherRedirects` 按请求从请求 scope 读取；请求不在 wicket 请求 scope 内或选项不可用时回落 302。
+- 宿主自定义 `OnRedirectToAuthorizationEndpoint`、`OnAccessDenied` 等事件并自行写跳转时，状态码由宿主负责，本开关不介入。
+- 与 `WicketOptions.UseSeeOtherRedirects` 相互独立：后者只管协议端点（authorize、endsession 等）的重定向，本开关只管 auth 包的上述四个跳转；两者互不影响。
+
 ---
 
 ## Cookie 认证方案

@@ -324,6 +324,7 @@ func registerCore() {
 		return optspkg.NewConfigureNameOptions(optspkg.DefaultName, func(o *auth.Options) error {
 			o.DefaultScheme = wicket.DefaultCookieAuthenticationScheme
 			o.ExternalFailurePath = serverConfig.ExternalFailurePath()
+			o.UseSeeOtherRedirects = serverConfig.ExternalLoginSeeOtherRedirects()
 			return nil
 		})
 	})
