@@ -6,6 +6,7 @@ package oidcverify
 import (
 	"context"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/lestrrat-go/httprc/v3"
@@ -57,10 +58,41 @@ func (c ProviderConfig) effectiveAudiences() []string {
 	return nil
 }
 
+// Limits on forced JWKS refreshes triggered by tokens whose kid is not in the
+// cached key set. Without them every unauthenticated request carrying a random
+// kid would make the verifier fetch the IdP's JWKS (DW-124).
+const (
+	// forcedRefreshCooldown is the minimum time between two forced refreshes of
+	// this verifier's JWKS URI. A kid that misses during the cooldown is
+	// rejected without fetching.
+	forcedRefreshCooldown = time.Minute
+	// missingKidTTL is how long a kid confirmed absent by a real fetch keeps
+	// being rejected without fetching. It must exceed forcedRefreshCooldown so
+	// that replaying a known-bad kid never triggers a fetch on its own.
+	// Trade-off: if an IdP starts signing with a new kid before its JWKS
+	// publishes it (propagation race), that kid stays rejected for up to this
+	// long unless the cache's own periodic refresh picks it up first.
+	missingKidTTL = 2 * time.Minute
+	// forcedRefreshTimeout bounds a forced refresh. The fetch is detached from
+	// the caller's cancellation so that a claimed cooldown slot always issues
+	// a real fetch, even if the triggering request was already cancelled.
+	forcedRefreshTimeout = 10 * time.Second
+	// missingKidCapacity bounds the negative cache. When it is full (after
+	// pruning expired entries) new misses are simply not cached; the cooldown
+	// still bounds the fetch rate.
+	missingKidCapacity = 1024
+)
+
 type verifier struct {
 	cache  *jwk.Cache
 	config ProviderConfig
 	clock  services.SystemClock
+
+	// refreshMu guards lastForcedRefresh and missingKids. It is never held
+	// across network I/O.
+	refreshMu         sync.Mutex
+	lastForcedRefresh time.Time
+	missingKids       map[string]time.Time
 }
 
 func NewVerifier(ctx context.Context, cfg ProviderConfig, clock services.SystemClock) (Verifier, error) {
@@ -89,8 +121,9 @@ func NewVerifier(ctx context.Context, cfg ProviderConfig, clock services.SystemC
 	}
 
 	return &verifier{
-		cache:  cache,
-		config: cfg,
-		clock:  clock,
+		cache:       cache,
+		config:      cfg,
+		clock:       clock,
+		missingKids: make(map[string]time.Time),
 	}, nil
 }
