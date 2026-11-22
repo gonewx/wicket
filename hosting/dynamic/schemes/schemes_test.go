@@ -373,3 +373,120 @@ func TestAuthSchemeProviderRequestHandlerSchemesDegradeToStatic(t *testing.T) {
 		t.Fatalf("GetRequestHandlerSchemes = %v, want [static]", names(schemes))
 	}
 }
+
+// nilMixStore returns a provider listing interleaved with nil elements. It pins
+// the end-to-end contract that nil-laden store listings never panic either
+// public method; the resolver already drops nil before All() returns, so the
+// mergeDynamic guard itself is pinned by the direct mergeDynamic tests.
+type nilMixStore struct{ providers []*dynamicscheme.Provider }
+
+func (s nilMixStore) GetProvider(scheme string) (*dynamicscheme.Provider, error) {
+	for _, p := range s.providers {
+		if p != nil && p.Scheme == scheme {
+			return p, nil
+		}
+	}
+	return nil, nil
+}
+func (s nilMixStore) AllProviders() ([]*dynamicscheme.Provider, error) { return s.providers, nil }
+func (nilMixStore) PutProvider(*dynamicscheme.Provider) error          { return nil }
+func (nilMixStore) DeleteProvider(string) error                        { return nil }
+
+func assertNames(t *testing.T, label string, got []*auth.Scheme, want []string) {
+	t.Helper()
+	for i, s := range got {
+		if s == nil {
+			t.Fatalf("%s: nil element at index %d", label, i)
+		}
+	}
+	gotNames := names(got)
+	if len(gotNames) != len(want) {
+		t.Fatalf("%s: names = %v, want %v", label, gotNames, want)
+	}
+	for i := range want {
+		if gotNames[i] != want[i] {
+			t.Fatalf("%s: names = %v, want %v", label, gotNames, want)
+		}
+	}
+}
+
+func TestMergeDynamicSkipsNilProviders(t *testing.T) {
+	t.Parallel()
+
+	shared := requestHandlerScheme("shared")
+	cookie := auth.NewScheme("cookie", "cookie")
+	static := []*auth.Scheme{shared, cookie}
+
+	cases := map[string]struct {
+		providers []*dynamicscheme.Provider
+		want      []string
+	}{
+		"nil at head": {
+			providers: []*dynamicscheme.Provider{nil, dynProvider("dyn-a", true), dynProvider("dyn-b", true)},
+			want:      []string{"shared", "cookie", "dyn-a", "dyn-b"},
+		},
+		"nil in middle": {
+			providers: []*dynamicscheme.Provider{dynProvider("dyn-a", true), nil, dynProvider("dyn-b", true)},
+			want:      []string{"shared", "cookie", "dyn-a", "dyn-b"},
+		},
+		"nil at tail": {
+			providers: []*dynamicscheme.Provider{dynProvider("dyn-a", true), dynProvider("dyn-b", true), nil},
+			want:      []string{"shared", "cookie", "dyn-a", "dyn-b"},
+		},
+		"only nil": {
+			providers: []*dynamicscheme.Provider{nil, nil},
+			want:      []string{"shared", "cookie"},
+		},
+		"nil with name conflict": {
+			providers: []*dynamicscheme.Provider{nil, dynProvider("shared", true), nil, dynProvider("dyn-b", true), nil},
+			want:      []string{"shared", "cookie", "dyn-b"},
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			merged := mergeDynamic(static, tc.providers)
+			assertNames(t, "mergeDynamic", merged, tc.want)
+			if merged[0] != shared {
+				t.Fatalf("static entry must be kept verbatim at the head")
+			}
+		})
+	}
+}
+
+func TestMergeDynamicKeepsStaticNil(t *testing.T) {
+	t.Parallel()
+
+	static := []*auth.Scheme{nil, requestHandlerScheme("shared")}
+	merged := mergeDynamic(static, []*dynamicscheme.Provider{nil, dynProvider("dyn-a", true)})
+	if len(merged) != 3 || merged[0] != nil || merged[1] != static[1] || merged[2] == nil || merged[2].Name != "dyn-a" {
+		t.Fatalf("merged = %#v, want [nil shared dyn-a]", merged)
+	}
+}
+
+func TestAuthSchemeProviderNilProvidersFromStore(t *testing.T) {
+	t.Parallel()
+
+	shared := requestHandlerScheme("shared")
+	cookie := auth.NewScheme("cookie", "cookie")
+	store := nilMixStore{providers: []*dynamicscheme.Provider{
+		nil, dynProvider("shared", true), nil, dynProvider("dyn-b", true), nil,
+	}}
+	resolver := dynamicscheme.NewResolver(store, fixedClock{time.Unix(1_700_000_000, 0)}, true, time.Minute)
+	provider := NewAuthSchemeProvider(decorate(newFakeInner(shared, cookie)), nil, resolver, nil)
+
+	all := provider.GetAllSchemes()
+	assertNames(t, "GetAllSchemes", all, []string{"shared", "cookie", "dyn-b"})
+	if all[0] != shared {
+		t.Fatalf("GetAllSchemes: static entry must win on conflict")
+	}
+
+	handlers, err := provider.GetRequestHandlerSchemes()
+	if err != nil {
+		t.Fatalf("GetRequestHandlerSchemes err = %v", err)
+	}
+	assertNames(t, "GetRequestHandlerSchemes", handlers, []string{"shared", "dyn-b"})
+	if handlers[0] != shared {
+		t.Fatalf("GetRequestHandlerSchemes: static entry must win on conflict")
+	}
+}
