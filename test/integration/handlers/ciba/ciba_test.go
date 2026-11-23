@@ -44,7 +44,9 @@ func (v *capturingUserValidator) Validate(ctx context.Context, validation *valid
 	return nil
 }
 
-func newCibaPipeline(userValidator *capturingUserValidator) *integration_common.WicketPipeline {
+// newCibaPipeline starts a pipeline with client1; each configure hook runs
+// on the pipeline after client1 is added and before it is initialized.
+func newCibaPipeline(userValidator *capturingUserValidator, configure ...func(*integration_common.WicketPipeline)) *integration_common.WicketPipeline {
 	pipeline := integration_common.NewWicketPipeline()
 	pipeline.BackchannelAuthenticationUserValidator = userValidator
 
@@ -75,6 +77,10 @@ func newCibaPipeline(userValidator *capturingUserValidator) *integration_common.
 	apiScope := storage_models.NewApiScope()
 	apiScope.Name = "scope1"
 	pipeline.ApiScopes = append(pipeline.ApiScopes, apiScope)
+
+	for _, hook := range configure {
+		hook(pipeline)
+	}
 
 	pipeline.Initialize()
 	return pipeline

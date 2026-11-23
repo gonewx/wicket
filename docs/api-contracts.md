@@ -1058,6 +1058,26 @@ grant_type=authorization_code
 - refresh 换发的形态与所属 client 按兑换时 client 的当前配置决定：`UpdateAccessTokenClaimsOnRefresh` 关闭时，换发仍复用随 refresh token 保存的 access token 模型（声明沿用保存值），但其 `AccessTokenType` 与 `ClientId` 取当前 client 的值；开启时每次换发按当前配置重新装配。因此 client 改为 Reference 后，此前（含升级前）签发的 refresh token 下一次兑换即换得句柄，本地验证 JWT 的资源服务器此后会收到句柄、须改用内省；client 改回 Jwt 时同理换得 JWT。切换不追溯已签发的令牌：已签发的 JWT 在过期前继续有效且不可撤销，已入库的句柄在过期或被撤销前继续有效。复用保存模型时 `jti` 是否签发仍沿用保存的 `IncludeJwtId`，不随当前配置变化。
 - 签发句柄时 `ReferenceTokenStore` 写入失败则不签发任何令牌（不退回 JWT），端点按基础设施错误返回非 200 与固定文本；store 的错误文本不进入响应与 wicket 日志，wicket 只记录 client id、故障分类与错误类型，具体原因须由宿主的 store 自行记录（其错误文本与日志不应包含句柄或记录内容）。access token 入库后同一请求的后续步骤失败时，已入库的记录不回滚，其句柄从未交出。
 
+### CIBA 令牌兑换
+
+```
+POST /connect/token
+Content-Type: application/x-www-form-urlencoded
+
+grant_type=urn:openid:params:grant-type:ciba
+&auth_req_id=<auth_req_id>
+&client_id=<client_id>
+&client_secret=<secret>
+```
+
+- `auth_req_id` 一次性：请求被批准前兑换答 `authorization_pending` / `slow_down`，被拒答 `access_denied`，过期答 `expired_token`；批准后第一次兑换成功，此后在请求过期前再兑换答 400 `invalid_grant`（过期检查先于状态检查，过期后答 `expired_token`）。
+- 先消费后签发：兑换时先把请求以 Consumed 状态写回 `BackchannelAuthenticationRequestStore`，再依次签发 access token、`id_token`（见下），最后创建并保存 refresh token。
+  - 写回 Consumed 失败 → 500 固定体，不签发也不保存任何令牌，请求仍为 Approved，store 恢复后同一 `auth_req_id` 可再兑换一次。
+  - 写回成功之后的签发失败（如签名凭据不可用）→ 500 固定体，不保存 refresh token，`auth_req_id` 已用掉，过期前重试答 `invalid_grant`（过期后答 `expired_token`），client 须重新发起 CIBA 请求。Reference access token 在此之前已入库的记录不回滚，其句柄从未交出。
+  - 写回不带版本校验，两次并发兑换可能都通过校验（已知限制）。
+- `id_token` 仅在 CIBA 请求的 scope 含 `openid` 时签发（否则响应中 `id_token` 为空）：`iss` 为签发者，`aud` 为 client id，`sub` 及其余声明原样取自随 CIBA 请求保存的主体（即宿主 `BackchannelAuthenticationUserValidator` 给出的主体），复制该主体的全部声明，不按请求的 scope 过滤（`iss`、`aud`、`exp`、`iat`、`nbf` 由服务端设置，覆盖主体中的同名声明）；`at_hash` 按 `id_token` 的签名算法对返回的 access token 计算；不含 `nonce`（CIBA 请求没有 nonce）。
+- refresh token 仅在请求含 `offline_access` 且 client 允许离线访问时签发。
+
 ### 令牌撤销（Revocation Endpoint，RFC 7009）
 
 ```

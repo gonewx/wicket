@@ -14,6 +14,7 @@ import (
 	"github.com/gonewx/wicket"
 	"github.com/gonewx/wicket/claims"
 	responses_models "github.com/gonewx/wicket/responses/models"
+	"github.com/gonewx/wicket/storage"
 	"github.com/gonewx/wicket/storage/memory"
 	storage_models "github.com/gonewx/wicket/storage/models"
 	validators_impl "github.com/gonewx/wicket/validators/impl"
@@ -23,6 +24,7 @@ import (
 var (
 	errOrderIdentityToken = errors.New("identity token unavailable")
 	errOrderAccessToken   = errors.New("access token signing unavailable")
+	errOrderRequestUpdate = errors.New("request store unavailable")
 )
 
 // orderLog records the calls made to the order stubs.
@@ -48,7 +50,24 @@ const (
 	callSignAccessToken     = "CreateSecurityToken(access)"
 	callSignIdentityToken   = "CreateSecurityToken(identity)"
 	callCreateRefreshToken  = "CreateRefreshToken"
+	callUpdateRequest       = "UpdateBackchannelAuthenticationRequest"
 )
+
+// orderRequestStore records CIBA request updates and fails them on request
+// without delegating, so a failed update leaves the stored record as is.
+type orderRequestStore struct {
+	storage.BackchannelAuthenticationRequestStore
+	log        *orderLog
+	failUpdate bool
+}
+
+func (s *orderRequestStore) UpdateBackchannelAuthenticationRequest(ctx context.Context, requestID string, data *storage_models.BackchannelAuthenticationRequest) error {
+	s.log.add(callUpdateRequest)
+	if s.failUpdate {
+		return errOrderRequestUpdate
+	}
+	return s.BackchannelAuthenticationRequestStore.UpdateBackchannelAuthenticationRequest(ctx, requestID, data)
+}
 
 // orderTokenService records its calls and fails identity token creation or
 // access token signing on request.
@@ -120,11 +139,18 @@ func orderSubject() *claims.ClaimsPrincipal {
 type orderFixture struct {
 	log       *orderLog
 	tokens    *orderTokenService
+	requests  *orderRequestStore
 	generator *TokenResponseGenerator
 	validated *validators_models.ValidatedTokenRequest
 }
 
 func newOrderFixture(t *testing.T, grantType string) *orderFixture {
+	t.Helper()
+	return newOrderFixtureWithScopes(t, grantType, []string{wicket.StandardScopesOpenId, wicket.StandardScopesOfflineAccess})
+}
+
+// newOrderFixtureWithScopes is newOrderFixture with the granted scopes.
+func newOrderFixtureWithScopes(t *testing.T, grantType string, scopes []string) *orderFixture {
 	t.Helper()
 	client := storage_models.NewClient()
 	client.ClientId = "client"
@@ -134,9 +160,9 @@ func newOrderFixture(t *testing.T, grantType string) *orderFixture {
 	if err != nil {
 		t.Fatalf("client store: %v", err)
 	}
-	requestStore := memory.NewMemoryBackchannelAuthenticationRequestStore()
+	log := &orderLog{}
+	requestStore := &orderRequestStore{BackchannelAuthenticationRequestStore: memory.NewMemoryBackchannelAuthenticationRequestStore(), log: log}
 
-	scopes := []string{wicket.StandardScopesOpenId, wicket.StandardScopesOfflineAccess}
 	subject := orderSubject()
 	validated := validators_models.NewValidatedTokenRequest()
 	validated.SetClient(client, nil, "")
@@ -180,11 +206,11 @@ func newOrderFixture(t *testing.T, grantType string) *orderFixture {
 		t.Fatalf("unsupported grant type %q", grantType)
 	}
 
-	log := &orderLog{}
 	tokens := &orderTokenService{log: log}
 	return &orderFixture{
-		log:    log,
-		tokens: tokens,
+		log:      log,
+		tokens:   tokens,
+		requests: requestStore,
 		generator: NewTokenResponseGeneratorWithBackchannelRequests(
 			orderClock{},
 			tokens,
@@ -203,7 +229,26 @@ func (f *orderFixture) handle() (*responses_models.TokenResponse, error) {
 	return f.generator.Handle(context.Background(), validators_models.NewTokenRequestValidationResult(f.validated))
 }
 
-var openIdGrantTypes = []string{wicket.GrantTypeAuthorizationCode, wicket.GrantTypeDeviceCode}
+var openIdGrantTypes = []string{wicket.GrantTypeAuthorizationCode, wicket.GrantTypeDeviceCode, wicket.GrantTypeBackchannelAuthentication}
+
+// expectedCalls prefixes calls with the consume update a CIBA grant makes
+// before it issues any token.
+func expectedCalls(grantType string, calls ...string) []string {
+	if grantType == wicket.GrantTypeBackchannelAuthentication {
+		return append([]string{callUpdateRequest}, calls...)
+	}
+	return calls
+}
+
+// storedStatus returns the status of the fixture's stored CIBA request.
+func (f *orderFixture) storedStatus(t *testing.T) storage_models.BackchannelAuthenticationRequestStatus {
+	t.Helper()
+	stored, err := f.requests.FindBackchannelAuthenticationRequest(context.Background(), f.validated.BackchannelAuthenticationRequest.RequestId)
+	if err != nil {
+		t.Fatalf("find request: %v", err)
+	}
+	return stored.Status
+}
 
 // A grant whose identity token cannot be issued stores no refresh token:
 // the client never receives one, so it would be an orphan.
@@ -242,7 +287,7 @@ func TestRefreshTokenCreatedAfterIdToken(t *testing.T) {
 			if response.AccessToken != "access-token" || response.IdentityToken != "id-token" || response.RefreshToken != "refresh-token" {
 				t.Fatalf("response = %+v", response)
 			}
-			want := []string{callCreateAccessToken, callSignAccessToken, callCreateIdentityToken, callSignIdentityToken, callCreateRefreshToken}
+			want := expectedCalls(grantType, callCreateAccessToken, callSignAccessToken, callCreateIdentityToken, callSignIdentityToken, callCreateRefreshToken)
 			if !slices.Equal(f.log.calls, want) {
 				t.Fatalf("calls = %v, want %v", f.log.calls, want)
 			}
@@ -250,7 +295,8 @@ func TestRefreshTokenCreatedAfterIdToken(t *testing.T) {
 	}
 }
 
-// CIBA: an access token that cannot be signed stores no refresh token.
+// CIBA: an access token that cannot be signed stores no refresh token and
+// leaves the request consumed.
 func TestBackchannelAccessTokenFailureCreatesNoRefreshToken(t *testing.T) {
 	t.Parallel()
 	f := newOrderFixture(t, wicket.GrantTypeBackchannelAuthentication)
@@ -263,14 +309,81 @@ func TestBackchannelAccessTokenFailureCreatesNoRefreshToken(t *testing.T) {
 	if n := f.log.count(callCreateRefreshToken); n != 0 {
 		t.Fatalf("CreateRefreshToken called %d times; calls %v", n, f.log.calls)
 	}
+	if status := f.storedStatus(t); status != storage_models.BackchannelAuthenticationRequestStatusConsumed {
+		t.Fatalf("stored status = %q, want consumed", status)
+	}
 }
 
-// CIBA: the refresh token is stored once, right after the access token is
-// signed. The grant issues no identity token, even with openid (current
-// behavior, recorded here).
-func TestBackchannelRefreshTokenAfterAccessToken(t *testing.T) {
+// CIBA: the request is persisted as consumed before any token is issued,
+// then the access token, the identity token (openid) and last the refresh
+// token are issued. The generator's own request is left untouched.
+// Replaces TestBackchannelRefreshTokenAfterAccessToken, which pinned the old
+// behaviour (no identity token).
+func TestBackchannelConsumesFirstAndIssuesIdToken(t *testing.T) {
 	t.Parallel()
 	f := newOrderFixture(t, wicket.GrantTypeBackchannelAuthentication)
+
+	response, err := f.handle()
+	if err != nil {
+		t.Fatalf("handle: %v", err)
+	}
+	if response.AccessToken != "access-token" || response.IdentityToken != "id-token" || response.RefreshToken != "refresh-token" {
+		t.Fatalf("response = %+v", response)
+	}
+	want := []string{callUpdateRequest, callCreateAccessToken, callSignAccessToken, callCreateIdentityToken, callSignIdentityToken, callCreateRefreshToken}
+	if !slices.Equal(f.log.calls, want) {
+		t.Fatalf("calls = %v, want %v", f.log.calls, want)
+	}
+	if status := f.storedStatus(t); status != storage_models.BackchannelAuthenticationRequestStatusConsumed {
+		t.Fatalf("stored status = %q, want consumed", status)
+	}
+	if status := f.validated.BackchannelAuthenticationRequest.Status; status != storage_models.BackchannelAuthenticationRequestStatusApproved {
+		t.Fatalf("validated request status = %q, want it untouched", status)
+	}
+}
+
+// CIBA: a request that cannot be persisted as consumed issues and stores
+// nothing and stays approved, redeemable once the store recovers.
+func TestBackchannelConsumeFailureIssuesNothing(t *testing.T) {
+	t.Parallel()
+	f := newOrderFixture(t, wicket.GrantTypeBackchannelAuthentication)
+	f.requests.failUpdate = true
+
+	response, err := f.handle()
+	if !errors.Is(err, errOrderRequestUpdate) {
+		t.Fatalf("error = %v, response = %+v; want the update error", err, response)
+	}
+	if want := []string{callUpdateRequest}; !slices.Equal(f.log.calls, want) {
+		t.Fatalf("calls = %v, want %v", f.log.calls, want)
+	}
+	if status := f.storedStatus(t); status != storage_models.BackchannelAuthenticationRequestStatusApproved {
+		t.Fatalf("stored status = %q, want approved", status)
+	}
+}
+
+// CIBA: an identity token failure after the consume stores no refresh token
+// and leaves the request consumed.
+func TestBackchannelIdTokenFailureLeavesRequestConsumed(t *testing.T) {
+	t.Parallel()
+	f := newOrderFixture(t, wicket.GrantTypeBackchannelAuthentication)
+	f.tokens.failIdentity = true
+
+	response, err := f.handle()
+	if !errors.Is(err, errOrderIdentityToken) {
+		t.Fatalf("error = %v, response = %+v; want the identity token error", err, response)
+	}
+	if n := f.log.count(callCreateRefreshToken); n != 0 {
+		t.Fatalf("CreateRefreshToken called %d times; calls %v", n, f.log.calls)
+	}
+	if status := f.storedStatus(t); status != storage_models.BackchannelAuthenticationRequestStatusConsumed {
+		t.Fatalf("stored status = %q, want consumed", status)
+	}
+}
+
+// CIBA: a request without openid issues no identity token.
+func TestBackchannelWithoutOpenIdIssuesNoIdToken(t *testing.T) {
+	t.Parallel()
+	f := newOrderFixtureWithScopes(t, wicket.GrantTypeBackchannelAuthentication, []string{"scope1", wicket.StandardScopesOfflineAccess})
 
 	response, err := f.handle()
 	if err != nil {
@@ -279,11 +392,8 @@ func TestBackchannelRefreshTokenAfterAccessToken(t *testing.T) {
 	if response.AccessToken != "access-token" || response.RefreshToken != "refresh-token" || response.IdentityToken != "" {
 		t.Fatalf("response = %+v", response)
 	}
-	want := []string{callCreateAccessToken, callSignAccessToken, callCreateRefreshToken}
+	want := []string{callUpdateRequest, callCreateAccessToken, callSignAccessToken, callCreateRefreshToken}
 	if !slices.Equal(f.log.calls, want) {
 		t.Fatalf("calls = %v, want %v", f.log.calls, want)
-	}
-	if n := f.log.count(callCreateIdentityToken); n != 0 {
-		t.Fatalf("CreateIdentityToken called %d times", n)
 	}
 }
