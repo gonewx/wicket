@@ -15,6 +15,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Authorize interaction: a user who is not signed in and whose request the host refuses through `InteractionService.DenyAuthorization` (for example a cancel button on the login page) now gets that error back at the client: the authorize callback redirects to the client with the recorded error (`access_denied` by default) and description and the original `state`, also under `prompt=none`, and consumes the answer once. Previously the login stage ran first, sent the user back to the login page and dropped the refusal, so the client never received `error=access_denied`. An answer without an error, or one recorded for a signed-in user, is handled as before.
 
+### Security
+
+- End session: an `id_token_hint` that fails validation (for example a token signed with an unknown key whose `aud` names an existing client) now rejects the end session request: the endpoint redirects to the logout page without a logout id, so the host sees no client (`LogoutRequest.ShowSignoutPrompt()` is true) and no `post_logout_redirect_uri` is honored. Previously the client was read from the unverified token and kept, so a forged hint skipped the sign-out prompt (logout CSRF) and the redirect URI was checked against that client. `TokenValidator.ValidateIdentityToken` no longer returns the client on the result for a token that fails the built-in token checks (signature, issuer, audience, lifetime). With `validateLifetime` false it now really skips the time-based checks (`exp`, `nbf`, `iat`; signature, issuer and audience are still checked), so an expired but correctly signed hint is accepted with its claims: its `sub` is now compared with the signed-in user, and a hint for another user makes the request invalid (`Current user does not match identity token`) instead of being accepted with its client.
+
 ## [0.9.0] - 2026-11-22
 
 ### Added

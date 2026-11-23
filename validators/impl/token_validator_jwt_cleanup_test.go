@@ -66,7 +66,7 @@ func TestParseJwtCleanupValidAlgorithm(t *testing.T) {
 	token, key := cleanupSignedJwt(t)
 	keys := []*models.SecurityKeyInfo{{Key: key, SigningAlgorithm: "RS256"}}
 
-	if _, err := v.parseJwt(token, keys, cleanupTestAudience); err != nil {
+	if _, err := v.parseJwt(token, keys, cleanupTestAudience, true); err != nil {
 		t.Fatalf("parseJwt with RS256 key = %v; want success", err)
 	}
 }
@@ -79,7 +79,7 @@ func TestParseJwtCleanupInvalidAlgorithmReturnsError(t *testing.T) {
 		cleanupBogusKey(t),
 	}
 
-	_, err := v.parseJwt(token, keys, cleanupTestAudience)
+	_, err := v.parseJwt(token, keys, cleanupTestAudience, true)
 	if err == nil {
 		t.Fatal("parseJwt with a bogus-alg key = nil error; want an error")
 	}
