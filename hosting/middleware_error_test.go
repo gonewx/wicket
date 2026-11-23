@@ -93,3 +93,42 @@ func TestMiddlewareErrorsAnswerFixedInternalServerError(t *testing.T) {
 		})
 	}
 }
+
+// redactedErr has a fixed text and unwraps to a cause holding a secret, as
+// the services' store errors do.
+type redactedErr struct{ cause error }
+
+func (e *redactedErr) Error() string { return "refresh token store read failed" }
+
+func (e *redactedErr) Unwrap() error { return e.cause }
+
+// The middleware logs an error by its text: a cause reachable only through
+// Unwrap does not reach the log.
+func TestMiddlewareLogsTheTextOfARedactedError(t *testing.T) {
+	t.Parallel()
+
+	cause := errors.New("store dsn=postgres://user:hunter2@db/secret")
+	err := &redactedErr{cause: cause}
+	if !errors.Is(err, cause) {
+		t.Fatal("the redacted error does not reach its cause")
+	}
+	logger, buf := newBufferLogger()
+	h := NewMiddleware(logger, stubRouter{handler: errHandler{err: err}}).Use(http.NotFoundHandler())
+
+	r := httptest.NewRequest(http.MethodPost, "/connect/token", nil)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, r.WithContext(ContextWithScope(r.Context(), &parentScope{child: &closeErrScope{}})))
+
+	if rec.Code != http.StatusInternalServerError || rec.Body.String() != "Internal Server Error\n" {
+		t.Fatalf("response = %d %q, want the fixed 500", rec.Code, rec.Body.String())
+	}
+	out := buf.String()
+	for _, want := range []string{"level=ERROR", "hosting: endpoint handler failed", "refresh token store read failed"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("log output %q missing %q", out, want)
+		}
+	}
+	if strings.Contains(out, "hunter2") {
+		t.Fatalf("log output carries the cause: %q", out)
+	}
+}

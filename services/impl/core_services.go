@@ -1152,7 +1152,7 @@ func (s *RefreshTokenService) UpdateRefreshToken(ctx context.Context, request *r
 		if errors.Is(err, storage.ErrNotFound) {
 			return "", fmt.Errorf("update refresh token: removed since validation: %w", storage.ErrVersionConflict)
 		}
-		return "", err
+		return "", s.storeFailure(err, refreshTokenUpdateFailureMessage, refreshTokenStoreCategoryUpdate, refreshTokenRequestClientId(request))
 	}
 	return request.Handle, nil
 }
@@ -1165,7 +1165,11 @@ func (s *RefreshTokenService) ValidateRefreshToken(ctx context.Context, handle s
 			result.Error = fmt.Errorf("refresh token not found: %w", storage.ErrNotFound)
 			return result
 		}
-		result.Error = fmt.Errorf("validate refresh token: %w", err)
+		clientId := ""
+		if client != nil {
+			clientId = client.ClientId
+		}
+		result.Error = s.storeFailure(err, refreshTokenReadFailureMessage, refreshTokenStoreCategoryRead, clientId)
 		return result
 	}
 	if token.ConsumedTime != nil {
