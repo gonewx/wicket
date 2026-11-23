@@ -6,6 +6,7 @@ package impl
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/url"
@@ -548,7 +549,19 @@ func (v *AuthorizeRequestValidator) validateScopeAndResource(ctx context.Context
 		IncludeNonIsolatedApiResources: utils.Contains(request.RequestedScopes, wicket.StandardScopesOfflineAccess),
 	})
 	if err != nil {
-		return invalid(request, wicket.AuthorizeErrorsInvalidTarget, err.Error())
+		// Only the protocol error sentinels are rejections of the request; any
+		// other error is a resource store failure, which is not the client's
+		// fault: it is answered as a server error and its detail stays in the
+		// server log.
+		switch {
+		case errors.Is(err, wicket.AuthorizeErrorsInvalidTarget), errors.Is(err, wicket.TokenErrorsInvalidTarget):
+			return invalid(request, wicket.AuthorizeErrorsInvalidTarget, "Invalid resource gap")
+		case errors.Is(err, wicket.AuthorizeErrorsInvalidScope), errors.Is(err, wicket.TokenErrorsInvalidScope):
+			return invalid(request, wicket.AuthorizeErrorsInvalidScope, "Invalid scope")
+		default:
+			v.logger.Error("Resource store failed while validating requested resources", slog.String("clientId", request.ClientId), slog.String("error", err.Error()))
+			return invalid(request, wicket.AuthorizeErrorsServerError, "")
+		}
 	}
 
 	if !validatedResources.Succeeded() {

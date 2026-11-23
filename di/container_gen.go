@@ -2638,7 +2638,7 @@ func (r *Root) NewAuthorizeRequestValidator() validators.AuthorizeRequestValidat
 			godi.GetRequired[validators.CustomAuthorizeRequestValidator](p),
 		)
 		if godi.GetRequired[*ServerConfig](p).PushedAuthorizationRequestsEnabled() {
-			validator.SetPushedAuthorization(impl2.NewAuthorizeRequestPushedStage(pushedAuthorizationFromProvider(p)))
+			validator.SetPushedAuthorization(impl2.NewAuthorizeRequestPushedStage(pushedAuthorizationFromProvider(p), godi.GetRequired[*slog.Logger](p)))
 		}
 		if godi.GetRequired[*ServerConfig](p).DPoPEnabled() {
 			validator.SetDPoPKeyBinding()
@@ -6077,7 +6077,7 @@ func (s *scope) NewAuthorizeRequestValidator() validators.AuthorizeRequestValida
 			godi.GetRequired[validators.CustomAuthorizeRequestValidator](p),
 		)
 		if godi.GetRequired[*ServerConfig](p).PushedAuthorizationRequestsEnabled() {
-			validator.SetPushedAuthorization(impl2.NewAuthorizeRequestPushedStage(pushedAuthorizationFromProvider(p)))
+			validator.SetPushedAuthorization(impl2.NewAuthorizeRequestPushedStage(pushedAuthorizationFromProvider(p), godi.GetRequired[*slog.Logger](p)))
 		}
 		if godi.GetRequired[*ServerConfig](p).DPoPEnabled() {
 			validator.SetDPoPKeyBinding()
