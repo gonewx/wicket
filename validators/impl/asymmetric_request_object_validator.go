@@ -34,6 +34,18 @@ func AsymmetricRequestObjectSigningAlgorithms() []string {
 	return slices.Clone(asymmetricRequestObjectSigningAlgorithms)
 }
 
+// highSecurityProfileSigningAlgorithms are the JWS algorithms the high
+// security profile accepts for every JWT it verifies or issues: client
+// assertions, DPoP proofs, request objects and the server's own signing
+// credentials.
+var highSecurityProfileSigningAlgorithms = []string{"PS256", "ES256"}
+
+// HighSecurityProfileSigningAlgorithms returns a copy of the algorithms the
+// high security profile accepts: PS256 and ES256.
+func HighSecurityProfileSigningAlgorithms() []string {
+	return slices.Clone(highSecurityProfileSigningAlgorithms)
+}
+
 // errSymmetricRequestObject is returned for every request object the
 // decorator refuses. Its text never carries the request object.
 var errSymmetricRequestObject = errors.New("request object is not signed with an accepted asymmetric algorithm")
@@ -43,16 +55,36 @@ var errSymmetricRequestObject = errors.New("request object is not signed with an
 // accepted. The header algorithm is checked before anything else, and the
 // wrapped validator only ever sees the client's non-symmetric keys: a key
 // that names its own algorithm is used with that algorithm whatever the
-// header says, so the header check alone could be bypassed.
+// header says, so the header check alone could be bypassed. A validator
+// built with NewHighSecurityProfileRequestObjectValidator accepts only the
+// algorithms of the high security profile and also withholds every key that
+// names an algorithm outside them.
 type AsymmetricRequestObjectValidator struct {
-	inner validators.JwtRequestValidator
+	inner      validators.JwtRequestValidator
+	algorithms []string
+	// narrowed withholds keys naming an algorithm outside algorithms.
+	narrowed bool
 }
 
 var _ validators.JwtRequestValidator = (*AsymmetricRequestObjectValidator)(nil)
 
 // NewAsymmetricRequestObjectValidator wraps inner.
 func NewAsymmetricRequestObjectValidator(inner validators.JwtRequestValidator) *AsymmetricRequestObjectValidator {
-	return &AsymmetricRequestObjectValidator{inner: inner}
+	return &AsymmetricRequestObjectValidator{inner: inner, algorithms: asymmetricRequestObjectSigningAlgorithms}
+}
+
+// NewHighSecurityProfileRequestObjectValidator wraps inner so that only
+// request objects signed with PS256 or ES256 are accepted. Besides the
+// symmetric keys, the wrapped validator never sees a key that names its own
+// algorithm outside that set: such a key would be used with its own
+// algorithm whatever the header says.
+func NewHighSecurityProfileRequestObjectValidator(inner validators.JwtRequestValidator) *AsymmetricRequestObjectValidator {
+	return &AsymmetricRequestObjectValidator{inner: inner, algorithms: highSecurityProfileSigningAlgorithms, narrowed: true}
+}
+
+// Algorithms returns a copy of the header algorithms the validator accepts.
+func (v *AsymmetricRequestObjectValidator) Algorithms() []string {
+	return slices.Clone(v.algorithms)
 }
 
 // Inner returns the wrapped validator.
@@ -68,20 +100,23 @@ func (v *AsymmetricRequestObjectValidator) Validate(ctx *validators_contexts.Jwt
 	if ctx == nil || ctx.Client == nil {
 		return nil, errSymmetricRequestObject
 	}
-	if !asymmetricHeaderAlgorithm(ctx.JwtTokenString) {
+	if !acceptedHeaderAlgorithm(ctx.JwtTokenString, v.algorithms) {
 		return nil, errSymmetricRequestObject
 	}
 
 	client := *ctx.Client
 	client.ClientSecrets = withoutSymmetricKeys(ctx.Client.ClientSecrets)
+	if v.narrowed {
+		client.ClientSecrets = withoutForeignAlgorithmKeys(client.ClientSecrets, v.algorithms)
+	}
 	stripped := *ctx
 	stripped.Client = &client
 	return v.inner.Validate(&stripped)
 }
 
-// asymmetricHeaderAlgorithm reports whether token is a JWS compact
-// serialization whose protected header names an accepted algorithm.
-func asymmetricHeaderAlgorithm(token string) bool {
+// acceptedHeaderAlgorithm reports whether token is a JWS compact
+// serialization whose protected header names one of accepted.
+func acceptedHeaderAlgorithm(token string, accepted []string) bool {
 	segments := strings.Split(token, ".")
 	if len(segments) != 3 || segments[0] == "" {
 		return false
@@ -91,7 +126,7 @@ func asymmetricHeaderAlgorithm(token string) bool {
 		return false
 	}
 	algorithm, ok := exactAlgorithmMember(rawHeader)
-	return ok && slices.Contains(asymmetricRequestObjectSigningAlgorithms, algorithm)
+	return ok && slices.Contains(accepted, algorithm)
 }
 
 // exactAlgorithmMember walks the top-level members of a JSON object header
@@ -159,6 +194,36 @@ func yieldsSymmetricKey(secret *storage_models.Secret) bool {
 	for i := 0; i < keys.Len(); i++ {
 		key, ok := keys.Key(i)
 		if ok && key.KeyType() == jwa.OctetSeq() {
+			return true
+		}
+	}
+	return false
+}
+
+// withoutForeignAlgorithmKeys returns a new slice holding every secret none
+// of whose keys names an algorithm outside accepted. A key without an alg
+// member is kept: it is only used with the header algorithm, which was
+// already checked. Each secret is judged by the same key parsing the client
+// applies, one secret at a time.
+func withoutForeignAlgorithmKeys(secrets []*storage_models.Secret, accepted []string) []*storage_models.Secret {
+	kept := make([]*storage_models.Secret, 0, len(secrets))
+	for _, secret := range secrets {
+		if secret == nil || yieldsForeignAlgorithmKey(secret, accepted) {
+			continue
+		}
+		kept = append(kept, secret)
+	}
+	return kept
+}
+
+func yieldsForeignAlgorithmKey(secret *storage_models.Secret, accepted []string) bool {
+	keys := (&storage_models.Client{ClientSecrets: []*storage_models.Secret{secret}}).GetKeys()
+	for i := 0; i < keys.Len(); i++ {
+		key, ok := keys.Key(i)
+		if !ok {
+			continue
+		}
+		if algorithm, named := key.Algorithm(); named && !slices.Contains(accepted, algorithm.String()) {
 			return true
 		}
 	}

@@ -134,6 +134,12 @@ type WicketPipeline struct {
 	// authentication service did so. By default the host only signs in and
 	// the authentication service establishes the session.
 	HostCreatesSessionInSignIn bool
+
+	// DeveloperSigningAlgorithm, when set before Initialize, is the
+	// algorithm of the developer signing credential (an RSA key, so RS* or
+	// PS*). It defaults to RS256; a pipeline with the high security profile
+	// enabled needs PS256.
+	DeveloperSigningAlgorithm jwa.SignatureAlgorithm
 }
 
 func NewWicketPipeline() *WicketPipeline {
@@ -444,7 +450,11 @@ func (p *WicketPipeline) Initialize() {
 func (p *WicketPipeline) configureServices() {
 	p.ResourceOwnerValidator = test.NewTestUserResourceOwnerPasswordValidator(p.UserStore, godi.GetRequired[services.SystemClock](p.Root))
 	p.BackChannelClient = &http.Client{Transport: p.BackChannelMessageHandler}
-	p.AddDeveloperSigningCredential(jwa.RS256())
+	signingAlgorithm := p.DeveloperSigningAlgorithm
+	if signingAlgorithm.String() == "" {
+		signingAlgorithm = jwa.RS256()
+	}
+	p.AddDeveloperSigningCredential(signingAlgorithm)
 
 	cfg := p.Root.ServerConfig()
 	cfg.SetSigningCredentialStoresProvider(func() []storage.SigningCredentialStore {

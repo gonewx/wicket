@@ -129,11 +129,13 @@ func (h *DiscoveryHandler) settledDocument(r *http.Request) (map[string]any, err
 	settleClientRegistrationAdvertisement(document, baseUrl, h.assembly, h.servesClientRegistration)
 	settleDPoPAdvertisement(document, h.servesDPoP, h.dpopSigningAlgorithms, h.logger)
 	settlePromptValuesAdvertisement(document, h.servesAccountCreation, h.logger)
-	if h.servesHighSecurityProfile {
-		settleHighSecurityProfileAdvertisement(&discoveryFilter{document: document, baseUrl: utils.RemoveTrailingSlash(baseUrl), options: h.options})
-	}
 	if err := settleIntrospectionSigningAdvertisement(r.Context(), document, baseUrl, h.introspectionSigningKeys, h.logger); err != nil {
 		return nil, fmt.Errorf("settle discovery document: %w", err)
+	}
+	// The profile narrows last, so it also narrows the introspection signing
+	// algorithms written just above.
+	if h.servesHighSecurityProfile {
+		settleHighSecurityProfileAdvertisement(&discoveryFilter{document: document, baseUrl: utils.RemoveTrailingSlash(baseUrl), options: h.options})
 	}
 	return document, nil
 }
