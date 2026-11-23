@@ -292,17 +292,63 @@ func (g *TokenResponseGenerator) handleDeviceCodeRequest(ctx context.Context, re
 }
 
 func (g *TokenResponseGenerator) handleBackchannelAuthenticationRequest(ctx context.Context, request *validators_models.TokenRequestValidationResult) (*responses_models.TokenResponse, error) {
-	response, err := g.handleTokenRequest(ctx, request)
-	if err != nil {
-		return nil, err
-	}
 	state := request.ValidatedRequest.BackchannelAuthenticationRequest
+
+	// consume first: the request is persisted as consumed before any token
+	// is issued, so a failed update issues and stores nothing and the request
+	// stays redeemable. A failure after this point spends the auth_req_id.
+	// The stored record is replaced by a copy: the store may hand out the
+	// pointer it holds, which must not change unless the update succeeds.
 	if state != nil && g.backchannelRequests != nil {
-		state.Status = storage_models.BackchannelAuthenticationRequestStatusConsumed
-		if err := g.backchannelRequests.UpdateBackchannelAuthenticationRequest(ctx, state.RequestId, state); err != nil {
+		consumed := *state
+		consumed.Status = storage_models.BackchannelAuthenticationRequestStatusConsumed
+		if err := g.backchannelRequests.UpdateBackchannelAuthenticationRequest(ctx, state.RequestId, &consumed); err != nil {
 			return nil, err
 		}
 	}
+
+	// access token
+	accessToken, rtRequest, err := g.createAccessToken(ctx, request.ValidatedRequest)
+	if err != nil {
+		return nil, err
+	}
+
+	response := &responses_models.TokenResponse{
+		AccessToken:         accessToken,
+		AccessTokenLifetime: request.ValidatedRequest.AccessTokenLifetime,
+		Custom:              request.CustomResponse,
+		Scope:               strings.Join(request.ValidatedRequest.ValidatedResources.RawScopeValues(), " "),
+	}
+
+	// id token, when the CIBA request asked for openid
+	if state != nil && utils.Contains(state.RequestedScopes, wicket.StandardScopesOpenId) {
+		tokenRequest := &responses_models.TokenCreationRequest{
+			Subject:            state.Subject,
+			ValidatedResources: request.ValidatedRequest.ValidatedResources,
+			AccessTokenToHash:  response.AccessToken,
+			ValidatedRequest:   request.ValidatedRequest.ValidatedRequest,
+		}
+
+		idToken, err := g.tokenService.CreateIdentityToken(ctx, tokenRequest)
+		if err != nil {
+			return nil, err
+		}
+
+		jwt, err := g.tokenService.CreateSecurityToken(ctx, idToken)
+		if err != nil {
+			return nil, err
+		}
+
+		response.IdentityToken = jwt
+	}
+
+	// refresh token: stored only once every other token of the response
+	// has been issued, so that a failure above leaves no stored refresh
+	// token.
+	if err := g.setRefreshToken(ctx, response, rtRequest); err != nil {
+		return nil, err
+	}
+
 	return response, nil
 }
 
