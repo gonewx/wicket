@@ -2515,7 +2515,7 @@ func (r *Root) NewDeviceFlowCodeService() services.DeviceFlowCodeService {
 }
 
 func (r *Root) NewConsentService() services.ConsentService {
-	return impl.NewConsentService()
+	return impl.NewConsentService(r.get_lazyUserConsentStore(), r.get_SystemClock())
 }
 
 func (r *Root) NewLogoutNotificationService() services.LogoutNotificationService {
@@ -5970,7 +5970,7 @@ func (s *scope) NewDeviceFlowCodeService() services.DeviceFlowCodeService {
 }
 
 func (s *scope) NewConsentService() services.ConsentService {
-	return impl.NewConsentService()
+	return impl.NewConsentService(s.root.get_lazyUserConsentStore(), s.root.get_SystemClock())
 }
 
 func (s *scope) NewLogoutNotificationService() services.LogoutNotificationService {

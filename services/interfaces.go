@@ -162,8 +162,8 @@ type DeviceFlowCodeService interface {
 // whether consent is required, persist a remembered decision, or grant/deny consent
 // -> output: decision flag or error.
 type ConsentService interface {
-	RequiresConsent(*claims.ClaimsPrincipal, *models.Client, []*validators_models.ParsedScopeValue) (bool, error)
-	UpdateConsent(*claims.ClaimsPrincipal, *models.Client, []*validators_models.ParsedScopeValue) error
+	RequiresConsent(context.Context, *claims.ClaimsPrincipal, *models.Client, []*validators_models.ParsedScopeValue) (bool, error)
+	UpdateConsent(context.Context, *claims.ClaimsPrincipal, *models.Client, []*validators_models.ParsedScopeValue) error
 	GrantConsent(*messages.AuthorizationRequest, *messages.ConsentResponse, string) error
 	DenyAuthorization(*messages.AuthorizationRequest, string) error
 }

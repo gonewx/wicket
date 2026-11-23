@@ -208,9 +208,12 @@ func (g *AuthorizeInteractionResponseGenerator) HandleConsent(ctx context.Contex
 
 	consentRequired := utils.Contains(req.PromptModes, wicket.PromptModesConsent)
 	if !consentRequired {
-		required, err := g.consent.RequiresConsent(req.Subject, req.Client, req.ValidatedResources.ParsedScopes)
+		required, err := g.consent.RequiresConsent(ctx, req.Subject, req.Client, req.ValidatedResources.ParsedScopes)
 		if err != nil {
-			return &responses_models.InteractionResponse{Error: err}
+			// the consent store's error text must not reach the error page or
+			// the client; log it and answer with a generic server_error.
+			g.logger.Warn("evaluating remembered consent failed", "err", err)
+			return &responses_models.InteractionResponse{Error: wicket.AuthorizeErrorsServerError}
 		}
 		consentRequired = required
 	}
@@ -252,7 +255,7 @@ func (g *AuthorizeInteractionResponseGenerator) HandleConsent(ctx context.Contex
 		// a failure to persist the remembered decision does not invalidate this
 		// grant; the user is simply asked to consent again next time, so we log
 		// and continue rather than failing the authorization.
-		if err := g.consent.UpdateConsent(req.Subject, req.Client, remembered); err != nil {
+		if err := g.consent.UpdateConsent(ctx, req.Subject, req.Client, remembered); err != nil {
 			g.logger.Warn("persisting remembered consent failed", "err", err)
 		}
 	}
