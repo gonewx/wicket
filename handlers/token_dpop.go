@@ -77,13 +77,22 @@ func (h *TokenHandler) SetDPoPExternalBaseUrl(base string) {
 // SetDPoPNonces makes the token endpoint demand a server nonce (RFC 9449
 // section 8) in every DPoP proof, issued and checked by sealer. Every
 // response to a request carrying a DPoP header then carries a fresh nonce
-// in the DPoP-Nonce header. It must follow SetDPoP.
+// in the DPoP-Nonce header. It must follow SetDPoP, whose options have to
+// set RequireNonce: the verifier only reads the nonce claim of a proof
+// while RequireNonce is set, so it panics otherwise.
 func (h *TokenHandler) SetDPoPNonces(sealer *dpop.NonceSealer) {
 	if h.dpop == nil {
 		panic("SetDPoPNonces requires SetDPoP")
 	}
+	if !h.dpop.options.RequireNonce {
+		panic(dpopNoncesWithoutRequireNonce)
+	}
 	h.dpop.nonces = sealer
 }
+
+// dpopNoncesWithoutRequireNonce is the panic text of a SetDPoPNonces call
+// whose SetDPoP options did not set RequireNonce.
+const dpopNoncesWithoutRequireNonce = "SetDPoPNonces requires SetDPoP with options.RequireNonce set"
 
 // authorizationServerNonceSurface names the surface the nonces of r are
 // issued for: the issuer. The main route and its mutual TLS alias accept

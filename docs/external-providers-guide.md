@@ -243,7 +243,7 @@ proof 的 `htm` 须等于请求方法，`htu` 须指向本次请求：默认取 
 
 #### 校验顺序与登记
 
-1. 识别方案：`DPoP` 方案名大小写不敏感，后跟一个或多个空格，token 非空且不含空白；`OnMessageReceived` 事件提供的 token 视为以 Bearer 出示。
+1. 识别方案：`DPoP` 方案名大小写不敏感，后跟一个或多个空格，token 非空且不含空白；`OnMessageReceived` 事件提供的 token 视为以 Bearer 出示。二者互斥：事件已提供 token 时，handler 不读取 `Authorization` 头，`DPoP` 方案头与 proof 都不被校验，DPoP 绑定的 token 经此途径出示按"绑定 token 以 Bearer 出示"拒绝；启用 `Options.DPoP` 的宿主不应在 `OnMessageReceived` 中提供 token。
 2. proof 无状态校验（`(*dpop.Verifier).VerifyForResource`：签名、`typ`、`alg`、`htm`/`htu`、`iat`、`ath`），nonce 模式下再判 nonce。
 3. 既有 validator 链校验 token、既有证书绑定检查（`CertificateBindingSource`）。
 4. 绑定判定：`DPoP` 方案要求 token 带 `cnf.jkt` 且等于 proof 公钥指纹；绑定 token（或 `cnf` 畸形）以 Bearer 出示一律拒绝；未绑定的 Bearer token 照常通过，所带 `DPoP` 头被忽略。开启时，自定义 `SecurityTokenValidator` 产出的非内置 token 读不到 claims，按绑定失败处理。

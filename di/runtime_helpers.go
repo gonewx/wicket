@@ -185,7 +185,8 @@ func newTokenHandlerFromProvider(p godi.Provider) *handlers.TokenHandler {
 }
 
 // dpopProofAcceptor is an endpoint that accepts DPoP proofs: the token
-// endpoint and the pushed authorization request endpoint.
+// endpoint, the pushed authorization request endpoint and the userinfo
+// endpoint. All of them issue and check server nonces on the same surface.
 type dpopProofAcceptor interface {
 	SetDPoP(verifier *dpop.Verifier, registry replay.Registry, options dpop.Options, clock services.SystemClock)
 	SetDPoPNonces(sealer *dpop.NonceSealer)
@@ -342,20 +343,8 @@ func newUserInfoHandlerFromProvider(p godi.Provider) *handlers.UserInfoHandler {
 	// same source as the token endpoint.
 	if cfg, ok := godi.Get[*ServerConfig](p); ok {
 		handler.SetClientCertificateSource(cfg.ClientCertificateSource())
-		// The replay registry is resolved only while DPoP is enabled.
-		if cfg.DPoPEnabled() {
-			options := cfg.DPoPOptions()
-			handler.SetDPoP(
-				dpop.NewVerifier(options),
-				godi.GetRequired[replay.Registry](p),
-				options,
-				godi.GetRequired[services.SystemClock](p),
-			)
-			if base := cfg.DPoPExternalBaseUrl(); base != "" {
-				handler.SetDPoPExternalBaseUrl(base)
-			}
-		}
 	}
+	acceptDPoPProofs(p, handler)
 	return handler
 }
 

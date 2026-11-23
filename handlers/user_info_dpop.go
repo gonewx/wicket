@@ -31,6 +31,11 @@ type userInfoDPoP struct {
 	// externalBase is the trusted external base URL set by
 	// SetDPoPExternalBaseUrl; "" derives the htu from the request.
 	externalBase string
+	// nonces is set by SetDPoPNonces; nil leaves server nonces off.
+	nonces *dpop.NonceSealer
+	// surface names the side the nonces of a request are issued for, the
+	// one the token endpoint uses.
+	surface func(*http.Request) (string, bool)
 }
 
 // SetDPoP makes the userinfo endpoint accept access tokens presented with
@@ -39,13 +44,35 @@ type userInfoDPoP struct {
 // is the one the token's cnf.jkt names; the registry then records the proof
 // identifier. Every rejection on that path, and the rejection of a DPoP
 // bound token presented as a bearer token, is answered with a DPoP
-// challenge. Without it the handler never reads the DPoP scheme or header.
+// challenge. A request presenting no access token is answered with a
+// bearer and a DPoP challenge. Without it the handler never reads the DPoP
+// scheme or header. Server nonces are demanded only after SetDPoPNonces.
 func (h *UserInfoHandler) SetDPoP(verifier *dpop.Verifier, registry replay.Registry, options dpop.Options, clock services.SystemClock) {
 	algorithms := slices.Clone(options.SigningAlgorithms)
 	if len(algorithms) == 0 {
 		algorithms = dpop.DefaultOptions().SigningAlgorithms
 	}
-	h.dpop = &userInfoDPoP{verifier: verifier, registry: registry, options: options, clock: clock, algorithms: algorithms}
+	h.dpop = &userInfoDPoP{
+		verifier: verifier, registry: registry, options: options, clock: clock, algorithms: algorithms,
+		surface: authorizationServerNonceSurface,
+	}
+}
+
+// SetDPoPNonces makes the endpoint demand a server nonce (RFC 9449 section
+// 8) in every proof presented with the DPoP scheme, checked by sealer on the
+// surface the token endpoint uses, so the nonces of either endpoint are
+// accepted by the other. A proof without an accepted nonce is answered with
+// a use_dpop_nonce challenge carrying a fresh nonce in the DPoP-Nonce
+// header; no other response carries one. It must follow SetDPoP, whose
+// options have to set RequireNonce; it panics otherwise.
+func (h *UserInfoHandler) SetDPoPNonces(sealer *dpop.NonceSealer) {
+	if h.dpop == nil {
+		panic("SetDPoPNonces requires SetDPoP")
+	}
+	if !h.dpop.options.RequireNonce {
+		panic(dpopNoncesWithoutRequireNonce)
+	}
+	h.dpop.nonces = sealer
 }
 
 // SetDPoPExternalBaseUrl makes the endpoint expect the htu claim of a
@@ -75,8 +102,9 @@ func carriesFormAccessToken(r *http.Request) bool {
 
 // processDPoP serves a request presenting its access token with the DPoP
 // scheme. The stages run in order: the stateless proof checks (ath
-// included), token validation, the cnf.jkt match, the certificate binding,
-// and only then the registration of the proof identifier.
+// included), the server nonce once SetDPoPNonces was called, token
+// validation, the cnf.jkt match, the certificate binding, and only then the
+// registration of the proof identifier.
 func (h *UserInfoHandler) processDPoP(w http.ResponseWriter, r *http.Request, token string, malformed bool) error {
 	d := h.dpop
 	if malformed || carriesFormAccessToken(r) {
@@ -87,6 +115,11 @@ func (h *UserInfoHandler) processDPoP(w http.ResponseWriter, r *http.Request, to
 	if err != nil {
 		h.logDPoPRejection(err.Error())
 		return d.challenge(w, r, wicket.TokenErrorsInvalidDPoPProof, "")
+	}
+	if d.nonces != nil {
+		if written, err := h.checkDPoPNonce(w, r, &proof); written {
+			return err
+		}
 	}
 
 	validationResult, err := h.requestValidator.ValidateRequest(r.Context(), token)
@@ -141,6 +174,50 @@ func (h *UserInfoHandler) processDPoP(w http.ResponseWriter, r *http.Request, to
 		return fmt.Errorf("generate userinfo response: %w", err)
 	}
 	return results.NewUserInfoResult(claims).Execute(w, r)
+}
+
+// checkDPoPNonce checks the server nonce of proof, which passed the
+// stateless checks. An accepted nonce sets the deadline the registration
+// expiry accounts for; a missing or refused one is answered with a
+// use_dpop_nonce challenge carrying a fresh nonce, the only response of the
+// endpoint carrying one. A nonce that cannot be checked or issued, the
+// issuer unknown included, ends the request with a server error. written
+// reports that a response was written.
+func (h *UserInfoHandler) checkDPoPNonce(w http.ResponseWriter, r *http.Request, proof *dpop.Proof) (written bool, err error) {
+	d := h.dpop
+	surface, ok := d.surface(r)
+	if !ok {
+		return true, h.dpopNonceUnavailable(w, errors.New("issuer unavailable"))
+	}
+	reason := "nonce missing"
+	if proof.Nonce != "" {
+		deadline, err := d.nonces.Check(proof.Nonce, surface, d.clock.Now())
+		switch {
+		case err == nil:
+			proof.NonceDeadline = deadline
+			return false, nil
+		case !errors.Is(err, dpop.ErrInvalidNonce):
+			return true, h.dpopNonceUnavailable(w, err)
+		}
+		reason = err.Error()
+	}
+	nonce, err := d.nonces.Issue(surface, d.clock.Now())
+	if err != nil {
+		return true, h.dpopNonceUnavailable(w, err)
+	}
+	h.logDPoPRejection(reason)
+	challenge := results.NewDPoPChallengeResult(wicket.TokenErrorsUseDPoPNonce, dpopNonceRequiredDescription, d.algorithms)
+	challenge.Nonce = nonce
+	return true, challenge.Execute(w, r)
+}
+
+// dpopNonceUnavailable answers a request whose server nonce cannot be
+// checked or issued with the fixed server error. Only the type of the
+// innermost cause is recorded.
+func (h *UserInfoHandler) dpopNonceUnavailable(w http.ResponseWriter, cause error) error {
+	dpopVerdict{outcome: dpopUnavailable, cause: cause}.log(h.logger)
+	writeClientAuthenticationUnavailable(w)
+	return nil
 }
 
 // rejectBoundBearer refuses a token bound to a DPoP proof key, or one whose

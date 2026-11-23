@@ -85,21 +85,27 @@ func (r *DPoPChallengeResult) Execute(w http.ResponseWriter, _ *http.Request) er
 			parameters = append(parameters, `error_description=`+quotedString(description))
 		}
 	}
-	if len(r.Algorithms) > 0 {
-		parameters = append(parameters, `algs=`+quotedString(strings.Join(r.Algorithms, " ")))
-	}
-	challenge := wicket.AuthenticationSchemesAuthorizationHeaderDPoP
-	if len(parameters) > 0 {
-		challenge += " " + strings.Join(parameters, ", ")
-	}
-
-	w.Header().Set("WWW-Authenticate", challenge)
+	w.Header().Set("WWW-Authenticate", dpopChallenge(parameters, r.Algorithms))
 	w.Header().Set("Cache-Control", "no-store")
 	if r.Nonce != "" {
 		w.Header().Set(wicket.DPoPNonceHeaderName, r.Nonce)
 	}
 	w.WriteHeader(status)
 	return nil
+}
+
+// dpopChallenge renders a DPoP challenge value: the scheme followed by
+// parameters and, when algorithms is not empty, the algs parameter; the
+// bare scheme when there is no parameter at all.
+func dpopChallenge(parameters []string, algorithms []string) string {
+	if len(algorithms) > 0 {
+		parameters = append(parameters, `algs=`+quotedString(strings.Join(algorithms, " ")))
+	}
+	challenge := wicket.AuthenticationSchemesAuthorizationHeaderDPoP
+	if len(parameters) > 0 {
+		challenge += " " + strings.Join(parameters, ", ")
+	}
+	return challenge
 }
 
 // quotedString renders value as an HTTP quoted-string, escaping the quote

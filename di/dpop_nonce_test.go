@@ -47,7 +47,16 @@ func nonceConfig(options dpop.Options) *ServerConfig {
 // heldNonces reports whether the token handler of root serves server
 // nonces.
 func heldNonces(root *Root) bool {
-	handler := godi.GetRequired[*handlers.TokenHandler](root)
+	return handlerHoldsNonces(godi.GetRequired[*handlers.TokenHandler](root))
+}
+
+// heldUserInfoNonces reports whether the userinfo handler of root demands
+// server nonces.
+func heldUserInfoNonces(root *Root) bool {
+	return handlerHoldsNonces(godi.GetRequired[*handlers.UserInfoHandler](root))
+}
+
+func handlerHoldsNonces(handler any) bool {
 	held := reflect.ValueOf(handler).Elem().FieldByName("dpop")
 	if held.IsNil() {
 		return false
@@ -140,8 +149,8 @@ func TestDPoPNonceKeysNotReadWhileNotRequired(t *testing.T) {
 			}
 			cfg.Freeze()
 
-			if heldNonces(root) {
-				t.Fatal("token handler serves nonces although they are not required")
+			if heldNonces(root) || heldUserInfoNonces(root) {
+				t.Fatal("token or userinfo handler serves nonces although they are not required")
 			}
 			if _, err := cfg.dpopNonceKeysForFeature(); err == nil {
 				t.Fatal("seam handed out although nonces are not required")
@@ -166,6 +175,9 @@ func TestDPoPNonceKeysServeTheTokenHandler(t *testing.T) {
 	}
 	if !heldNonces(root) {
 		t.Fatal("token handler serves no nonces although they are required")
+	}
+	if !heldUserInfoNonces(root) {
+		t.Fatal("userinfo handler demands no nonces although they are required")
 	}
 	source, err := cfg.dpopNonceKeysForFeature()
 	if err != nil || source != spy {

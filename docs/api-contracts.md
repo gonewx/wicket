@@ -121,7 +121,7 @@ client 元数据（`models.ClientPushedAuthorizationMetadata`，嵌入 `models.C
 
 ## DPoP（RFC 9449）
 
-client 在 token 请求上用 `DPoP` 请求头出示 proof（用自己私钥签名的 JWT，头部带公钥 `jwk`），签发的 access token 绑定到该公钥（`cnf.jkt`），被窃取后没有私钥就无法使用。默认关闭；本版覆盖 token 端点、authorize / PAR 的 `dpop_jkt` 预绑定、PAR 请求所带的 `DPoP` 头（RFC 9449 §10.1，见下文"`dpop_jkt` 预绑定"）、可选的服务端 nonce，userinfo / introspection 对绑定 token 的处理，以及资源端 JWT Bearer handler（`auth/jwt`）的 DPoP 校验（见下文"资源端 JWT Bearer handler"与 [外部提供者指南 · JWT Bearer 的 DPoP 校验](./external-providers-guide.md#dpop-校验rfc-9449)）。
+client 在 token 请求上用 `DPoP` 请求头出示 proof（用自己私钥签名的 JWT，头部带公钥 `jwk`），签发的 access token 绑定到该公钥（`cnf.jkt`），被窃取后没有私钥就无法使用。默认关闭；本版覆盖 token 端点、authorize / PAR 的 `dpop_jkt` 预绑定、PAR 请求所带的 `DPoP` 头（RFC 9449 §10.1，见下文"`dpop_jkt` 预绑定"）、可选的服务端 nonce（token、PAR、userinfo 共用），userinfo / introspection 对绑定 token 的处理，以及资源端 JWT Bearer handler（`auth/jwt`）的 DPoP 校验（见下文"资源端 JWT Bearer handler"与 [外部提供者指南 · JWT Bearer 的 DPoP 校验](./external-providers-guide.md#dpop-校验rfc-9449)）。
 
 ### 启用
 
@@ -138,8 +138,8 @@ cfg.Freeze()
 |------|------|------|
 | `SigningAlgorithms` | `clientassertion.SupportedSigningAlgorithms()`（RS/PS/ES 256/384/512） | 接受的 proof 签名算法，只能是该集合的子集，不得重复；`none` 与 `HS*` 永远不接受 |
 | `ProofLifetime` | 60s | `iat` 之后 proof 仍被接受的时长，上限 10 分钟 |
-| `ClockSkew` | 60s | 判定 `iat` 与服务端 nonce 的时钟偏差容忍，上限 10 分钟 |
-| `RequireNonce` | false | 要求每个 proof 携带服务端 nonce（见下文"服务端 nonce"）；开启后 nonce 密钥缝为条件必需 |
+| `ClockSkew` | 60s | 判定 `iat` 与服务端 nonce 的时钟偏差容忍，上限 10 分钟。零值与其他字段一样取默认值 60s，因此无法配置严格的零偏差（最小可配 1ns） |
+| `RequireNonce` | false | 要求 token、PAR、userinfo 三个端点的每个 proof 携带服务端 nonce（见下文"服务端 nonce"）；开启后 nonce 密钥缝为条件必需 |
 | `NonceLifetime` | 5 分钟 | nonce 签发后被接受的时长，不得为负，上限 10 分钟；只在 `RequireNonce` 时起作用 |
 
 client 元数据（`models.ClientDPoPMetadata`，嵌入 `models.Client`）：
@@ -201,7 +201,7 @@ DPoP 启用时，authorize 请求可带 `dpop_jkt`（`wicket.AuthorizeRequestDPo
 
 ### 服务端 nonce（RFC 9449 §8）
 
-`dpop.Options.RequireNonce` 开启后，token 端点与 PAR 端点要求每个 proof 带服务端签发的 `nonce` claim（两端点用同一签发面，nonce 互认）。默认关闭；关闭时这两个端点不发 `DPoP-Nonce`、不读密钥缝，行为与只启用 DPoP 时完全一致。
+`dpop.Options.RequireNonce` 开启后，token 端点、PAR 端点与 userinfo 端点（DPoP 方案路径）要求每个 proof 带服务端签发的 `nonce` claim（三个端点用同一签发面，nonce 互认：token 端点质询下发的 nonce 可用于 userinfo，反之亦然）。默认关闭；关闭时这三个端点不发 `DPoP-Nonce`、不读密钥缝，行为与只启用 DPoP 时完全一致（userinfo 忽略 proof 中格式合法的 `nonce`）。
 
 ```go
 keys, err := dpop.NewStaticNonceKeys(dpop.NonceKey{Id: "2026-11", Secret: secret32Bytes})
@@ -213,7 +213,8 @@ cfg.Freeze()
 - **密钥缝**：`ServerConfig.SetDPoPNonceKeys(dpop.NonceKeySource)`，须在 `Freeze()` 之前调用（之后调用 panic），重复调用替换。`RequireNonce` 开启而未注入，或密钥源读取失败、返回的密钥不合法，`Freeze()` panic（文本含 `dpop nonce key`）。`AllowInMemoryFallback()` 不豁免该缝，也没有逐缝回退声明；它与全局 `dp.DataProtectionProvider` 无关。`RequireNonce` 未开启时任何代码路径都不读取该缝。
 - **密钥**：`dpop.NonceKey{Id, Secret}`。`Secret` 至少 32 字节（HMAC-SHA256 密钥）；`Id` 为 1–32 字节的 `[A-Za-z0-9._-]`，且 current 与 previous 之间不得重复。`dpop.ValidateNonceKeys` 做同样的检查；`dpop.NewStaticNonceKeys(current, previous...)` 返回固定密钥源，不合法时返回错误。动态密钥源实现 `NonceKeys() (current, previous, err)`。
 - **格式**：nonce 无状态、自验证，不写任何存储，不经重放登记端口。内容为签发时刻、密钥 id 与 MAC（HMAC-SHA256，域分隔串 `wicket dpop nonce v1`，签发面标识为 `authorization-server <issuer>`），base64url 无填充，最长 99 字符。签发面取 issuer 粒度：主路由与 mTLS 别名只在 issuer 相同时互认 nonce，即配置了 `IssuerUri`，或别名与主路由同源；未配置 `IssuerUri` 而别名用独立主机（`MutualTls.DomainName`）时，issuer 取请求来源，各主机各自签发 nonce，客户端在每个主机上各被质询一次。接受条件：密钥 id 在 current 或 previous 中、MAC 相符、签发面相同、签发时刻不晚于 now + `ClockSkew`、now 不晚于签发时刻 + `NonceLifetime` + `ClockSkew`。nonce 在有效期内可用于多个 proof（每个 proof 的 `jti` 仍各自登记）。
-- **响应头**：`RequireNonce` 开启时，凡 token 或 PAR 请求带 `DPoP` 头，响应（成功、`use_dpop_nonce`、`invalid_dpop_proof`、客户端认证失败的 401 及其他 400）都带新的 `DPoP-Nonce`（`wicket.DPoPNonceHeaderName`）；请求不带 `DPoP` 头时与既有行为一致，不发该头。nonce 签发或校验所需的密钥源读取失败、返回不合法密钥，或 issuer 无法确定 → 固定 500（同重放登记故障），日志只记错误类型。
+- **响应头**：`RequireNonce` 开启时，凡 token 或 PAR 请求带 `DPoP` 头，响应（成功、`use_dpop_nonce`、`invalid_dpop_proof`、客户端认证失败的 401 及其他 400）都带新的 `DPoP-Nonce`（`wicket.DPoPNonceHeaderName`）；请求不带 `DPoP` 头时与既有行为一致，不发该头。**userinfo 不同**：nonce 惰性签发，`DPoP-Nonce` 只随 401 `use_dpop_nonce` 质询下发，成功响应、其他 4xx（含 `invalid_dpop_proof`、`invalid_token`、`invalid_request`）与 500 都不带；Bearer 路径（含绑定 token 以 Bearer 出示、未绑定 Bearer 带多余 `DPoP` 头）不做 nonce 处理。nonce 签发或校验所需的密钥源读取失败、返回不合法密钥，或 issuer 无法确定 → 固定 500（同重放登记故障），不带 nonce，日志只记错误类型。
+- **手工装配**：`TokenHandler`、`PushedAuthorizationRequestHandler`、`UserInfoHandler` 的 `SetDPoPNonces(*dpop.NonceSealer)` 须在 `SetDPoP` 之后调用，且 `SetDPoP` 传入的 `options.RequireNonce` 须为 true（verifier 只在 `RequireNonce` 时读取 proof 的 `nonce`），否则 panic（文本含 `SetDPoP` 或 `RequireNonce`）。经容器装配时由组合根按 `RequireNonce` 接线，三个端点共用同一密钥源与签发面。
 - **多副本与轮换**：所有副本注入同一密钥源；密钥源在每次签发与校验时重新读取，动态实现可热轮换。轮换三步：① 新密钥先作为 previous 部署到全部副本；② 再切为 current；③ 旧密钥在 previous 中保留至少 `NonceLifetime` + `ClockSkew` 后移除。
 - **浏览器客户端**：wicket 不设 CORS 暴露头；浏览器端 JavaScript 要读取 `DPoP-Nonce`，宿主须在自己的 CORS 层加 `Access-Control-Expose-Headers: DPoP-Nonce`。
 - nonce 模式下仍判 `iat` 新鲜度。RFC 9449 没有宣告 nonce 的 discovery 元数据，discovery 不变。
@@ -227,12 +228,13 @@ cfg.Freeze()
 | client 要求 DPoP 而未带 proof | `invalid_request`（wicket 的选择） |
 | 绑定的 refresh token 未带 proof 或换用其他密钥 | `invalid_grant`（wicket 的选择，不区分两种情形） |
 | 授权码带 `dpop_jkt` 而未带 proof 或换用其他密钥 | `invalid_grant`（授权码已作废） |
-| `RequireNonce` 开启，proof 缺 nonce 或 nonce 不被接受 | `use_dpop_nonce`（RFC 9449 §8），响应带 `DPoP-Nonce` |
+| `RequireNonce` 开启，proof 缺 nonce 或 nonce 不被接受 | `use_dpop_nonce`（RFC 9449 §8），响应带 `DPoP-Nonce`；token / PAR 为 400 JSON |
+| userinfo：`RequireNonce` 开启，DPoP 方案 proof 缺 nonce 或 nonce 不被接受（过期、伪造、他面签发，含资源端 `resource-server …` 签发面） | `use_dpop_nonce`（401，DPoP 质询，`error_description="DPoP proof must carry the server nonce"`），带新 `DPoP-Nonce` |
 | userinfo：proof 缺失 / 无效 / 重放、`ath` 不符 | `invalid_dpop_proof`（401，DPoP 质询） |
 | userinfo：token 无效 / 过期 / 未绑定、指纹不符、`cnf` 畸形、证书绑定失败，或绑定 token 以 Bearer 出示 | `invalid_token`（401） |
 | userinfo：`DPoP` 授权头畸形，或同时带表单 `access_token` | `invalid_request`（400） |
 
-`DPoP-Nonce` 响应头只在 `RequireNonce` 开启且请求带 `DPoP` 头时发出（见上文"服务端 nonce"）。
+`DPoP-Nonce` 响应头只在 `RequireNonce` 开启时发出：token / PAR 端点在请求带 `DPoP` 头时随每个响应发出，userinfo 只随 `use_dpop_nonce` 质询发出（见上文"服务端 nonce"）。
 
 ### userinfo 与 introspection
 
@@ -240,15 +242,16 @@ cfg.Freeze()
 
 1. 解析授权头：`DPoP` 后无 token、token 含空白，或同时在表单带 `access_token` → 400 `invalid_request`。
 2. proof 无状态校验：与 token 端点相同的全部检查（`htm` 为本次请求方法，`htu` 为 userinfo 的 URL，推导规则同 token 端点，含可信外部基址），并要求 `ath` 为字符串且等于该 access token 的 SHA-256 摘要（ASCII 字节，base64url 无填充，`dpop.AccessTokenHash`）。缺 proof、多个 proof、`ath` 缺失 / 非字符串 / 不符 → 401 `invalid_dpop_proof`。
-3. token 校验（与 Bearer 相同的路径）：无效 → 401 `invalid_token`；过期 → 401 `invalid_token` 带描述 `The access token expired`；scope 不足 → 403 `insufficient_scope`。
-4. 绑定比对：token 必须带 `cnf.jkt`，且等于 proof 公钥指纹（常量时间比较）。未绑定、指纹不符、`cnf` 畸形 → 401 `invalid_token`。
-5. 证书绑定检查（`cnf.x5t#S256`，见 [mTLS 指南](./mtls-client-auth-guide.md#资源端校验)）：两种绑定同时存在时都须满足，否则 401 `invalid_token`。
-6. proof `jti` 登记（键与过期时刻同 token 端点）：重放 → 401 `invalid_dpop_proof`；登记端口故障 → 固定 500（`Internal Server Error`，`Cache-Control: no-store`，日志只记错误类型），不返回 claims。
-7. 返回 claims，内容与 Bearer 出示时相同。
+3. nonce 质询（仅 `RequireNonce`）：proof 未带 `nonce`，或 nonce 不被接受（过期、伪造、他面签发、编码损坏）→ 401 `use_dpop_nonce`（`error_description="DPoP proof must carry the server nonce"`），带新签发的 `DPoP-Nonce`。nonce 与 token / PAR 端点用同一签发面（`authorization-server <issuer>`），互认；资源端 `auth/jwt` 签发的 nonce（`resource-server …`）被拒。nonce 通过时其截止时刻计入第 7 步的登记过期时刻。签发或校验 nonce 时密钥源故障、issuer 无法确定 → 固定 500，不带 nonce、不返回 claims。第 1、2 步的拒绝先于本步，不读密钥源、不带 nonce。
+4. token 校验（与 Bearer 相同的路径）：无效 → 401 `invalid_token`；过期 → 401 `invalid_token` 带描述 `The access token expired`；scope 不足 → 403 `insufficient_scope`。
+5. 绑定比对：token 必须带 `cnf.jkt`，且等于 proof 公钥指纹（常量时间比较）。未绑定、指纹不符、`cnf` 畸形 → 401 `invalid_token`。
+6. 证书绑定检查（`cnf.x5t#S256`，见 [mTLS 指南](./mtls-client-auth-guide.md#资源端校验)）：两种绑定同时存在时都须满足，否则 401 `invalid_token`。
+7. proof `jti` 登记（键与过期时刻同 token 端点，nonce 截止时刻参与计算）：重放 → 401 `invalid_dpop_proof`；登记端口故障 → 固定 500（`Internal Server Error`，`Cache-Control: no-store`，日志只记错误类型），不返回 claims。
+8. 返回 claims，内容与 Bearer 出示时相同。
 
-任何拒绝都先于登记，被拒请求不消耗 proof `jti`。服务端 nonce 不适用于 userinfo：`RequireNonce` 开启时 userinfo 仍只判 `iat` 新鲜度，proof 中格式合法的 `nonce` 被忽略（格式不合法仍按 `invalid_dpop_proof` 拒绝），不发 `DPoP-Nonce`。
+任何拒绝（含 nonce 质询）都先于登记，被拒请求不消耗 proof `jti`，客户端用新 nonce 重做 proof 后即可重试。`RequireNonce` 关闭时 userinfo 只判 `iat` 新鲜度，proof 中格式合法的 `nonce` 被忽略；开启时格式不合法的 `nonce`（空串、非字符串、超长）在第 2 步按 `invalid_dpop_proof` 拒绝。
 
-**质询头**：DPoP 方案路径上的一切 4xx，以及 DPoP 启用时绑定 token 以 Bearer 出示的拒绝，都只带一个头值
+**质询头**：DPoP 方案路径上的一切 4xx（含 `use_dpop_nonce`），以及 DPoP 启用时绑定 token 以 Bearer 出示的拒绝，都只带一个头值
 
 ```
 WWW-Authenticate: DPoP error="<code>"[, error_description="<desc>"], algs="<配置的算法，空格分隔>"
@@ -260,7 +263,14 @@ WWW-Authenticate: DPoP error="<code>"[, error_description="<desc>"], algs="<配�
 
 DPoP 未启用时 userinfo 不识别 `DPoP` 方案（与此前一致，按缺少 Bearer token 回 401），也不解析重放登记端口。
 
-未出示任何 token 的请求仍只回 Bearer 质询。
+**未出示 Bearer 或 DPoP access token**（没有这两种方案中任一种的 `Authorization` 头，也没有表单 `access_token`；如只带 `Authorization: Basic …` 或其他方案）：DPoP 启用时回 401，`WWW-Authenticate` 按序带两个值
+
+```
+WWW-Authenticate: Bearer realm="wicket", error="invalid_token"
+WWW-Authenticate: DPoP algs="<配置的算法，空格分隔>"
+```
+
+（RFC 9449 §7.1：资源同时接受两种方案时并列质询；DPoP 值不带 `error`，算法列表为空时为裸 `DPoP`），缓存头与 Bearer 结果相同（`Cache-Control: no-store, no-cache, max-age=0`、`Pragma: no-cache`），无响应体，不带 `DPoP-Nonce`。**行为变化**：此前只回 Bearer 质询。DPoP 未启用时仍只回 Bearer 质询。
 
 **introspection**：active 响应对绑定的 token 返回 `cnf`（`{"jkt":"<指纹>"}`，与证书绑定并存时同时含 `x5t#S256`），JWT 与 reference token 一致；未绑定 token 不含 `cnf`。响应不含 `token_type`。reference token 的 `cnf` 取自存储副本的 `cnf` claim，按存入的形态原样返回。
 

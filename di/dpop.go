@@ -17,7 +17,10 @@ const dpopFeatureName = "dpop"
 // given options. It must be called before Freeze. A repeated call replaces
 // the options. Once enabled, the replay registry seam is required; with
 // options.RequireNonce, the DPoP nonce key seam is required as well (see
-// SetDPoPNonceKeys).
+// SetDPoPNonceKeys), and the token, pushed authorization request and
+// userinfo endpoints all demand server nonces issued on one surface. A zero
+// options.ClockSkew takes the 60 second default; a strict zero tolerance
+// cannot be configured.
 func (c *ServerConfig) EnableDPoP(options dpop.Options) {
 	if c.frozen {
 		panic("EnableDPoP must not be called after Freeze")

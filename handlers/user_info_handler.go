@@ -65,6 +65,10 @@ func (h *UserInfoHandler) Process(w http.ResponseWriter, r *http.Request) error 
 		return results.NewProtectedResourceErrorResult(wicket.ProtectedResourceErrorsInvalidRequest, "").Execute(w, r)
 	}
 	if usage == nil || !usage.TokenFound {
+		if h.dpop != nil {
+			// Either scheme may present the token (RFC 9449 section 7.1).
+			return results.NewBearerAndDPoPChallengeResult(wicket.ProtectedResourceErrorsInvalidToken, "", h.dpop.algorithms).Execute(w, r)
+		}
 		return results.NewProtectedResourceErrorResult(wicket.ProtectedResourceErrorsInvalidToken, "").Execute(w, r)
 	}
 

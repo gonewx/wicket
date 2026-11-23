@@ -155,9 +155,11 @@ type dpopPresentation struct {
 // returns token unchanged and a nil presentation when DPoP validation is
 // off. A token already supplied by the MessageReceived event, or an
 // Authorization header of any other scheme, counts as a bearer token and is
-// returned unchanged. A DPoP scheme header yields its token once its proof
-// passed the stateless checks, ath and, in the server nonce mode, the nonce
-// included. A non-nil result ends the authentication with it.
+// returned unchanged; a token supplied by the event excludes the DPoP
+// scheme, whose header is then not read at all. A DPoP scheme header yields
+// its token once its proof passed the stateless checks, ath and, in the
+// server nonce mode, the nonce included. A non-nil result ends the
+// authentication with it.
 func (h *Handler) dpopPresentation(r *http.Request, token string) (string, *dpopPresentation, *auth.Result) {
 	validation := h.Options.DPoP
 	if validation == nil {
