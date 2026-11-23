@@ -91,6 +91,18 @@ func (h *PushedAuthorizationRequestHandler) SetDPoP(verifier *dpop.Verifier, reg
 	h.dpop = newDPoPAcceptance(verifier, registry, options, clock)
 }
 
+// SetDPoPExternalBaseUrl makes the endpoint expect the htu claim of a
+// proof to name base, without its trailing slashes, followed by the escaped
+// path of the request, as the token endpoint does (see
+// TokenHandler.SetDPoPExternalBaseUrl). An empty base restores the
+// derivation from the request. It must follow SetDPoP.
+func (h *PushedAuthorizationRequestHandler) SetDPoPExternalBaseUrl(base string) {
+	if h.dpop == nil {
+		panic("SetDPoPExternalBaseUrl requires SetDPoP")
+	}
+	h.dpop.externalBase = base
+}
+
 // SetDPoPNonces makes the endpoint demand a server nonce (RFC 9449 section
 // 8) in every DPoP proof, issued and checked by sealer on the surface the
 // token endpoint uses, so the nonces of either endpoint are accepted by the

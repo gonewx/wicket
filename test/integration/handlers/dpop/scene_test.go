@@ -196,6 +196,9 @@ type sceneOptions struct {
 	nonceKeys wicket_dpop.NonceKeySource
 	// pushedAuthorization also enables pushed authorization requests.
 	pushedAuthorization bool
+	// externalBase, when set, is declared as the trusted external base
+	// URL of the DPoP htu claim.
+	externalBase string
 }
 
 func client(id string) *storage_models.Client {
@@ -323,6 +326,9 @@ func newScene(t *testing.T, o sceneOptions) *scene {
 			cfg.SetDPoPNonceKeys(o.nonceKeys)
 		}
 		cfg.EnableDPoP(options)
+	}
+	if o.externalBase != "" {
+		cfg.SetDPoPExternalBaseUrl(o.externalBase)
 	}
 	if o.pushedAuthorization {
 		s.pipeline.EnablePushedAuthorization(pushedauth.Options{})

@@ -106,6 +106,9 @@ type ServerConfig struct {
 	// dpopNonceKeys is the DPoP nonce key seam, see dpop_nonce.go. It is
 	// required exactly when DPoP is enabled with RequireNonce.
 	dpopNonceKeys dpop.NonceKeySource
+	// dpopExternalBaseUrl is the trusted external base URL of the DPoP htu
+	// claim, see dpop_external_base.go; "" leaves it unset.
+	dpopExternalBaseUrl string
 
 	// Mutual TLS client authentication, see client_certificate.go.
 	clientCertificateEnabled bool

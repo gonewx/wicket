@@ -162,7 +162,26 @@ client 元数据（`models.ClientDPoPMetadata`，嵌入 `models.Client`）：
 
 一切 proof 无状态拒绝（含 nonce 质询）都发生在授权码取出之前，所以被拒的授权码可以带合法 proof 再次兑换。
 
-**`htu` 的期望值**由本次请求推导：请求的基础 URL（scheme 由连接是否为 TLS 决定，host 取请求的 `Host`）加请求路径；mTLS 别名路由各自成立。比较时两侧都解析为 URL，scheme 与 host 按小写比较、去掉默认端口、忽略 query 与 fragment，路径（转义形式）逐字节相等，不做百分号编码规范化。TLS 终止于反向代理时，wicket 看到的 scheme 为 `http`，与 issuer 推导的既有行为一致；这种部署下 client 的 `htu` 需与之一致，或由宿主配置使请求呈现正确的 scheme 与 host。
+**`htu` 的期望值**（token、PAR、userinfo 三个端点相同）：
+
+- **未设置可信外部基址**（默认）：由本次请求推导，即请求的基础 URL（`ServerUrls.BaseUrl()`：scheme 由连接是否为 TLS 决定，host 取请求的 `Host`，与 issuer 推导一致）加请求路径的转义形式（`r.URL.EscapedPath()`，百分号编码按客户端发送的原样保留）；mTLS 别名路由各自成立。TLS 终止于反向代理时，wicket 看到的 scheme 为 `http`；这种部署下应设置可信外部基址（见下），或由宿主配置使请求呈现正确的 scheme 与 host。
+- **设置了可信外部基址**：期望值 = 基址（去尾斜杠）+ 请求路径的转义形式，不再读请求的 TLS 状态与 `Host`。
+
+比较时两侧都解析为 URL，scheme 与 host 按小写比较、去掉默认端口、忽略 query 与 fragment，路径（转义形式）逐字节相等，不做百分号编码规范化。
+
+#### 可信外部基址
+
+```go
+cfg.SetDPoPExternalBaseUrl("https://as.example/auth") // 代理把 /auth 剥掉后转发给 wicket
+```
+
+`(*di.ServerConfig).SetDPoPExternalBaseUrl(base string)` 声明客户端访问授权服务器所用的外部基址，`DPoPExternalBaseUrl()` 查询（未设置或 nil 配置返回 `""`，返回值已去尾斜杠）。默认不设置。规则：
+
+- 在 `Freeze()` 之后调用 panic；重复调用以最后一次为准。
+- 去首尾空白后为空串表示不设置；否则必须是绝对 `http` / `https` URL、host 非空，不得带 userinfo、query、fragment，不得为 opaque 形式，违者 panic（消息含 `SetDPoPExternalBaseUrl` 与原值）。基址可带路径前缀，尾斜杠归一（`https://as.example/auth/` 与 `https://as.example/auth` 等价），拼接结果不会出现 `//`。
+- 仅在 DPoP 启用时生效，作用于 token 端点、PAR 端点与 userinfo 端点的全部请求（`TokenHandler` / `PushedAuthorizationRequestHandler` / `UserInfoHandler` 的 `SetDPoPExternalBaseUrl`，由容器接线）。基址被原样信任，wicket 不核对请求是否真的来自该地址，宿主应保证它就是客户端所见的地址。
+- 对 mTLS 别名路由同样生效：期望值为基址 + 别名自身路径（如 `https://as.example/auth/connect/mtls/token`）。**限制**：别名使用独立主机（`MutualTls.DomainName`）时，客户端所见的别名 URL 位于另一主机，与"基址 + 别名路径"不符，这类 proof 会被拒；需要独立 mTLS 主机的部署不要设置基址，改让请求呈现正确的 scheme 与 host。
+- 不影响 issuer、discovery、服务端 nonce 签发面与 `ServerUrls` 的推导，也不影响资源端 JWT Bearer handler（它用 `jwt.DPoPValidationConfig.RequestUri`）。代理部署下 issuer 与 discovery 中的端点地址仍按 wicket 收到的请求推导（如 `http://internal…`），不会随基址变成公网地址：issuer 需另行配置 `IssuerUri`，discovery 端点地址则需让请求呈现正确的 scheme 与 host。
 
 ### 绑定
 
@@ -177,7 +196,7 @@ DPoP 启用时，authorize 请求可带 `dpop_jkt`（`wicket.AuthorizeRequestDPo
 
 - 直接请求与经 PAR 推送（推送参数或推送的 request object 中含 `dpop_jkt`，authorize 用 `request_uri`）效果相同。格式不合法 → `invalid_request`（描述 `Invalid dpop_jkt`）：直接请求显示在错误页，PAR 推送阶段返回 400 `invalid_request`，不签发授权码。
 - 指纹随授权码保存（`AuthorizationCode.DPoPKeyThumbprint`，嵌入 `models.AuthorizationCodeProofBinding`）。兑换时授权码先被原子取出，再比对：请求未带 proof，或 proof 公钥指纹与之不同 → 400 `invalid_grant`，此时授权码已作废，换用正确密钥也不能再兑换。
-- **PAR 请求所带的 `DPoP` 头**（RFC 9449 §10.1）：DPoP 启用时，PAR 端点按 token 端点契约第 1–3 步（签发 nonce、proof 无状态校验、nonce 质询）处理 `DPoP` 头，`htu` 为本次请求的 PAR 路由（主路由与 mTLS 别名各自成立），这些拒绝都先于客户端认证；错误响应为 PAR 的 400 JSON（`invalid_dpop_proof`、`use_dpop_nonce`），nonce 签发或校验所需的密钥源、issuer 不可用 → 固定 500。随后客户端认证（失败仍为 401 / 400 `invalid_client`，`RequireNonce` 下带新 `DPoP-Nonce`）。推送表单未带 `dpop_jkt` 时，proof 公钥指纹作为 `dpop_jkt` 写入推送参数，授权码因此绑定到该密钥；请求校验之后（已合并 request object），有效 `dpop_jkt` 与 proof 公钥指纹不同 → 400 `invalid_request`（描述 `dpop_jkt does not match the DPoP proof`，RFC 9449 未规定错误码，按 RFC 9126 §2.3 取默认码），不存储推送。`dpop_jkt` 格式不合法时先报 `Invalid dpop_jkt`。全部检查通过后才登记 proof `jti`（同 token 端点第 6 步：重复 → `invalid_dpop_proof`，登记端口其他错误 → 固定 500），再存储推送。`RequireDPoP` 的 client 在 PAR 不必出示 proof（token 端点仍强制）。请求不带 `DPoP` 头，或 DPoP 未启用时，PAR 端点不读该头，行为不变。
+- **PAR 请求所带的 `DPoP` 头**（RFC 9449 §10.1）：DPoP 启用时，PAR 端点按 token 端点契约第 1–3 步（签发 nonce、proof 无状态校验、nonce 质询）处理 `DPoP` 头，`htu` 为本次请求的 PAR 路由（主路由与 mTLS 别名各自成立；设置了可信外部基址时为基址 + 请求路径，见上文"`htu` 的期望值"），这些拒绝都先于客户端认证；错误响应为 PAR 的 400 JSON（`invalid_dpop_proof`、`use_dpop_nonce`），nonce 签发或校验所需的密钥源、issuer 不可用 → 固定 500。随后客户端认证（失败仍为 401 / 400 `invalid_client`，`RequireNonce` 下带新 `DPoP-Nonce`）。推送表单未带 `dpop_jkt` 时，proof 公钥指纹作为 `dpop_jkt` 写入推送参数，授权码因此绑定到该密钥；请求校验之后（已合并 request object），有效 `dpop_jkt` 与 proof 公钥指纹不同 → 400 `invalid_request`（描述 `dpop_jkt does not match the DPoP proof`，RFC 9449 未规定错误码，按 RFC 9126 §2.3 取默认码），不存储推送。`dpop_jkt` 格式不合法时先报 `Invalid dpop_jkt`。全部检查通过后才登记 proof `jti`（同 token 端点第 6 步：重复 → `invalid_dpop_proof`，登记端口其他错误 → 固定 500），再存储推送。`RequireDPoP` 的 client 在 PAR 不必出示 proof（token 端点仍强制）。请求不带 `DPoP` 头，或 DPoP 未启用时，PAR 端点不读该头，行为不变。
 - DPoP 未启用时 `dpop_jkt` 被忽略：不校验格式、不写入授权码，兑换行为与既有一致。
 
 ### 服务端 nonce（RFC 9449 §8）
@@ -220,7 +239,7 @@ cfg.Freeze()
 **userinfo**（RFC 9449 §7）。DPoP 启用时 userinfo 接受 `Authorization: DPoP <access token>`（方案名大小写不敏感，`wicket.AuthenticationSchemesAuthorizationHeaderDPoP`；方案后一个或多个空格，token 非空且不含空白）。处理顺序：
 
 1. 解析授权头：`DPoP` 后无 token、token 含空白，或同时在表单带 `access_token` → 400 `invalid_request`。
-2. proof 无状态校验：与 token 端点相同的全部检查（`htm` 为本次请求方法，`htu` 为 userinfo 的 URL），并要求 `ath` 为字符串且等于该 access token 的 SHA-256 摘要（ASCII 字节，base64url 无填充，`dpop.AccessTokenHash`）。缺 proof、多个 proof、`ath` 缺失 / 非字符串 / 不符 → 401 `invalid_dpop_proof`。
+2. proof 无状态校验：与 token 端点相同的全部检查（`htm` 为本次请求方法，`htu` 为 userinfo 的 URL，推导规则同 token 端点，含可信外部基址），并要求 `ath` 为字符串且等于该 access token 的 SHA-256 摘要（ASCII 字节，base64url 无填充，`dpop.AccessTokenHash`）。缺 proof、多个 proof、`ath` 缺失 / 非字符串 / 不符 → 401 `invalid_dpop_proof`。
 3. token 校验（与 Bearer 相同的路径）：无效 → 401 `invalid_token`；过期 → 401 `invalid_token` 带描述 `The access token expired`；scope 不足 → 403 `insufficient_scope`。
 4. 绑定比对：token 必须带 `cnf.jkt`，且等于 proof 公钥指纹（常量时间比较）。未绑定、指纹不符、`cnf` 畸形 → 401 `invalid_token`。
 5. 证书绑定检查（`cnf.x5t#S256`，见 [mTLS 指南](./mtls-client-auth-guide.md#资源端校验)）：两种绑定同时存在时都须满足，否则 401 `invalid_token`。
@@ -247,7 +266,7 @@ DPoP 未启用时 userinfo 不识别 `DPoP` 方案（与此前一致，按缺少
 
 ### 资源端 JWT Bearer handler
 
-用 wicket 自带 JWT Bearer handler 保护 API 的资源服务器，经 `jwt.NewDPoPValidation(jwt.DPoPValidationConfig{...})` 构造校验对象并挂到 `jwt.Options.DPoP` 上开启；不读 `ServerConfig`、不经容器注册（资源服务器多半不是授权服务器进程）。开启后 handler 接受 `Authorization: DPoP <access token>`，校验 proof（含 `ath`、`htm`/`htu`、`iat`，nonce 模式下另判本资源签发的 nonce）、`cnf.jkt` 匹配与 `jti` 防重放；绑定 token 以 Bearer 出示被拒。错误码与质询头同 userinfo（`invalid_dpop_proof`、`invalid_token`、`invalid_request`），nonce 模式另有 `use_dpop_nonce` 与 `DPoP-Nonce`，未出示 token 时回 `DPoP algs="…"`。详见 [外部提供者指南 · JWT Bearer 的 DPoP 校验](./external-providers-guide.md#dpop-校验rfc-9449)。`Options.DPoP` 为 nil 时 handler 行为与此前完全一致。
+用 wicket 自带 JWT Bearer handler 保护 API 的资源服务器，经 `jwt.NewDPoPValidation(jwt.DPoPValidationConfig{...})` 构造校验对象并挂到 `jwt.Options.DPoP` 上开启；不读 `ServerConfig`、不经容器注册（资源服务器多半不是授权服务器进程）。开启后 handler 接受 `Authorization: DPoP <access token>`，校验 proof（含 `ath`、`htm`/`htu`、`iat`，nonce 模式下另判本资源签发的 nonce）、`cnf.jkt` 匹配与 `jti` 防重放；绑定 token 以 Bearer 出示被拒。错误码与质询头同 userinfo（`invalid_dpop_proof`、`invalid_token`、`invalid_request`），nonce 模式另有 `use_dpop_nonce` 与 `DPoP-Nonce`，未出示 token 时回 `DPoP algs="…"`。`htu` 默认按请求推导（`scheme://Host` + 转义路径），代理部署用 `RequestUri` 覆盖；授权服务器侧的 `SetDPoPExternalBaseUrl` 对它不起作用。详见 [外部提供者指南 · JWT Bearer 的 DPoP 校验](./external-providers-guide.md#dpop-校验rfc-9449)。`Options.DPoP` 为 nil 时 handler 行为与此前完全一致。
 
 ### Discovery
 

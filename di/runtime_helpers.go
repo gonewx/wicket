@@ -189,6 +189,7 @@ func newTokenHandlerFromProvider(p godi.Provider) *handlers.TokenHandler {
 type dpopProofAcceptor interface {
 	SetDPoP(verifier *dpop.Verifier, registry replay.Registry, options dpop.Options, clock services.SystemClock)
 	SetDPoPNonces(sealer *dpop.NonceSealer)
+	SetDPoPExternalBaseUrl(base string)
 }
 
 // acceptDPoPProofs makes handler accept DPoP proofs while DPoP is enabled.
@@ -208,6 +209,9 @@ func acceptDPoPProofs(p godi.Provider, handler dpopProofAcceptor) {
 		options,
 		godi.GetRequired[services.SystemClock](p),
 	)
+	if base := cfg.DPoPExternalBaseUrl(); base != "" {
+		handler.SetDPoPExternalBaseUrl(base)
+	}
 	if options.RequireNonce {
 		keys, err := cfg.dpopNonceKeysForFeature()
 		if err != nil {
@@ -347,6 +351,9 @@ func newUserInfoHandlerFromProvider(p godi.Provider) *handlers.UserInfoHandler {
 				options,
 				godi.GetRequired[services.SystemClock](p),
 			)
+			if base := cfg.DPoPExternalBaseUrl(); base != "" {
+				handler.SetDPoPExternalBaseUrl(base)
+			}
 		}
 	}
 	return handler

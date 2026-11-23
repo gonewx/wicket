@@ -171,7 +171,7 @@ func (h *Handler) dpopPresentation(r *http.Request, token string) (string, *dpop
 	if strings.TrimSpace(token) != "" {
 		return token, presentation, nil
 	}
-	dpopToken, found, malformed := dpopAuthorizationToken(r)
+	dpopToken, found, malformed := dpop.AuthorizationToken(r)
 	if !found {
 		return token, presentation, nil
 	}
@@ -220,20 +220,19 @@ func (h *Handler) dpopBinding(r *http.Request, presentation *dpopPresentation, t
 		h.logDPoPRejection("token confirmation unreadable or malformed")
 		return auth.Fail(ErrDPoPTokenBinding)
 	}
-	if presentation.proof == nil {
-		if bound {
-			h.logDPoPRejection("DPoP bound token presented as a bearer token")
-			return auth.Fail(ErrDPoPTokenBinding)
-		}
-		return nil
-	}
-	if !bound {
+	switch dpop.JudgeBinding(presentation.proof, thumbprint, bound) {
+	case dpop.BindingBoundAsBearer:
+		h.logDPoPRejection("DPoP bound token presented as a bearer token")
+		return auth.Fail(ErrDPoPTokenBinding)
+	case dpop.BindingNotBound:
 		h.logDPoPRejection("token not bound to a proof key")
 		return auth.Fail(ErrDPoPTokenBinding)
-	}
-	if !dpop.ThumbprintMatches(*presentation.proof, thumbprint) {
+	case dpop.BindingThumbprintMismatch:
 		h.logDPoPRejection("proof key does not match the token")
 		return auth.Fail(ErrDPoPTokenBinding)
+	}
+	if presentation.proof == nil {
+		return nil
 	}
 	if presentation.registered {
 		return nil
@@ -273,37 +272,12 @@ func tokenConfirmationThumbprint(token SecurityToken) (string, bool, error) {
 	return dpop.ConfirmationThumbprint(cnf)
 }
 
-// dpopAuthorizationToken reads a DPoP scheme Authorization header. found
-// reports that the header names the DPoP scheme, matched without regard to
-// case; malformed reports that it is not followed by one or more spaces and
-// a token free of whitespace.
-func dpopAuthorizationToken(r *http.Request) (token string, found bool, malformed bool) {
-	header := strings.TrimSpace(r.Header.Get("Authorization"))
-	scheme, rest, _ := strings.Cut(header, " ")
-	if !strings.EqualFold(scheme, wicket.AuthenticationSchemesAuthorizationHeaderDPoP) {
-		return "", false, false
-	}
-	token = strings.TrimLeft(rest, " ")
-	if token == "" || strings.ContainsFunc(token, isDPoPHeaderWhitespace) {
-		return "", true, true
-	}
-	return token, true, false
-}
-
-func isDPoPHeaderWhitespace(c rune) bool {
-	return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\v' || c == '\f'
-}
-
 // endpoint is the URI the htu claim of a proof sent with r has to name.
 func (v *DPoPValidation) endpoint(r *http.Request) string {
 	if v.requestUri != nil {
 		return v.requestUri(r)
 	}
-	scheme := "http"
-	if r.TLS != nil {
-		scheme = "https"
-	}
-	return scheme + "://" + r.Host + r.URL.EscapedPath()
+	return dpop.EndpointUri(dpop.RequestOrigin(r), r)
 }
 
 // dpopNow is the instant proofs and nonces are judged at.

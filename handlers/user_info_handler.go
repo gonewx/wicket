@@ -10,6 +10,7 @@ import (
 
 	"github.com/gonewx/wicket"
 	config_options "github.com/gonewx/wicket/config/options"
+	"github.com/gonewx/wicket/dpop"
 	"github.com/gonewx/wicket/handlers/results"
 	"github.com/gonewx/wicket/responses"
 	"github.com/gonewx/wicket/validators"
@@ -54,7 +55,7 @@ func (h *UserInfoHandler) Process(w http.ResponseWriter, r *http.Request) error 
 	}
 
 	if h.dpop != nil {
-		if token, found, malformed := dpopAuthorization(r); found {
+		if token, found, malformed := dpop.AuthorizationToken(r); found {
 			return h.processDPoP(w, r, token, malformed)
 		}
 	}
