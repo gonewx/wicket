@@ -23,9 +23,7 @@ import (
 // authenticator and the mtls alias routes. Whether mutual TLS is advertised
 // in discovery still follows WicketOptions.MutualTls.Enabled.
 func (c *ServerConfig) EnableClientCertificateAuthentication(options clientcert.Options) {
-	if c.frozen {
-		panic("EnableClientCertificateAuthentication must not be called after Freeze")
-	}
+	c.mustBeMutable("EnableClientCertificateAuthentication")
 	c.clientCertificateEnabled = true
 	c.clientCertificateOptions = options
 }
@@ -68,9 +66,7 @@ func (c *ServerConfig) ClientCertificateOptions() clientcert.Options {
 // what the proxy forwards and is responsible for trusting that proxy. It
 // must be called before Freeze.
 func (c *ServerConfig) SetClientCertificateSource(source clientcert.CertificateSource) {
-	if c.frozen {
-		panic("SetClientCertificateSource must not be called after Freeze")
-	}
+	c.mustBeMutable("SetClientCertificateSource")
 	c.clientCertificateSource = source
 }
 

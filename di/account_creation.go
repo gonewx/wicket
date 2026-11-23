@@ -35,9 +35,7 @@ import (
 // "//host/x" or "/\host/x" included, panics, as does a call after Freeze. A
 // repeated call replaces the URL.
 func (c *ServerConfig) SetAccountCreationUrl(url string) {
-	if c.frozen {
-		panic("SetAccountCreationUrl must not be called after Freeze")
-	}
+	c.mustBeMutable("SetAccountCreationUrl")
 	value := strings.TrimSpace(url)
 	if !validAccountCreationUrl(value) {
 		panic(fmt.Sprintf("SetAccountCreationUrl: %q is neither a local path nor an absolute http or https URL", url))

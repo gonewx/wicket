@@ -22,9 +22,7 @@ const dpopFeatureName = "dpop"
 // options.ClockSkew takes the 60 second default; a strict zero tolerance
 // cannot be configured.
 func (c *ServerConfig) EnableDPoP(options dpop.Options) {
-	if c.frozen {
-		panic("EnableDPoP must not be called after Freeze")
-	}
+	c.mustBeMutable("EnableDPoP")
 	options.SigningAlgorithms = slices.Clone(options.SigningAlgorithms)
 	c.dpopOptions = options
 	c.enableReplayDependentFeature(dpopFeatureName)

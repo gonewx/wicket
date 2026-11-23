@@ -27,11 +27,13 @@ const replayRegistrySeamName = "replay registry"
 // SetReplayRegistryProvider installs the provider of the host's replay
 // registry. The provider is not called before the registry is first used.
 func (c *ServerConfig) SetReplayRegistryProvider(provider func() replay.Registry) {
+	c.mustBeMutable("SetReplayRegistryProvider")
 	c.replayRegistryProvider = provider
 }
 
 // SetReplayRegistry installs the host's replay registry.
 func (c *ServerConfig) SetReplayRegistry(registry replay.Registry) {
+	c.mustBeMutable("SetReplayRegistry")
 	c.SetReplayRegistryProvider(func() replay.Registry { return registry })
 }
 
@@ -49,6 +51,7 @@ func (c *ServerConfig) ReplayRegistry() replay.Registry {
 // correct within a single process only. AllowInMemoryFallback does not imply
 // this declaration.
 func (c *ServerConfig) AllowInMemoryReplayRegistryFallback() {
+	c.mustBeMutable("AllowInMemoryReplayRegistryFallback")
 	c.allowInMemoryReplayRegistryFallback = true
 }
 

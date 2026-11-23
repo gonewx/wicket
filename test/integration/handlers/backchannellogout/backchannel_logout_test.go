@@ -112,13 +112,19 @@ func relyingPartyClient(id string, rp *relyingParty) *storage_models.Client {
 // client that reaches the local receivers. Server-side sessions stay off, as
 // in the default assembly.
 func newPipeline(clients ...*storage_models.Client) *integration_common.WicketPipeline {
+	return newPipelineWithBackChannelTimeout(5*time.Second, clients...)
+}
+
+// newPipelineWithBackChannelTimeout is newPipeline with the given timeout on
+// the injected back-channel logout client.
+func newPipelineWithBackChannelTimeout(timeout time.Duration, clients ...*storage_models.Client) *integration_common.WicketPipeline {
 	pipeline := integration_common.NewWicketPipeline()
 	pipeline.Clients = clients
 	pipeline.IdentityScopes = append(pipeline.IdentityScopes, storage_models.IdentityResourcesOpenId())
+	pipeline.BackChannelLogoutHttpClient = &http.Client{Timeout: timeout}
 	pipeline.Initialize()
 
 	pipeline.Options.UserInteraction.LogoutUrl = wicket.UIConstantsDefaultRoutePathsLogout
-	pipeline.Root.ServerConfig().SetBackChannelLogoutHttpClient(&http.Client{Timeout: 5 * time.Second})
 	return pipeline
 }
 
@@ -126,7 +132,13 @@ func newPipeline(clients ...*storage_models.Client) *integration_common.WicketPi
 // assembly in which back-channel logout is delivered. The test server speaks
 // plain HTTP, so the session cookie must not be marked Secure.
 func newSessionPipeline(clients ...*storage_models.Client) *integration_common.WicketPipeline {
-	pipeline := newPipeline(clients...)
+	return newSessionPipelineWithBackChannelTimeout(5*time.Second, clients...)
+}
+
+// newSessionPipelineWithBackChannelTimeout is newSessionPipeline with the
+// given timeout on the injected back-channel logout client.
+func newSessionPipelineWithBackChannelTimeout(timeout time.Duration, clients ...*storage_models.Client) *integration_common.WicketPipeline {
+	pipeline := newPipelineWithBackChannelTimeout(timeout, clients...)
 	pipeline.Options.ServerSideSessions.Enabled = true
 	pipeline.Options.ServerSideSessions.CookieSecure = false
 	return pipeline
@@ -493,8 +505,7 @@ func TestUnresponsiveRelyingPartyIsBoundedByTheHostClientTimeout(t *testing.T) {
 	stuck := newRelyingParty(t, http.StatusOK)
 	stuck.blocking(t)
 	healthy := newRelyingParty(t, http.StatusOK)
-	pipeline := newSessionPipeline(relyingPartyClient("stuck", stuck), relyingPartyClient("healthy", healthy))
-	pipeline.Root.ServerConfig().SetBackChannelLogoutHttpClient(&http.Client{Timeout: 300 * time.Millisecond})
+	pipeline := newSessionPipelineWithBackChannelTimeout(300*time.Millisecond, relyingPartyClient("stuck", stuck), relyingPartyClient("healthy", healthy))
 	seedSession(t, pipeline, "session-1", "bob", "stuck", "healthy")
 	frameUrl := publishLogoutContext(t, pipeline, now(pipeline), "session-1", "stuck", "healthy")
 
@@ -582,10 +593,10 @@ func newRevokingSessionPipeline(clients ...*storage_models.Client) *integration_
 	pipeline.Root.ServerConfig().SetSessionCookieDataProtectionProvider(integration_common.NewPushedAuthorizationProtection())
 	pipeline.Clients = clients
 	pipeline.IdentityScopes = append(pipeline.IdentityScopes, storage_models.IdentityResourcesOpenId())
+	pipeline.BackChannelLogoutHttpClient = &http.Client{Timeout: 5 * time.Second}
 	pipeline.Initialize()
 
 	pipeline.Options.UserInteraction.LogoutUrl = wicket.UIConstantsDefaultRoutePathsLogout
-	pipeline.Root.ServerConfig().SetBackChannelLogoutHttpClient(&http.Client{Timeout: 5 * time.Second})
 	pipeline.Options.ServerSideSessions.Enabled = true
 	pipeline.Options.ServerSideSessions.CookieSecure = false
 	return pipeline
@@ -778,10 +789,10 @@ func newDataProtectedSessionPipeline(clients ...*storage_models.Client) *integra
 	pipeline.Root.ServerConfig().EnableDataProtection()
 	pipeline.Clients = clients
 	pipeline.IdentityScopes = append(pipeline.IdentityScopes, storage_models.IdentityResourcesOpenId())
+	pipeline.BackChannelLogoutHttpClient = &http.Client{Timeout: 5 * time.Second}
 	pipeline.Initialize()
 
 	pipeline.Options.UserInteraction.LogoutUrl = wicket.UIConstantsDefaultRoutePathsLogout
-	pipeline.Root.ServerConfig().SetBackChannelLogoutHttpClient(&http.Client{Timeout: 5 * time.Second})
 	pipeline.Options.ServerSideSessions.Enabled = true
 	pipeline.Options.ServerSideSessions.CookieSecure = false
 	return pipeline

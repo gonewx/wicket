@@ -32,10 +32,10 @@ func newOnlineRevokingSessionPipeline(clients ...*storage_models.Client) *integr
 	pipeline.Root.ServerConfig().SetRevokeOnlineRefreshTokensOnLogout(true)
 	pipeline.Clients = clients
 	pipeline.IdentityScopes = append(pipeline.IdentityScopes, storage_models.IdentityResourcesOpenId())
+	pipeline.BackChannelLogoutHttpClient = &http.Client{Timeout: 5 * time.Second}
 	pipeline.Initialize()
 
 	pipeline.Options.UserInteraction.LogoutUrl = wicket.UIConstantsDefaultRoutePathsLogout
-	pipeline.Root.ServerConfig().SetBackChannelLogoutHttpClient(&http.Client{Timeout: 5 * time.Second})
 	pipeline.Options.ServerSideSessions.Enabled = true
 	pipeline.Options.ServerSideSessions.CookieSecure = false
 	return pipeline

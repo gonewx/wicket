@@ -21,6 +21,7 @@ import (
 	"github.com/gonewx/wicket/netguard"
 	"github.com/gonewx/wicket/pushedauth"
 	"github.com/gonewx/wicket/replay"
+	"github.com/gonewx/wicket/server"
 	"github.com/gonewx/wicket/services"
 	services_impl "github.com/gonewx/wicket/services/impl"
 	sessionpkg "github.com/gonewx/wicket/session"
@@ -327,9 +328,29 @@ func (c *ServerConfig) requireClientStoreSeam() {
 // implementations for store seams it did not inject. Development hosts call it
 // before Freeze; production assembly must inject every store instead.
 func (c *ServerConfig) AllowInMemoryFallback() {
+	c.mustBeMutable("AllowInMemoryFallback")
 	c.allowInMemoryFallback = true
 }
 
+// defaultLogger is the logger Freeze reports store seam warnings to while the
+// host set none with SetLogger. It is the same source as the fallback of the
+// core logger (see newServerConfigLogger); tests may replace it.
+var defaultLogger = server.DefaultLogger
+
+// mustBeMutable panics with "<name> must not be called after Freeze" once the
+// configuration is frozen. Every exported mutator except SetLogger calls it
+// first, so a setting made after Freeze, which would no longer be validated,
+// fails loudly instead of being accepted silently.
+func (c *ServerConfig) mustBeMutable(name string) {
+	if c.frozen {
+		panic(name + " must not be called after Freeze")
+	}
+}
+
+// Freeze validates the configuration and freezes it: every exported mutator
+// except SetLogger panics afterwards. Warnings about optional store seams the
+// host did not inject go to the logger set by SetLogger, or to the default
+// logger (server.DefaultLogger()) when none is set.
 func (c *ServerConfig) Freeze() {
 	c.frozen = true
 	c.requireUserInteractionUrls()
@@ -346,7 +367,11 @@ func (c *ServerConfig) Freeze() {
 	c.requireClientInitiateLoginUris()
 	c.requirePushedAuthorizationDataProtectionSeam()
 	c.requireSessionCookieDataProtectionSeam()
-	validateStoreSeams(c.storeSeams(), c.allowInMemoryFallback, c.Logger())
+	logger := c.Logger()
+	if logger == nil {
+		logger = defaultLogger()
+	}
+	validateStoreSeams(c.storeSeams(), c.allowInMemoryFallback, logger)
 }
 
 func (c *ServerConfig) Frozen() bool {
@@ -354,8 +379,9 @@ func (c *ServerConfig) Frozen() bool {
 }
 
 // SetLogger sets the logger behind the core *slog.Logger singleton. Unlike the
-// other setters it may be called after NewRoot() or Freeze() and concurrently
-// with request handling: the core logger resolves it on every log call.
+// other setters, which panic after Freeze, it may be called after NewRoot() or
+// Freeze() and concurrently with request handling: the core logger resolves
+// it on every log call.
 // SetLogger(nil) reverts to the default logger (server.DefaultLogger()).
 func (c *ServerConfig) SetLogger(logger *slog.Logger) {
 	c.logger.Store(logger)
@@ -371,10 +397,12 @@ func (c *ServerConfig) Logger() *slog.Logger {
 }
 
 func (c *ServerConfig) SetSigningCredentialStoresProvider(provider func() []storage.SigningCredentialStore) {
+	c.mustBeMutable("SetSigningCredentialStoresProvider")
 	c.signingCredentialStoresProvider = provider
 }
 
 func (c *ServerConfig) SetSigningCredentialStores(stores []storage.SigningCredentialStore) {
+	c.mustBeMutable("SetSigningCredentialStores")
 	c.SetSigningCredentialStoresProvider(func() []storage.SigningCredentialStore { return stores })
 }
 
@@ -386,10 +414,12 @@ func (c *ServerConfig) SigningCredentialStores() []storage.SigningCredentialStor
 }
 
 func (c *ServerConfig) SetValidationKeysStoresProvider(provider func() []storage.ValidationKeysStore) {
+	c.mustBeMutable("SetValidationKeysStoresProvider")
 	c.validationKeysStoresProvider = provider
 }
 
 func (c *ServerConfig) SetValidationKeysStores(stores []storage.ValidationKeysStore) {
+	c.mustBeMutable("SetValidationKeysStores")
 	c.SetValidationKeysStoresProvider(func() []storage.ValidationKeysStore { return stores })
 }
 
@@ -401,10 +431,12 @@ func (c *ServerConfig) ValidationKeysStores() []storage.ValidationKeysStore {
 }
 
 func (c *ServerConfig) SetClientsProvider(provider func() []*storage_models.Client) {
+	c.mustBeMutable("SetClientsProvider")
 	c.clientsProvider = provider
 }
 
 func (c *ServerConfig) SetClients(clients []*storage_models.Client) {
+	c.mustBeMutable("SetClients")
 	c.SetClientsProvider(func() []*storage_models.Client { return clients })
 }
 
@@ -422,6 +454,7 @@ func (c *ServerConfig) Clients() []*storage_models.Client {
 // excludes SetClients, SetClientsProvider and SetClientRegistrationStore;
 // Freeze enforces both.
 func (c *ServerConfig) SetClientStore(store storage.ClientStore) {
+	c.mustBeMutable("SetClientStore")
 	c.clientStore = store
 }
 
@@ -443,10 +476,12 @@ func (c *ServerConfig) ClientStore() storage.ClientStore {
 }
 
 func (c *ServerConfig) SetIdentityScopesProvider(provider func() []*storage_models.IdentityResource) {
+	c.mustBeMutable("SetIdentityScopesProvider")
 	c.identityScopesProvider = provider
 }
 
 func (c *ServerConfig) SetIdentityScopes(scopes []*storage_models.IdentityResource) {
+	c.mustBeMutable("SetIdentityScopes")
 	c.SetIdentityScopesProvider(func() []*storage_models.IdentityResource { return scopes })
 }
 
@@ -458,10 +493,12 @@ func (c *ServerConfig) IdentityScopes() []*storage_models.IdentityResource {
 }
 
 func (c *ServerConfig) SetApiResourcesProvider(provider func() []*storage_models.ApiResource) {
+	c.mustBeMutable("SetApiResourcesProvider")
 	c.apiResourcesProvider = provider
 }
 
 func (c *ServerConfig) SetApiResources(resources []*storage_models.ApiResource) {
+	c.mustBeMutable("SetApiResources")
 	c.SetApiResourcesProvider(func() []*storage_models.ApiResource { return resources })
 }
 
@@ -473,10 +510,12 @@ func (c *ServerConfig) ApiResources() []*storage_models.ApiResource {
 }
 
 func (c *ServerConfig) SetApiScopesProvider(provider func() []*storage_models.ApiScope) {
+	c.mustBeMutable("SetApiScopesProvider")
 	c.apiScopesProvider = provider
 }
 
 func (c *ServerConfig) SetApiScopes(scopes []*storage_models.ApiScope) {
+	c.mustBeMutable("SetApiScopes")
 	c.SetApiScopesProvider(func() []*storage_models.ApiScope { return scopes })
 }
 
@@ -488,10 +527,12 @@ func (c *ServerConfig) ApiScopes() []*storage_models.ApiScope {
 }
 
 func (c *ServerConfig) SetAuthorizationParametersMessageStoreProvider(provider func() storage.AuthorizationParametersMessageStore) {
+	c.mustBeMutable("SetAuthorizationParametersMessageStoreProvider")
 	c.authorizationParametersMessageStoreProvider = provider
 }
 
 func (c *ServerConfig) SetAuthorizationParametersMessageStore(store storage.AuthorizationParametersMessageStore) {
+	c.mustBeMutable("SetAuthorizationParametersMessageStore")
 	c.SetAuthorizationParametersMessageStoreProvider(func() storage.AuthorizationParametersMessageStore { return store })
 }
 
@@ -503,10 +544,12 @@ func (c *ServerConfig) AuthorizationParametersMessageStore() storage.Authorizati
 }
 
 func (c *ServerConfig) SetPersistedGrantStoreProvider(provider func() storage.PersistedGrantStore) {
+	c.mustBeMutable("SetPersistedGrantStoreProvider")
 	c.persistedGrantStoreProvider = provider
 }
 
 func (c *ServerConfig) SetPersistedGrantStore(store storage.PersistedGrantStore) {
+	c.mustBeMutable("SetPersistedGrantStore")
 	c.SetPersistedGrantStoreProvider(func() storage.PersistedGrantStore { return store })
 }
 
@@ -518,10 +561,12 @@ func (c *ServerConfig) PersistedGrantStore() storage.PersistedGrantStore {
 }
 
 func (c *ServerConfig) SetDeviceFlowStoreProvider(provider func() storage.DeviceFlowStore) {
+	c.mustBeMutable("SetDeviceFlowStoreProvider")
 	c.deviceFlowStoreProvider = provider
 }
 
 func (c *ServerConfig) SetDeviceFlowStore(store storage.DeviceFlowStore) {
+	c.mustBeMutable("SetDeviceFlowStore")
 	c.SetDeviceFlowStoreProvider(func() storage.DeviceFlowStore { return store })
 }
 
@@ -533,10 +578,12 @@ func (c *ServerConfig) DeviceFlowStore() storage.DeviceFlowStore {
 }
 
 func (c *ServerConfig) SetBackchannelAuthenticationRequestStoreProvider(provider func() storage.BackchannelAuthenticationRequestStore) {
+	c.mustBeMutable("SetBackchannelAuthenticationRequestStoreProvider")
 	c.backchannelAuthenticationRequestStoreProvider = provider
 }
 
 func (c *ServerConfig) SetBackchannelAuthenticationRequestStore(store storage.BackchannelAuthenticationRequestStore) {
+	c.mustBeMutable("SetBackchannelAuthenticationRequestStore")
 	c.SetBackchannelAuthenticationRequestStoreProvider(func() storage.BackchannelAuthenticationRequestStore { return store })
 }
 
@@ -548,10 +595,12 @@ func (c *ServerConfig) BackchannelAuthenticationRequestStore() storage.Backchann
 }
 
 func (c *ServerConfig) SetAuthorizationCodeStoreProvider(provider func() storage.AuthorizationCodeStore) {
+	c.mustBeMutable("SetAuthorizationCodeStoreProvider")
 	c.authorizationCodeStoreProvider = provider
 }
 
 func (c *ServerConfig) SetAuthorizationCodeStore(store storage.AuthorizationCodeStore) {
+	c.mustBeMutable("SetAuthorizationCodeStore")
 	c.SetAuthorizationCodeStoreProvider(func() storage.AuthorizationCodeStore { return store })
 }
 
@@ -563,10 +612,12 @@ func (c *ServerConfig) AuthorizationCodeStore() storage.AuthorizationCodeStore {
 }
 
 func (c *ServerConfig) SetRefreshTokenStoreProvider(provider func() storage.RefreshTokenStore) {
+	c.mustBeMutable("SetRefreshTokenStoreProvider")
 	c.refreshTokenStoreProvider = provider
 }
 
 func (c *ServerConfig) SetRefreshTokenStore(store storage.RefreshTokenStore) {
+	c.mustBeMutable("SetRefreshTokenStore")
 	c.SetRefreshTokenStoreProvider(func() storage.RefreshTokenStore { return store })
 }
 
@@ -578,10 +629,12 @@ func (c *ServerConfig) RefreshTokenStore() storage.RefreshTokenStore {
 }
 
 func (c *ServerConfig) SetReferenceTokenStoreProvider(provider func() storage.ReferenceTokenStore) {
+	c.mustBeMutable("SetReferenceTokenStoreProvider")
 	c.referenceTokenStoreProvider = provider
 }
 
 func (c *ServerConfig) SetReferenceTokenStore(store storage.ReferenceTokenStore) {
+	c.mustBeMutable("SetReferenceTokenStore")
 	c.SetReferenceTokenStoreProvider(func() storage.ReferenceTokenStore { return store })
 }
 
@@ -593,10 +646,12 @@ func (c *ServerConfig) ReferenceTokenStore() storage.ReferenceTokenStore {
 }
 
 func (c *ServerConfig) SetUserConsentStoreProvider(provider func() storage.UserConsentStore) {
+	c.mustBeMutable("SetUserConsentStoreProvider")
 	c.userConsentStoreProvider = provider
 }
 
 func (c *ServerConfig) SetUserConsentStore(store storage.UserConsentStore) {
+	c.mustBeMutable("SetUserConsentStore")
 	c.SetUserConsentStoreProvider(func() storage.UserConsentStore { return store })
 }
 
@@ -608,10 +663,12 @@ func (c *ServerConfig) UserConsentStore() storage.UserConsentStore {
 }
 
 func (c *ServerConfig) SetSessionStoreProvider(provider func() sessionpkg.Store) {
+	c.mustBeMutable("SetSessionStoreProvider")
 	c.sessionStoreProvider = provider
 }
 
 func (c *ServerConfig) SetSessionStore(store sessionpkg.Store) {
+	c.mustBeMutable("SetSessionStore")
 	c.SetSessionStoreProvider(func() sessionpkg.Store { return store })
 }
 
@@ -623,10 +680,12 @@ func (c *ServerConfig) SessionStore() sessionpkg.Store {
 }
 
 func (c *ServerConfig) SetDistributedCacheProvider(provider func() services.DistributedCache) {
+	c.mustBeMutable("SetDistributedCacheProvider")
 	c.distributedCacheProvider = provider
 }
 
 func (c *ServerConfig) SetDistributedCache(cache services.DistributedCache) {
+	c.mustBeMutable("SetDistributedCache")
 	c.SetDistributedCacheProvider(func() services.DistributedCache { return cache })
 }
 
@@ -638,10 +697,12 @@ func (c *ServerConfig) DistributedCache() services.DistributedCache {
 }
 
 func (c *ServerConfig) SetRecordStoreProvider(provider func() keymgmt.RecordStore) {
+	c.mustBeMutable("SetRecordStoreProvider")
 	c.recordStoreProvider = provider
 }
 
 func (c *ServerConfig) SetRecordStore(store keymgmt.RecordStore) {
+	c.mustBeMutable("SetRecordStore")
 	c.SetRecordStoreProvider(func() keymgmt.RecordStore { return store })
 }
 
@@ -653,6 +714,7 @@ func (c *ServerConfig) RecordStore() keymgmt.RecordStore {
 }
 
 func (c *ServerConfig) SetBackchannelAuthenticationUserValidator(validator validators.BackchannelAuthenticationUserValidator) {
+	c.mustBeMutable("SetBackchannelAuthenticationUserValidator")
 	c.backchannelAuthenticationUserValidator = validator
 }
 
@@ -664,6 +726,7 @@ func (c *ServerConfig) BackchannelAuthenticationUserValidator() validators.Backc
 }
 
 func (c *ServerConfig) SetResourceOwnerValidator(validator validators.ResourceOwnerPasswordValidator) {
+	c.mustBeMutable("SetResourceOwnerValidator")
 	c.resourceOwnerValidator = validator
 }
 
@@ -685,6 +748,7 @@ func (c *ServerConfig) ResourceOwnerValidator() validators.ResourceOwnerPassword
 // consults it. The scheme must also be registered with the scheme provider
 // (AddScheme), or no handler is resolved for it.
 func (c *ServerConfig) SetAuthenticationHandlerProvider(scheme string, provider func(godi.Provider) auth.Handler) {
+	c.mustBeMutable("SetAuthenticationHandlerProvider")
 	if c.authenticationHandlerProviders == nil {
 		c.authenticationHandlerProviders = map[string]func(godi.Provider) auth.Handler{}
 	}
@@ -699,6 +763,7 @@ func (c *ServerConfig) AuthenticationHandlerProvider(scheme string) func(godi.Pr
 }
 
 func (c *ServerConfig) SetProfileProvider(provider func() services.ProfileService) {
+	c.mustBeMutable("SetProfileProvider")
 	c.profileProvider = provider
 }
 
@@ -715,6 +780,7 @@ func (c *ServerConfig) ProfileProvider() func() services.ProfileService {
 // to return http.ErrUseLastResponse, so redirects are never followed and a
 // CheckRedirect set by the host is ignored.
 func (c *ServerConfig) SetBackChannelLogoutHttpClient(client *http.Client) {
+	c.mustBeMutable("SetBackChannelLogoutHttpClient")
 	c.backChannelLogoutHttpClient = client
 }
 
@@ -756,6 +822,7 @@ func newDefaultBackChannelLogoutHttpClient() *http.Client {
 }
 
 func (c *ServerConfig) SetBackchannelAuthenticationNotificationHttpClient(client *http.Client) {
+	c.mustBeMutable("SetBackchannelAuthenticationNotificationHttpClient")
 	c.backchannelAuthenticationNotificationHttpClient = client
 }
 
@@ -767,6 +834,7 @@ func (c *ServerConfig) BackchannelAuthenticationNotificationHttpClient() *http.C
 }
 
 func (c *ServerConfig) SetExternalFailurePath(path string) {
+	c.mustBeMutable("SetExternalFailurePath")
 	c.externalFailurePath = path
 }
 
@@ -783,6 +851,7 @@ func (c *ServerConfig) ExternalFailurePath() string {
 // It feeds auth.Options.UseSeeOtherRedirects and is independent of
 // WicketOptions.UseSeeOtherRedirects.
 func (c *ServerConfig) SetExternalLoginSeeOtherRedirects(enabled bool) {
+	c.mustBeMutable("SetExternalLoginSeeOtherRedirects")
 	c.externalLoginSeeOtherRedirects = enabled
 }
 

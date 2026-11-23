@@ -28,6 +28,7 @@ const clientRegistrationStoreSeamName = "client registration store"
 // storage.ClientOriginLookup, and it excludes SetClientStore, SetClients and
 // SetClientsProvider; Freeze enforces both.
 func (c *ServerConfig) SetClientRegistrationStore(store storage.ClientRegistrationStore) {
+	c.mustBeMutable("SetClientRegistrationStore")
 	c.clientRegistrationStore = store
 }
 

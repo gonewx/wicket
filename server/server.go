@@ -45,6 +45,12 @@ func WithLogger(logger *slog.Logger) wicket.Option[Server] {
 	}
 }
 
+// DefaultServer builds the server over the given provider. Without WithLogger,
+// s.Logger is the provider's *slog.Logger; in the wicket container that is
+// the core logger, which follows ServerConfig.SetLogger even when it is called
+// after DefaultServer. Only when the provider resolves no *slog.Logger does
+// s.Logger fall back to DefaultLogger(). WithLogger takes precedence over both.
+//
 // From: IdentityServer4/src/IdentityServer/Configuration/IdentityServerApplicationBuilderExtensions.cs
 func DefaultServer(p godi.Provider, opts ...wicket.Option[Server]) (*Server, error) {
 	if p == nil {
@@ -57,7 +63,11 @@ func DefaultServer(p godi.Provider, opts ...wicket.Option[Server]) (*Server, err
 	}
 
 	if s.Logger == nil {
-		s.Logger = DefaultLogger()
+		if logger, ok := godi.Get[*slog.Logger](p); ok && logger != nil {
+			s.Logger = logger
+		} else {
+			s.Logger = DefaultLogger()
+		}
 	}
 
 	return s, nil

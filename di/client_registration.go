@@ -84,9 +84,7 @@ type ClientRegistrationHandlerFactory func(ClientRegistrationServices) (hosting.
 // was called, and AllowInMemoryFallback does not exempt it. It panics after
 // Freeze, for a nil factory and when called a second time.
 func (c *ServerConfig) EnableClientRegistration(factory ClientRegistrationHandlerFactory) {
-	if c.frozen {
-		panic("EnableClientRegistration must not be called after Freeze")
-	}
+	c.mustBeMutable("EnableClientRegistration")
 	if factory == nil {
 		panic("EnableClientRegistration requires a handler factory")
 	}
@@ -112,9 +110,7 @@ func (c *ServerConfig) ClientRegistrationEnabled() bool {
 // outbound clients refuse non-public addresses. It panics after Freeze. A
 // repeated call has no further effect.
 func (c *ServerConfig) RefuseClientRegistrationPrivateNetworkUris() {
-	if c.frozen {
-		panic("RefuseClientRegistrationPrivateNetworkUris must not be called after Freeze")
-	}
+	c.mustBeMutable("RefuseClientRegistrationPrivateNetworkUris")
 	c.clientRegistrationRefusesPrivateNetworkUris = true
 }
 

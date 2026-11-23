@@ -6,6 +6,7 @@ package server
 import (
 	"io"
 	"log/slog"
+	"reflect"
 	"testing"
 
 	"github.com/gonewx/godi"
@@ -74,4 +75,45 @@ func TestServerTestService(t *testing.T) {
 			require.Equal(t, tc.wantReturn, got)
 		})
 	}
+}
+
+// loggerProvider is a stub provider that resolves only *slog.Logger, to
+// logger when it is non-nil.
+type loggerProvider struct {
+	godi.Provider
+	logger *slog.Logger
+}
+
+func (p loggerProvider) GetService(t reflect.Type) any {
+	if t == reflect.TypeFor[*slog.Logger]() && p.logger != nil {
+		return p.logger
+	}
+	return nil
+}
+
+func TestDefaultServerLogger(t *testing.T) {
+	t.Parallel()
+
+	containerLogger := discardLogger()
+	explicitLogger := discardLogger()
+
+	t.Run("container logger", func(t *testing.T) {
+		t.Parallel()
+		s, err := DefaultServer(loggerProvider{logger: containerLogger})
+		require.NoError(t, err)
+		require.Same(t, containerLogger, s.Logger)
+	})
+	t.Run("default logger when the provider has none", func(t *testing.T) {
+		t.Parallel()
+		s, err := DefaultServer(loggerProvider{})
+		require.NoError(t, err)
+		require.NotNil(t, s.Logger)
+		require.IsType(t, &slog.JSONHandler{}, s.Logger.Handler())
+	})
+	t.Run("WithLogger takes precedence", func(t *testing.T) {
+		t.Parallel()
+		s, err := DefaultServer(loggerProvider{logger: containerLogger}, WithLogger(explicitLogger))
+		require.NoError(t, err)
+		require.Same(t, explicitLogger, s.Logger)
+	})
 }

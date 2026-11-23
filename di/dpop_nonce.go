@@ -25,9 +25,7 @@ const dpopNonceKeySeamName = "dpop nonce key"
 // call replaces the source; a nil source stands for none. It must be called
 // before Freeze.
 func (c *ServerConfig) SetDPoPNonceKeys(source dpop.NonceKeySource) {
-	if c.frozen {
-		panic("SetDPoPNonceKeys must not be called after Freeze")
-	}
+	c.mustBeMutable("SetDPoPNonceKeys")
 	c.dpopNonceKeys = source
 }
 

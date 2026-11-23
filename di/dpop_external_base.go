@@ -29,9 +29,7 @@ import (
 // Any other value panics, as does a call after Freeze. A repeated call
 // replaces the base.
 func (c *ServerConfig) SetDPoPExternalBaseUrl(base string) {
-	if c.frozen {
-		panic("SetDPoPExternalBaseUrl must not be called after Freeze")
-	}
+	c.mustBeMutable("SetDPoPExternalBaseUrl")
 	value := strings.TrimSpace(base)
 	if value != "" && !validDPoPExternalBaseUrl(value) {
 		panic(fmt.Sprintf("SetDPoPExternalBaseUrl: %q is not an absolute http or https URL without user information, query or fragment", base))

@@ -71,6 +71,10 @@ type WicketPipeline struct {
 	TestServer        *httptest.Server
 	BrowserClient     *BrowserClient
 	BackChannelClient *http.Client
+	// BackChannelLogoutHttpClient, when set before Initialize, is injected as
+	// the back-channel logout client instead of BackChannelClient. The
+	// ServerConfig setters panic after Freeze, which Initialize calls.
+	BackChannelLogoutHttpClient *http.Client
 
 	BackChannelMessageHandler *mockMessageHandler
 	JwtRequestMessageHandler  *mockMessageHandler
@@ -488,7 +492,11 @@ func (p *WicketPipeline) configureServices() {
 	cfg.SetBackchannelAuthenticationUserValidator(p.BackchannelAuthenticationUserValidator)
 	cfg.SetResourceOwnerValidator(p.ResourceOwnerValidator)
 	cfg.SetProfileProvider(func() services.ProfileService { return p.Profile })
-	cfg.SetBackChannelLogoutHttpClient(p.BackChannelClient)
+	if p.BackChannelLogoutHttpClient != nil {
+		cfg.SetBackChannelLogoutHttpClient(p.BackChannelLogoutHttpClient)
+	} else {
+		cfg.SetBackChannelLogoutHttpClient(p.BackChannelClient)
+	}
 	cfg.SetAuthenticationHandlerProvider(wicket.DefaultCookieAuthenticationScheme, func(prov godi.Provider) auth.Handler {
 		if p.HostCreatesSessionInSignIn {
 			return newTestCookieAuthenticationHandler(godi.GetRequired[services.UserSession](prov))

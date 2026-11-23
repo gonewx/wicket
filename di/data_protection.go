@@ -39,9 +39,7 @@ const dataProtectionRandomKeyWarning = "data protection enabled without a host k
 // a warning. It must be called before Freeze. A repeated call has no further
 // effect. The high security profile enables data protection as well.
 func (c *ServerConfig) EnableDataProtection() {
-	if c.frozen {
-		panic("EnableDataProtection must not be called after Freeze")
-	}
+	c.mustBeMutable("EnableDataProtection")
 	c.dataProtectionDeclared = true
 }
 
@@ -52,9 +50,7 @@ func (c *ServerConfig) EnableDataProtection() {
 // Freeze fails for a key while data protection is not enabled. It must be
 // called before Freeze.
 func (c *ServerConfig) SetDataProtectionKey(key []byte) {
-	if c.frozen {
-		panic("SetDataProtectionKey must not be called after Freeze")
-	}
+	c.mustBeMutable("SetDataProtectionKey")
 	if len(key) < services_impl.DataProtectionKeyMinLength {
 		panic(fmt.Sprintf("SetDataProtectionKey: the key must be at least %d bytes, got %d", services_impl.DataProtectionKeyMinLength, len(key)))
 	}

@@ -25,9 +25,7 @@ package di
 // (see RevokeOnlineRefreshTokensOnLogout). Off by default. It needs no further
 // seam and adds no Freeze requirement. It must be called before Freeze.
 func (c *ServerConfig) SetRevokeOnlineRefreshTokensOnLogout(revoke bool) {
-	if c.frozen {
-		panic("SetRevokeOnlineRefreshTokensOnLogout must not be called after Freeze")
-	}
+	c.mustBeMutable("SetRevokeOnlineRefreshTokensOnLogout")
 	c.onlineRefreshTokenRevocationOnLogout = revoke
 }
 
