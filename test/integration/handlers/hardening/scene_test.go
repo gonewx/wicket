@@ -47,6 +47,7 @@ import (
 const (
 	requestObjectClientId    = "ro-client"
 	cibaClientId             = "ciba-client"
+	flaggedCibaClientId      = "ciba-flagged-client"
 	symmetricOnlyClientId    = "ro-symmetric-client"
 	publicClientId           = "public-client"
 	secretClientId           = "secret-client"
@@ -296,8 +297,20 @@ func newScene(t *testing.T, o options) *scene {
 	_ = ciba.SetAllowedGrantTypes(wicket.GrantTypesBackchannelAuthentication)
 	ciba.AllowedScopes = []string{"openid", "profile", scopeName}
 
+	flaggedCibaSecret := storage_models.NewSecret()
+	flaggedCibaSecret.Value = utils.Sha256(sharedSecret)
+	flaggedCiba := storage_models.NewClient()
+	flaggedCiba.ClientId = flaggedCibaClientId
+	flaggedCiba.RequireRequestObject = true
+	flaggedCiba.ClientSecrets = []*storage_models.Secret{
+		flaggedCibaSecret,
+		jwkSecret(t, publicJwk(t, s.keys.rsa, "rsa")),
+	}
+	_ = flaggedCiba.SetAllowedGrantTypes(wicket.GrantTypesBackchannelAuthentication)
+	flaggedCiba.AllowedScopes = []string{"openid", "profile", scopeName}
+
 	s.pipeline.Clients = []*storage_models.Client{
-		requestObject, symmetricOnly, public, confidential, tls, wrongMethod, ciba,
+		requestObject, symmetricOnly, public, confidential, tls, wrongMethod, ciba, flaggedCiba,
 		assertionClient(assertionClientId, nil),
 		assertionClient(restrictedClientId, []string{"ES256"}),
 		assertionClient(misconfiguredSymmetric, []string{"HS256"}),
@@ -466,11 +479,18 @@ func (s *scene) mustRefuseRequestObject(name string, clientId string, requestObj
 
 // ---- CIBA ----
 
-// cibaClaims are the claims of a CIBA signed authentication request.
+// cibaClaims are the claims of a CIBA signed authentication request of the
+// CIBA client.
 func (s *scene) cibaClaims() map[string]any {
+	return s.cibaClaimsOf(cibaClientId)
+}
+
+// cibaClaimsOf are the claims of a CIBA signed authentication request of
+// clientId, each with a fresh jti.
+func (s *scene) cibaClaimsOf(clientId string) map[string]any {
 	now := time.Now()
 	return map[string]any{
-		"iss":             cibaClientId,
+		"iss":             clientId,
 		"aud":             s.issuer,
 		"exp":             now.Add(time.Minute).Unix(),
 		"iat":             now.Unix(),
@@ -484,8 +504,13 @@ func (s *scene) cibaClaims() map[string]any {
 
 func (s *scene) signedCibaRequest(algorithm jwa.SignatureAlgorithm, key any, kid string) string {
 	s.t.Helper()
+	return s.signedCibaRequestOf(cibaClientId, algorithm, key, kid)
+}
+
+func (s *scene) signedCibaRequestOf(clientId string, algorithm jwa.SignatureAlgorithm, key any, kid string) string {
+	s.t.Helper()
 	token := jwt.New()
-	for name, value := range s.cibaClaims() {
+	for name, value := range s.cibaClaimsOf(clientId) {
 		if err := token.Set(name, value); err != nil {
 			s.t.Fatal(err)
 		}
@@ -513,13 +538,22 @@ func (s *scene) disguisedCibaRequest() string {
 // form parameters that conflict with the request object.
 func (s *scene) ciba(requestObject string) reply {
 	s.t.Helper()
+	return s.cibaOf(cibaClientId, requestObject)
+}
+
+// cibaOf posts a backchannel authentication request of clientId; the request
+// parameter is left out when requestObject is empty.
+func (s *scene) cibaOf(clientId string, requestObject string) reply {
+	s.t.Helper()
 	form := url.Values{
-		"client_id":       {cibaClientId},
+		"client_id":       {clientId},
 		"client_secret":   {sharedSecret},
 		"scope":           {"openid " + scopeName},
 		"login_hint":      {"form-user"},
 		"binding_message": {"from-form"},
-		"request":         {requestObject},
+	}
+	if requestObject != "" {
+		form.Set("request", requestObject)
 	}
 	response, err := http.PostForm(s.pipeline.TestServer.URL+integration_common.BackchannelAuthenticationEndpoint, form)
 	if err != nil {
@@ -545,6 +579,17 @@ func (s *scene) cibaStored(name string, r reply) *storage_models.BackchannelAuth
 		s.t.Fatalf("%s: stored request %v, %v", name, stored, err)
 	}
 	return stored
+}
+
+// drainCibaRequests removes every stored CIBA request and reports how many
+// there were.
+func (s *scene) drainCibaRequests() int {
+	s.t.Helper()
+	removed, err := godi.GetRequired[storage.BackchannelAuthenticationRequestStore](s.pipeline.Root).RemoveExpired(context.Background(), time.Now().Add(24*365*time.Hour))
+	if err != nil {
+		s.t.Fatalf("drain CIBA requests: %v", err)
+	}
+	return removed
 }
 
 func (s *scene) mustRefuseCiba(name string, r reply) {

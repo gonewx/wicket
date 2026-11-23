@@ -4,9 +4,10 @@
 // Package replay declares the port that makes a one-time identifier usable
 // once: a registry that accepts a key the first time it is offered and
 // refuses it on every later attempt, until the host reclaims it. The core
-// uses it for the jti of a client assertion and of a DPoP proof, so a
-// captured credential cannot be presented a second time within its validity
-// window — also when several replicas share one registry.
+// uses it for the jti of a client assertion, of a DPoP proof and of a signed
+// CIBA authentication request object, so a captured credential or request
+// cannot be presented a second time within its validity window — also when
+// several replicas share one registry.
 //
 // # The port
 //
@@ -32,11 +33,11 @@
 // # Keys
 //
 // Key is the only function that produces a registry key. It takes a Purpose
-// (client assertion or DPoP proof), a qualifier (the client id, or the proof
-// key thumbprint) and the jti, encodes the three without ambiguity and
-// returns the lowercase hexadecimal SHA-256 digest. A registry therefore
-// stores neither the jti nor the qualifier, and keys of the two purposes
-// never collide.
+// (client assertion, DPoP proof or CIBA request object), a qualifier (the
+// client id, or the proof key thumbprint) and the jti, encodes the three
+// without ambiguity and returns the lowercase hexadecimal SHA-256 digest. A
+// registry therefore stores neither the jti nor the qualifier, and keys of
+// different purposes never collide.
 //
 // # Implementations
 //

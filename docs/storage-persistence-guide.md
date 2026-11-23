@@ -518,7 +518,7 @@ godi 建远端托管 → godi 发版 → 进 wicket go.mod → 清 go.work 遗�
 
 ## 重放登记适配器
 
-重放登记是独立于上文三族的第四个端口：它让一次性标识（客户端断言的 `jti`、DPoP proof 的 `jti`）在有效期内只被接受一次，多副本部署下也成立。端口定义在 `replay` 包，契约套件在 `replay/replaytest`。
+重放登记是独立于上文三族的第四个端口：它让一次性标识（客户端断言的 `jti`、DPoP proof 的 `jti`、CIBA 签名 request object 的 `jti`）在有效期内只被接受一次，多副本部署下也成立。端口定义在 `replay` 包，契约套件在 `replay/replaytest`。
 
 ```go
 type Registry interface {
@@ -532,7 +532,7 @@ type Registry interface {
 - 端口没有读取、按键删除、枚举操作，也**不看任何时钟**：已登记而未回收的键，不论其过期时刻是否已过，一律判重复。
 - 键由 `replay.Key` 生成（64 个小写十六进制字符的摘要），适配器按字节精确比较，存储中不出现原始 `jti`。`replay.ErrDuplicateHandle` 是 `replay` 包自有的值，与 `storage.ErrDuplicateHandle` 不是同一个；适配器只需 import `replay`。
 
-**当前状态：** 这条注入缝只在依赖它的特性启用时才是必需的。自 v0.4.0 起，`private_key_jwt` 客户端认证（`ServerConfig.EnablePrivateKeyJwt`）依赖它；DPoP（`ServerConfig.EnableDPoP`）同样依赖它。任一启用后未注入即 `Freeze()` 失败。未启用任何依赖特性时它不参与 `Freeze()` 校验，wicket 也不会读取它，现有装配无须改动。
+**当前状态：** 这条注入缝只在依赖它的特性启用时才是必需的。自 v0.4.0 起，`private_key_jwt` 客户端认证（`ServerConfig.EnablePrivateKeyJwt`）依赖它；DPoP（`ServerConfig.EnableDPoP`）同样依赖它。任一启用后未注入即 `Freeze()` 失败。CIBA request object 的 `jti` 重放拒绝（特性名 `ciba_request_object`）只在 request object 要求非对称签名（`RequireAsymmetricRequestObjects()` 或高安全档位）时存在：高安全档位下它总是依赖这条缝，未注入也未声明内存回退即 `Freeze()` 失败；仅单项声明 `RequireAsymmetricRequestObjects()` 时，已注入或声明了内存回退才启用该检查，两者皆无则不做重放检查、也不因此失败。未启用任何依赖特性时它不参与 `Freeze()` 校验，wicket 也不会读取它，现有装配无须改动。
 
 ### 注入与回退
 

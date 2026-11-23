@@ -31,7 +31,7 @@ type Client struct {
 	AllowRememberConsent                  bool
 	RequirePkce                           bool
 	AllowPlainTextPkce                    bool
-	RequireRequestObject                  bool
+	RequireRequestObject                  bool // for CIBA, effective only while asymmetric request objects are required
 	AllowAccessTokensViaBrowser           bool
 	RedirectUris                          []string
 	PostLogoutRedirectUris                []string

@@ -45,9 +45,11 @@ const highSecurityProfileRequestUriLifetimeLimit = validators_impl.HighSecurityP
 // of a browser session at logout (see SetRevokeOnlineRefreshTokensOnLogout).
 // Freeze fails unless pushed authorization, a sender constraint (DPoP or mutual
 // TLS) and an asymmetric client authentication (private_key_jwt or mutual
-// TLS) are enabled, and fails for a client of the static list that conflicts
-// with the profile; a client of an injected store that conflicts is treated
-// as an invalid client on read.
+// TLS) are enabled, and fails unless a replay registry source is available
+// (an injected registry or AllowInMemoryReplayRegistryFallback), which the
+// jti replay check of CIBA request objects needs; it also fails for a client
+// of the static list that conflicts with the profile; a client of an injected
+// store that conflicts is treated as an invalid client on read.
 func (c *ServerConfig) EnableHighSecurityProfile() {
 	if c.frozen {
 		panic("EnableHighSecurityProfile must not be called after Freeze")
