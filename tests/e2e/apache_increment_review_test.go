@@ -16,42 +16,57 @@ func TestApacheProvenanceTableMatchesReviewLedgerE2E(t *testing.T) {
 	provenanceRows := parseApacheProvenanceRows(t, readProjectFile(t, "PROVENANCE.md"))
 
 	apacheRows := 0
+	currentPaths := 0
 	for _, row := range rows {
 		if row.SourceClass != "B" {
 			continue
 		}
 		apacheRows++
 
-		currentPath := currentApachePath(row.Path)
-		got, ok := provenanceRows[currentPath]
-		if !ok {
-			t.Fatalf("PROVENANCE.md missing Apache-origin current path %s for ledger path %s", currentPath, row.Path)
-		}
-		if got.kind != row.Kind {
-			t.Fatalf("PROVENANCE.md kind for %s = %q, want %q", row.Path, got.kind, row.Kind)
-		}
+		for _, currentPath := range currentApachePaths(row.Path) {
+			currentPaths++
+			got, ok := provenanceRows[currentPath]
+			if !ok {
+				t.Fatalf("PROVENANCE.md missing Apache-origin current path %s for ledger path %s", currentPath, row.Path)
+			}
+			if got.kind != row.Kind {
+				t.Fatalf("PROVENANCE.md kind for %s (ledger path %s) = %q, want %q", currentPath, row.Path, got.kind, row.Kind)
+			}
 
-		wantGoisSource := fmt.Sprintf("gonewx/gois@5d5f97c:%s", row.Path)
-		if got.goisSource != wantGoisSource {
-			t.Fatalf("PROVENANCE.md gois source for %s = %q, want %q", row.Path, got.goisSource, wantGoisSource)
-		}
+			wantGoisSource := fmt.Sprintf("gonewx/gois@5d5f97c:%s", row.Path)
+			if got.goisSource != wantGoisSource {
+				t.Fatalf("PROVENANCE.md gois source for %s (ledger path %s) = %q, want %q", currentPath, row.Path, got.goisSource, wantGoisSource)
+			}
 
-		wantRef := "IdentityServer4/" + row.RefPath
-		if got.identityServerRef != wantRef {
-			t.Fatalf("PROVENANCE.md IS4 ref for %s = %q, want %q", row.Path, got.identityServerRef, wantRef)
-		}
+			wantRef := "IdentityServer4/" + row.RefPath
+			if got.identityServerRef != wantRef {
+				t.Fatalf("PROVENANCE.md IS4 ref for %s (ledger path %s) = %q, want %q", currentPath, row.Path, got.identityServerRef, wantRef)
+			}
 
-		if !strings.Contains(got.reviewConclusion, "Buc"+"ket B Apache-era lineage confirmed") &&
-			!strings.Contains(got.reviewConclusion, "neutral clean-"+"room placeholder") {
-			t.Fatalf("PROVENANCE.md review conclusion for %s is not an accepted review correction outcome: %q", row.Path, got.reviewConclusion)
+			if !strings.Contains(got.reviewConclusion, "Buc"+"ket B Apache-era lineage confirmed") &&
+				!strings.Contains(got.reviewConclusion, "neutral clean-"+"room placeholder") {
+				t.Fatalf("PROVENANCE.md review conclusion for %s (ledger path %s) is not an accepted review correction outcome: %q", currentPath, row.Path, got.reviewConclusion)
+			}
 		}
 	}
 
 	if apacheRows != 273 {
 		t.Fatalf("Apache-origin ledger rows = %d, want 273", apacheRows)
 	}
-	if len(provenanceRows) != apacheRows {
-		t.Fatalf("PROVENANCE.md migrated rows = %d, want %d", len(provenanceRows), apacheRows)
+	if currentPaths != 275 {
+		t.Fatalf("Apache-origin current paths = %d, want 275", currentPaths)
+	}
+	if len(provenanceRows) != currentPaths {
+		t.Fatalf("PROVENANCE.md migrated rows = %d, want %d", len(provenanceRows), currentPaths)
+	}
+	businessRows := 0
+	for _, got := range provenanceRows {
+		if got.kind == "business" {
+			businessRows++
+		}
+	}
+	if businessRows != 248 {
+		t.Fatalf("PROVENANCE.md business rows = %d, want 248", businessRows)
 	}
 }
 
