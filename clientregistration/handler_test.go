@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/gonewx/wicket"
+	config_options "github.com/gonewx/wicket/config/options"
 	"github.com/gonewx/wicket/di"
 	"github.com/gonewx/wicket/storage"
 	storage_memory "github.com/gonewx/wicket/storage/memory"
@@ -215,6 +216,9 @@ type fixtureOptions struct {
 	publicClientCors bool
 	// refusePrivateNetworkUris turns Options.RefusePrivateNetworkUris on.
 	refusePrivateNetworkUris bool
+	// validation is the host's validation options; nil leaves the default
+	// ones.
+	validation *config_options.ValidationOptions
 }
 
 func newFixture(t *testing.T, o fixtureOptions) *fixture {
@@ -246,6 +250,7 @@ func newFixture(t *testing.T, o fixtureOptions) *fixture {
 			BaseUrl:                    testBaseUrl,
 			Logger:                     slog.New(slog.NewTextHandler(logs, nil)),
 			GrantRevoker:               grantRevoker,
+			Validation:                 o.validation,
 		}, Options{
 			Admission:                admission,
 			AllowedScopes:            []string{"openid", "profile", "api"},
@@ -1045,5 +1050,272 @@ func TestRedirectOrigins(t *testing.T) {
 	want := []string{"https://app.example", "https://app.example:8443", "http://127.0.0.1", "http://[::1]:8080", "http://[::1]"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("origins = %v, want %v", got, want)
+	}
+}
+
+// requireUpdateRefused checks that an update was refused with code and left
+// the registration before it as it was.
+func requireUpdateRefused(t *testing.T, f *fixture, r result, code string, before *models.ClientRegistration) {
+	t.Helper()
+	if r.status != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400: %s", r.status, r.raw)
+	}
+	if r.field("error") != code {
+		t.Fatalf("error = %v, want %s: %s", r.field("error"), code, r.raw)
+	}
+	requireUnchanged(t, f, before)
+}
+
+// redirectUriUpdate is the body of an update of the client clientId to the
+// redirection URI uri.
+func redirectUriUpdate(clientId, uri string) string {
+	return `{"client_id":"` + clientId + `","redirect_uris":["` + uri + `"]}`
+}
+
+const (
+	// customSchemeRedirectUri uses a private-use scheme the default
+	// options accept.
+	customSchemeRedirectUri = "com.example.app:/cb"
+	// ftpRedirectUri uses a scheme the default options refuse.
+	ftpRedirectUri = "ftp://files.example/cb"
+	// httpsClientMetadata registers a client with a redirection URI every
+	// option set accepts.
+	httpsClientMetadata = `{"redirect_uris":["https://app.example/cb"]}`
+)
+
+func TestRedirectUriSchemesFollowTheHostValidationOptions(t *testing.T) {
+	t.Parallel()
+
+	added := &config_options.ValidationOptions{InvalidRedirectUriPrefixes: []string{"com.example."}}
+	replaced := &config_options.ValidationOptions{InvalidRedirectUriPrefixes: []string{"javascript:"}}
+	cleared := &config_options.ValidationOptions{InvalidRedirectUriPrefixes: []string{}}
+
+	t.Run("default options: a refused scheme is refused", func(t *testing.T) {
+		t.Parallel()
+		for _, uri := range []string{"data:text/html,x", ftpRedirectUri} {
+			f := newFixture(t, fixtureOptions{validator: permissiveValidator{}})
+			requireRefused(t, f, f.register(t, `{"redirect_uris":["`+uri+`"]}`), "invalid_redirect_uri")
+
+			f = newFixture(t, fixtureOptions{validator: permissiveValidator{}})
+			c := f.registerClient(t, httpsClientMetadata)
+			before := f.registration(t, c.clientId)
+			requireUpdateRefused(t, f, f.update(t, c.clientId, bearer(c.token), redirectUriUpdate(c.clientId, uri)), "invalid_redirect_uri", before)
+		}
+	})
+	t.Run("default options: a private-use scheme is accepted", func(t *testing.T) {
+		t.Parallel()
+		f := newFixture(t, fixtureOptions{})
+		requireCreated(t, f.register(t, `{"redirect_uris":["`+customSchemeRedirectUri+`"]}`))
+
+		c := f.registerClient(t, httpsClientMetadata)
+		requireInformation(t, f.update(t, c.clientId, bearer(c.token), redirectUriUpdate(c.clientId, customSchemeRedirectUri)))
+	})
+
+	t.Run("an added prefix is refused, without regard to case", func(t *testing.T) {
+		t.Parallel()
+		for _, uri := range []string{customSchemeRedirectUri, "COM.Example.App:/cb"} {
+			f := newFixture(t, fixtureOptions{validation: added})
+			requireRefused(t, f, f.register(t, `{"redirect_uris":["`+uri+`"]}`), "invalid_redirect_uri")
+
+			f = newFixture(t, fixtureOptions{validation: added})
+			c := f.registerClient(t, httpsClientMetadata)
+			before := f.registration(t, c.clientId)
+			requireUpdateRefused(t, f, f.update(t, c.clientId, bearer(c.token), redirectUriUpdate(c.clientId, uri)), "invalid_redirect_uri", before)
+		}
+	})
+
+	t.Run("a replaced list accepts a scheme the default options refuse", func(t *testing.T) {
+		t.Parallel()
+		f := newFixture(t, fixtureOptions{validation: replaced, validator: permissiveValidator{}})
+		r := f.register(t, `{"redirect_uris":["`+ftpRedirectUri+`"]}`)
+		requireCreated(t, r)
+		if got := stringsOf(t, r.field("redirect_uris")); !slices.Equal(got, []string{ftpRedirectUri}) {
+			t.Fatalf("redirect_uris = %v", got)
+		}
+
+		c := f.registerClient(t, httpsClientMetadata)
+		requireInformation(t, f.update(t, c.clientId, bearer(c.token), redirectUriUpdate(c.clientId, ftpRedirectUri)))
+		if got := f.registration(t, c.clientId).Client.RedirectUris; !slices.Equal(got, []string{ftpRedirectUri}) {
+			t.Fatalf("stored redirect URIs = %v", got)
+		}
+
+		f = newFixture(t, fixtureOptions{validation: replaced, validator: permissiveValidator{}})
+		requireRefused(t, f, f.register(t, `{"redirect_uris":["javascript:alert(1)"]}`), "invalid_redirect_uri")
+	})
+
+	t.Run("an empty list falls back to the default options", func(t *testing.T) {
+		t.Parallel()
+		for _, uri := range []string{"data:text/html,x", ftpRedirectUri} {
+			f := newFixture(t, fixtureOptions{validation: cleared, validator: permissiveValidator{}})
+			requireRefused(t, f, f.register(t, `{"redirect_uris":["`+uri+`"]}`), "invalid_redirect_uri")
+
+			f = newFixture(t, fixtureOptions{validation: cleared, validator: permissiveValidator{}})
+			c := f.registerClient(t, httpsClientMetadata)
+			before := f.registration(t, c.clientId)
+			requireUpdateRefused(t, f, f.update(t, c.clientId, bearer(c.token), redirectUriUpdate(c.clientId, uri)), "invalid_redirect_uri", before)
+		}
+
+		f := newFixture(t, fixtureOptions{validation: cleared})
+		requireCreated(t, f.register(t, `{"redirect_uris":["`+customSchemeRedirectUri+`"]}`))
+	})
+
+	t.Run("a list of empty prefixes only falls back to the default options", func(t *testing.T) {
+		t.Parallel()
+		blank := &config_options.ValidationOptions{InvalidRedirectUriPrefixes: []string{""}}
+		f := newFixture(t, fixtureOptions{validation: blank, validator: permissiveValidator{}})
+		requireRefused(t, f, f.register(t, `{"redirect_uris":["data:text/html,x"]}`), "invalid_redirect_uri")
+
+		f = newFixture(t, fixtureOptions{validation: blank, validator: permissiveValidator{}})
+		r := f.register(t, memberMetadata(t, "", memberLogoUri, "javascript:alert(1)"))
+		requireMemberRefused(t, r, memberLogoUri)
+		requireRefused(t, f, r, "invalid_client_metadata")
+	})
+}
+
+// displayedUriMembers are the members a consent page may render or the
+// server may call, whose scheme the prefix list refuses whatever
+// RefusePrivateNetworkUris says.
+var displayedUriMembers = []struct {
+	name   string
+	stored func(*models.Client) string
+}{
+	{memberClientUri, func(c *models.Client) string { return c.ClientUri }},
+	{memberLogoUri, func(c *models.Client) string { return c.LogoUri }},
+	{memberBackchannelLogoutUri, func(c *models.Client) string { return c.BackChannelLogoutUri }},
+}
+
+// memberMetadata is metadata with an https redirection URI, and with member
+// set to value unless member is empty; clientId, unless empty, makes it an
+// update body.
+func memberMetadata(t *testing.T, clientId, member, value string) string {
+	t.Helper()
+	metadata := map[string]any{"redirect_uris": []string{"https://app.example/cb"}}
+	if member != "" {
+		metadata[member] = value
+	}
+	if clientId != "" {
+		metadata["client_id"] = clientId
+	}
+	raw, err := json.Marshal(metadata)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
+
+// requireMemberRefused checks that r is a 400 invalid_client_metadata whose
+// description starts with member and a space.
+func requireMemberRefused(t *testing.T, r result, member string) {
+	t.Helper()
+	if r.status != http.StatusBadRequest || r.field("error") != "invalid_client_metadata" {
+		t.Fatalf("status = %d, error = %v, want 400 invalid_client_metadata: %s", r.status, r.field("error"), r.raw)
+	}
+	if description, _ := r.field("error_description").(string); !strings.HasPrefix(description, member+" ") {
+		t.Fatalf("error_description = %q, want it to start with %q", description, member+" ")
+	}
+}
+
+func TestDisplayedUriSchemesAreRefused(t *testing.T) {
+	t.Parallel()
+
+	refused := []string{
+		"javascript:alert(1)",
+		"JavaScript:alert(1)",
+		"data:text/html,x",
+		"DATA:text/html,x",
+		" javascript:x",
+		"\x00javascript:x",
+		"java\tscript:x",
+		"jav\na\rscript:x",
+		"file:///etc/passwd",
+	}
+	for _, member := range displayedUriMembers {
+		t.Run(member.name, func(t *testing.T) {
+			t.Parallel()
+			for _, value := range refused {
+				f := newFixture(t, fixtureOptions{validator: permissiveValidator{}})
+				r := f.register(t, memberMetadata(t, "", member.name, value))
+				requireMemberRefused(t, r, member.name)
+				requireRefused(t, f, r, "invalid_client_metadata")
+
+				f = newFixture(t, fixtureOptions{validator: permissiveValidator{}})
+				c := f.registerClient(t, memberMetadata(t, "", "", ""))
+				before := f.registration(t, c.clientId)
+				u := f.update(t, c.clientId, bearer(c.token), memberMetadata(t, c.clientId, member.name, value))
+				requireMemberRefused(t, u, member.name)
+				requireUpdateRefused(t, f, u, "invalid_client_metadata", before)
+			}
+
+			for _, value := range []string{"https://app.example/x", "http://app.example/x"} {
+				f := newFixture(t, fixtureOptions{validator: permissiveValidator{}})
+				requireCreated(t, f.register(t, memberMetadata(t, "", member.name, value)))
+
+				c := f.registerClient(t, memberMetadata(t, "", "", ""))
+				requireInformation(t, f.update(t, c.clientId, bearer(c.token), memberMetadata(t, c.clientId, member.name, value)))
+				if got := member.stored(f.registration(t, c.clientId).Client); got != value {
+					t.Fatalf("stored %s = %q, want %q", member.name, got, value)
+				}
+			}
+
+			added := &config_options.ValidationOptions{InvalidRedirectUriPrefixes: []string{"com.example."}}
+			f := newFixture(t, fixtureOptions{validation: added, validator: permissiveValidator{}})
+			requireMemberRefused(t, f.register(t, memberMetadata(t, "", member.name, "COM.example.app:/x")), member.name)
+			c := f.registerClient(t, memberMetadata(t, "", "", ""))
+			before := f.registration(t, c.clientId)
+			u := f.update(t, c.clientId, bearer(c.token), memberMetadata(t, c.clientId, member.name, "com.example.app:/x"))
+			requireMemberRefused(t, u, member.name)
+			requireUpdateRefused(t, f, u, "invalid_client_metadata", before)
+		})
+	}
+}
+
+func TestSchemeCheckRunsBeforeThePrivateNetworkCheck(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t, fixtureOptions{validator: permissiveValidator{}, refusePrivateNetworkUris: true})
+	r := f.register(t, memberMetadata(t, "", memberLogoUri, "javascript:alert(1)"))
+	requireRefused(t, f, r, "invalid_client_metadata")
+	if description := r.field("error_description"); description != "logo_uri uses a refused scheme" {
+		t.Fatalf("error_description = %v, want the scheme refusal", description)
+	}
+}
+
+func TestHasRefusedPrefix(t *testing.T) {
+	t.Parallel()
+
+	defaults := config_options.NewValidationOptions().InvalidRedirectUriPrefixes
+	for _, value := range []string{
+		"https://app.example/cb",
+		"http://127.0.0.1:8080/cb",
+		"http://localhost/cb",
+		"com.example.app:/cb",
+		"",
+	} {
+		if hasRefusedPrefix(value, defaults) {
+			t.Errorf("hasRefusedPrefix(%q, defaults) = true, want false", value)
+		}
+	}
+	for _, value := range []string{
+		"javascript:x",
+		"JAVASCRIPT:x",
+		" \t javascript:x \n",
+		"\x01data:x",
+		"java\tscript:x",
+		"ja\nva\rscript:x",
+		"Data:x",
+		"ftp://files.example/",
+	} {
+		if !hasRefusedPrefix(value, defaults) {
+			t.Errorf("hasRefusedPrefix(%q, defaults) = false, want true", value)
+		}
+	}
+	if hasRefusedPrefix("javascript:x", []string{"", ""}) {
+		t.Error("an empty prefix matched")
+	}
+	if !hasRefusedPrefix("javascript:x", []string{"", "javascript:"}) {
+		t.Error("a prefix after an empty one did not match")
+	}
+	if hasRefusedPrefix("javascript:x", nil) {
+		t.Error("no prefix matched")
 	}
 }

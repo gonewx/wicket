@@ -1012,7 +1012,7 @@ func TestUpdateRetriesRevisionConflicts(t *testing.T) {
 func TestUsesSecretFollowsTheRenderedMethod(t *testing.T) {
 	t.Parallel()
 	for _, method := range []string{"none", "client_secret_basic", "client_secret_post", "private_key_jwt", "tls_client_auth", "self_signed_tls_client_auth"} {
-		registered, refusal := clientFromMetadata(metadataRequest{"token_endpoint_auth_method": []byte(`"` + method + `"`), "grant_types": []byte(`["client_credentials"]`)}, Options{}, false)
+		registered, refusal := clientFromMetadata(metadataRequest{"token_endpoint_auth_method": []byte(`"` + method + `"`), "grant_types": []byte(`["client_credentials"]`)}, Options{}, false, nil)
 		if refusal != nil {
 			t.Fatalf("%s: %v", method, refusal)
 		}

@@ -13,6 +13,7 @@ import (
 
 	"github.com/gonewx/godi"
 	"github.com/gonewx/wicket"
+	config_options "github.com/gonewx/wicket/config/options"
 	"github.com/gonewx/wicket/hosting"
 	"github.com/gonewx/wicket/services"
 	services_impl "github.com/gonewx/wicket/services/impl"
@@ -42,6 +43,10 @@ func clientRegistrationEndpointHandler(p godi.Provider) (hosting.EndpointHandler
 	if !cfg.ClientRegistrationEnabled() {
 		return nil, nil
 	}
+	var validation *config_options.ValidationOptions
+	if options := godi.GetRequired[*config_options.WicketOptions](p); options != nil {
+		validation = options.Validation
+	}
 	return cfg.clientRegistrationHandler(ClientRegistrationServices{
 		Validator:                  godi.GetRequired[validators.ClientConfigurationValidator](p),
 		HighSecurityProfileEnabled: cfg.HighSecurityProfileEnabled(),
@@ -56,5 +61,6 @@ func clientRegistrationEndpointHandler(p godi.Provider) (hosting.EndpointHandler
 			godi.GetRequired[storage.PersistedGrantStore](p),
 			godi.GetRequired[*slog.Logger](p),
 		),
+		Validation: validation,
 	})
 }
