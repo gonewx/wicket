@@ -90,7 +90,7 @@ options.TrustedProxy = &config_options.TrustedProxyOptions{
 
 ### 风险
 
-被信任的对端可以决定 wicket 对外报告的 origin（issuer、端点地址、重定向目标）。`0.0.0.0/0`、`::/0` 让任何能直连 wicket 的客户端都能伪造 origin，只应在 wicket 只能经代理访问时使用。`X-Forwarded-Host` 尤需谨慎：常见代理只设置 `X-Forwarded-Proto`，客户端自带的 `X-Forwarded-Host` 会被原样透传，因此只有代理确实覆盖该头时才声明 `TrustedProxyHeaderXForwardedHost`。
+被信任的对端可以决定 wicket 对外报告的 origin（issuer、端点地址、重定向目标）。`0.0.0.0/0`、`::/0` 让任何能直连 wicket 的客户端都能伪造 origin，只应在 wicket 只能经代理访问时使用。受信对端同样决定 cookie 是否带 `Secure`：它转发 `https` 时明文到达的请求也会写出 `Secure` cookie，转发 `http` 时即使经 TLS 到达也不带 `Secure`。`X-Forwarded-Host` 尤需谨慎：常见代理只设置 `X-Forwarded-Proto`，客户端自带的 `X-Forwarded-Host` 会被原样透传，因此只有代理确实覆盖该头时才声明 `TrustedProxyHeaderXForwardedHost`。
 
 ### 受影响面
 
@@ -100,11 +100,13 @@ options.TrustedProxy = &config_options.TrustedProxyOptions{
 - `~/` 形式的交互地址（`UserInteraction.ErrorUrl`、`LogoutUrl`、登录 / 同意等页面）生成的绝对重定向；
 - 未设置 DPoP 外部基址时，token、PAR、userinfo 端点期望的 `htu`（`urls.BaseUrl()`）与服务端 nonce 的签发面（issuer）；
 - 动态客户端注册响应中的 BaseUrl（`registration_client_uri` 等）；
-- return URL 解析中对本站 origin 的剥离。
+- return URL 解析中对本站 origin 的剥离；
+- cookie 的 `Secure` 标志：message cookie（写入与清除）以及 `cookies.CookieSecurePolicySameAsRequest` 策略的 builder（如外部认证的 correlation cookie）按推导出的 scheme 判定，`https` 才带 `Secure`，因此 TLS 请求而受信对端转发 `http` 时不带 `Secure`。builder 从请求 context 读选项，由 `hosting.ScopeMiddleware` 每请求从 scope 解析 `WicketOptions` 写入（`trustedproxy.WithOptions`）；未经 `ScopeMiddleware` 的请求仍按 `r.TLS` 判定。判定实现在 `trustedproxy` 包（`Origin`、`IsHTTPS`），与 `ServerUrls.Origin()` 共用。
 
 ### 不受影响面
 
-- cookie 的 `Secure` 判定（`cookies` 包）、message cookie、`auth/core` 的 `BuildRedirectUri`、`dpop.RequestOrigin` 仍直接读 `r.TLS` / `r.Host`；
+- `auth/core` 的 `BuildRedirectUri`、`dpop.RequestOrigin` 仍直接读 `r.TLS` / `r.Host`；
+- 会话 cookie（`UserSession`）的 `Secure` 取自静态选项 `ServerSideSessions.CookieSecure`，不看请求；`CookieSecurePolicyAlways`、`CookieSecurePolicyNone` 策略的 builder 也不受影响；
 - `SetDPoPExternalBaseUrl` 已设置时仍优先决定 DPoP `htu`；
 - `IssuerUri` 已配置时仍优先决定 issuer；
 - `X-Forwarded-For` / `-Port` / `-Prefix`、`Forwarded` 的 `for` / `by` 不被处理，`ServerUrls.BasePath()` 不变。

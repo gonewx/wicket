@@ -32,6 +32,7 @@ import (
 	sessionpkg "github.com/gonewx/wicket/session"
 	"github.com/gonewx/wicket/storage"
 	storage_models "github.com/gonewx/wicket/storage/models"
+	"github.com/gonewx/wicket/trustedproxy"
 	"github.com/gonewx/wicket/utils"
 	validators_models "github.com/gonewx/wicket/validators/models"
 )
@@ -92,7 +93,7 @@ func (u *ServerUrls) Origin() string {
 	if u == nil || u.request == nil {
 		return ""
 	}
-	scheme, host := requestOrigin(u.request, u.trustedProxy)
+	scheme, host := trustedproxy.Origin(u.request, u.trustedProxy)
 	return scheme + "://" + host
 }
 

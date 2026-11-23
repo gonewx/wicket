@@ -18,6 +18,7 @@ import (
 	"github.com/gonewx/wicket/dp"
 	models_messages "github.com/gonewx/wicket/models/messages"
 	"github.com/gonewx/wicket/services"
+	"github.com/gonewx/wicket/trustedproxy"
 	"github.com/gonewx/wicket/utils"
 )
 
@@ -109,7 +110,11 @@ func (m *MessageCookie[T]) cookieNames() []string {
 }
 
 func (m *MessageCookie[T]) secure() bool {
-	return m.request.TLS != nil
+	var proxy *config_options.TrustedProxyOptions
+	if m.options != nil {
+		proxy = m.options.TrustedProxy
+	}
+	return trustedproxy.IsHTTPS(m.request, proxy)
 }
 
 func (m *MessageCookie[T]) readByCookieName(name string) *models_messages.Message[T] {

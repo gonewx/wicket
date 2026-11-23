@@ -28,7 +28,11 @@ const (
 // TrustedProxyOptions declares the reverse proxies whose forwarding headers
 // the server believes when it derives its own origin (the issuer when no
 // IssuerUri is configured, the discovery endpoint addresses and the absolute
-// "~/" redirects).
+// "~/" redirects). The same derived scheme also decides the Secure flag of
+// the message cookies, and of the cookies built with the SameAsRequest secure
+// policy on requests passed through hosting.ScopeMiddleware: a request is
+// secure when its derived scheme is https, so a TLS request whose trusted
+// peer forwards http is not.
 //
 // It is off by default. Forwarding headers are read only when Headers is not
 // empty, at least one entry of Networks is valid, and the immediate peer of

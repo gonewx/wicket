@@ -4,6 +4,7 @@
 package infrastructure
 
 import (
+	"crypto/tls"
 	"encoding/base64"
 	"log/slog"
 	"net/http"
@@ -202,4 +203,69 @@ func TestMessageCookie_WriteBelowThresholdPurgesNothing(t *testing.T) {
 	require.NoError(t, m.Write("fresh", models_messages.NewMessageWithCreated("payload-fresh", 400)))
 
 	require.Empty(t, expiredCookieNames(recorder))
+}
+
+// TestMessageCookie_SecureFollowsTrustedProxy checks the Secure flag of both
+// the Set-Cookie written by Write and the one written by clear: it follows
+// the scheme forwarded by a trusted proxy (DW-456), and otherwise the TLS
+// state of the request.
+func TestMessageCookie_SecureFollowsTrustedProxy(t *testing.T) {
+	trusted := &config_options.TrustedProxyOptions{
+		Networks: []string{"10.0.0.0/8"},
+		Headers:  config_options.TrustedProxyHeaderXForwardedProto,
+	}
+	untrusted := &config_options.TrustedProxyOptions{
+		Networks: []string{"192.168.0.0/16"},
+		Headers:  config_options.TrustedProxyHeaderXForwardedProto,
+	}
+	cases := []struct {
+		name       string
+		proxy      *config_options.TrustedProxyOptions
+		nilOptions bool
+		tls        bool
+		forwarded  string
+		want       bool
+	}{
+		{name: "trusted, forwarded https", proxy: trusted, forwarded: "https", want: true},
+		{name: "trusted, tls, forwarded http", proxy: trusted, tls: true, forwarded: "http", want: false},
+		{name: "default, forwarded https", proxy: config_options.NewTrustedProxyOptions(), forwarded: "https", want: false},
+		{name: "default, tls", proxy: config_options.NewTrustedProxyOptions(), tls: true, want: true},
+		{name: "untrusted, forwarded https", proxy: untrusted, forwarded: "https", want: false},
+		{name: "untrusted, tls, forwarded http", proxy: untrusted, tls: true, forwarded: "http", want: true},
+		{name: "nil options, forwarded https", nilOptions: true, forwarded: "https", want: false},
+		{name: "nil options, tls", nilOptions: true, tls: true, want: true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			var options *config_options.WicketOptions
+			if !c.nilOptions {
+				options = config_options.NewWicketOptions()
+				options.TrustedProxy = c.proxy
+			}
+			request := httptest.NewRequest(http.MethodGet, "http://internal/", nil)
+			request.RemoteAddr = "10.1.2.3:4567"
+			if c.tls {
+				request.TLS = &tls.ConnectionState{}
+			}
+			if c.forwarded != "" {
+				request.Header.Set("X-Forwarded-Proto", c.forwarded)
+			}
+
+			if !c.nilOptions {
+				recorder := httptest.NewRecorder()
+				m := NewMessageCookie[string](slog.New(slog.DiscardHandler), options, request, recorder, stubServerUrls{}, encodingProtector{})
+				require.NoError(t, m.Write("id", models_messages.NewMessageWithCreated("payload", 1)))
+				cookies := recorder.Result().Cookies()
+				require.Len(t, cookies, 1)
+				require.Equal(t, c.want, cookies[0].Secure, "Write")
+			}
+
+			recorder := httptest.NewRecorder()
+			m := NewMessageCookie[string](slog.New(slog.DiscardHandler), options, request, recorder, stubServerUrls{}, encodingProtector{})
+			m.Clear("id")
+			cookies := recorder.Result().Cookies()
+			require.Len(t, cookies, 1)
+			require.Equal(t, c.want, cookies[0].Secure, "clear")
+		})
+	}
 }
