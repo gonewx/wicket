@@ -105,7 +105,7 @@ var forbiddenCommitMessageTexts = []forbiddenRepositoryText{
 }
 
 var forbiddenCommitMessagePatterns = []forbiddenRepositoryPattern{
-	{name: "story" + " number", pattern: regexp.MustCompile("(?i)" + "story" + "[ -]?[0-9]")},
+	{name: "story" + " number", pattern: regexp.MustCompile("(?i)\\b" + "story" + "[ -]?[0-9]")},
 }
 
 func TestCommitMessagesUseNeutralTerminologyE2E(t *testing.T) {
@@ -136,6 +136,9 @@ func TestForbiddenCommitMessageTermE2E(t *testing.T) {
 		{name: "lowercase hyphen number", line: "sweep " + "story" + "-9 leftovers", wantName: "story" + " number", wantHit: true},
 		{name: "capitalized adjacent number", line: "Sto" + "ry12 cleanup", wantName: "story" + " number", wantHit: true},
 		{name: "class b file slug", line: "Merge dw-apache-" + "buc" + "ket-b-header-gate", wantName: "class b file slug", wantHit: true},
+		{name: "hyphen prefixed term", line: "sweep dw-" + "story" + "-3", wantName: "story" + " number", wantHit: true},
+		{name: "underscore joined term", line: "fix_" + "story" + "1", wantHit: false},
+		{name: "word ending in the term before a number", line: "rewrite hi" + "story" + " 2", wantHit: false},
 		{name: "neutral line", line: "sweep dw-hygiene-gate: DW-258 via bmad-loop", wantHit: false},
 		{name: "empty line", line: "", wantHit: false},
 	}

@@ -157,15 +157,43 @@ func ledgerString(raw map[string]any, key string) string {
 	return ""
 }
 
+// evidenceRootEnv names the environment variable that points the e2e suite at
+// the evidence repository. Story worktrees do not sit next to it, so they set
+// this variable; a plain checkout leaves it unset and uses the sibling layout.
+const evidenceRootEnv = "WICKET_EVIDENCE_ROOT"
+
 func evidenceRepositoryRoot(t *testing.T) string {
 	t.Helper()
 
-	projectRoot := projectRoot(t)
-	evidenceRoot := filepath.Clean(filepath.Join(projectRoot, "..", "wicket-provenance-"+"evidence"))
-	if _, err := os.Stat(filepath.Join(evidenceRoot, ledgerFileName)); err != nil {
+	evidenceRoot, err := resolveEvidenceRoot(projectRoot(t), os.Getenv(evidenceRootEnv))
+	if err != nil {
 		t.Fatalf("locate evidence ledger: %v", err)
 	}
 	return evidenceRoot
+}
+
+// resolveEvidenceRoot returns the evidence repository directory. A non-empty
+// override must be an absolute path holding the ledger; an invalid override is
+// an error and never falls back to the sibling layout, so a run cannot silently
+// read the wrong archive. Without an override the repository is expected next
+// to the project root.
+func resolveEvidenceRoot(projectRoot, override string) (string, error) {
+	if override != "" {
+		if !filepath.IsAbs(override) {
+			return "", fmt.Errorf("%s=%q must be an absolute path", evidenceRootEnv, override)
+		}
+		evidenceRoot := filepath.Clean(override)
+		if _, err := os.Stat(filepath.Join(evidenceRoot, ledgerFileName)); err != nil {
+			return "", fmt.Errorf("%s=%q does not hold %s: %w", evidenceRootEnv, evidenceRoot, ledgerFileName, err)
+		}
+		return evidenceRoot, nil
+	}
+
+	evidenceRoot := filepath.Clean(filepath.Join(projectRoot, "..", "wicket-provenance-"+"evidence"))
+	if _, err := os.Stat(filepath.Join(evidenceRoot, ledgerFileName)); err != nil {
+		return "", fmt.Errorf("sibling evidence repository %s does not hold %s (set %s to an absolute evidence repository path): %w", evidenceRoot, ledgerFileName, evidenceRootEnv, err)
+	}
+	return evidenceRoot, nil
 }
 
 func projectRoot(t *testing.T) string {
@@ -193,8 +221,9 @@ func projectRoot(t *testing.T) string {
 // is still checked. .gitignore is the single source of truth for what is not
 // repository content (tool state, bmad-loop run directories, nested worktrees),
 // which keeps the content guards from drifting behind hand-kept skip lists.
-// The scratch packages that parallel e2e cases create and delete under
-// tests/e2e/scratch-*/ are excluded the same way, through .gitignore.
+// The scratch packages that parallel e2e and protocol cases create and delete
+// under tests/e2e/scratch-*/ and tests/protocol/scratch-*/ are excluded the
+// same way, through .gitignore.
 // Files deleted from the working tree but still in the index are left out.
 // A listed file can still vanish before it is read, so loops over this list
 // read through readWalkedProjectFile, which skips such files.

@@ -66,17 +66,18 @@ GitHub Actions（`.github/workflows/ci.yml`）在每次 push 与 pull request �
 | 漂移门禁 | `go generate ./...` 后 `git status --porcelain` 必须为空 |
 | 构建 | `go build ./...` |
 | 全量测试 | `go test ./...`（排除 `tests/e2e` 包，见下） |
-| 血缘门禁 | `go test ./tests/e2e/...`（整包，含溯源、命名卫生与协议回归）——**本地发布窗口执行，不参与 CI** |
+| 协议回归 | `tests/protocol`（协议/契约回归：CIBA、resource indicator、OIDC 外部令牌校验、存储/会话/密钥一致性套件、写语义、运维契约、日志契约、工具链守卫等）——不读证据仓，随全量测试在 CI 执行 |
+| 血缘门禁 | `go test ./tests/e2e/...`（整包，含溯源与命名卫生）——**本地发布窗口执行，不参与 CI** |
 
-**证据仓兄弟布局：** `tests/e2e` 的溯源类测试要求私有证据仓检出为本仓的兄弟目录（名称约定见 `tests/e2e/source_provenance_ledger_test.go` 的 `evidenceRepositoryRoot`；需要完整 git 历史，非 shallow），找不到即失败、无降级。**该证据仓凭据与历史均不进入 CI**：CI 不检出证据仓、也不运行 `tests/e2e` 包（`go test` 命令显式排除整包）；血缘门禁在本地发布窗口（如发版前）执行，CI 侧仅保留编译级覆盖（`go vet ./tests/e2e/...`）以捕获包内 API 漂移导致的编译断裂。
+**证据仓兄弟布局：** `tests/e2e` 的溯源类测试要求私有证据仓检出为本仓的兄弟目录（名称约定见 `tests/e2e/source_provenance_ledger_test.go` 的 `evidenceRepositoryRoot`；需要完整 git 历史，非 shallow），找不到即失败、无降级。不在兄弟位置时（如 bmad-loop 的 worktree 内），设环境变量 `WICKET_EVIDENCE_ROOT` 指向证据仓检出（必须是绝对路径，且目录内含溯源台账），例如 `WICKET_EVIDENCE_ROOT=/abs/path/to/evidence mise exec -- go test ./tests/e2e/...`；变量已设但为相对路径或目录内无台账时直接失败，不回退兄弟路径。**该证据仓凭据与历史均不进入 CI**：CI 不检出证据仓、也不运行 `tests/e2e` 包（`go test` 命令显式排除整包）；血缘门禁在本地发布窗口（如发版前）执行，CI 侧仅保留编译级覆盖（`go vet ./tests/e2e/...`）以捕获包内 API 漂移导致的编译断裂。
 
-**CI 与本地门禁的关系：** CI 为干净检出，不受本地工具态目录影响；本地主工作树可能含工具态伪影（例如 `.rnix/` 下的缓存文件），个别命名规范类测试的跳过目录集较窄，可能据此误伤。本地需要全量验证时，用 `git worktree add` 建干净 worktree、在兄弟位置放置证据仓后复跑上述命令（含 `go test ./tests/e2e/...` 血缘门禁）。
+**CI 与本地门禁的关系：** CI 为干净检出，不受本地工具态目录影响；本地主工作树可能含工具态伪影（例如 `.rnix/` 下的缓存文件），个别命名规范类测试的跳过目录集较窄，可能据此误伤。本地需要全量验证时，用 `git worktree add` 建干净 worktree、在兄弟位置放置证据仓（或设 `WICKET_EVIDENCE_ROOT`）后复跑上述命令（含 `go test ./tests/e2e/...` 血缘门禁）。
 
 ## Go 工具链抬版清单
 
 **支持策略**：wicket 只支持当前最新 Go 语言线，go.mod 的 go directive 即下游最低版本，抬线视为发布决策并记入 CHANGELOG。本清单按此执行：切换语言线时第 2 步抬 `go.mod` 的 `go` directive，即这一发布决策本身，可随发版计划暂缓（先只抬 `mise.toml`）；抬线须按第 9 步记入 `CHANGELOG.md` 的 `[Unreleased]`。
 
-工具链声明分三处，由 `tests/e2e/dependency_floors_and_toolchain_contract_test.go` 的 `TestToolchainVersionsArePinnedToReleasesE2E` 统一守卫：`mise.toml` 的 pin（决定本地与 CI 用哪个工具链编译）、`go.mod` 的 `go` directive（发布给下游的语言版本承诺）、`go.mod` 的 `toolchain` directive。守卫中的期望值是字面量，切换语言线时它**必然转红**，这是预期行为——按本清单同步修改即可。
+工具链声明分三处，由 `tests/protocol/dependency_floors_and_toolchain_contract_test.go` 的 `TestToolchainVersionsArePinnedToReleasesE2E` 统一守卫：`mise.toml` 的 pin（决定本地与 CI 用哪个工具链编译）、`go.mod` 的 `go` directive（发布给下游的语言版本承诺）、`go.mod` 的 `toolchain` directive。守卫中的期望值是字面量，切换语言线时它**必然转红**，这是预期行为——按本清单同步修改即可。
 
 ### 补丁版（如 1.27.3 → 1.27.4）
 
@@ -91,10 +92,10 @@ GitHub Actions（`.github/workflows/ci.yml`）在每次 push 与 pull request �
 1. **`mise.toml`**：`[tools]` 下的 `go` pin 改为新线（如 `"1.28"`）。只接受正式版，不得 pin rc/beta。
 2. **`go.mod` 的 `go` directive**：改为新线（如 `go 1.28`）。这是下游可见的最低语言版本承诺，抬升它属于**发布决策**，须与发版计划一并评估；可先只抬 `mise.toml` 而保持 `go` directive 不变。
 3. **`go.mod` 的 `toolchain` directive**：保持**没有该行**。`go get`、`go mod tidy` 在依赖要求更高工具链时可能自动添加 `toolchain goX.Y.Z`；若确需保留，必须是满足 `mise.toml` pin 的正式版（不得为 `go1.28rc1` 之类），否则守卫拒绝（`checkModuleToolchainDirective`）。改完用 `mise exec -- go mod edit -json` 确认输出中无 `Toolchain` 字段或其值合规。
-4. **守卫字面量**（`tests/e2e/dependency_floors_and_toolchain_contract_test.go`）：以下列命令定位全部命中为准，逐处判断：
+4. **守卫字面量**（`tests/protocol/dependency_floors_and_toolchain_contract_test.go`）：以下列命令定位全部命中为准，逐处判断：
 
    ```bash
-   grep -n '1\.27' tests/e2e/dependency_floors_and_toolchain_contract_test.go
+   grep -n '1\.27' tests/protocol/dependency_floors_and_toolchain_contract_test.go
    ```
 
    主要命中：
@@ -112,7 +113,7 @@ GitHub Actions（`.github/workflows/ci.yml`）在每次 push 与 pull request �
    ```
 
    截至本文撰写时命中 `README.md`、`docs/index.md`、`docs/project-overview.md`、`docs/development-guide.md`（本文件）、`docs/source-tree-analysis.md`、`docs/storage-persistence-guide.md`、`docs/project-scan-report.json`。其中描述历史事件的句子（如「已由 release candidate 切至正式版 `1.27.0`」）保留原样；**`docs/conformance/*`、`docs/project-scan-report.json`（历史扫描快照）与 `CHANGELOG.md` 的旧条目属历史记录，不改。** 本清单自身的 `1.27 → 1.28` 等示例在切线时也无需改。
-6. **CI 无需改**：`.github/workflows/ci.yml` 经 `jdx/mise-action` 读取 `mise.toml` 的 pin，不含硬编码 Go 版本。`tests/e2e` 中调用 go 命令处（`runCommand`）同样不含硬编码版本，无需改（台账曾提及的「三处 `exec.Command`」已不存在）。
+6. **CI 无需改**：`.github/workflows/ci.yml` 经 `jdx/mise-action` 读取 `mise.toml` 的 pin，不含硬编码 Go 版本。`tests/protocol` 中调用 go 命令处（`runCommand`）同样不含硬编码版本，无需改（台账曾提及的「三处 `exec.Command`」已不存在）。
 7. **缓存纪律**：抬版后的首轮验证以 `go clean -cache` 起步或全程加 `-count=1`（见「提交前门禁」的缓存纪律）；所有命令经 `mise exec`，并以 `which go` 与 `mise which go` 自查。
 8. **判别力自证**：若改写了守卫逻辑（而非仅改字面量），按「判别力自证纪律」反转一次确认转红再还原，收尾以 `git diff` 全量复核。
 9. **CHANGELOG**：抬版提交须在 `CHANGELOG.md` 的 `[Unreleased]` 中记录（切换 `go` directive 属下游可见变更，须明确写出）。
@@ -191,7 +192,8 @@ type(scope): description
 |------|------|----------|------|
 | 单元测试 | 各包 `*_test.go` | 直接构造 struct | 快速反馈 |
 | 集成测试 | `test/integration/` | `di.NewRoot()` + `t.Cleanup` | 完整容器 |
-| 端到端 | `tests/e2e/` | 完整 HTTP 管道 | 协议一致性 |
+| 协议回归 | `tests/protocol/` | 完整 HTTP 管道 / 一致性套件子进程 | 协议与契约回归（CI 执行） |
+| 端到端 | `tests/e2e/` | 读本仓与证据仓 | 溯源与命名卫生（本地发布窗口执行） |
 
 **规则：**
 - 单元测试和集成测试不得混用
@@ -207,7 +209,7 @@ type(scope): description
 - **接口放消费侧** — 不集中在 `interfaces/` 目录
 - **配置通过 ServerConfig 缝注入** — 业务包不用 `os.Getenv` / 全局变量
 - **导入路径一律 `github.com/gonewx/wicket/...`**
-- **一切命令经 `mise exec`** — PATH 上的裸 `go` 可能指向另一个版本（本项目在 1.27.0 抬升时点实测为遗留的 `1.27rc1`），直接敲 `go build` / `go test` 会用错工具链，而声明文件仍然全绿。自查：比较 `which go` 与 `mise which go` 是否一致。`tests/e2e` 的工具链守卫会断言实际运行版本满足 `mise.toml` 的 pin（`1.27` 接受任意 1.27.x 正式版，拒绝 rc），忘记 `mise exec` 时它会转红并提示。
+- **一切命令经 `mise exec`** — PATH 上的裸 `go` 可能指向另一个版本（本项目在 1.27.0 抬升时点实测为遗留的 `1.27rc1`），直接敲 `go build` / `go test` 会用错工具链，而声明文件仍然全绿。自查：比较 `which go` 与 `mise which go` 是否一致。`tests/protocol` 的工具链守卫会断言实际运行版本满足 `mise.toml` 的 pin（`1.27` 接受任意 1.27.x 正式版，拒绝 rc），忘记 `mise exec` 时它会转红并提示。
 
 ## 常用开发任务
 

@@ -21,7 +21,7 @@ func TestTrackedPathsAndE2ENamesUseNeutralTerminologyE2E(t *testing.T) {
 	}
 
 	for _, rel := range goFiles(t) {
-		if !strings.HasPrefix(rel, "tests/e2e/") || !strings.HasSuffix(rel, "_test.go") {
+		if !(strings.HasPrefix(rel, "tests/e2e/") || strings.HasPrefix(rel, "tests/protocol/")) || !strings.HasSuffix(rel, "_test.go") {
 			continue
 		}
 		assertNeutralProcessName(t, rel, filepath.Base(rel))

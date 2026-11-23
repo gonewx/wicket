@@ -166,7 +166,8 @@ wicket/                          # Module: github.com/gonewx/wicket
 │       ├── handlers/          # 端点集成测试
 │       └── hosting/           # 托管层测试
 │
-├── tests/e2e/                  # 端到端测试（本地发布窗口执行，不参与 CI）
+├── tests/protocol/             # 协议/契约回归（不读证据仓，CI 执行）
+├── tests/e2e/                  # 溯源与命名卫生门禁（本地发布窗口执行，不参与 CI）
 ├── tools/                      # 工具（token_tools.go）
 └── docs/                       # 项目文档
 ```

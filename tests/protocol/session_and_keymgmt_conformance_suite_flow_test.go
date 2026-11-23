@@ -1,7 +1,7 @@
 // Copyright 2026 Decker.
 // Licensed under the Apache License, Version 2.0.
 
-package e2e_test
+package protocol_test
 
 import (
 	"bytes"
@@ -106,7 +106,7 @@ func TestSessionAndKeymgmtConformanceSuiteVersionAndCredentialE2E(t *testing.T) 
 	}
 }
 
-const scratchSessionKeymgmtDir = "tests/e2e/scratch-session-keymgmt"
+const scratchSessionKeymgmtDir = "tests/protocol/scratch-session-keymgmt"
 
 // TestSessionAndKeymgmtConformanceSuiteRejectsViolationsE2E runs the suites
 // the way a host vets an unknown adapter: against stores that each violate

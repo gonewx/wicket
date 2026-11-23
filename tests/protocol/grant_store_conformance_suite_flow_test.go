@@ -1,7 +1,7 @@
 // Copyright 2026 Decker.
 // Licensed under the Apache License, Version 2.0.
 
-package e2e_test
+package protocol_test
 
 import (
 	"bytes"
@@ -133,7 +133,7 @@ func TestGrantStoreConformanceSuiteVersionAndCredentialE2E(t *testing.T) {
 	}
 }
 
-const scratchConformanceDir = "tests/e2e/scratch-conformance"
+const scratchConformanceDir = "tests/protocol/scratch-conformance"
 
 // TestGrantStoreConformanceSuiteRejectsViolationsE2E runs the suite the way a
 // host vets an unknown adapter: against a store that violates one insert-only
@@ -334,7 +334,7 @@ func TestNonAtomicTakeRunsSuite(t *testing.T) {
 	}
 }
 
-const scratchClientRegistrationDir = "tests/e2e/scratch-client-registration"
+const scratchClientRegistrationDir = "tests/protocol/scratch-client-registration"
 
 // TestGrantStoreConformanceSuiteRejectsTombstoneViolationE2E vets a client
 // registration adapter that forgets removed client ids: after a removal it
@@ -518,7 +518,7 @@ func TestAdapterRunsSuite(t *testing.T) {
 	}
 }
 
-const scratchPushedAuthorizationDir = "tests/e2e/scratch-pushed-authorization"
+const scratchPushedAuthorizationDir = "tests/protocol/scratch-pushed-authorization"
 
 // TestGrantStoreConformanceSuiteRejectsEntryExpirationReclamationE2E vets a
 // pushed authorization request adapter that reclaims on EntryExpiration

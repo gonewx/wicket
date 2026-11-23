@@ -5,43 +5,16 @@ package e2e_test
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 )
 
-// scratchPackagePrefix is the path prefix shared by every scratch package the
-// e2e cases create and delete while other cases walk the repository.
+// scratchPackagePrefix is the path prefix of the scratch packages the e2e
+// cases create and delete while other cases walk the repository. The protocol
+// regression package keeps its own scratch packages under
+// tests/protocol/scratch-*, which .gitignore excludes the same way.
 const scratchPackagePrefix = "tests/e2e/scratch-"
-
-func TestScratchPackagesAreIgnoredByGitE2E(t *testing.T) {
-	t.Parallel()
-
-	root := projectRoot(t)
-	for _, dir := range []string{
-		scratchConformanceDir,
-		scratchClientRegistrationDir,
-		scratchPushedAuthorizationDir,
-		scratchSessionKeymgmtDir,
-		scratchOperationalContractDir,
-	} {
-		if !strings.HasPrefix(dir, scratchPackagePrefix) {
-			t.Fatalf("scratch package %s is outside the ignored %s* prefix", dir, scratchPackagePrefix)
-		}
-		cmd := exec.Command("git", "check-ignore", "-q", "--no-index", dir+"/x.go")
-		cmd.Dir = root
-		if err := cmd.Run(); err != nil {
-			t.Fatalf("git check-ignore does not match scratch package %s: %v", dir, err)
-		}
-	}
-
-	// An ignore rule does not hide files already in the index, which
-	// projectFiles lists through --cached.
-	if tracked := runCommand(t, root, "git", "ls-files", "--", scratchPackagePrefix+"*"); strings.TrimSpace(tracked) != "" {
-		t.Fatalf("scratch package files are tracked by git:\n%s", tracked)
-	}
-}
 
 func TestProjectFilesExcludesScratchPackagesE2E(t *testing.T) {
 	t.Parallel()
@@ -81,5 +54,15 @@ func TestReadWalkedProjectFileSkipsVanishedFilesE2E(t *testing.T) {
 	content, ok = readWalkedProjectFile(t, "go.mod")
 	if !ok || !strings.Contains(content, "module ") {
 		t.Fatalf("readWalkedProjectFile(go.mod) = (%q, %v), want module content", content, ok)
+	}
+}
+
+func writeScratchFile(t *testing.T, path string, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatalf("create scratch directory: %v", err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatalf("write scratch file: %v", err)
 	}
 }

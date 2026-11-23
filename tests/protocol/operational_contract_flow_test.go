@@ -1,7 +1,7 @@
 // Copyright 2026 Decker.
 // Licensed under the Apache License, Version 2.0.
 
-package e2e_test
+package protocol_test
 
 import (
 	"bytes"
@@ -100,7 +100,7 @@ func TestOperationalContractLifecycleExternalE2E(t *testing.T) {
 	_ = godi.GetRequired[storage.PersistedGrantStore](root)
 }
 
-const scratchOperationalContractDir = "tests/e2e/scratch-operational-contract"
+const scratchOperationalContractDir = "tests/protocol/scratch-operational-contract"
 
 // TestOperationalContractNoBackgroundActivityRejectsViolationsE2E runs the
 // grant store suite the way a host vets an unknown adapter: against a store
