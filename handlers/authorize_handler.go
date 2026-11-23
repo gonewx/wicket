@@ -34,6 +34,9 @@ type AuthorizeHandler struct {
 // does not enforce Endpoints.EnableAuthorizeEndpoint and serves whatever the
 // switch says; use NewAuthorizeHandlerWithOptions for a handler that honors the
 // switch.
+//
+// Deprecated: Use NewAuthorizeHandlerWithOptions, which enforces
+// Endpoints.EnableAuthorizeEndpoint.
 func NewAuthorizeHandler(
 	validator validators.AuthorizeRequestValidator,
 	interaction responses.AuthorizeInteractionResponseGenerator,

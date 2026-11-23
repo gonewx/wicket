@@ -452,9 +452,11 @@ func logWarn(logger *slog.Logger, message, scheme string, err error) {
 	}
 }
 
-// NewUnsupportedHandler builds a handler for a scheme whose concrete handler is
-// not yet available. It authenticates to no result and rejects challenge and
-// forbid, serving as the keyed registration for such schemes.
+// NewUnsupportedHandler builds the fallback handler for a scheme that has no
+// handler of its own, such as the cookie schemes when the host has not
+// supplied one. It authenticates to no result and rejects challenge and
+// forbid; it does not implement sign-in or sign-out, so Service.SignIn and
+// Service.SignOut report them as unsupported.
 func NewUnsupportedHandler() auth.Handler {
 	return &unsupportedHandler{}
 }
