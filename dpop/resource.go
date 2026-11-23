@@ -50,8 +50,9 @@ func (v *Verifier) VerifyForResource(values []string, method string, endpoint st
 }
 
 // ConfirmationThumbprint reads the proof key thumbprint a token's cnf value
-// binds it to. cnf may be a map[string]any or its JSON text. A nil cnf, or
-// a cnf object without a jkt member, does not bind the token to a proof key:
+// binds it to. cnf may be a map[string]any, a map[string]string, or the JSON
+// text of an object as a string, json.RawMessage or []byte. A nil cnf, or a
+// cnf object without a jkt member, does not bind the token to a proof key:
 // bound is false and err nil. Any other shape, JSON text that is not an
 // object, or a jkt member that is not a non-empty string yields
 // ErrMalformedConfirmation.
@@ -59,15 +60,8 @@ func ConfirmationThumbprint(cnf any) (thumbprint string, bound bool, err error) 
 	if cnf == nil {
 		return "", false, nil
 	}
-	var members map[string]any
-	switch value := cnf.(type) {
-	case map[string]any:
-		members = value
-	case string:
-		if err := json.Unmarshal([]byte(value), &members); err != nil || members == nil {
-			return "", false, ErrMalformedConfirmation
-		}
-	default:
+	members, decoded := confirmationMembers(cnf)
+	if !decoded {
 		return "", false, ErrMalformedConfirmation
 	}
 	raw, present := members[ConfirmationMember]
@@ -79,6 +73,40 @@ func ConfirmationThumbprint(cnf any) (thumbprint string, bound bool, err error) 
 		return "", false, ErrMalformedConfirmation
 	}
 	return thumbprint, true, nil
+}
+
+// confirmationMembers returns the members of a cnf value of one of the
+// accepted shapes: map[string]any, map[string]string, or the JSON text of an
+// object as a string, json.RawMessage or []byte. ok is false for any other
+// shape and for text that does not decode to a JSON object.
+func confirmationMembers(cnf any) (members map[string]any, ok bool) {
+	switch value := cnf.(type) {
+	case map[string]any:
+		return value, true
+	case map[string]string:
+		members = make(map[string]any, len(value))
+		for key, member := range value {
+			members[key] = member
+		}
+		return members, true
+	case string:
+		return decodeConfirmation([]byte(value))
+	case json.RawMessage:
+		return decodeConfirmation(value)
+	case []byte:
+		return decodeConfirmation(value)
+	default:
+		return nil, false
+	}
+}
+
+// decodeConfirmation decodes the JSON text of a cnf object; ok is false when
+// text is not the JSON text of an object.
+func decodeConfirmation(text []byte) (members map[string]any, ok bool) {
+	if err := json.Unmarshal(text, &members); err != nil || members == nil {
+		return nil, false
+	}
+	return members, true
 }
 
 // ThumbprintMatches reports, in constant time, whether proof was signed with

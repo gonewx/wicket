@@ -45,9 +45,11 @@ func Confirmation(certificate *x509.Certificate) string {
 
 // Check verifies the presented certificates against a token's cnf value. A
 // nil cnf, or a cnf object without an x5t#S256 member, does not bind the
-// token to a certificate and passes. cnf may be a map[string]any or its JSON
-// text; any other shape, or an x5t#S256 member that is not a non-empty
-// string, yields ErrMalformedConfirmation. A bound token presented without a
+// token to a certificate and passes. cnf may be a map[string]any, a
+// map[string]string, or the JSON text of an object as a string,
+// json.RawMessage or []byte; any other shape, JSON text that is not an
+// object, or an x5t#S256 member that is not a non-empty string, yields
+// ErrMalformedConfirmation. A bound token presented without a
 // certificate (no certificates, or a nil leaf) yields ErrCertificateMissing,
 // and one whose leaf certificate has another thumbprint yields
 // ErrCertificateMismatch.
@@ -55,15 +57,8 @@ func Check(cnf any, certificates []*x509.Certificate) error {
 	if cnf == nil {
 		return nil
 	}
-	var members map[string]any
-	switch value := cnf.(type) {
-	case map[string]any:
-		members = value
-	case string:
-		if err := json.Unmarshal([]byte(value), &members); err != nil || members == nil {
-			return ErrMalformedConfirmation
-		}
-	default:
+	members, ok := confirmationMembers(cnf)
+	if !ok {
 		return ErrMalformedConfirmation
 	}
 	raw, bound := members[ThumbprintMember]
@@ -81,4 +76,38 @@ func Check(cnf any, certificates []*x509.Certificate) error {
 		return ErrCertificateMismatch
 	}
 	return nil
+}
+
+// confirmationMembers returns the members of a cnf value of one of the
+// accepted shapes: map[string]any, map[string]string, or the JSON text of an
+// object as a string, json.RawMessage or []byte. ok is false for any other
+// shape and for text that does not decode to a JSON object.
+func confirmationMembers(cnf any) (members map[string]any, ok bool) {
+	switch value := cnf.(type) {
+	case map[string]any:
+		return value, true
+	case map[string]string:
+		members = make(map[string]any, len(value))
+		for key, member := range value {
+			members[key] = member
+		}
+		return members, true
+	case string:
+		return decodeConfirmation([]byte(value))
+	case json.RawMessage:
+		return decodeConfirmation(value)
+	case []byte:
+		return decodeConfirmation(value)
+	default:
+		return nil, false
+	}
+}
+
+// decodeConfirmation decodes the JSON text of a cnf object; ok is false when
+// text is not the JSON text of an object.
+func decodeConfirmation(text []byte) (members map[string]any, ok bool) {
+	if err := json.Unmarshal(text, &members); err != nil || members == nil {
+		return nil, false
+	}
+	return members, true
 }

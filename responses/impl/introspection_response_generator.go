@@ -6,6 +6,7 @@ package impl
 
 import (
 	"context"
+	"encoding/json"
 	"log/slog"
 	"strings"
 
@@ -53,6 +54,14 @@ func (g *IntrospectionResponseGenerator) Handle(ctx context.Context, validationR
 	response = utils.ToClaimsMap(utils.Where(validationResult.Claims, func(c *claims.Claim) bool {
 		return c.Type != wicket.JwtClaimTypesScope
 	}))
+
+	// return a cnf stored as the JSON text of an object as that object
+	if text, ok := response[wicket.JwtClaimTypesConfirmation].(string); ok {
+		var confirmation map[string]any
+		if err := json.Unmarshal([]byte(text), &confirmation); err == nil && confirmation != nil {
+			response[wicket.JwtClaimTypesConfirmation] = confirmation
+		}
+	}
 
 	// add active flag
 	response["active"] = true
