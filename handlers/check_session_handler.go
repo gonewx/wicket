@@ -29,7 +29,7 @@ func NewCheckSessionHandler(
 
 func (h *CheckSessionHandler) Process(w http.ResponseWriter, r *http.Request) error {
 	if r.Method != http.MethodGet {
-		return results.NewStatusCodeResult(http.StatusMethodNotAllowed).Execute(w, r)
+		return results.NewMethodNotAllowedResult(http.MethodGet).Execute(w, r)
 	}
 	if !h.options.Endpoints.EnableCheckSessionEndpoint {
 		return results.NewStatusCodeResult(http.StatusNotFound).Execute(w, r)

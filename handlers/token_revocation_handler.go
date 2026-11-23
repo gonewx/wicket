@@ -66,7 +66,7 @@ func (h *TokenRevocationHandler) Process(w http.ResponseWriter, r *http.Request)
 		return results.NewStatusCodeResult(http.StatusNotFound).Execute(w, r)
 	}
 	if r.Method != http.MethodPost {
-		return results.NewStatusCodeResult(http.StatusMethodNotAllowed).Execute(w, r)
+		return results.NewMethodNotAllowedResult(http.MethodPost).Execute(w, r)
 	}
 	if !extensions.HasApplicationFormContentType(r) {
 		return results.NewStatusCodeResult(http.StatusUnsupportedMediaType).Execute(w, r)

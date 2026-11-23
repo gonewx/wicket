@@ -75,6 +75,7 @@ func TestBackchannelAuthenticationHandlerProcessTable(t *testing.T) {
 				cibaHandlerRequestValidator{result: tt.requestResult},
 			)
 			req := httptest.NewRequest(http.MethodPost, "/connect/ciba", nil)
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 			rec := httptest.NewRecorder()
 
 			if err := handler.Process(rec, req); err != nil {

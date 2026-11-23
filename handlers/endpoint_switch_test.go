@@ -388,15 +388,11 @@ func switchFixtures() []switchFixture {
 				)
 				return &switchSubject{process: handler.Process, counter: counter}
 			},
-			// The token handler has no method check today, so GET reaches the
-			// client validator and PUT is served. The switched-on statuses for
-			// those two record that behavior as the control; they are not a
-			// promise that the endpoint accepts these methods.
 			requests: []switchRequest{
 				tokenValid,
-				{name: "GET", method: http.MethodGet, target: tokenUrl, openStatus: http.StatusBadRequest, reachesDependencies: true},
-				{name: "PUT", method: http.MethodPut, target: tokenUrl, contentType: switchTestFormType, body: "grant_type=client_credentials&" + switchTestCredentials, openStatus: http.StatusOK, reachesDependencies: true},
-				{name: "POST JSON", method: http.MethodPost, target: tokenUrl, contentType: switchTestJsonType, body: `{"grant_type":"client_credentials"}`, openStatus: http.StatusBadRequest, reachesDependencies: true},
+				{name: "GET", method: http.MethodGet, target: tokenUrl, openStatus: http.StatusMethodNotAllowed},
+				{name: "PUT", method: http.MethodPut, target: tokenUrl, contentType: switchTestFormType, body: "grant_type=client_credentials&" + switchTestCredentials, openStatus: http.StatusMethodNotAllowed},
+				{name: "POST JSON", method: http.MethodPost, target: tokenUrl, contentType: switchTestJsonType, body: `{"grant_type":"client_credentials"}`, openStatus: http.StatusUnsupportedMediaType},
 				{name: "unparseable form body", method: http.MethodPost, target: tokenUrl, contentType: switchTestFormType, body: "grant_type=%zz", openStatus: http.StatusBadRequest},
 				{name: "wrong credentials", method: http.MethodPost, target: tokenUrl, contentType: switchTestFormType, body: "grant_type=client_credentials&" + switchTestWrongSecret, openStatus: http.StatusBadRequest, reachesDependencies: true},
 			},
@@ -438,13 +434,11 @@ func switchFixtures() []switchFixture {
 				)
 				return &switchSubject{process: handler.Process, counter: counter}
 			},
-			// As with the token handler, there is no method check today; the
-			// switched-on GET and PUT statuses record that, not a promise.
 			requests: []switchRequest{
 				cibaValid,
-				{name: "GET", method: http.MethodGet, target: cibaUrl, openStatus: http.StatusBadRequest, reachesDependencies: true},
-				{name: "PUT", method: http.MethodPut, target: cibaUrl, contentType: switchTestFormType, body: "scope=openid&login_hint=bob&" + switchTestCredentials, openStatus: http.StatusOK, reachesDependencies: true},
-				{name: "POST JSON", method: http.MethodPost, target: cibaUrl, contentType: switchTestJsonType, body: `{"scope":"openid"}`, openStatus: http.StatusBadRequest, reachesDependencies: true},
+				{name: "GET", method: http.MethodGet, target: cibaUrl, openStatus: http.StatusMethodNotAllowed},
+				{name: "PUT", method: http.MethodPut, target: cibaUrl, contentType: switchTestFormType, body: "scope=openid&login_hint=bob&" + switchTestCredentials, openStatus: http.StatusMethodNotAllowed},
+				{name: "POST JSON", method: http.MethodPost, target: cibaUrl, contentType: switchTestJsonType, body: `{"scope":"openid"}`, openStatus: http.StatusUnsupportedMediaType},
 				{name: "unparseable form body", method: http.MethodPost, target: cibaUrl, contentType: switchTestFormType, body: "scope=%zz", openStatus: http.StatusBadRequest},
 				{name: "wrong credentials", method: http.MethodPost, target: cibaUrl, contentType: switchTestFormType, body: "scope=openid&login_hint=bob&" + switchTestWrongSecret, openStatus: http.StatusBadRequest, reachesDependencies: true},
 			},

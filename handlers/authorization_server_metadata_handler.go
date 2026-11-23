@@ -30,7 +30,7 @@ func NewAuthorizationServerMetadataHandler(discovery *DiscoveryHandler) *Authori
 
 func (h *AuthorizationServerMetadataHandler) Process(w http.ResponseWriter, r *http.Request) error {
 	if r.Method != http.MethodGet {
-		return results.NewStatusCodeResult(http.StatusMethodNotAllowed).Execute(w, r)
+		return results.NewMethodNotAllowedResult(http.MethodGet).Execute(w, r)
 	}
 	options := h.discovery.options
 	if !options.Endpoints.EnableDiscoveryEndpoint {

@@ -99,7 +99,7 @@ func (h *AuthorizeCallbackHandler) Process(w http.ResponseWriter, r *http.Reques
 		return results.NewStatusCodeResult(http.StatusNotFound).Execute(w, r)
 	}
 	if r.Method != http.MethodGet {
-		return results.NewStatusCodeResult(http.StatusMethodNotAllowed).Execute(w, r)
+		return results.NewMethodNotAllowedResult(http.MethodGet).Execute(w, r)
 	}
 	result, err := h.result(r)
 	if err != nil {
