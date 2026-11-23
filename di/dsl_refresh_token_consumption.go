@@ -45,5 +45,9 @@ func refreshTokenServiceFromProvider(p godi.Provider) services.RefreshTokenServi
 	// A refresh token records its browser session only while the grants of
 	// a session are revoked with it, see session_grant_revocation.go.
 	service.SetSessionBinding(godi.GetRequired[*ServerConfig](p).RevokeGrantsOnSessionSubjectChange())
+	// A refresh token without offline_access also records its browser
+	// session while the online refresh tokens of a session are revoked at
+	// logout, see online_refresh_token_revocation.go.
+	service.SetOnlineSessionBinding(godi.GetRequired[*ServerConfig](p).RevokeOnlineRefreshTokensOnLogout())
 	return service
 }

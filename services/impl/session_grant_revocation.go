@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/gonewx/wicket/models/contexts"
+	"github.com/gonewx/wicket/services"
 	sessionpkg "github.com/gonewx/wicket/session"
 	"github.com/gonewx/wicket/storage"
 )
@@ -122,6 +124,83 @@ func (r *SessionGrantRevoker) Revoke(ctx context.Context, sessionId, formerSubje
 	}
 	r.logger.InfoContext(ctx, "Revoked the grants of a browser session after its subject changed", attrs...)
 	return nil
+}
+
+// RevokeOnlineRefreshTokens removes the online refresh tokens bound to
+// sessionId: those whose scopes do not hold offline_access. Offline refresh
+// tokens and the other grants of the session are kept. A failure is logged as
+// one warning and returned. The removal is not cancelled with ctx. A revoker
+// without a refresh token store and an empty sessionId remove nothing.
+func (r *SessionGrantRevoker) RevokeOnlineRefreshTokens(ctx context.Context, sessionId string) error {
+	if r == nil || r.refresh == nil || sessionId == "" {
+		return nil
+	}
+
+	// A logout whose browser goes away must not leave the removal half done:
+	// it keeps the request's values but not its cancellation.
+	ctx = context.WithoutCancel(ctx)
+
+	removed, err := r.refresh.RemoveOnlineRefreshTokensBySession(ctx, sessionId)
+	if r.logger == nil {
+		return err
+	}
+	if err != nil {
+		// Only the error type is logged: a store's error text may repeat the
+		// session id it was given.
+		r.logger.WarnContext(ctx, "Revoking the online refresh tokens of a browser session failed",
+			slog.String("sessionIdPrefix", sessionIdPrefix(sessionId)),
+			slog.String("failure", fmt.Sprintf("refresh tokens (%T)", err)),
+		)
+		return err
+	}
+	r.logger.InfoContext(ctx, "Revoked the online refresh tokens of a browser session",
+		slog.String("sessionIdPrefix", sessionIdPrefix(sessionId)),
+		slog.Int("refreshTokens", removed),
+	)
+	return nil
+}
+
+// LogoutRefreshTokenRevoker removes, at logout, the online refresh tokens of
+// the browser session a logout context names. The context is checked against
+// the session store first, with the rules back-channel logout applies (see
+// verifyLogoutContext): a context that names an unknown or expired session, or
+// a subject other than the session's, revokes nothing.
+type LogoutRefreshTokenRevoker struct {
+	revoker  *SessionGrantRevoker
+	sessions sessionpkg.Store
+	clock    services.SystemClock
+	logger   *slog.Logger
+}
+
+// NewLogoutRefreshTokenRevoker returns a revoker over the given refresh token
+// and session stores.
+func NewLogoutRefreshTokenRevoker(
+	refresh storage.RefreshTokenStore,
+	sessions sessionpkg.Store,
+	clock services.SystemClock,
+	logger *slog.Logger,
+) *LogoutRefreshTokenRevoker {
+	return &LogoutRefreshTokenRevoker{
+		revoker:  NewSessionGrantRevoker(nil, nil, refresh, nil, nil, logger),
+		sessions: sessions,
+		clock:    clock,
+		logger:   logger,
+	}
+}
+
+// RevokeOnlineRefreshTokens checks the logout context against its session
+// and removes the session's online refresh tokens. A context that fails the
+// check revokes nothing and returns nil; the check logs why. A failed removal
+// is logged once by the revoker and returned.
+func (r *LogoutRefreshTokenRevoker) RevokeOnlineRefreshTokens(ctx context.Context, logout *contexts.LogoutNotificationContext) error {
+	if r == nil || logout == nil {
+		return nil
+	}
+	verified, ok := verifyLogoutContext(ctx, r.sessions, r.clock, r.logger, "end-session refresh token revocation", logout)
+	if !ok {
+		return nil
+	}
+	return r.revoker.RevokeOnlineRefreshTokens(ctx, verified.SessionId)
 }
 
 // sessionIdPrefix is the part of a session id that may be logged.

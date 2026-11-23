@@ -106,6 +106,10 @@ func (s *resourceRefreshTokenStore) RemoveRefreshTokensBySession(ctx context.Con
 	return 0, nil
 }
 
+func (s *resourceRefreshTokenStore) RemoveOnlineRefreshTokensBySession(ctx context.Context, sessionId string) (int, error) {
+	return 0, nil
+}
+
 func (s *resourceRefreshTokenStore) RemoveExpired(ctx context.Context, cutoff time.Time) (int, error) {
 	return 0, nil
 }

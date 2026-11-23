@@ -34,6 +34,9 @@ func (sentinelRefreshStore) RemoveRefreshTokensByClient(context.Context, string)
 func (sentinelRefreshStore) RemoveRefreshTokensBySession(context.Context, string) (int, error) {
 	return 0, nil
 }
+func (sentinelRefreshStore) RemoveOnlineRefreshTokensBySession(context.Context, string) (int, error) {
+	return 0, nil
+}
 func (sentinelRefreshStore) RemoveExpired(context.Context, time.Time) (int, error) {
 	return 0, storage.ErrNotFound
 }
@@ -59,6 +62,9 @@ func (failingRefreshStore) RemoveRefreshTokensByClient(context.Context, string) 
 	return 0, errors.New("store unavailable")
 }
 func (failingRefreshStore) RemoveRefreshTokensBySession(context.Context, string) (int, error) {
+	return 0, errors.New("store unavailable")
+}
+func (failingRefreshStore) RemoveOnlineRefreshTokensBySession(context.Context, string) (int, error) {
 	return 0, errors.New("store unavailable")
 }
 func (failingRefreshStore) RemoveExpired(context.Context, time.Time) (int, error) {

@@ -341,6 +341,16 @@ type RefreshTokenStore interface {
 	// but must then return an error. Context semantics are those of every
 	// other method.
 	RemoveRefreshTokensBySession(ctx context.Context, sessionId string) (int, error)
+	// RemoveOnlineRefreshTokensBySession deletes every token whose SessionId
+	// equals sessionId and whose AuthorizedScopes does not contain the exact
+	// element "offline_access", and returns how many were removed. Tokens
+	// that hold offline_access are kept; a scope that merely contains the
+	// text (such as "offline_access_extended") does not count as offline.
+	// Zero matches return (0, nil); an empty sessionId matches nothing
+	// (tokens without a session are never selected). An adapter without
+	// transactions may complete partially but must then return an error.
+	// Context semantics are those of every other method.
+	RemoveOnlineRefreshTokensBySession(ctx context.Context, sessionId string) (int, error)
 	// RemoveExpired removes tokens whose creation time plus lifetime precedes
 	// cutoff, returning how many were removed. It reclaims space only; expiry
 	// judgement remains on the core side.

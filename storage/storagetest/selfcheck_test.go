@@ -150,6 +150,19 @@ var suiteDoubles = []suiteDouble{
 		})
 	}, rejectedBy: []string{"ConcurrentUpdateSucceedsOnce"}},
 
+	// Refresh token doubles whose removal of a session's online tokens is
+	// wrong.
+	{name: "refresh-online-removal-ignores-scope", run: func(t *testing.T) {
+		RunRefreshTokenStoreSuite(t, func() storage.RefreshTokenStore {
+			return &scopeBlindOnlineRefreshTokenStore{fakeRefreshTokenStore: newFakeRefreshTokenStore()}
+		})
+	}, rejectedBy: []string{"RemoveOnlineBySessionIsolated"}},
+	{name: "refresh-online-removal-matches-offline-substring", run: func(t *testing.T) {
+		RunRefreshTokenStoreSuite(t, func() storage.RefreshTokenStore {
+			return &substringOnlineRefreshTokenStore{fakeRefreshTokenStore: newFakeRefreshTokenStore()}
+		})
+	}, rejectedBy: []string{"RemoveOnlineBySessionIsolated"}},
+
 	// An authorization code double that loses the proof binding.
 	{name: "authorization-code-drops-proof-binding", run: func(t *testing.T) {
 		RunAuthorizationCodeStoreSuite(t, func() storage.AuthorizationCodeStore {
@@ -426,6 +439,41 @@ func (s *lossyClientRegistrationStore) FindClientsByAllowedOrigin(ctx context.Co
 		s.flaw(client)
 	}
 	return clients, nil
+}
+
+// scopeBlindOnlineRefreshTokenStore removes every token of the session,
+// offline ones included.
+type scopeBlindOnlineRefreshTokenStore struct {
+	*fakeRefreshTokenStore
+}
+
+func (s *scopeBlindOnlineRefreshTokenStore) RemoveOnlineRefreshTokensBySession(ctx context.Context, sessionId string) (int, error) {
+	return s.RemoveRefreshTokensBySession(ctx, sessionId)
+}
+
+// substringOnlineRefreshTokenStore takes any scope containing the text
+// offline_access for offline, keeping tokens it should remove.
+type substringOnlineRefreshTokenStore struct {
+	*fakeRefreshTokenStore
+}
+
+func (s *substringOnlineRefreshTokenStore) RemoveOnlineRefreshTokensBySession(ctx context.Context, sessionId string) (int, error) {
+	if sessionId == "" {
+		return 0, nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	count := 0
+	for handle, token := range s.items {
+		offline := slices.ContainsFunc(token.AuthorizedScopes, func(scope string) bool {
+			return strings.Contains(scope, "offline_access")
+		})
+		if token.SessionId == sessionId && !offline {
+			delete(s.items, handle)
+			count++
+		}
+	}
+	return count, nil
 }
 
 // noopSessionRemovalDeviceFlowStore removes nothing by session.

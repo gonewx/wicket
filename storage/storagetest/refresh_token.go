@@ -444,6 +444,43 @@ func RunRefreshTokenStoreSuite(t *testing.T, newStore func() storage.RefreshToke
 		count, err = store.RemoveRefreshTokensBySession(context.Background(), "session-1")
 		expectRemovedCount(t, count, err, 0)
 	})
+	mustCase(t, "RemoveOnlineBySessionIsolated", func(t *testing.T) {
+		t.Parallel()
+		store := newStore()
+		seeds := []struct {
+			handle, sessionId string
+			scopes            []string
+		}{
+			{"online", "session-1", []string{"openid"}},
+			{"online-extended", "session-1", []string{"openid", "offline_access_extended"}},
+			{"online-nil-scopes", "session-1", nil},
+			{"online-empty-scopes", "session-1", []string{}},
+			{"offline", "session-1", []string{"openid", "offline_access"}},
+			{"other-session", "session-2", []string{"openid"}},
+			{"no-session", "", []string{"openid"}},
+		}
+		for _, seed := range seeds {
+			token := newRefreshToken("client-a")
+			token.SessionId = seed.sessionId
+			token.AuthorizedScopes = seed.scopes
+			if err := store.StoreRefreshToken(context.Background(), seed.handle, token); err != nil {
+				t.Fatalf("store %s: %v", seed.handle, err)
+			}
+		}
+		count, err := store.RemoveOnlineRefreshTokensBySession(context.Background(), "session-1")
+		expectRemovedCount(t, count, err, 4)
+		for _, handle := range []string{"online", "online-extended", "online-nil-scopes", "online-empty-scopes"} {
+			_, err := store.GetRefreshToken(context.Background(), handle)
+			expectNotFound(t, err)
+		}
+		for _, handle := range []string{"offline", "other-session", "no-session"} {
+			if _, err := store.GetRefreshToken(context.Background(), handle); err != nil {
+				t.Fatalf("token %s outside the online tokens of the session removed: %v", handle, err)
+			}
+		}
+		count, err = store.RemoveOnlineRefreshTokensBySession(context.Background(), "session-1")
+		expectRemovedCount(t, count, err, 0)
+	})
 	mustCase(t, "ScopedRemoveEmptyArgumentMatchesNothing", func(t *testing.T) {
 		t.Parallel()
 		store := newStore()
@@ -455,6 +492,8 @@ func RunRefreshTokenStoreSuite(t *testing.T, newStore func() storage.RefreshToke
 		count, err := store.RemoveRefreshTokensByClient(context.Background(), "")
 		expectRemovedCount(t, count, err, 0)
 		count, err = store.RemoveRefreshTokensBySession(context.Background(), "")
+		expectRemovedCount(t, count, err, 0)
+		count, err = store.RemoveOnlineRefreshTokensBySession(context.Background(), "")
 		expectRemovedCount(t, count, err, 0)
 		if _, err := store.GetRefreshToken(context.Background(), "blank"); err != nil {
 			t.Fatalf("token with empty fields removed by empty argument: %v", err)
@@ -486,6 +525,8 @@ func RunRefreshTokenStoreSuite(t *testing.T, newStore func() storage.RefreshToke
 			_, _ = store.RemoveRefreshTokensBySession(context.Background(), "session-1")
 			_ = store.StoreRefreshToken(context.Background(), "handle-2", token)
 			_, _ = store.RemoveRefreshTokensByClient(context.Background(), "client-a")
+			_ = store.StoreRefreshToken(context.Background(), "handle-3", token)
+			_, _ = store.RemoveOnlineRefreshTokensBySession(context.Background(), "session-1")
 		})
 	})
 	cfg.maybeAssertConformsTo(t, "ConformsToCredential", newStore())

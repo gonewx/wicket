@@ -19,6 +19,8 @@ import (
 	"github.com/gonewx/wicket/replay"
 	"github.com/gonewx/wicket/responses"
 	"github.com/gonewx/wicket/services"
+	services_impl "github.com/gonewx/wicket/services/impl"
+	sessionpkg "github.com/gonewx/wicket/session"
 	"github.com/gonewx/wicket/storage"
 	"github.com/gonewx/wicket/utils"
 	"github.com/gonewx/wicket/validators"
@@ -358,8 +360,12 @@ func newEndSessionHandlerFromProvider(p godi.Provider) *handlers.EndSessionHandl
 	)
 }
 
+// newEndSessionCallbackHandlerFromProvider builds the end-session callback
+// handler. The revocation of online refresh tokens at logout is read here,
+// per resolution, because the host declares it after the container is built;
+// the stores are resolved only when it is in effect.
 func newEndSessionCallbackHandlerFromProvider(p godi.Provider) *handlers.EndSessionCallbackHandler {
-	return handlers.NewEndSessionCallbackHandler(
+	handler := handlers.NewEndSessionCallbackHandler(
 		godi.GetRequired[validators.EndSessionRequestValidator](p),
 		godi.GetRequired[services.BackchannelLogoutService](p),
 		godi.GetRequired[storage.MessageStore[models_contexts.LogoutNotificationContext]](p),
@@ -367,4 +373,13 @@ func newEndSessionCallbackHandlerFromProvider(p godi.Provider) *handlers.EndSess
 		godi.GetRequired[*config_options.WicketOptions](p),
 		godi.GetRequired[*slog.Logger](p),
 	)
+	if godi.GetRequired[*ServerConfig](p).RevokeOnlineRefreshTokensOnLogout() {
+		handler.SetOnlineRefreshTokenRevoker(services_impl.NewLogoutRefreshTokenRevoker(
+			godi.GetRequired[storage.RefreshTokenStore](p),
+			godi.GetRequired[sessionpkg.Store](p),
+			godi.GetRequired[services.SystemClock](p),
+			godi.GetRequired[*slog.Logger](p),
+		))
+	}
+	return handler
 }
