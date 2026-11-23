@@ -608,3 +608,84 @@ func TestLogin_denied_by_host_for_anonymous_user_should_return_access_denied_to_
 		})
 	}
 }
+
+// DW-416: an authenticated user sent back to the login page by prompt=login or
+// max_age=0 who cancels there, refused by the host via
+// InteractionService.DenyAuthorization, must surface access_denied to the
+// client, even though the client needs no consent.
+func TestLogin_denied_by_host_for_authenticated_user_should_return_access_denied_to_client(t *testing.T) {
+	stages := map[string]url.Values{
+		"prompt_login": {"prompt": {"login"}},
+		"max_age_0":    {"max_age": {"0"}},
+	}
+	storeTypes := []string{"nil", "query_string"}
+	for stageName, extra := range stages {
+		for _, storeType := range storeTypes {
+			t.Run(stageName+"/"+storeType, func(t *testing.T) {
+				a := require.New(t)
+				ti := newConsentTests()
+
+				if storeType == "query_string" {
+					ti.mockPipeline.AuthorizationParametersMessageStore = test_common.NewQueryStringAuthorizationParametersMessageStore()
+				}
+
+				a.NoError(ti.mockPipeline.Login("bob"))
+				ti.mockPipeline.LoginDenied = true
+				ti.mockPipeline.BrowserClient.AllowAutoRedirect = false
+
+				routePath, err := ti.mockPipeline.CreateAuthorizeUrl(
+					&integration_common.AuthorizeUrl{
+						ClientId:     "client1",
+						ResponseType: "id_token token",
+						Scope:        "openid profile",
+						RedirectUri:  "https://client1/callback",
+						State:        "123_state",
+						Nonce:        "123_nonce",
+						Extra:        extra,
+					},
+				)
+				a.NoError(err)
+
+				// authorize -> login page despite the session
+				response, err := ti.mockPipeline.BrowserClient.Get(routePath.String())
+				a.NoError(err)
+				a.Equal(http.StatusFound, response.StatusCode)
+				loginLocation := response.Header.Get("Location")
+				a.True(strings.HasPrefix(loginLocation, ti.mockPipeline.TestServer.URL+integration_common.LoginPage), loginLocation)
+
+				// login page cancels -> callback
+				response, err = ti.mockPipeline.BrowserClient.Get(loginLocation)
+				a.NoError(err)
+				a.True(ti.mockPipeline.LoginWasCalled)
+				a.NotNil(ti.mockPipeline.LoginRequest)
+				a.False(ti.mockPipeline.LoginDenied)
+				a.Equal(http.StatusFound, response.StatusCode)
+				written := consentMessageSetCookie(response)
+				a.NotNil(written)
+				location := response.Header.Get("Location")
+				a.True(strings.HasPrefix(location, "/connect/authorize/callback"), location)
+
+				// callback -> client with the refusal, no tokens
+				response, err = ti.mockPipeline.BrowserClient.Get(ti.mockPipeline.TestServer.URL + location)
+				a.NoError(err)
+				a.Equal(http.StatusFound, response.StatusCode)
+				location = response.Header.Get("Location")
+				a.True(strings.HasPrefix(location, "https://client1/callback"), location)
+
+				u, err := url.Parse(location)
+				a.NoError(err)
+				fragments, _ := url.ParseQuery(u.Fragment)
+				a.Equal("access_denied", fragments.Get("error"))
+				a.Equal("123_state", fragments.Get("state"))
+				a.Empty(fragments.Get("id_token"))
+				a.Empty(fragments.Get("access_token"))
+				a.Empty(fragments.Get("code"))
+
+				cleared := consentMessageSetCookie(response)
+				a.NotNil(cleared)
+				a.Equal(written.Name, cleared.Name)
+				a.True(cleared.Expires.Before(time.Now()), "callback Set-Cookie must delete the consent message cookie")
+			})
+		}
+	}
+}

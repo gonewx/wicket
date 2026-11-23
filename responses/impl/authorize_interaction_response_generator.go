@@ -84,21 +84,24 @@ func NewAuthorizeInteractionResponseGenerator(
 // while one is served, see ServeAccountCreation. While the requested acr
 // values are enforced, a session that does not satisfy them is sent to the
 // login page once before the request is refused, see RequireRequestedAcr.
-// An unauthenticated user whose interaction was refused with an error, such as
-// a login page cancelled through InteractionService.DenyAuthorization, gets
-// that error back instead of the login page; prompt=none returns the same
-// error. An authenticated user's answer is judged by HandleConsent as before.
+// Any answer that does not grant the request (consent.Granted() is false), such
+// as a login page cancelled through InteractionService.DenyAuthorization or a
+// consent page submitted without scopes, is returned to the client as an error
+// before the login stage runs, whether or not the user is authenticated, the
+// client requires consent, or the request carries prompt (none and login
+// included) or max_age: the answer's error with its description, or
+// access_denied when it carries none. A granted answer, or no answer, goes
+// through the login and consent stages as before.
 func (g *AuthorizeInteractionResponseGenerator) Handle(ctx context.Context, req *validators_models.ValidatedAuthorizeRequest, consent *messages.ConsentResponse) *responses_models.InteractionResponse {
 	if creation := g.handleAccountCreation(req); creation != nil {
 		return creation
 	}
-	// DW-414: the login stage would answer an unauthenticated subject with the
-	// login page and the refusal recorded for it would never reach the client.
-	if consent != nil && !consent.Granted() && consent.Error != nil && !extensions.ClaimsPrincipalIsAuthenticated(req.Subject) {
-		return &responses_models.InteractionResponse{
-			Error:            consentAuthorizationError(*consent.Error),
-			ErrorDescription: consent.ErrorDescription,
-		}
+	// DW-416: a refusal must reach the client whatever the login stage would
+	// demand; otherwise a re-authentication (prompt=login, max_age) cancelled by
+	// an authenticated user would be granted for a client that needs no consent,
+	// or loop back to the login page.
+	if consent != nil && !consent.Granted() {
+		return deniedConsentResponse(consent)
 	}
 	loginHandler := g.loginHandler
 	if loginHandler == nil {
@@ -230,15 +233,7 @@ func (g *AuthorizeInteractionResponseGenerator) HandleConsent(ctx context.Contex
 	req.WasConsentShown = true
 
 	if !consent.Granted() {
-		// A page-supplied error travels back to the client as-is; a plain
-		// denial (no scopes granted, no error set) maps to access_denied.
-		if consent.Error != nil {
-			return &responses_models.InteractionResponse{
-				Error:            consentAuthorizationError(*consent.Error),
-				ErrorDescription: consent.ErrorDescription,
-			}
-		}
-		return &responses_models.InteractionResponse{Error: wicket.AuthorizeErrorsAccessDenied}
+		return deniedConsentResponse(consent)
 	}
 
 	for _, required := range req.ValidatedResources.GetRequiredScopeValues() {
@@ -277,6 +272,20 @@ func (g *AuthorizeInteractionResponseGenerator) subjectActive(req *validators_mo
 // sessionAge is the elapsed time since the subject last authenticated.
 func (g *AuthorizeInteractionResponseGenerator) sessionAge(req *validators_models.ValidatedAuthorizeRequest) time.Duration {
 	return g.clock.Now().Sub(extensions.GetAuthenticationTime(req.Subject))
+}
+
+// deniedConsentResponse is the error response for an answer that does not grant
+// the request. A page-supplied error travels back to the client as-is with its
+// description; a plain denial (no scopes granted, no error set) maps to
+// access_denied.
+func deniedConsentResponse(consent *messages.ConsentResponse) *responses_models.InteractionResponse {
+	if consent.Error != nil {
+		return &responses_models.InteractionResponse{
+			Error:            consentAuthorizationError(*consent.Error),
+			ErrorDescription: consent.ErrorDescription,
+		}
+	}
+	return &responses_models.InteractionResponse{Error: wicket.AuthorizeErrorsAccessDenied}
 }
 
 // consentAuthorizationError maps an interaction authorization error onto the
