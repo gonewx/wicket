@@ -4,6 +4,7 @@
 package impl
 
 import (
+	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/hmac"
@@ -337,5 +338,147 @@ func TestAsymmetricRequestObjectSigningAlgorithms(t *testing.T) {
 	got[0] = "HS256"
 	if AsymmetricRequestObjectSigningAlgorithms()[0] != "RS256" {
 		t.Fatal("the returned list aliases the table")
+	}
+}
+
+func TestHighSecurityProfileSigningAlgorithms(t *testing.T) {
+	got := HighSecurityProfileSigningAlgorithms()
+	if !slices.Equal(got, []string{"PS256", "ES256"}) {
+		t.Fatalf("algorithms = %v", got)
+	}
+	got[0] = "RS256"
+	if HighSecurityProfileSigningAlgorithms()[0] != "PS256" {
+		t.Fatal("the returned list aliases the table")
+	}
+	if !slices.Equal(NewHighSecurityProfileRequestObjectValidator(nil).Algorithms(), []string{"PS256", "ES256"}) {
+		t.Fatal("the profile validator accepts other algorithms")
+	}
+	if !slices.Equal(NewAsymmetricRequestObjectValidator(nil).Algorithms(), AsymmetricRequestObjectSigningAlgorithms()) {
+		t.Fatal("the asymmetric validator no longer accepts the nine algorithms")
+	}
+}
+
+func TestHighSecurityProfileRequestObjectValidatorAlgorithms(t *testing.T) {
+	keys := newRequestObjectKeys(t, true)
+	ec384, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ec384Public, err := jwk.Import(ec384.Public())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = ec384Public.Set(jwk.KeyIDKey, "ec384")
+	client := keys.client()
+	client.ClientSecrets = append(client.ClientSecrets, jsonWebKeySecret(t, ec384Public))
+
+	cases := []struct {
+		name      string
+		algorithm jwa.SignatureAlgorithm
+		key       any
+		kid       string
+		accepted  bool
+	}{
+		{"PS256", jwa.PS256(), keys.rsa, "rsa", true},
+		{"ES256", jwa.ES256(), keys.ec, "ec", true},
+		{"RS256", jwa.RS256(), keys.rsa, "rsa", false},
+		{"PS384", jwa.PS384(), keys.rsa, "rsa", false},
+		{"ES384", jwa.ES384(), ec384, "ec384", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			token := signedRequestObject(t, tc.algorithm, tc.key, tc.kid)
+			// The nine-algorithm decorator accepts every case, so a refusal
+			// below is the narrowing's doing.
+			if result, err := validateRequestObject(NewAsymmetricRequestObjectValidator(newInnerRequestObjectValidator()), client, token); err != nil || result == nil || result.Error != nil {
+				t.Fatalf("asymmetric decorator = %v, %v; want acceptance", result, err)
+			}
+			result, err := validateRequestObject(NewHighSecurityProfileRequestObjectValidator(newInnerRequestObjectValidator()), client, token)
+			if tc.accepted {
+				if err != nil || result == nil || result.Error != nil {
+					t.Fatalf("Validate = %v, %v; want acceptance", result, err)
+				}
+				return
+			}
+			if err == nil || result != nil {
+				t.Fatalf("Validate = %v, %v; want (nil, error)", result, err)
+			}
+			counting := &countingRequestObjectValidator{}
+			_, _ = validateRequestObject(NewHighSecurityProfileRequestObjectValidator(counting), client, token)
+			if counting.calls != 0 {
+				t.Fatal("a refused header algorithm reached the wrapped validator")
+			}
+		})
+	}
+}
+
+// rs256UnderPS256Header declares PS256 in its header but carries an RS256
+// (PKCS #1 v1.5) signature.
+func rs256UnderPS256Header(t *testing.T, key *rsa.PrivateKey, kid string) string {
+	t.Helper()
+	header := map[string]any{"alg": "PS256", "typ": "JWT", "kid": kid}
+	claims := map[string]any{
+		"iss":       requestObjectTestClient,
+		"aud":       requestObjectTestIssuer,
+		"exp":       time.Now().Add(time.Minute).Unix(),
+		"client_id": requestObjectTestClient,
+		"scope":     "openid",
+	}
+	input := rawSegment(t, header) + "." + rawSegment(t, claims)
+	digest := sha256.Sum256([]byte(input))
+	signature, err := rsa.SignPKCS1v15(rand.Reader, key, crypto.SHA256, digest[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return input + "." + base64.RawURLEncoding.EncodeToString(signature)
+}
+
+// TestHighSecurityProfileRequestObjectValidatorWithholdsForeignAlgorithmKeys
+// covers the alg drift: a key naming RS256 is used with RS256 whatever the
+// PS256 header says, so the profile withholds it.
+func TestHighSecurityProfileRequestObjectValidatorWithholdsForeignAlgorithmKeys(t *testing.T) {
+	private, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	public, err := jwk.Import(private.Public())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = public.Set(jwk.KeyIDKey, "rsa")
+	_ = public.Set(jwk.AlgorithmKey, jwa.RS256())
+	client := storage_models.NewClient()
+	client.ClientId = requestObjectTestClient
+	client.ClientSecrets = []*storage_models.Secret{jsonWebKeySecret(t, public)}
+	token := rs256UnderPS256Header(t, private, "rsa")
+
+	if result, err := validateRequestObject(NewAsymmetricRequestObjectValidator(newInnerRequestObjectValidator()), client, token); err != nil || result == nil || result.Error != nil {
+		t.Fatalf("asymmetric decorator = %v, %v; want acceptance, otherwise the drift case proves nothing", result, err)
+	}
+	if result, err := validateRequestObject(NewHighSecurityProfileRequestObjectValidator(newInnerRequestObjectValidator()), client, token); err == nil && result != nil && result.Error == nil {
+		t.Fatal("the profile decorator accepted an RS256 signature under a PS256 header")
+	}
+
+	counting := &countingRequestObjectValidator{}
+	if _, err := validateRequestObject(NewHighSecurityProfileRequestObjectValidator(counting), client, token); err != nil {
+		t.Fatalf("Validate: %v", err)
+	}
+	if len(counting.clients) != 1 || len(counting.clients[0].ClientSecrets) != 0 {
+		t.Fatal("the key naming RS256 reached the wrapped validator")
+	}
+
+	// A key naming PS256, and one naming no algorithm, are kept.
+	for _, algorithm := range []jwa.SignatureAlgorithm{jwa.PS256(), {}} {
+		kept, err := jwk.Import(private.Public())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if algorithm.String() != "" {
+			_ = kept.Set(jwk.AlgorithmKey, algorithm)
+		}
+		secrets := []*storage_models.Secret{jsonWebKeySecret(t, kept)}
+		if got := withoutForeignAlgorithmKeys(secrets, HighSecurityProfileSigningAlgorithms()); len(got) != 1 {
+			t.Fatalf("key naming %q withheld", algorithm.String())
+		}
 	}
 }

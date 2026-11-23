@@ -4,6 +4,7 @@
 package di
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"strings"
@@ -24,11 +25,15 @@ import (
 // UserInteraction.ConsentAnswerLifetime to five minutes unless the host set
 // a positive lifetime. Features that need host seams
 // (pushed authorization, DPoP, private_key_jwt, mutual TLS) are not enabled
-// by the profile; Freeze reports every missing one at once.
+// by the profile; Freeze reports every missing one at once, together with
+// every server signing credential whose algorithm the profile does not
+// accept.
 
 // highSecurityProfileSigningAlgorithms are the signature algorithms the
-// profile accepts for client assertions and DPoP proofs.
-var highSecurityProfileSigningAlgorithms = []string{"PS256", "ES256"}
+// profile accepts for client assertions, DPoP proofs, request objects and
+// the server's own signing credentials. validators_impl holds the single
+// source.
+var highSecurityProfileSigningAlgorithms = validators_impl.HighSecurityProfileSigningAlgorithms()
 
 // highSecurityProfileRequestUriLifetimeLimit is the pushed authorization
 // request_uri lifetime the effective server lifetime must stay below.
@@ -46,8 +51,11 @@ const highSecurityProfileConsentAnswerLifetime = 5 * time.Minute
 // needs client authentication, browser redirects use 303, the authorization
 // response carries iss, a consent answer expires five minutes after it was
 // recorded unless the host set a positive UserInteraction.ConsentAnswerLifetime,
-// and private_key_jwt assertions and DPoP proofs are
-// accepted only with PS256 or ES256 among the configured algorithms; it also
+// private_key_jwt assertions and DPoP proofs are
+// accepted only with PS256 or ES256 among the configured algorithms, request
+// objects (authorization, pushed authorization and CIBA) only with PS256 or
+// ES256, and discovery advertises only those two under the ID token, request
+// object, CIBA request and introspection signing algorithm keys; it also
 // enables data protection (see EnableDataProtection), with a random key and a
 // warning when the host set none, and it revokes the online refresh tokens
 // of a browser session at logout (see SetRevokeOnlineRefreshTokensOnLogout);
@@ -60,7 +68,14 @@ const highSecurityProfileConsentAnswerLifetime = 5 * time.Minute
 // (an injected registry or AllowInMemoryReplayRegistryFallback), which the
 // jti replay check of CIBA request objects needs; it also fails for a client
 // of the static list that conflicts with the profile; a client of an injected
-// store that conflicts is treated as an invalid client on read.
+// store that conflicts is treated as an invalid client on read. Freeze also
+// fails for every server signing credential outside PS256 and ES256: with
+// automatic key management enabled, every algorithm of
+// KeyManagement.AllowedAlgorithms outside them (the key manager cannot create
+// PS256 keys, so set AllowedAlgorithms and DefaultAlgorithm to ES256);
+// otherwise every credential of the injected signing credential stores, read
+// once at Freeze, outside them, and every store that fails to answer. A
+// credential the host store hands out after Freeze is not checked again.
 func (c *ServerConfig) EnableHighSecurityProfile() {
 	if c.frozen {
 		panic("EnableHighSecurityProfile must not be called after Freeze")
@@ -155,6 +170,7 @@ func (c *ServerConfig) highSecurityProfileDeficiencies() []string {
 	if c.DPoPEnabled() && len(c.DPoPOptions().SigningAlgorithms) == 0 {
 		missing = append(missing, "DPoP accepts neither PS256 nor ES256")
 	}
+	missing = append(missing, c.highSecurityProfileSigningCredentialDeficiencies()...)
 	for _, client := range c.Clients() {
 		if client == nil {
 			continue
@@ -168,6 +184,57 @@ func (c *ServerConfig) highSecurityProfileDeficiencies() []string {
 		}
 	}
 	return missing
+}
+
+// highSecurityProfileSigningCredentialDeficiencies lists the server signing
+// material the profile does not accept, from the source the key material
+// service signs with: the automatic key manager when a bound WicketOptions
+// enables it, the injected signing credential stores otherwise. A store
+// error is reported by store position only; neither the error text nor any
+// key material reaches the message.
+func (c *ServerConfig) highSecurityProfileSigningCredentialDeficiencies() []string {
+	var missing []string
+	if keyManagement := c.boundEnabledKeyManagement(); len(keyManagement) > 0 {
+		for _, options := range keyManagement {
+			for _, algorithm := range options.AllowedAlgorithms {
+				if !slices.Contains(highSecurityProfileSigningAlgorithms, algorithm) {
+					missing = append(missing, fmt.Sprintf("automatic key management allows the signing algorithm %s, which is neither PS256 nor ES256", algorithm))
+				}
+			}
+		}
+		return missing
+	}
+	for index, store := range c.SigningCredentialStores() {
+		if store == nil {
+			continue
+		}
+		credentials, err := store.GetSigningCredentials(context.Background())
+		if err != nil {
+			missing = append(missing, fmt.Sprintf("signing credential store %d could not be read to check its algorithm", index))
+			continue
+		}
+		if credentials == nil {
+			continue
+		}
+		if !slices.Contains(highSecurityProfileSigningAlgorithms, credentials.Algorithm) {
+			missing = append(missing, fmt.Sprintf("the signing credential of store %d uses the algorithm %q, which is neither PS256 nor ES256", index, credentials.Algorithm))
+		}
+	}
+	return missing
+}
+
+// boundEnabledKeyManagement returns the key management options of every
+// bound WicketOptions value that enables automatic key management.
+func (c *ServerConfig) boundEnabledKeyManagement() []*config_options.KeyManagementOptions {
+	c.highSecurityProfileOptionsMu.Lock()
+	defer c.highSecurityProfileOptionsMu.Unlock()
+	var enabled []*config_options.KeyManagementOptions
+	for _, options := range c.highSecurityProfileOptions {
+		if options != nil && options.KeyManagement != nil && options.KeyManagement.Enabled && !slices.Contains(enabled, options.KeyManagement) {
+			enabled = append(enabled, options.KeyManagement)
+		}
+	}
+	return enabled
 }
 
 // requireHighSecurityProfile panics with every deficiency of the enabled

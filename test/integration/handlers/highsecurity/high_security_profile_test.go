@@ -30,6 +30,7 @@ import (
 	"time"
 
 	"github.com/gonewx/godi"
+	"github.com/lestrrat-go/jwx/v3/jwa"
 
 	"github.com/gonewx/wicket"
 	"github.com/gonewx/wicket/clientassertion"
@@ -230,6 +231,8 @@ func prepare(t *testing.T, o sceneOptions) *scene {
 	cfg.SetReplayRegistry(replay.NewMemoryRegistry())
 	cfg.EnableDPoP(dpop.Options{})
 	cfg.EnablePrivateKeyJwt(clientassertion.Options{})
+	// The profile accepts only PS256 and ES256 signing credentials.
+	s.pipeline.DeveloperSigningAlgorithm = jwa.PS256()
 	if o.configure != nil {
 		o.configure(s.pipeline)
 	}
@@ -765,6 +768,8 @@ var narrowedDiscoveryKeys = []string{
 	wicket.DiscoveryTokenEndpointAuthSigningAlgorithmsSupported,
 	wicket.DiscoveryDPoPSigningAlgValuesSupported,
 	wicket.DiscoveryRequestObjectSigningAlgorithmsSupported,
+	wicket.DiscoveryIdTokenSigningAlgorithmsSupported,
+	wicket.DiscoveryIntrospectionSigningAlgValuesSupported,
 }
 
 func strings_(value any) []string {
@@ -864,6 +869,9 @@ func TestHighSecurityProfileDiscovery(t *testing.T) {
 		wicket.DiscoveryTokenEndpointAuthSigningAlgorithmsSupported: algorithms,
 		wicket.DiscoveryDPoPSigningAlgValuesSupported:               algorithms,
 		wicket.DiscoveryRequestObjectSigningAlgorithmsSupported:     append(slices.Clone(algorithms), "HS256", "HS384", "HS512"),
+		// The scene signs with a PS256 developer credential.
+		wicket.DiscoveryIdTokenSigningAlgorithmsSupported:      []any{"PS256"},
+		wicket.DiscoveryIntrospectionSigningAlgValuesSupported: []any{"PS256"},
 	}
 	if len(baseline) != len(narrowedDiscoveryKeys) {
 		t.Fatalf("baseline covers %d of %d narrowed entries", len(baseline), len(narrowedDiscoveryKeys))
@@ -876,8 +884,32 @@ func TestHighSecurityProfileDiscovery(t *testing.T) {
 	if _, present := off[cibaAlgorithmsKey]; present {
 		t.Fatalf("profile off advertises %s: %v", cibaAlgorithmsKey, off[cibaAlgorithmsKey])
 	}
-	if got := strings_(on[cibaAlgorithmsKey]); !slices.Equal(got, strings_(algorithms)) {
-		t.Fatalf("%s = %v, want %v", cibaAlgorithmsKey, got, algorithms)
+	if got := strings_(on[cibaAlgorithmsKey]); !slices.Equal(got, []string{"PS256", "ES256"}) {
+		t.Fatalf("%s = %v, want [PS256 ES256]", cibaAlgorithmsKey, got)
+	}
+	// Every signing algorithm key advertises PS256 and ES256 only.
+	for _, key := range []string{
+		wicket.DiscoveryIdTokenSigningAlgorithmsSupported,
+		wicket.DiscoveryRequestObjectSigningAlgorithmsSupported,
+		cibaAlgorithmsKey,
+		wicket.DiscoveryIntrospectionSigningAlgValuesSupported,
+	} {
+		value, present := on[key]
+		if !present {
+			continue
+		}
+		list := strings_(value)
+		if len(list) == 0 {
+			t.Fatalf("%s advertised empty: %v", key, value)
+		}
+		for _, algorithm := range list {
+			if algorithm != "PS256" && algorithm != "ES256" {
+				t.Fatalf("%s advertises %s", key, algorithm)
+			}
+		}
+	}
+	if got := strings_(on[wicket.DiscoveryRequestObjectSigningAlgorithmsSupported]); !slices.Equal(got, []string{"PS256", "ES256"}) {
+		t.Fatalf("request_object_signing_alg_values_supported = %v, want [PS256 ES256]", got)
 	}
 	if on[wicket.DiscoveryAuthorizationResponseIssParameterSupported] != true {
 		t.Fatalf("authorization_response_iss_parameter_supported %v", on[wicket.DiscoveryAuthorizationResponseIssParameterSupported])
@@ -920,4 +952,93 @@ func TestHighSecurityProfileDiscovery(t *testing.T) {
 			t.Fatalf("metadata %s = %v, discovery %v", key, metadata[key], on[key])
 		}
 	}
+}
+
+// jsonWebKeySecret turns a public JWK into a client secret that verifies
+// request objects.
+func jsonWebKeySecret(t *testing.T, jwk map[string]any, kid string) *storage_models.Secret {
+	t.Helper()
+	jwk["kid"] = kid
+	raw, err := json.Marshal(jwk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret := storage_models.NewSecret()
+	secret.Type = wicket.SecretTypesJsonWebKey
+	secret.Value = string(raw)
+	return secret
+}
+
+// requestObjectClaims are the claims of a pushed request object of
+// fapiClient.
+func (s *scene) requestObjectClaims() map[string]any {
+	return map[string]any{
+		"iss": fapiClient, "aud": s.issuer, "client_id": fapiClient,
+		"response_type": "code", "scope": "openid", "redirect_uri": redirectUriOf(fapiClient),
+		"state": "state", "nonce": "nonce",
+		"code_challenge": codeChallenge(), "code_challenge_method": "S256",
+		"nbf": time.Now().Unix(), "exp": time.Now().Add(time.Minute).Unix(),
+	}
+}
+
+// TestHighSecurityProfileNarrowsRequestObjectAlgorithms pushes a request
+// object signed with RS256, which asymmetric request objects alone accept:
+// the push succeeds with the profile off and is refused without a
+// request_uri with the profile on, where an ES256 request object is still
+// accepted.
+func TestHighSecurityProfileNarrowsRequestObjectAlgorithms(t *testing.T) {
+	t.Parallel()
+	for _, profileOn := range []bool{false, true} {
+		name := "profile off"
+		if profileOn {
+			name = "profile on"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			requestKey := newRsaKey(t)
+			ecRequestKey := newKey(t)
+			s := newScene(t, sceneOptions{
+				profileOff: !profileOn,
+				clients: func(assertionKey ecKey) []*storage_models.Client {
+					client := compliantClient(fapiClient, assertionKey)
+					client.ClientSecrets = append(client.ClientSecrets,
+						jsonWebKeySecret(t, requestKey.jwk(), "ro-rsa"),
+						jsonWebKeySecret(t, ecRequestKey.jwk(), "ro-ec"))
+					return []*storage_models.Client{client}
+				},
+				configure: func(p *integration_common.WicketPipeline) {
+					p.Root.ServerConfig().RequireAsymmetricRequestObjects()
+				},
+			})
+
+			rs256 := requestKey.sign(t, map[string]any{"kid": "ro-rsa", "typ": "oauth-authz-req+jwt"}, s.requestObjectClaims())
+			r := s.push(s.authenticate(fapiClient, url.Values{wicket.AuthorizeRequestRequest: {rs256}}))
+			if profileOn {
+				if r.status != http.StatusBadRequest || r.field("error") != "invalid_request_object" || r.field("request_uri") != "" {
+					t.Fatalf("RS256 request object push: status %d body %v, want invalid_request_object", r.status, r.body)
+				}
+			} else if r.status != http.StatusCreated || r.field("request_uri") == "" {
+				t.Fatalf("RS256 request object push: status %d body %v, want 201", r.status, r.body)
+			}
+
+			es256 := ecRequestKey.sign(t, map[string]any{"alg": "ES256", "kid": "ro-ec", "typ": "oauth-authz-req+jwt"}, s.requestObjectClaims())
+			r = s.push(s.authenticate(fapiClient, url.Values{wicket.AuthorizeRequestRequest: {es256}}))
+			if r.status != http.StatusCreated || r.field("request_uri") == "" {
+				t.Fatalf("ES256 request object push: status %d body %v, want 201", r.status, r.body)
+			}
+		})
+	}
+}
+
+// TestHighSecurityProfileRefusesRS256SigningCredentials assembles the
+// compliant scene with an RS256 server signing credential: Freeze refuses
+// it with the profile on and accepts it with the profile off.
+func TestHighSecurityProfileRefusesRS256SigningCredentials(t *testing.T) {
+	t.Parallel()
+	rs256 := func(p *integration_common.WicketPipeline) { p.DeveloperSigningAlgorithm = jwa.RS256() }
+	text := initializePanic(t, sceneOptions{configure: rs256})
+	if !strings.HasPrefix(text, "high security profile cannot be served: ") || !strings.Contains(text, `uses the algorithm "RS256"`) {
+		t.Fatalf("panic %q", text)
+	}
+	newScene(t, sceneOptions{profileOff: true, configure: rs256})
 }

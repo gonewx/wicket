@@ -82,15 +82,20 @@ func withClientCredentialsAuthentication(p godi.Provider, inner validators.Clien
 
 // jwtRequestValidatorFromProvider yields the request object validator,
 // wrapped by the asymmetric request object decorator while that option is
-// declared.
+// declared. While the high security profile is enabled the decorator accepts
+// only PS256 and ES256.
 func jwtRequestValidatorFromProvider(p godi.Provider) validators.JwtRequestValidator {
 	inner := validators_impl.NewJwtRequestValidator(
 		godi.GetRequired[*config_options.WicketOptions](p),
 		godi.GetRequired[services.IssuerNameService](p),
 		godi.GetRequired[*slog.Logger](p),
 	)
-	if cfg, ok := godi.Get[*ServerConfig](p); !ok || !cfg.AsymmetricRequestObjectsRequired() {
+	cfg, ok := godi.Get[*ServerConfig](p)
+	if !ok || !cfg.AsymmetricRequestObjectsRequired() {
 		return inner
+	}
+	if cfg.HighSecurityProfileEnabled() {
+		return validators_impl.NewHighSecurityProfileRequestObjectValidator(inner)
 	}
 	return validators_impl.NewAsymmetricRequestObjectValidator(inner)
 }

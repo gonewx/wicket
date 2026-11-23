@@ -4,6 +4,8 @@
 package di
 
 import (
+	"context"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -17,8 +19,12 @@ import (
 	"github.com/gonewx/wicket/dpop"
 	"github.com/gonewx/wicket/pushedauth"
 	"github.com/gonewx/wicket/replay"
+	"github.com/gonewx/wicket/storage"
 	storage_memory "github.com/gonewx/wicket/storage/memory"
 	storage_models "github.com/gonewx/wicket/storage/models"
+	"github.com/gonewx/wicket/tokens"
+	"github.com/gonewx/wicket/validators"
+	validators_impl "github.com/gonewx/wicket/validators/impl"
 )
 
 // highSecurityRoot returns a root whose configuration carries the seams of
@@ -290,4 +296,143 @@ func TestHighSecurityProfileFreezeRequirements(t *testing.T) {
 			t.Fatalf("panic text %q", text)
 		}
 	})
+}
+
+// fixedSigningCredentialStore hands out one signing credential, or fails.
+type fixedSigningCredentialStore struct {
+	credential *tokens.SigningCredentials
+	err        error
+}
+
+func (s fixedSigningCredentialStore) GetSigningCredentials(context.Context) (*tokens.SigningCredentials, error) {
+	return s.credential, s.err
+}
+
+func signingCredentialOf(algorithm string) *tokens.SigningCredentials {
+	return &tokens.SigningCredentials{Algorithm: algorithm, Kid: "k-" + algorithm}
+}
+
+func TestHighSecurityProfileSigningCredentials(t *testing.T) {
+	const secretText = "vault token sk-0123456789"
+	cases := map[string]struct {
+		stores        []storage.SigningCredentialStore
+		keyManagement func(*config_options.KeyManagementOptions)
+		// failsWith lists the texts of the panic; nil means Freeze succeeds.
+		failsWith []string
+		absent    []string
+	}{
+		"host ES256 credential":        {stores: []storage.SigningCredentialStore{fixedSigningCredentialStore{credential: signingCredentialOf("ES256")}}},
+		"host PS256 credential":        {stores: []storage.SigningCredentialStore{fixedSigningCredentialStore{credential: signingCredentialOf("PS256")}}},
+		"no signing material":          {},
+		"nil store and nil credential": {stores: []storage.SigningCredentialStore{nil, fixedSigningCredentialStore{}}},
+		"host RS256 credential": {
+			stores:    []storage.SigningCredentialStore{fixedSigningCredentialStore{credential: signingCredentialOf("ES256")}, fixedSigningCredentialStore{credential: signingCredentialOf("RS256")}},
+			failsWith: []string{`the signing credential of store 1 uses the algorithm "RS256"`},
+			absent:    []string{"store 0"},
+		},
+		"host store error": {
+			stores:    []storage.SigningCredentialStore{fixedSigningCredentialStore{err: errors.New(secretText)}},
+			failsWith: []string{"signing credential store 0 could not be read"},
+			absent:    []string{secretText},
+		},
+		"automatic keys with the defaults": {
+			stores:        []storage.SigningCredentialStore{fixedSigningCredentialStore{credential: signingCredentialOf("ES256")}},
+			keyManagement: func(*config_options.KeyManagementOptions) {},
+			failsWith:     []string{"automatic key management allows the signing algorithm RS256"},
+		},
+		"automatic ES256 keys ignore the host store": {
+			stores: []storage.SigningCredentialStore{fixedSigningCredentialStore{credential: signingCredentialOf("RS256")}},
+			keyManagement: func(options *config_options.KeyManagementOptions) {
+				options.AllowedAlgorithms = []string{"ES256"}
+				options.DefaultAlgorithm = "ES256"
+			},
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			root, cfg := highSecurityRoot(t)
+			cfg.EnableHighSecurityProfile()
+			enableHighSecurityPrerequisites(cfg)
+			if tc.stores != nil {
+				cfg.SetSigningCredentialStores(tc.stores)
+			}
+			if tc.keyManagement != nil {
+				options := godi.GetRequired[*config_options.WicketOptions](root)
+				options.KeyManagement.Enabled = true
+				tc.keyManagement(options.KeyManagement)
+			}
+			if tc.failsWith == nil {
+				cfg.Freeze()
+				return
+			}
+			text := panicText(t, cfg.Freeze)
+			if !strings.HasPrefix(text, "high security profile cannot be served: ") {
+				t.Fatalf("panic text %q", text)
+			}
+			for _, want := range tc.failsWith {
+				if !strings.Contains(text, want) {
+					t.Fatalf("panic text %q lacks %q", text, want)
+				}
+			}
+			for _, absent := range tc.absent {
+				if strings.Contains(text, absent) {
+					t.Fatalf("panic text %q holds %q", text, absent)
+				}
+			}
+		})
+	}
+
+	t.Run("reported with the other deficiencies at once", func(t *testing.T) {
+		_, cfg := highSecurityRoot(t)
+		cfg.EnableHighSecurityProfile()
+		cfg.SetSigningCredentialStores([]storage.SigningCredentialStore{fixedSigningCredentialStore{credential: signingCredentialOf("RS256")}})
+		text := panicText(t, cfg.Freeze)
+		if !strings.HasPrefix(text, "high security profile cannot be served: ") || strings.Count(text, "high security profile cannot be served") != 1 {
+			t.Fatalf("panic text %q", text)
+		}
+		for _, want := range []string{"pushed authorization requests are not enabled", `"RS256"`} {
+			if !strings.Contains(text, want) {
+				t.Fatalf("panic text %q lacks %q", text, want)
+			}
+		}
+	})
+	t.Run("RS256 credential without the profile", func(t *testing.T) {
+		_, cfg := highSecurityRoot(t)
+		enableHighSecurityPrerequisites(cfg)
+		cfg.SetSigningCredentialStores([]storage.SigningCredentialStore{fixedSigningCredentialStore{credential: signingCredentialOf("RS256")}})
+		cfg.Freeze()
+	})
+}
+
+func TestHighSecurityProfileNarrowsRequestObjectAlgorithms(t *testing.T) {
+	cases := map[string]struct {
+		declare func(*ServerConfig)
+		want    []string
+	}{
+		"profile": {
+			declare: func(cfg *ServerConfig) {
+				cfg.EnableHighSecurityProfile()
+				enableHighSecurityPrerequisites(cfg)
+			},
+			want: []string{"PS256", "ES256"},
+		},
+		"asymmetric request objects only": {
+			declare: func(cfg *ServerConfig) { cfg.RequireAsymmetricRequestObjects() },
+			want:    validators_impl.AsymmetricRequestObjectSigningAlgorithms(),
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			root, cfg := highSecurityRoot(t)
+			tc.declare(cfg)
+			cfg.Freeze()
+			decorator, ok := godi.GetRequired[validators.JwtRequestValidator](root).(*validators_impl.AsymmetricRequestObjectValidator)
+			if !ok {
+				t.Fatalf("request object validator is %T", godi.GetRequired[validators.JwtRequestValidator](root))
+			}
+			if got := decorator.Algorithms(); !slices.Equal(got, tc.want) {
+				t.Fatalf("algorithms = %v, want %v", got, tc.want)
+			}
+		})
+	}
 }
