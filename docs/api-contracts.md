@@ -54,6 +54,65 @@ PAR 端点不受 `Endpoints.Enable*` 控制（`EndpointsOptions` 没有它的开
 
 DCR 端点同样不受 `Endpoints.Enable*` 控制：唯一开关是 `ServerConfig` 上的启用声明，由 `clientregistration.Enable` 写入。未启用时 `/connect/register` 的路由不产出 handler，请求落到宿主的下一个 handler（通常 404）。
 
+## 受信代理转发头
+
+wicket 在终止 TLS 的反向代理之后运行时，收到的请求是 `http://内部主机`。`WicketOptions.TrustedProxy`（`*config/options.TrustedProxyOptions`）声明受信的代理，让 `ServerUrls.Origin()` 按代理写入的转发头推导 scheme 与 host。
+
+### 选项与默认值
+
+```go
+options.TrustedProxy = &config_options.TrustedProxyOptions{
+	Networks: []string{"10.0.0.0/8", "fd00::/8"},
+	Headers: config_options.TrustedProxyHeaderXForwardedProto |
+		config_options.TrustedProxyHeaderForwardedProto,
+}
+```
+
+- `Networks`：受信直连对端，每项为 CIDR（`netip.ParsePrefix`）或单个 IP（视为 `/32`、`/128`），两侧空白先去掉。非法条目被忽略，不 panic，也不信任任何对端（fail closed）。要信任任意对端须显式写 `0.0.0.0/0`、`::/0`。
+- `Headers`：位标志，逐个声明采信的转发参数：`TrustedProxyHeaderXForwardedProto`、`TrustedProxyHeaderXForwardedHost`、`TrustedProxyHeaderForwardedProto`（RFC 7239 `Forwarded` 的 `proto`）、`TrustedProxyHeaderForwardedHost`（`Forwarded` 的 `host`）。未声明的头一律不读。
+- 默认值：`NewWicketOptions()` 填 `NewTrustedProxyOptions()`，即零值（无网段、无头），等于关闭。`TrustedProxy` 为 nil（如手工构造的 `WicketOptions`）同样等于关闭。关闭时输出与未引入该选项时逐字节相同。
+
+### 生效条件
+
+以下三条同时满足才读转发头，否则 scheme 取 `r.TLS`、host 取 `r.Host`，与原行为一致：
+
+1. `Headers != 0`；
+2. `Networks` 中至少有一个合法条目；
+3. 直连对端受信：`r.RemoteAddr` 先按 `host:port`、再按裸 IP 解析，IPv4-mapped 地址先 Unmap，落在某个网段内。为空或无法解析按不受信处理。
+
+### 采信顺序与取值
+
+- scheme：`Forwarded` 的 `proto`（若已声明）→ `X-Forwarded-Proto`（若已声明）→ 请求自身。host：`Forwarded` 的 `host` → `X-Forwarded-Host` → `r.Host`。scheme 与 host 各自独立回退，某一来源缺失或非法就看下一个。
+- **只取最右值**。最右一项由受信直连对端写入，再往左的项可能来自客户端（RFC 7239 §8.1）。同名头的多行按出现顺序以 `,` 连接成一个列表，空列表元素跳过。多级代理的部署应让最后一跳**覆盖**这些头，而不是追加。
+  - `X-Forwarded-*`：取最右一个非空项并去两侧空白；该项非法时直接回退，不再往左找。
+  - `Forwarded`：按 RFC 7239 §4 解析整个列表。元素以 `,` 分隔（两侧可有空白），pair 以 `;` 分隔，值为 token 或 quoted-string（支持 `\` 转义，引号内的 `,`、`;` 不分隔），参数名大小写不敏感。`;`、`=` 两侧不允许空白。整个列表有任何语法错误，或最右元素中同一参数出现两次，整个头视为不存在。只看最右元素的 `proto` / `host`。注意带端口的 host 含 `:`，不是 token，须写成 quoted-string（`host="id.example:8443"`）。
+- **值校验**。scheme 只接受大小写不敏感的 `http` / `https`，输出小写。host 须形如 `name[:port]` 或 `[IPv6][:port]`：name 非空，只含字母、数字与 `-._~`；方括号内须为 IPv6 地址；port 为 1–5 位十进制数，取值 1–65535。含 `/ \ @ ? # %`、空白、控制字符、非 ASCII 或多余 `:` 的值都不合法，按回退处理，原值不会输出。
+
+### 风险
+
+被信任的对端可以决定 wicket 对外报告的 origin（issuer、端点地址、重定向目标）。`0.0.0.0/0`、`::/0` 让任何能直连 wicket 的客户端都能伪造 origin，只应在 wicket 只能经代理访问时使用。`X-Forwarded-Host` 尤需谨慎：常见代理只设置 `X-Forwarded-Proto`，客户端自带的 `X-Forwarded-Host` 会被原样透传，因此只有代理确实覆盖该头时才声明 `TrustedProxyHeaderXForwardedHost`。
+
+### 受影响面
+
+开启后经容器解析的 `services.ServerUrls` 与 `services.IssuerNameService` 都按上述规则推导 origin，进而影响：
+
+- issuer（未配置 `IssuerUri` 时）与 discovery 文档中的全部端点地址；
+- `~/` 形式的交互地址（`UserInteraction.ErrorUrl`、`LogoutUrl`、登录 / 同意等页面）生成的绝对重定向；
+- 未设置 DPoP 外部基址时，token、PAR、userinfo 端点期望的 `htu`（`urls.BaseUrl()`）与服务端 nonce 的签发面（issuer）；
+- 动态客户端注册响应中的 BaseUrl（`registration_client_uri` 等）；
+- return URL 解析中对本站 origin 的剥离。
+
+### 不受影响面
+
+- cookie 的 `Secure` 判定（`cookies` 包）、message cookie、`auth/core` 的 `BuildRedirectUri`、`dpop.RequestOrigin` 仍直接读 `r.TLS` / `r.Host`；
+- `SetDPoPExternalBaseUrl` 已设置时仍优先决定 DPoP `htu`；
+- `IssuerUri` 已配置时仍优先决定 issuer；
+- `X-Forwarded-For` / `-Port` / `-Prefix`、`Forwarded` 的 `for` / `by` 不被处理，`ServerUrls.BasePath()` 不变。
+
+### `~/` 路径的前导斜杠
+
+`ServerUrls.GetWicketRelativeUrl` 处理 `~/` 前缀时，会去掉其后余下的全部前导 `/` 再拼 `BaseUrl()`：`~/error`、`~//error`、`~///error` 都得到 `<BaseUrl>error`，`~/` 得到 `<BaseUrl>`。注意 `utils.IsLocalUrl` 仍把 `~//…` 视为非本地地址（防开放重定向），授权错误页与登出页只对本地地址调用 `GetWicketRelativeUrl`，因此 `ErrorUrl` / `LogoutUrl` 应写成 `~/error` 形式。
+
 ## 推送授权请求（PAR）
 
 RP 先从后端把授权参数推送给 PAR 端点，换得不透明的 `request_uri`，浏览器只带 `client_id` 与 `request_uri` 访问 authorize（RFC 9126）。默认关闭。
@@ -181,7 +240,7 @@ cfg.SetDPoPExternalBaseUrl("https://as.example/auth") // 代理把 /auth 剥掉�
 - 去首尾空白后为空串表示不设置；否则必须是绝对 `http` / `https` URL、host 非空，不得带 userinfo、query、fragment，不得为 opaque 形式，违者 panic（消息含 `SetDPoPExternalBaseUrl` 与原值）。基址可带路径前缀，尾斜杠归一（`https://as.example/auth/` 与 `https://as.example/auth` 等价），拼接结果不会出现 `//`。
 - 仅在 DPoP 启用时生效，作用于 token 端点、PAR 端点与 userinfo 端点的全部请求（`TokenHandler` / `PushedAuthorizationRequestHandler` / `UserInfoHandler` 的 `SetDPoPExternalBaseUrl`，由容器接线）。基址被原样信任，wicket 不核对请求是否真的来自该地址，宿主应保证它就是客户端所见的地址。
 - 对 mTLS 别名路由同样生效：期望值为基址 + 别名自身路径（如 `https://as.example/auth/connect/mtls/token`）。**限制**：别名使用独立主机（`MutualTls.DomainName`）时，客户端所见的别名 URL 位于另一主机，与"基址 + 别名路径"不符，这类 proof 会被拒；需要独立 mTLS 主机的部署不要设置基址，改让请求呈现正确的 scheme 与 host。
-- 不影响 issuer、discovery、服务端 nonce 签发面与 `ServerUrls` 的推导，也不影响资源端 JWT Bearer handler（它用 `jwt.DPoPValidationConfig.RequestUri`）。代理部署下 issuer 与 discovery 中的端点地址仍按 wicket 收到的请求推导（如 `http://internal…`），不会随基址变成公网地址：issuer 需另行配置 `IssuerUri`，discovery 端点地址则需让请求呈现正确的 scheme 与 host。
+- 不影响 issuer、discovery、服务端 nonce 签发面与 `ServerUrls` 的推导，也不影响资源端 JWT Bearer handler（它用 `jwt.DPoPValidationConfig.RequestUri`）。代理部署下 issuer 与 discovery 中的端点地址仍按 wicket 收到的请求推导（如 `http://internal…`），不会随基址变成公网地址：issuer 可另行配置 `IssuerUri`；discovery 端点地址（以及未配置 `IssuerUri` 时的 issuer）可开启 [受信代理转发头](#受信代理转发头)，按代理写入的 `Forwarded` / `X-Forwarded-*` 推导 scheme 与 host。
 
 ### 绑定
 
@@ -405,7 +464,7 @@ mux.HandleFunc("/portal/start", func(w http.ResponseWriter, r *http.Request) {
 - `thirdpartylogin.Initiate(w, r, clientId, params)` 须在 wicket 请求作用域内运行（宿主 handler 位于 `hosting.ScopeMiddleware` 与 `Server.UseWicket()` 之后）。它经作用域内的 `storage.ClientStore`（即带配置校验的 store）用 `extensions.FindEnabledClientById` 读取 client，`iss` 取自 `services.IssuerNameService.GetCurrent()`，成功时返回 `302 Found`，`Location` 为发起 URL，带 `Cache-Control: no-store`。
 - `thirdpartylogin.BuildInitiationUrl(client, issuer, params)` 是纯构造：在登记 URI 的 query 上设置 `iss`、`login_hint`、`target_link_uri`；登记 URI 自带的其他参数原样保留，这三个同名参数一律被替换，空的可选参数不出现（登记 URI 自带的同名值也被去掉）。query 按 `url.Values.Encode` 排序，例如登记 `https://rp.example/login?tenant=a`、issuer `https://op.example`、hint `alice` 得到 `https://rp.example/login?iss=https%3A%2F%2Fop.example&login_hint=alice&tenant=a`。
 - 只产出 GET 形态；不提供自动提交表单的 POST 形态（Registration §2 要求 RP 同时接受两者）。
-- `iss` 必须是带 host 的 https URL（Core §4 的 MUST）。未配置 `IssuerUri` 时 issuer 取当前请求的 origin，在 http 上运行的开发环境会因此报错；须配置 https 形式的 `IssuerUri` 才能使用发起能力。
+- `iss` 必须是带 host 的 https URL（Core §4 的 MUST）。未配置 `IssuerUri` 时 issuer 取当前请求的 origin，在 http 上运行的开发环境会因此报错；须配置 https 形式的 `IssuerUri` 才能使用发起能力；部署在终止 TLS 的反向代理之后时，也可开启 [受信代理转发头](#受信代理转发头) 让 origin 取代理转发的 `https` scheme。
 - `target_link_uri` 非空时须为带 host 的绝对 http 或 https URL（scheme 大小写不敏感）；wicket 不限制其 origin。开放重定向防护由 RP 负责：RP 跳转前须自行校验 `target_link_uri`。
 - `login_hint` 可能是邮箱或手机号，该包不写日志，错误文本中也不含它。
 
