@@ -206,11 +206,12 @@ func registerCore() {
 		return authcore.NewHandlerProvider(godi.GetRequired[auth.SchemeProvider](p), p)
 	})
 	// Handlers resolve keyed by scheme name; each built-in cookie scheme keys a
-	// transient handler so the handler provider can activate it per request. The
-	// host may supply a handler through the ServerConfig seam; the concrete
-	// cookie handler is not yet available, so without a seam value the keyed
-	// registration serves the neutral unsupported handler until it lands.
-	// TODO: pending Epic 5 implementation
+	// transient handler so the handler provider can activate it per request.
+	// Wicket ships no cookie authentication handler: the host supplies one
+	// through ServerConfig.SetAuthenticationHandlerProvider, which the keyed
+	// registration consults first. When no factory is installed for the scheme,
+	// or the factory returns nil, the registration serves the neutral
+	// unsupported handler.
 	godi.AddKeyedTransientFactory[auth.Handler](&r, wicket.DefaultCookieAuthenticationScheme, func(p godi.Provider) auth.Handler {
 		if provider := godi.GetRequired[*ServerConfig](p).AuthenticationHandlerProvider(wicket.DefaultCookieAuthenticationScheme); provider != nil {
 			if h := provider(p); h != nil {

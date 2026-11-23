@@ -45,6 +45,9 @@ type TokenHandler struct {
 // NewTokenHandler builds a token handler that holds no options. It does not
 // enforce Endpoints.EnableTokenEndpoint and serves whatever the switch says;
 // use NewTokenHandlerWithOptions for a handler that honors the switch.
+//
+// Deprecated: Use NewTokenHandlerWithOptions, which enforces
+// Endpoints.EnableTokenEndpoint.
 func NewTokenHandler(
 	clientValidator validators.ClientSecretValidator,
 	requestValidator validators.TokenRequestValidator,

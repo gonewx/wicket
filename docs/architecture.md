@@ -100,7 +100,7 @@ Wicket 采用分层服务架构，以 godi 依赖注入组合根为核心装配�
 ### 认证子系统（auth/）
 
 - `auth/core/` — 认证服务核心（SchemeProvider、HandlerProvider、Middleware）
-- `auth/cookies/` — Cookie 认证处理器
+- `auth/cookies/` — Cookie 认证选项（`AuthenticationOptions`）；Cookie 认证 handler 由宿主提供
 - `auth/google/` — Google OAuth 提供者
 - `auth/facebook/` — Facebook OAuth 提供者
 - `auth/jwt/` — JWT Bearer 认证

@@ -507,6 +507,10 @@ const (
 
 // src/Storage/Models/Enums.cs
 
+// CspLevel selects the Content Security Policy level of the pages wicket
+// renders. Its zero value is CspLevelOne, which adds 'unsafe-inline' to the
+// script-src and style-src directives when they carry hash sources; the
+// default is CspLevelTwo, as set by options.NewCspOptions.
 type CspLevel int
 
 const (

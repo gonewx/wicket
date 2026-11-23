@@ -32,6 +32,9 @@ type BackchannelAuthenticationHandler struct {
 // Endpoints.EnableBackchannelAuthenticationEndpoint and serves whatever the
 // switch says; use NewBackchannelAuthenticationHandlerWithOptions for a handler
 // that honors the switch.
+//
+// Deprecated: Use NewBackchannelAuthenticationHandlerWithOptions, which
+// enforces Endpoints.EnableBackchannelAuthenticationEndpoint.
 func NewBackchannelAuthenticationHandler(clientValidator validators.ClientSecretValidator, requestValidator validators.BackchannelAuthenticationRequestValidator) *BackchannelAuthenticationHandler {
 	return NewBackchannelAuthenticationHandlerWithOptions(clientValidator, requestValidator, nil)
 }

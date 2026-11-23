@@ -46,6 +46,9 @@ type IntrospectionHandler struct {
 // options. It does not enforce Endpoints.EnableIntrospectionEndpoint and serves
 // whatever the switch says; use NewIntrospectionHandlerWithOptions for a
 // handler that honors the switch.
+//
+// Deprecated: Use NewIntrospectionHandlerWithOptions, which enforces
+// Endpoints.EnableIntrospectionEndpoint.
 func NewIntrospectionHandler(
 	apiValidator validators.ApiSecretValidator,
 	requestValidator validators.IntrospectionRequestValidator,

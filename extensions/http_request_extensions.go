@@ -23,6 +23,19 @@ func HasApplicationFormContentType(r *http.Request) bool {
 }
 
 // From: IdentityServer4/src/IdentityServer/Extensions/HttpRequestExtensions.cs
+//
+// GetWicketSignoutFrameCallbackUrl builds the end-session callback iframe URL
+// from a logout message or the current user session; when the logout message
+// names the current subject, the current session's client list is merged into
+// it. Wicket itself does not call it: the sign-out iframe URL of the logout
+// context is assembled by services/impl.InteractionService.GetLogoutContext,
+// which does not merge the current session's client list.
+//
+// Deprecated: Wicket does not use this function. Use
+// services.InteractionService.GetLogoutContext(ctx, logoutId) and its
+// LogoutRequest.SignOutIFrameUrl instead; it is not a drop-in replacement: it
+// takes a logout id and uses only the logout message's SubjectId, SessionId
+// and ClientIds, with no current-session fallback and no client-list merge.
 func GetWicketSignoutFrameCallbackUrl(ctx context.Context, userSession services.UserSession, clock services.SystemClock, urls services.ServerUrls, endSessionMessageStore storage.MessageStore[models_contexts.LogoutNotificationContext], logoutMessage *messages.LogoutMessage) (string, error) {
 	user := userSession.GetUser()
 	var currentSubId string

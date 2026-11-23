@@ -671,9 +671,14 @@ func (c *ServerConfig) ResourceOwnerValidator() validators.ResourceOwnerPassword
 
 // SetAuthenticationHandlerProvider installs a host-provided factory for the
 // authentication handler keyed by the given scheme name. The composition root
-// consults this seam before falling back to the built-in placeholder, so a
-// host can supply the concrete handler for a scheme whose default registration
-// is not yet available.
+// consults this seam before its own registration for the scheme; a nil factory
+// result falls back to that registration. It is the extension point for the
+// cookie schemes wicket.DefaultCookieAuthenticationScheme and
+// wicket.ExternalCookieAuthenticationScheme, for which wicket ships no handler
+// and falls back to an unsupported handler; for the Google, Facebook and JWT
+// bearer schemes it overrides the built-in handler. No other scheme name
+// consults it. The scheme must also be registered with the scheme provider
+// (AddScheme), or no handler is resolved for it.
 func (c *ServerConfig) SetAuthenticationHandlerProvider(scheme string, provider func(godi.Provider) auth.Handler) {
 	if c.authenticationHandlerProviders == nil {
 		c.authenticationHandlerProviders = map[string]func(godi.Provider) auth.Handler{}

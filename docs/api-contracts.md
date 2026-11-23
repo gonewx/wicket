@@ -43,7 +43,7 @@ Wicket 实现标准 OIDC/OAuth 2.0 协议端点，通过 `hosting.EndpointRouter
 - **检查顺序有两种，并存**。Authorize、Authorize Callback、Token、Introspection、CIBA、Revocation、Device Authorization 先检查开关：关闭时对任何请求（不论方法、内容类型、凭据）都返回 404，且不读取请求。Discovery、Discovery JWKS、UserInfo、End Session、End Session Callback、Check Session 先检查请求方法：不允许的方法仍返回 405，End Session 对 POST 还先检查内容类型（415）与表单解析（400）。
 - **被关闭的端点由 wicket 回答 404**，请求不会交给宿主的下一个 handler；宿主不能靠关闭开关让自己的 handler 接管同一路径。
 - **开关只管自己的端点，不联动**。例如关闭 token 端点后，授权端点、设备授权端点、CIBA 端点仍可发起，但签发出的授权码、device code、`auth_req_id` 无处兑换；关闭 authorize 后，进行中的登录 / 同意流程回到 callback 时得到 404。
-- **开关由经组合根装配的 handler 执行**。以 `handlers.NewAuthorizeHandler`、`handlers.NewAuthorizeCallbackHandler`、`handlers.NewTokenHandler`、`handlers.NewIntrospectionHandler`、`handlers.NewBackchannelAuthenticationHandler` 这五个既有构造函数直接构造的 handler 不持有 options、不执行开关，开关设为 `false` 时仍照常服务；需要自建的 handler 执行开关时，改用接收 options 的 `handlers.NewAuthorizeHandlerWithOptions`、`handlers.NewAuthorizeCallbackHandlerWithOptions`、`handlers.NewTokenHandlerWithOptions`、`handlers.NewIntrospectionHandlerWithOptions`、`handlers.NewBackchannelAuthenticationHandlerWithOptions`。
+- **开关由经组合根装配的 handler 执行**。以 `handlers.NewAuthorizeHandler`、`handlers.NewAuthorizeCallbackHandler`、`handlers.NewTokenHandler`、`handlers.NewIntrospectionHandler`、`handlers.NewBackchannelAuthenticationHandler` 这五个既有构造函数（已标 Deprecated）直接构造的 handler 不持有 options、不执行开关，开关设为 `false` 时仍照常服务；需要自建的 handler 执行开关时，改用接收 options 的 `handlers.NewAuthorizeHandlerWithOptions`、`handlers.NewAuthorizeCallbackHandlerWithOptions`、`handlers.NewTokenHandlerWithOptions`、`handlers.NewIntrospectionHandlerWithOptions`、`handlers.NewBackchannelAuthenticationHandlerWithOptions`。
 - 开关关闭时 discovery 文档的变化见下文"Discovery 文档结构"一节"按装配事实过滤"的说明。
 
 > 常量中还定义了 mTLS 路径（`/connect/mtls/*`），但这些端点**尚未提供**：没有注册路由，discovery 也不宣告。端点注册随 handler 落地逐步启用，届时 discovery 自动恢复对应宣告。
@@ -531,8 +531,8 @@ cfg.Freeze()
 
 | Scheme | 说明 |
 |--------|------|
-| `wicket`（DefaultCookie） | 主 Cookie 认证 |
-| `wicket.external`（ExternalCookie） | 外部 IdP Cookie |
+| `wicket`（DefaultCookie） | 主 Cookie 认证；wicket 不内置 handler，由宿主经 `ServerConfig.SetAuthenticationHandlerProvider` 提供（见 external-providers-guide「Cookie 认证方案」） |
+| `wicket.external`（ExternalCookie） | 外部 IdP Cookie；handler 同样由宿主提供 |
 | `Google` | Google OAuth 2.0 |
 | `Facebook` | Facebook OAuth 2.0 |
 | `Bearer`（JWT） | JWT Bearer 令牌 |
@@ -1068,7 +1068,7 @@ err = interaction.Deny(ctx, userCode)
 
 #### 宿主绕过 end-session 时触发 back-channel logout
 
-上文的触发点只有一个：浏览器加载 `/connect/endsession/callback` 回调 iframe。宿主自己的登出页不经 `/connect/endsession`（例如直接 `SignOut` 后重定向），或不渲染、浏览器未加载回调 iframe 时，wicket 不会发送 logout token。此时宿主可在自己的登出请求中，**在 `SignOut` 之前**从请求作用域解析 `services.UserSession` 与 `services.BackchannelLogoutService`，用当前会话构造 `contexts.LogoutNotificationContext` 并直接调用服务（wicket 为 `SignOutIFrameUrl` 构造登出上下文时，`extensions.GetWicketSignoutFrameCallbackUrl` 取的也是这三项）：
+上文的触发点只有一个：浏览器加载 `/connect/endsession/callback` 回调 iframe。宿主自己的登出页不经 `/connect/endsession`（例如直接 `SignOut` 后重定向），或不渲染、浏览器未加载回调 iframe 时，wicket 不会发送 logout token。此时宿主可在自己的登出请求中，**在 `SignOut` 之前**从请求作用域解析 `services.UserSession` 与 `services.BackchannelLogoutService`，用当前会话构造 `contexts.LogoutNotificationContext` 并直接调用服务（wicket 的 `services/impl.InteractionService.GetLogoutContext` 为 `SignOutIFrameUrl` 构造登出上下文时，`SubjectId`、`SessionId`、`ClientIds` 这三项取自登出消息）：
 
 ```go
 import (

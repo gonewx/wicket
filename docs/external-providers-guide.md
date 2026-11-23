@@ -13,10 +13,12 @@ Wicket 支持多种外部身份提供者（IdP），允许用户通过第三方�
 宿主应用
     │
     ├── ServerConfig.SetAuthenticationHandlerProvider(scheme, factory)
-    │       → 注入自定义 Handler（覆盖内置默认）
+    │       → wicket / wicket.external（Cookie 方案）：注入宿主 Handler（wicket 不内置）
+    │       → Google / Facebook / JWT Bearer：注入自定义 Handler（覆盖内置默认）
     │
     ├── di/dsl_core.go 内置注册
     │       → Google / Facebook / JWT Bearer Handler
+    │       → Cookie 方案未注入时回落 unsupported handler
     │
     └── DynamicProviderOptions
             → 运行时动态注册方案
@@ -703,14 +705,39 @@ cfg.SetExternalLoginSeeOtherRedirects(true)
 
 ## Cookie 认证方案
 
-外部 IdP 认证成功后，Wicket 使用 Cookie 方案维持本地会话：
+Wicket 预留两个 Cookie 方案名：
 
-| Scheme | 用途 |
-|--------|------|
-| `wicket`（DefaultCookie） | 主会话 Cookie |
-| `wicket.external`（ExternalCookie） | 外部 IdP 临时 Cookie（认证完成后清除） |
+| Scheme | 常量 | 用途 |
+|--------|------|------|
+| `wicket` | `wicket.DefaultCookieAuthenticationScheme` | 主会话 Cookie |
+| `wicket.external` | `wicket.ExternalCookieAuthenticationScheme` | 外部 IdP 临时 Cookie |
 
-Cookie 选项通过 `authcookies.AuthenticationOptions` 配置，支持数据保护加密。
+**Wicket 不内置 Cookie 认证 Handler**，这两个方案的 Handler 由宿主提供。`ServerConfig.SetAuthenticationHandlerProvider` 是这两个方案的正式扩展点：
+
+- **注入方式**：`cfg.SetAuthenticationHandlerProvider(wicket.DefaultCookieAuthenticationScheme, factory)`（`wicket.external` 同理）。`di/dsl_core.go` 对这两个方案的 keyed 注册（transient）先查该注入缝，工厂返回非 nil 的 `auth.Handler` 时使用之。
+- **须注册方案**：默认装配不向 `SchemeProvider` 静态注册任何方案（动态方案只来自 `ProviderStore`）。宿主还须调用 `SchemeProvider.AddScheme(auth.NewScheme(<方案名>, <handler 类型名>))`；未注册的方案，Handler provider 的 `GetHandler` 返回 `(nil, nil)`，不会解析 keyed Handler，此时 `auth.Service` 的 `Authenticate` 得到无结果，`SignIn` / `SignOut` / `Challenge` / `Forbid` 返回 nil 且不报错（静默无操作）。
+- **登录/登出**：宿主 Handler 要支持 `auth.Service.SignIn` / `SignOut`，还须实现 `auth.SignInHandler` / `auth.SignOutHandler`；只实现 `auth.Handler` 时二者返回 `sign-in is unsupported` / `sign-out is unsupported`。
+- **回落行为**：未注入工厂，或工厂返回 nil 时，keyed 注册回落 `authcore.NewUnsupportedHandler()`：
+  - `Authenticate` 返回无结果（`auth.NoResult()`），不报错；
+  - `Challenge` / `Forbid` 返回错误 `challenge is unsupported` / `forbid is unsupported`；
+  - 该 Handler 不实现登录/登出，`auth.Service.SignIn` / `SignOut` 返回错误 `sign-in is unsupported` / `sign-out is unsupported`。
+- **与其他方案的区别**：对 Google / Facebook / JWT Bearer 方案，同一注入缝是**覆盖**内置 Handler；未注入时使用内置 Handler，而非 unsupported handler。其他方案名不查该注入缝。
+- Handler provider 在每个请求内按方案缓存已激活的 Handler。
+
+宿主注入示例（与仓库内测试宿主 `test/integration/common/client_registration_host.go`、`test/conformance/fapi2host/main.go` 的做法一致）：
+
+```go
+cfg.SetAuthenticationHandlerProvider(wicket.DefaultCookieAuthenticationScheme, func(p godi.Provider) auth.Handler {
+    return newHostCookieHandler(godi.GetRequired[services.UserSession](p)) // 宿主自己的 Cookie Handler
+})
+if err := godi.GetRequired[*authcore.SchemeProvider](root).AddScheme(
+    auth.NewScheme(wicket.DefaultCookieAuthenticationScheme, "cookie"),
+); err != nil {
+    // 处理错误
+}
+```
+
+Cookie 选项类型 `authcookies.AuthenticationOptions` 由默认装配注册（含数据保护的 PostConfigure），宿主的 Cookie Handler 可从选项体系读取。
 
 ---
 
