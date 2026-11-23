@@ -15,6 +15,7 @@ import (
 	config_options "github.com/gonewx/wicket/config/options"
 	"github.com/gonewx/wicket/extensions"
 	"github.com/gonewx/wicket/handlers/results"
+	"github.com/gonewx/wicket/internal/refreshstore"
 	"github.com/gonewx/wicket/responses"
 	"github.com/gonewx/wicket/storage"
 	"github.com/gonewx/wicket/validators"
@@ -25,6 +26,13 @@ import (
 // the Basic scheme or with an Authorization header whose scheme cannot be
 // read. RFC 7617 §2 makes the realm parameter mandatory for Basic.
 const basicChallenge = `Basic realm="wicket"`
+
+// dottedRefreshTokenLookupFailureMessage is the fixed text of the error the
+// lookup of a dotted handle in the refresh token store reports when the store
+// fails. A handle is a credential and a store may echo the key it was given,
+// or its connection details, in its own error, so the text does not vary with
+// what the store returned.
+const dottedRefreshTokenLookupFailureMessage = "look up refresh token: refresh token store read failed"
 
 // TokenRevocationHandler serves RFC 7009 token revocation for authenticated
 // clients. It revokes refresh tokens and reference access tokens; a JWT
@@ -171,7 +179,7 @@ func (h *TokenRevocationHandler) revokeDottedRefreshToken(
 		if errors.Is(err, storage.ErrNotFound) {
 			return false, nil
 		}
-		return false, fmt.Errorf("look up refresh token: %w", err)
+		return false, refreshstore.Failure(h.logger, err, dottedRefreshTokenLookupFailureMessage, "revoke_lookup", clientId)
 	}
 	if token == nil || token.ClientId != clientId {
 		return false, nil

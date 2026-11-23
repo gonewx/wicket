@@ -1153,7 +1153,7 @@ func (s *RefreshTokenService) CreateRefreshToken(ctx context.Context, request *r
 		return "", fmt.Errorf("create refresh token: generate handle: %w", err)
 	}
 	if err := s.store.StoreRefreshToken(ctx, handle, token); err != nil {
-		return "", err
+		return "", s.storeFailure(err, refreshTokenCreateFailureMessage, refreshTokenStoreCategoryCreate, request.Client.ClientId)
 	}
 	return handle, nil
 }
