@@ -136,7 +136,7 @@ func (g *TokenRevocationResponseGenerator) revokeRefreshToken(ctx context.Contex
 			// Miss: the token is not in this store.
 			return false, nil
 		}
-		return false, err
+		return false, g.refreshStoreFailure(err, refreshTokenRevocationReadFailureMessage, refreshTokenRevocationCategoryRead, validationResult.Client.ClientId)
 	}
 	if token == nil {
 		return false, nil
@@ -151,7 +151,7 @@ func (g *TokenRevocationResponseGenerator) revokeRefreshToken(ctx context.Contex
 			return false, err
 		}
 		if err := g.refreshTokenStore.RemoveRefreshToken(ctx, validationResult.Token); err != nil {
-			return false, err
+			return false, g.refreshStoreFailure(err, refreshTokenRevocationRemoveFailureMessage, refreshTokenRevocationCategoryRemove, validationResult.Client.ClientId)
 		}
 	} else {
 		g.logger.Debug("Client denied from revoking a refresh token belonging to Client", slog.String("clientId", validationResult.Client.ClientId), slog.String("tokenClientId", token.ClientId))

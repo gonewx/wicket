@@ -8,6 +8,7 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -35,7 +36,7 @@ func (e *echoingStoreError) Error() string {
 
 // faultyStore is the in-memory store whose reads of chosen handles, writes
 // and updates fail on demand with an echoing error, and which records the
-// handles stored through it.
+// handles stored through it and those whose writes it failed.
 type faultyStore struct {
 	*storage_impl.RefreshTokenStore
 
@@ -44,6 +45,8 @@ type faultyStore struct {
 	failStore  bool
 	failUpdate bool
 	stored     []string
+	// failedStores are the handles of the writes failed by failStore.
+	failedStores []string
 }
 
 func newFaultyStore() *faultyStore {
@@ -69,7 +72,9 @@ func (s *faultyStore) GetRefreshToken(ctx context.Context, handle string) (*stor
 func (s *faultyStore) StoreRefreshToken(ctx context.Context, handle string, token *storage_models.RefreshToken) error {
 	s.mu.Lock()
 	fail := s.failStore
-	if !fail {
+	if fail {
+		s.failedStores = append(s.failedStores, handle)
+	} else {
 		s.stored = append(s.stored, handle)
 	}
 	s.mu.Unlock()
@@ -93,6 +98,12 @@ func (s *faultyStore) storedHandles() []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return append([]string(nil), s.stored...)
+}
+
+func (s *faultyStore) failedStoreHandles() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.failedStores...)
 }
 
 // logBuffer is a bytes.Buffer safe for the server's concurrent writes.
@@ -211,5 +222,49 @@ func TestRefreshStoreErrorsAreRedacted(t *testing.T) {
 				require.ErrorIs(t, err, storage.ErrNotFound, "the successor was left behind")
 			}
 		})
+	}
+}
+
+// A refresh token store failure while the token endpoint issues a refresh
+// token is answered with the fixed 500, and neither the response nor the log
+// carries the store's error text or the handle given to the store; the
+// service logs the failure once with its category and client.
+func TestRefreshStoreErrorOnIssuanceIsRedacted(t *testing.T) {
+	logs := &logBuffer{}
+	store := newFaultyStore()
+	f := newConfiguredFixture(t, store, nil, func(p *integration_common.WicketPipeline) {
+		p.Root.ServerConfig().SetLogger(slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	})
+
+	store.set(func(s *faultyStore) { s.failStore = true })
+	status, body := f.post(t, url.Values{
+		"grant_type":    {"password"},
+		"client_id":     {oneTimeClient},
+		"client_secret": {secret},
+		"scope":         {"api1 offline_access"},
+		"username":      {"bob"},
+		"password":      {"bob"},
+	})
+	store.set(func(s *faultyStore) { s.failStore = false })
+
+	require.Equal(t, http.StatusInternalServerError, status, "token endpoint: %s", body)
+	require.Equal(t, "Internal Server Error\n", body)
+	failed := store.failedStoreHandles()
+	require.Len(t, failed, 1, "the store was not asked to store the refresh token")
+	record := logs.String()
+	for _, leaked := range []string{redactionSecret, "hunter2", failed[0]} {
+		require.NotContains(t, record, leaked, "the log carries a store error text or a handle")
+		require.NotContains(t, body, leaked)
+	}
+	require.Contains(t, record, "hosting: endpoint handler failed")
+	var serviceRecord string
+	for _, line := range strings.Split(record, "\n") {
+		if strings.Contains(line, "Refresh token store failed") {
+			require.Empty(t, serviceRecord, "more than one service record:\n%s", record)
+			serviceRecord = line
+		}
+	}
+	for _, want := range []string{"level=ERROR", "category=create", "clientId=" + oneTimeClient, "errorType=*refreshrotation.echoingStoreError"} {
+		require.Contains(t, serviceRecord, want, "service record:\n%s", record)
 	}
 }

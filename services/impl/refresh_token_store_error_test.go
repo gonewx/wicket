@@ -12,9 +12,11 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/gonewx/wicket"
+	responses_models "github.com/gonewx/wicket/responses/models"
 	"github.com/gonewx/wicket/services"
 	"github.com/gonewx/wicket/storage"
 	"github.com/gonewx/wicket/storage/models"
@@ -173,6 +175,63 @@ func TestRefreshTokenStoreErrorsAreRedacted(t *testing.T) {
 		store.setFault(func(s *rotationStore) { s.getFault[redeemed] = cause })
 		result := service.ValidateRefreshToken(holderContext, redeemed, nil)
 		requireRedacted(t, result.Error, cause, refreshTokenReadFailureMessage, buffer.String(), "read", "")
+	})
+}
+
+// issuanceFailingStore fails every store call with an error echoing the
+// handle it was given and its connection details, and records that handle.
+type issuanceFailingStore struct {
+	*rotationStore
+
+	mu    sync.Mutex
+	cause *echoingStoreError
+}
+
+func (s *issuanceFailingStore) StoreRefreshToken(_ context.Context, handle string, _ *models.RefreshToken) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.cause = &echoingStoreError{handle: handle}
+	return s.cause
+}
+
+func (s *issuanceFailingStore) failure() *echoingStoreError {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.cause
+}
+
+// The store failure of CreateRefreshToken is redacted as the validation and
+// redemption ones are, with or without a logger.
+func TestRefreshTokenCreationStoreErrorIsRedacted(t *testing.T) {
+	t.Parallel()
+	client := consumptionClient("client-c", wicket.TokenUsageOneTimeOnly)
+
+	t.Run("logged", func(t *testing.T) {
+		t.Parallel()
+		var buffer bytes.Buffer
+		store := &issuanceFailingStore{rotationStore: newRotationStore()}
+		service := NewRefreshTokenService(store, NewHandleGenerationService())
+		service.SetConsumption(services.RefreshTokenMarkedOnRedemption, consumptionClock{}, slog.New(slog.NewJSONHandler(&buffer, nil)))
+		handle, err := service.CreateRefreshToken(context.Background(), &responses_models.RefreshTokenCreationRequest{Client: client})
+		if handle != "" {
+			t.Fatalf("handle %q returned for a failed store call", handle)
+		}
+		cause := store.failure()
+		if cause == nil || cause.handle == "" {
+			t.Fatal("the store was not called")
+		}
+		requireRedacted(t, err, cause, refreshTokenCreateFailureMessage, buffer.String(), "create", "client-c", cause.handle)
+	})
+
+	t.Run("without logger", func(t *testing.T) {
+		t.Parallel()
+		store := &issuanceFailingStore{rotationStore: newRotationStore()}
+		service := NewRefreshTokenService(store, NewHandleGenerationService())
+		_, err := service.CreateRefreshToken(context.Background(), &responses_models.RefreshTokenCreationRequest{Client: client})
+		cause := store.failure()
+		if err == nil || err.Error() != refreshTokenCreateFailureMessage || !errors.Is(err, cause) {
+			t.Fatalf("creation failure = %v, want the fixed text wrapping the store error", err)
+		}
 	})
 }
 
