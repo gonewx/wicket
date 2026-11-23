@@ -153,6 +153,14 @@ type ServerConfig struct {
 	highSecurityProfileEnabled   bool
 	highSecurityProfileOptionsMu sync.Mutex
 	highSecurityProfileOptions   []*config_options.WicketOptions
+
+	// Data protection of the container's dp.DataProtectionProvider binding,
+	// see data_protection.go. Freeze resolves the declaration and the key
+	// into dataProtectionActive, which the late-bound binding reads on every
+	// Protect and Unprotect call.
+	dataProtectionDeclared bool
+	dataProtectionKey      []byte
+	dataProtectionActive   atomic.Pointer[services_impl.AEADDataProtectionProvider]
 }
 
 func NewServerConfig() *ServerConfig {
@@ -317,6 +325,9 @@ func (c *ServerConfig) AllowInMemoryFallback() {
 
 func (c *ServerConfig) Freeze() {
 	c.frozen = true
+	// Data protection resolves before the seam checks: they accept the
+	// container binding only once its AEAD provider is published.
+	c.resolveDataProtection()
 	c.requireHighSecurityProfile()
 	c.requirePrivateKeyJwtOptions()
 	c.requireDPoPOptions()

@@ -411,8 +411,11 @@ func TestPushedAuthorizationSeamLeavesContainerDataProtectionUnchanged(t *testin
 	recoverKey(t, baseline)
 
 	root, records, protection := assemble(t, true)
-	if provider := godi.GetRequired[dp.DataProtectionProvider](root); reflect.TypeOf(provider) != reflect.TypeFor[*services_impl.DataProtectionProvider]() {
-		t.Fatalf("container data protection provider = %T, want *services_impl.DataProtectionProvider", provider)
+	// The binding is the late-bound container provider (see
+	// data_protection.go); with data protection off it counts as, and
+	// encodes like, the default provider.
+	if provider := godi.GetRequired[dp.DataProtectionProvider](root); reflect.TypeOf(provider) != reflect.TypeFor[*containerDataProtectionProvider]() || !isDefaultDataProtectionProvider(provider) {
+		t.Fatalf("container data protection provider = %T, want the encoding-only *containerDataProtectionProvider", provider)
 	}
 
 	record := pinnedKeyRecord(t, root, records)

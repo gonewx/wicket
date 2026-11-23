@@ -148,7 +148,9 @@ func registerCore() {
 	godi.AddTransientFactory[*handlers.EndSessionCallbackHandler](&r, newEndSessionCallbackHandlerFromProvider)
 	// From: IdentityServer4/src/IdentityServer/Configuration/DependencyInjection/BuilderExtensions/Core.cs#L163 (Add)
 	AddMessageCookie[*messages.ConsentResponse](&r)
-	godi.AddSingleton[dp.DataProtectionProvider, impl.DataProtectionProvider](&r)
+	// The binding resolves the provider in effect on every call, see
+	// data_protection.go: it encodes only unless data protection is enabled.
+	godi.AddSingletonFactory[dp.DataProtectionProvider](&r, newContainerDataProtectionProvider)
 	// From: IdentityServer4/src/IdentityServer/Configuration/DependencyInjection/BuilderExtensions/Core.cs#L49 (AddRequiredPlatformServices -> services.AddOptions())
 	AddOptions[*config_options.WicketOptions](&r)
 	AddOptions[*auth.Options](&r)
