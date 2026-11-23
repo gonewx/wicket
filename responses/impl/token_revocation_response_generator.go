@@ -35,6 +35,12 @@ func NewTokenRevocationResponseGenerator(
 }
 
 // Handle Creates the revocation endpoint response and processes the revocation request.
+//
+// The hint only orders the lookups (RFC 7009 §2.1): when the hinted store
+// does not hold the token, the other store is searched as well. TokenType
+// reports the type the token was found as; when neither store holds it, a
+// request with a hint keeps the hint (a request without one reports
+// refresh_token, as before).
 func (g *TokenRevocationResponseGenerator) Handle(ctx context.Context, validationResult *validators_models.TokenRevocationRequestValidationResult) (*responses_models.TokenRevocationResponse, error) {
 	response := &responses_models.TokenRevocationResponse{
 		Success:   true,
@@ -43,36 +49,54 @@ func (g *TokenRevocationResponseGenerator) Handle(ctx context.Context, validatio
 
 	var err error
 	// revoke tokens
-	if validationResult.TokenTypeHint == wicket.TokenTypeHintsAccessToken {
+	switch validationResult.TokenTypeHint {
+	case wicket.TokenTypeHintsAccessToken:
 		g.logger.Debug("Hint was for access token")
 		response.Success, err = g.revokeAccessToken(ctx, validationResult)
 		if err != nil {
 			return nil, err
 		}
-	} else {
-		if validationResult.TokenTypeHint == wicket.TokenTypeHintsRefreshToken {
-			g.logger.Debug("Hint was for refresh token")
-
+		if !response.Success {
+			g.logger.Debug("Token not found as access token, trying refresh token")
 			response.Success, err = g.revokeRefreshToken(ctx, validationResult)
 			if err != nil {
 				return nil, err
 			}
-		} else {
-			g.logger.Debug("No hint for token type")
+			if response.Success {
+				response.TokenType = wicket.TokenTypeHintsRefreshToken
+			}
+		}
+	case wicket.TokenTypeHintsRefreshToken:
+		g.logger.Debug("Hint was for refresh token")
+		response.Success, err = g.revokeRefreshToken(ctx, validationResult)
+		if err != nil {
+			return nil, err
+		}
+		if !response.Success {
+			g.logger.Debug("Token not found as refresh token, trying access token")
 			response.Success, err = g.revokeAccessToken(ctx, validationResult)
 			if err != nil {
 				return nil, err
 			}
-
-			if !response.Success {
-				response.Success, err = g.revokeRefreshToken(ctx, validationResult)
-				if err != nil {
-					return nil, err
-				}
-				response.TokenType = wicket.TokenTypeHintsRefreshToken
-			} else {
+			if response.Success {
 				response.TokenType = wicket.TokenTypeHintsAccessToken
 			}
+		}
+	default:
+		g.logger.Debug("No hint for token type")
+		response.Success, err = g.revokeAccessToken(ctx, validationResult)
+		if err != nil {
+			return nil, err
+		}
+
+		if !response.Success {
+			response.Success, err = g.revokeRefreshToken(ctx, validationResult)
+			if err != nil {
+				return nil, err
+			}
+			response.TokenType = wicket.TokenTypeHintsRefreshToken
+		} else {
+			response.TokenType = wicket.TokenTypeHintsAccessToken
 		}
 	}
 
