@@ -66,11 +66,8 @@ func (h *authorizeBaseHandler) pushedErrorResult(ctx context.Context, request *v
 	result := h.errorResult(request, err, description)
 	if errors.Is(err, wicket.AuthorizeErrorsUnmetAuthenticationRequirements) {
 		// the requested authentication could not be satisfied: the client is
-		// told so at its redirect URI, not through the error page, with the
-		// issuer identification a successful response would carry.
-		if request != nil {
-			result.Response.Issuer = request.IssuerName
-		}
+		// told so at its redirect URI, not through the error page; the issuer
+		// identification is set by errorResult like on every error response.
 		return results.NewAuthorizeClientErrorResult(result.Response), nil
 	}
 	return result, nil

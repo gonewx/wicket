@@ -105,15 +105,18 @@ func validationFailure(validation *validators_models.AuthorizeRequestValidationR
 	return nil
 }
 
-// errorResult wraps a protocol error in an authorize result. For an OpenID
-// request tied to a session it also derives the session_state so the client can
-// still observe session changes on the error response.
+// errorResult wraps a protocol error in an authorize result. For a validated
+// request it carries the issuer identification (RFC 9207 §2), emitted only when
+// EmitIssuerIdentificationResponseParameter is on, and, for an OpenID request
+// tied to a session, derives the session_state so the client can still observe
+// session changes on the error response.
 func (h *authorizeBaseHandler) errorResult(request *validators_models.ValidatedAuthorizeRequest, err error, description string) *results.AuthorizeResult {
 	response := responses_models.NewAuthorizeResponse()
 	response.Request = request
 	response.Error = err
 	response.ErrorDescription = description
 	if request != nil {
+		response.Issuer = request.IssuerName
 		response.SessionState = request.GenerateSessionStateValue()
 	}
 	return results.NewAuthorizeResult(response)

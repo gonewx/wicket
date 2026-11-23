@@ -5,10 +5,12 @@ package handlers
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/gonewx/wicket"
 	"github.com/gonewx/wicket/handlers/results"
+	"github.com/gonewx/wicket/pushedauth"
 	responses_models "github.com/gonewx/wicket/responses/models"
 	validators_models "github.com/gonewx/wicket/validators/models"
 )
@@ -109,6 +111,118 @@ func TestAuthorizeBaseHandlerDispatchPrecedence(t *testing.T) {
 				t.Fatalf("dispatch returned process error %v, want nil (protocol errors travel via result)", err)
 			}
 			tt.assert(t, result)
+		})
+	}
+}
+
+// TestAuthorizeBaseHandlerErrorResultsCarryIssuer pins errorResult as the one
+// place every protocol error is built: each error answering the client carries
+// the issuer identification (RFC 9207 §2) of the validated request, whichever
+// stage produced it; ToQueryValues alone decides whether iss is emitted.
+func TestAuthorizeBaseHandlerErrorResultsCarryIssuer(t *testing.T) {
+	t.Parallel()
+
+	const issuer = "https://issuer.example"
+	issuerRequest := func() *validators_models.ValidatedAuthorizeRequest {
+		request := pushedRequest()
+		request.IssuerName = issuer
+		return request
+	}
+
+	for name, tt := range map[string]struct {
+		validation   *validators_models.AuthorizeRequestValidationResult
+		interaction  *responses_models.InteractionResponse
+		generatorErr error
+		consumeErr   error
+		wantErr      error
+		wantClient   bool
+		wantIssuer   string
+	}{
+		"validation error": {
+			validation: validators_models.NewAuthorizeRequestValidationResultWithErr(issuerRequest(), wicket.AuthorizeErrorsInvalidRequest, ""),
+			wantErr:    wicket.AuthorizeErrorsInvalidRequest,
+			wantIssuer: issuer,
+		},
+		"interaction access_denied": {
+			validation:  validators_models.NewAuthorizeRequestValidationResult(issuerRequest()),
+			interaction: &responses_models.InteractionResponse{Error: wicket.AuthorizeErrorsAccessDenied},
+			wantErr:     wicket.AuthorizeErrorsAccessDenied,
+			wantIssuer:  issuer,
+		},
+		"interaction login_required": {
+			validation:  validators_models.NewAuthorizeRequestValidationResult(issuerRequest()),
+			interaction: &responses_models.InteractionResponse{Error: wicket.AuthorizeErrorsLoginRequired},
+			wantErr:     wicket.AuthorizeErrorsLoginRequired,
+			wantIssuer:  issuer,
+		},
+		"interaction consent_required": {
+			validation:  validators_models.NewAuthorizeRequestValidationResult(issuerRequest()),
+			interaction: &responses_models.InteractionResponse{Error: wicket.AuthorizeErrorsConsentRequired},
+			wantErr:     wicket.AuthorizeErrorsConsentRequired,
+			wantIssuer:  issuer,
+		},
+		"interaction unmet_authentication_requirements answers the client": {
+			validation:  validators_models.NewAuthorizeRequestValidationResult(issuerRequest()),
+			interaction: &responses_models.InteractionResponse{Error: wicket.AuthorizeErrorsUnmetAuthenticationRequirements},
+			wantErr:     wicket.AuthorizeErrorsUnmetAuthenticationRequirements,
+			wantClient:  true,
+			wantIssuer:  issuer,
+		},
+		"generator error": {
+			validation:   validators_models.NewAuthorizeRequestValidationResult(issuerRequest()),
+			generatorErr: wicket.AuthorizeErrorsServerError,
+			wantErr:      wicket.AuthorizeErrorsServerError,
+			wantIssuer:   issuer,
+		},
+		"pushed request refused before issue": {
+			validation: validators_models.NewAuthorizeRequestValidationResult(issuerRequest()),
+			consumeErr: pushedauth.ErrRequestUriConsumed,
+			wantErr:    wicket.AuthorizeErrorsInvalidRequest,
+			wantIssuer: issuer,
+		},
+		"validation error without a request has no issuer": {
+			validation: validators_models.NewAuthorizeRequestValidationResultWithErr(nil, wicket.AuthorizeErrorsInvalidRequest, ""),
+			wantErr:    wicket.AuthorizeErrorsInvalidRequest,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			interaction := tt.interaction
+			if interaction == nil {
+				interaction = responses_models.NewInteractionResponse()
+			}
+			base := authorizeBaseHandler{
+				interaction: &fakeInteractionGenerator{response: interaction},
+				generator:   &countingGenerator{response: responses_models.NewAuthorizeResponse(), err: tt.generatorErr},
+				session:     &fakeUserSession{},
+				pushed:      &recordingConsumer{err: tt.consumeErr},
+			}
+			result, err := base.dispatch(context.Background(), tt.validation, nil)
+			if err != nil {
+				t.Fatalf("dispatch returned process error %v, want nil", err)
+			}
+
+			var response *responses_models.AuthorizeResponse
+			if tt.wantClient {
+				clientResult, ok := result.(*results.AuthorizeClientErrorResult)
+				if !ok {
+					t.Fatalf("result = %T, want *results.AuthorizeClientErrorResult", result)
+				}
+				response = clientResult.Response
+			} else {
+				authorizeResult, ok := result.(*results.AuthorizeResult)
+				if !ok {
+					t.Fatalf("result = %T, want *results.AuthorizeResult", result)
+				}
+				response = authorizeResult.Response
+			}
+			if !errors.Is(response.Error, tt.wantErr) {
+				t.Fatalf("response error = %v, want %v", response.Error, tt.wantErr)
+			}
+			if response.Issuer != tt.wantIssuer {
+				t.Fatalf("response issuer = %q, want %q", response.Issuer, tt.wantIssuer)
+			}
 		})
 	}
 }
