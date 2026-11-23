@@ -2197,7 +2197,7 @@ func (r *Root) NewPtr_KeyManagementOptions() *options.KeyManagementOptions {
 
 func (r *Root) NewServerUrls() services.ServerUrls {
 	v := (func(p godi.Provider) services.ServerUrls {
-		return impl.NewServerUrls(requestFromProvider(p))
+		return impl.NewServerUrlsWithOptions(requestFromProvider(p), godi.GetRequired[*options.WicketOptions](p))
 	})(r)
 	r.disp.TrackAny(v)
 	return v
@@ -5652,7 +5652,7 @@ func (s *scope) NewPtr_KeyManagementOptions() *options.KeyManagementOptions {
 
 func (s *scope) NewServerUrls() services.ServerUrls {
 	v := (func(p godi.Provider) services.ServerUrls {
-		return impl.NewServerUrls(requestFromProvider(p))
+		return impl.NewServerUrlsWithOptions(requestFromProvider(p), godi.GetRequired[*options.WicketOptions](p))
 	})(s)
 	s.disp.TrackAny(v)
 	return v

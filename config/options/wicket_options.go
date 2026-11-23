@@ -53,6 +53,7 @@ type WicketOptions struct {
 	// LicenseKey         string
 	DynamicProviders   *DynamicProviderOptions
 	ServerSideSessions *ServerSideSessionOptions
+	TrustedProxy       *TrustedProxyOptions
 }
 
 func NewWicketOptions() *WicketOptions {
@@ -78,6 +79,7 @@ func NewWicketOptions() *WicketOptions {
 		PersistentGrants:   NewPersistentGrantOptions(),
 		DynamicProviders:   NewDynamicProviderOptions(),
 		ServerSideSessions: NewServerSideSessionOptions(),
+		TrustedProxy:       NewTrustedProxyOptions(),
 	}
 }
 

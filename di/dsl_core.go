@@ -402,7 +402,7 @@ func registerCore() {
 	})
 	// From: IdentityServer4/src/IdentityServer/Configuration/DependencyInjection/BuilderExtensions/Core.cs#L150 (Add)
 	godi.AddTransientFactory[services.ServerUrls](&r, func(p godi.Provider) services.ServerUrls {
-		return impl.NewServerUrls(requestFromProvider(p))
+		return impl.NewServerUrlsWithOptions(requestFromProvider(p), godi.GetRequired[*config_options.WicketOptions](p))
 	})
 	// From: IdentityServer4/src/IdentityServer/Configuration/DependencyInjection/BuilderExtensions/Core.cs#L151 (Add)
 	godi.AddTransientFactory[services.IssuerNameService](&r, func(p godi.Provider) services.IssuerNameService {

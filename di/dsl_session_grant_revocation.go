@@ -35,7 +35,7 @@ func revokingUserSessionFromProvider(p godi.Provider) services.UserSession {
 		godi.GetRequired[auth.HandlerProvider](p),
 		godi.GetRequired[*config_options.WicketOptions](p),
 		godi.GetRequired[services.SystemClock](p),
-		services_impl.NewServerUrlsFromAccessor(godi.GetRequired[accessor.HttpContextAccessor](p)),
+		services_impl.NewServerUrlsFromAccessorWithOptions(godi.GetRequired[accessor.HttpContextAccessor](p), godi.GetRequired[*config_options.WicketOptions](p)),
 		godi.GetRequired[*slog.Logger](p),
 		godi.GetRequired[auth.SchemeProvider](p),
 		godi.GetRequired[sessionpkg.Store](p),

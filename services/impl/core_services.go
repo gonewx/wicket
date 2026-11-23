@@ -48,6 +48,9 @@ func (SystemClock) Now() time.Time {
 
 type ServerUrls struct {
 	request *http.Request
+	// trustedProxy declares the reverse proxies whose forwarding headers are
+	// believed when the origin is derived; nil reads none of them.
+	trustedProxy *config_options.TrustedProxyOptions
 }
 
 func NewServerUrls(request *http.Request) *ServerUrls {
@@ -61,15 +64,36 @@ func NewServerUrlsFromAccessor(accessor accessor.HttpContextAccessor) *ServerUrl
 	return &ServerUrls{request: accessor.Request()}
 }
 
+// NewServerUrlsWithOptions is NewServerUrls that also derives the origin from
+// the forwarding headers of a trusted reverse proxy, as declared by
+// options.TrustedProxy. A nil options or a nil TrustedProxy reads no
+// forwarding header.
+func NewServerUrlsWithOptions(request *http.Request, options *config_options.WicketOptions) *ServerUrls {
+	return &ServerUrls{request: request, trustedProxy: trustedProxyOptionsOf(options)}
+}
+
+// NewServerUrlsFromAccessorWithOptions is NewServerUrlsFromAccessor that also
+// derives the origin from the forwarding headers of a trusted reverse proxy,
+// as declared by options.TrustedProxy.
+func NewServerUrlsFromAccessorWithOptions(accessor accessor.HttpContextAccessor, options *config_options.WicketOptions) *ServerUrls {
+	urls := NewServerUrlsFromAccessor(accessor)
+	urls.trustedProxy = trustedProxyOptionsOf(options)
+	return urls
+}
+
+func trustedProxyOptionsOf(options *config_options.WicketOptions) *config_options.TrustedProxyOptions {
+	if options == nil {
+		return nil
+	}
+	return options.TrustedProxy
+}
+
 func (u *ServerUrls) Origin() string {
 	if u == nil || u.request == nil {
 		return ""
 	}
-	scheme := "http"
-	if u.request.TLS != nil {
-		scheme = "https"
-	}
-	return scheme + "://" + u.request.Host
+	scheme, host := requestOrigin(u.request, u.trustedProxy)
+	return scheme + "://" + host
 }
 
 func (u *ServerUrls) BasePath() string {
@@ -85,7 +109,7 @@ func (u *ServerUrls) BaseUrl() string {
 
 func (u *ServerUrls) GetWicketRelativeUrl(value string) string {
 	if strings.HasPrefix(value, "~/") {
-		return u.BaseUrl() + strings.TrimPrefix(value, "~/")
+		return u.BaseUrl() + strings.TrimLeft(strings.TrimPrefix(value, "~/"), "/")
 	}
 	if utils.IsUri(value) {
 		return value
@@ -110,7 +134,10 @@ func (s *IssuerNameService) GetCurrent() string {
 	if s != nil && s.options != nil && s.options.IssuerUri != "" {
 		return strings.TrimRight(s.options.IssuerUri, "/")
 	}
-	return NewServerUrls(s.request).Origin()
+	if s == nil {
+		return NewServerUrls(nil).Origin()
+	}
+	return NewServerUrlsWithOptions(s.request, s.options).Origin()
 }
 
 type JwtRequestUriHttpClient struct {
