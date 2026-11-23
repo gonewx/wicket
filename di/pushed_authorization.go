@@ -118,10 +118,19 @@ func (c *ServerConfig) pushedAuthorizationProtectorForFeature() (dp.DataProtecto
 // isDefaultDataProtectionProvider reports whether provider is the default
 // services/impl.DataProtectionProvider, including a nil pointer of that type.
 // Only the pointer type implements dp.DataProtectionProvider, so it is the
-// only form an injected value can take.
+// only form an injected value can take. The container's own binding
+// (root.DataProtectionProvider(), see data_protection.go) counts as the
+// default while it only encodes, that is while data protection is not
+// enabled.
 func isDefaultDataProtectionProvider(provider dp.DataProtectionProvider) bool {
-	_, ok := provider.(*services_impl.DataProtectionProvider)
-	return ok
+	switch provider := provider.(type) {
+	case *services_impl.DataProtectionProvider:
+		return true
+	case *containerDataProtectionProvider:
+		return !provider.protects()
+	default:
+		return false
+	}
 }
 
 // requirePushedAuthorizationDataProtectionSeam rejects the default data

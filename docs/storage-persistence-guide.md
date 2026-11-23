@@ -180,7 +180,7 @@ PAR 数据保护缝：
 - **保护器固定 purpose。** 只经 `provider.Create(storage.PushedAuthorizationRequestPurpose)`（`"wicket.PushedAuthorizationRequest"`）取得，只用于 PAR 载荷与 authorize 签发的进入回执（二者靠内容中的种类标记区分）。
 - **拒绝默认实现。** 默认的 `services/impl.DataProtectionProvider` 只做 base64url 编码，注入到这条缝时 `Freeze()` 必 panic（无论 PAR 是否启用），信息点名该缝。
 - **无回退。** 这条缝没有任何回退声明。
-- **全局绑定不变。** 容器里的 `dp.DataProtectionProvider` 绑定照旧是默认实现，key management 私钥记录与 message cookie 继续用它；PAR 缝不进容器，也不影响它们。
+- **与全局绑定相互独立。** 容器里的 `dp.DataProtectionProvider` 绑定（key management 私钥记录、message cookie 等用它）默认只做编码，开启数据保护后改用 AEAD（见 [API 端点 · 数据保护](./api-contracts.md#数据保护aead默认关闭)）；PAR 缝不进容器，也不影响它。未开启数据保护时把 `root.DataProtectionProvider()` 注入这条缝，同样按默认实现被 `Freeze()` 拒绝；开启后可以注入。
 
 注入约束：
 

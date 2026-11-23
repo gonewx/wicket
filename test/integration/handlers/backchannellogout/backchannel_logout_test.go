@@ -5,6 +5,7 @@ package backchannellogout
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	htmlpkg "html"
 	"io"
@@ -767,4 +768,72 @@ func TestDeviceApprovedWithAnUnknownSessionIsNotNotified(t *testing.T) {
 
 	require.Len(t, browser.received(), 1)
 	require.Empty(t, device.received())
+}
+
+// newDataProtectedSessionPipeline is newSessionPipeline with data protection
+// enabled before the pipeline freezes, so message handles are sealed with
+// the AEAD provider (random key).
+func newDataProtectedSessionPipeline(clients ...*storage_models.Client) *integration_common.WicketPipeline {
+	pipeline := integration_common.NewWicketPipeline()
+	pipeline.Root.ServerConfig().EnableDataProtection()
+	pipeline.Clients = clients
+	pipeline.IdentityScopes = append(pipeline.IdentityScopes, storage_models.IdentityResourcesOpenId())
+	pipeline.Initialize()
+
+	pipeline.Options.UserInteraction.LogoutUrl = wicket.UIConstantsDefaultRoutePathsLogout
+	pipeline.Root.ServerConfig().SetBackChannelLogoutHttpClient(&http.Client{Timeout: 5 * time.Second})
+	pipeline.Options.ServerSideSessions.Enabled = true
+	pipeline.Options.ServerSideSessions.CookieSecure = false
+	return pipeline
+}
+
+// forgedLogoutHandle builds a logout context handle by hand, as an attacker
+// who knows a session id would: the message JSON encoded the way the default
+// provider and the message store encode it, with no key involved.
+func forgedLogoutHandle(t *testing.T, created time.Time, sessionId string, clientIds ...string) string {
+	t.Helper()
+	plain, err := json.Marshal(messages.NewMessageWithCreated(&contexts.LogoutNotificationContext{
+		SessionId: sessionId,
+		ClientIds: clientIds,
+	}, created.Unix()))
+	require.NoError(t, err)
+	encoded := base64.RawURLEncoding.EncodeToString(plain)
+	return base64.URLEncoding.EncodeToString([]byte(encoded))
+}
+
+func callbackUrl(pipeline *integration_common.WicketPipeline, handle string) string {
+	return pipeline.TestServer.URL + integration_common.EndSessionCallbackEndpoint + "?endSessionId=" + urlpkg.QueryEscape(handle)
+}
+
+func TestHandForgedLogoutHandle(t *testing.T) {
+	t.Run("data protection off delivers the forged logout", func(t *testing.T) {
+		rp := newRelyingParty(t, http.StatusOK)
+		pipeline := newSessionPipeline(relyingPartyClient("rp1", rp))
+		require.False(t, pipeline.Root.ServerConfig().DataProtectionEnabled())
+		seedSession(t, pipeline, "session-1", "bob", "rp1")
+
+		loadCallback(t, pipeline, callbackUrl(pipeline, forgedLogoutHandle(t, now(pipeline), "session-1", "rp1")))
+
+		require.Eventually(t, func() bool { return len(rp.received()) == 1 }, 5*time.Second, 10*time.Millisecond,
+			"without data protection the hand-forged handle is accepted")
+	})
+
+	t.Run("data protection on refuses the forged handle and delivers the genuine one", func(t *testing.T) {
+		rp := newRelyingParty(t, http.StatusOK)
+		pipeline := newDataProtectedSessionPipeline(relyingPartyClient("rp1", rp))
+		require.True(t, pipeline.Root.ServerConfig().DataProtectionEnabled())
+		seedSession(t, pipeline, "session-1", "bob", "rp1")
+
+		response, err := pipeline.BrowserClient.Get(callbackUrl(pipeline, forgedLogoutHandle(t, now(pipeline), "session-1", "rp1")))
+		require.NoError(t, err)
+		_ = response.Body.Close()
+		require.Equal(t, http.StatusBadRequest, response.StatusCode)
+
+		// The genuine handle, written by the container's message store, is
+		// delivered; the forged one before it left nothing behind.
+		loadCallback(t, pipeline, publishLogoutContext(t, pipeline, now(pipeline), "session-1", "rp1"))
+		require.Eventually(t, func() bool { return len(rp.received()) >= 1 }, 5*time.Second, 10*time.Millisecond)
+		time.Sleep(100 * time.Millisecond)
+		require.Len(t, rp.received(), 1, "only the genuine handle triggers a back-channel logout")
+	})
 }

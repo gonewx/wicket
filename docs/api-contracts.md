@@ -804,6 +804,7 @@ cfg.Freeze()
 | 授权响应带 `iss` | `Freeze` 把 `WicketOptions.EmitIssuerIdentificationResponseParameter` 置真 |
 | 签名算法 | `PrivateKeyJwtOptions()`、`DPoPOptions()` 的 `SigningAlgorithms` = 配置值 ∩ {PS256, ES256}（保持配置顺序）；client 的 `TokenEndpointAuthSigningAlgorithms` 照旧须落在生效集内 |
 | 外呼地址过滤（仅 DCR 已启用时） | `ClientRegistrationOutboundFilteringEnabled()` 为 true：注册与更新拒绝 http 或字面非公网地址的 `jwks_uri`、`backchannel_logout_uri`、`client_uri`、`logo_uri`，自建外呼 client 拒绝非公网地址，同 `clientregistration.Options.RefusePrivateNetworkUris`（见「动态客户端注册」**外呼地址过滤**）。未启用 DCR 时档位不改变外呼行为 |
+| 数据保护（AEAD） | `DataProtectionEnabled()` 为 true：容器的 `dp.DataProtectionProvider` 绑定自 `Freeze` 起改用 AEAD，见「数据保护（AEAD，默认关闭）」 |
 
 `WicketOptions` 在构建根容器时就已物化，早于宿主调用开关；因此档位只在物化时登记该值，303 与 `iss` 两项在 `Freeze` 时置真。
 
@@ -838,6 +839,33 @@ cfg.Freeze()
 | TLS、HSTS、授权端点不支持 CORS | 属宿主网络层 |
 | 服务端自身签名密钥算法、request object 算法收窄到 PS256/ES256 | 暂缓，后续处理 |
 | EdDSA | `clientassertion` 不支持 |
+
+## 数据保护（AEAD，默认关闭）
+
+容器的 `dp.DataProtectionProvider` 绑定（`root.DataProtectionProvider()`，消息句柄、消息 cookie、外部登录 state、keymgmt 私钥记录等都经它保护）默认只做 base64url 编码：保护后的数据可读、可伪造。例如持有某个 sid 的一方可以自己拼出 end-session 回调的登出上下文句柄（`endSessionId`，`Created` 也可随意填写），对该会话的全部 RP 强制背通道登出。开启数据保护后，该绑定改用带完整性保护的 AEAD。
+
+```go
+// 密钥一次生成后安全保存、各实例共用，例如：key := make([]byte, 32); rand.Read(key) // crypto/rand
+cfg := root.ServerConfig()
+cfg.EnableDataProtection()
+cfg.SetDataProtectionKey(key) // 至少 32 字节的随机字节（不能用口令）；多实例共享同一密钥
+cfg.Freeze()
+```
+
+| 方法 | 说明 |
+|------|------|
+| `EnableDataProtection()` | 声明开启；须在 `Freeze()` 之前调用，之后调用会 panic；重复调用幂等 |
+| `SetDataProtectionKey([]byte)` | 设置密钥；密钥须是密码学安全随机数生成器产生的随机字节（如用 `crypto/rand` 生成，不能用口令），长度 < `services/impl.DataProtectionKeyMinLength`（32）时 panic，`Freeze()` 之后调用 panic；密钥被拷贝。设了密钥而数据保护未开启（开关与档位都没开）时 `Freeze()` panic，避免宿主误以为已受保护 |
+| `DataProtectionEnabled()` | 生效值 = `EnableDataProtection()` 声明 ∨ `HighSecurityProfileEnabled()`；nil 安全 |
+
+- **档位强制**：开启高安全档位即开启数据保护；档位开启而未设密钥时不算 `Freeze` 缺项，按随机密钥处理。已在使用档位的宿主升级后即改用 AEAD，应调用 `SetDataProtectionKey` 并让所有实例共享该密钥，否则每次重启都会让此前保护的数据失效。首次开启（含升级后被档位强制开启）本身就等同一次换钥：即使设了共享密钥，开启前以 base64 写下的数据也都解不开（后果见下文「多实例与轮换」），滚动升级期间已开启与未开启的实例也读不了彼此写的数据。
+- **算法**：子密钥 = HKDF-SHA256（宿主密钥，salt 为空，info = `wicket.dataprotection.v1` 后接 purpose 链，每段带 4 字节大端长度前缀），AES-256-GCM 加密，AAD 同 info；载荷为 `0x01 ‖ nonce(12) ‖ 密文+标签`，外层 base64url（无填充）。purpose 链无歧义：`Create("a.b")`、`Create("a").Create("b")`、`Create("b")` 的子密钥互不相同，彼此解不开。每次保护使用随机 nonce，同一明文的输出各不相同。
+- **拒绝而不回退**：`Unprotect` 对篡改、截断、未知版本、他钥或他 purpose 的输出、明文 base64 伪造一律返回 error，绝不回退到 base64 解码。end-session 回调读不出句柄即答 400，不向任何 RP 投递背通道登出。
+- **随机密钥**：开启而未设密钥时，`Freeze` 从 `crypto/rand` 生成仅本进程持有的随机密钥，并经 `SetLogger` 的 logger（未设时为 `slog.Default()`）输出一条 WARN。
+- **多实例与轮换**：服务同一批 client 的多个实例必须共享同一密钥，否则一个实例写出的句柄在另一个实例上解不开。重启（随机密钥）或换钥之后，此前保护的数据全部无法解开：消息句柄与消息 cookie 失效、经它保护的 PAR 载荷与会话 cookie 失效、外部登录（Google/Facebook OAuth）的 state 失效（进行中的外部登录失败）；keymgmt 私钥记录解不开时被跳过：`AutoCreate` 开启时新建密钥，不 panic；`AutoCreate` 关闭时没有可用签名密钥，令牌签名失败，直到宿主另行提供密钥。随机密钥配合持久化记录存储时，每次重启都会新建一条密钥记录，解不开的旧记录留在存储里。
+- **生效时机**：绑定在 `NewRoot()` 内就已构造（keymgmt 构造时会探针往返），早于宿主配置，因此它在每次 `Protect`/`Unprotect` 时读取当前生效的提供者；`Freeze` 之前（即使已声明开启）以及未开启时，行为与以往逐字节相同（base64url 编码）。密钥在 `Freeze` 内一次性确定，之后不变。
+- **座位**：未开启数据保护时，把 `root.DataProtectionProvider()` 注入 PAR（`SetPushedAuthorizationDataProtectionProvider`）或会话 cookie（`SetSessionCookieDataProtectionProvider`）座位，与注入默认 base64 提供者一样被 `Freeze` 拒绝；开启后可以注入。宿主也可以直接注入 `services/impl.NewAEADDataProtectionProvider(key)`。
+- 不改 `services/impl.NewDataProtectionProvider()`（仍只编码），也不改 keymgmt 记录格式标签。
 
 ## 请求/响应模型
 

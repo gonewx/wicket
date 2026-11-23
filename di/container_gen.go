@@ -818,8 +818,9 @@ func (r *Root) get_DataProtectionProvider() dp.DataProtectionProvider {
 			r.st_DataProtectionProvider = 0
 		}
 	}()
-	v := impl.NewDataProtectionProvider()
+	v := (newContainerDataProtectionProvider)(r)
 	r.f_DataProtectionProvider = v
+	r.disp.TrackAny(v)
 	r.st_DataProtectionProvider = 2
 	return v
 }
