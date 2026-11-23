@@ -21,6 +21,12 @@ import (
 )
 
 func newUserInfoPipeline() *integration_common.WicketPipeline {
+	return newUserInfoPipelineWith(nil)
+}
+
+// newUserInfoPipelineWith is newUserInfoPipeline with a hook that adjusts the
+// pipeline just before Initialize.
+func newUserInfoPipelineWith(configure func(*integration_common.WicketPipeline)) *integration_common.WicketPipeline {
 	pipeline := integration_common.NewWicketPipeline()
 
 	client := storage_models.NewClient()
@@ -42,6 +48,9 @@ func newUserInfoPipeline() *integration_common.WicketPipeline {
 	user.Password = "alice"
 	pipeline.Users = append(pipeline.Users, user)
 
+	if configure != nil {
+		configure(pipeline)
+	}
 	pipeline.Initialize()
 	return pipeline
 }

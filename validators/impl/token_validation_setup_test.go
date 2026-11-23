@@ -93,17 +93,16 @@ func sharedKeyMaterial() *services_impl.KeyMaterialService {
 }
 
 // createDefaultTokenCreator wires the real JWT creation service over the shared
-// key material. A nil options argument uses defaults. The clock is real so the
-// emitted iat/nbf/exp validate against jwx's wall-clock verification.
+// key material. A nil options argument uses defaults. It issues at
+// tokenTestNow, the instant createTokenValidator's default clock reads, so the
+// emitted iat/nbf/exp validate against the validator's injected clock.
 func createDefaultTokenCreator(options *config_options.WicketOptions) services.TokenCreationService {
-	return createTokenCreatorWithClock(options, test_common.NewStubClock())
+	return createTokenCreatorWithClock(options, fixedTestClock{now: tokenTestNow})
 }
 
 // createTokenCreatorWithClock is createDefaultTokenCreator with an injectable
-// issuing clock: iat/nbf/exp are derived from clock.Now(), so a clock set in
-// the past by more than the token's lifetime (so clock.Now() + lifetime is
-// before the wall clock) yields a JWT that jwx's wall-clock verification sees
-// as expired.
+// issuing clock: iat/nbf/exp are derived from clock.Now(). The validator
+// checks them against its own injected clock, never the wall clock.
 func createTokenCreatorWithClock(options *config_options.WicketOptions, clock services.SystemClock) services.TokenCreationService {
 	if options == nil {
 		options = config_options.NewWicketOptions()
@@ -191,6 +190,7 @@ func paddingClaims(count int) []*claimspkg.Claim {
 type tokenValidatorSetup struct {
 	referenceTokenStore storage.ReferenceTokenStore
 	clock               services.SystemClock
+	keys                services.KeyMaterialService
 }
 
 type tokenValidatorOption func(*tokenValidatorSetup)
@@ -205,6 +205,12 @@ func withTokenValidatorStore(store storage.ReferenceTokenStore) tokenValidatorOp
 // reference-token lifetime check reads.
 func withTokenValidatorClock(clock services.SystemClock) tokenValidatorOption {
 	return func(s *tokenValidatorSetup) { s.clock = clock }
+}
+
+// withTokenValidatorKeys overrides the validator's key material service, whose
+// validation keys parseJwt assembles into the verification key set.
+func withTokenValidatorKeys(keys services.KeyMaterialService) tokenValidatorOption {
+	return func(s *tokenValidatorSetup) { s.keys = keys }
 }
 
 // createTokenValidator wires a TokenValidator over the shared in-memory client
@@ -223,6 +229,10 @@ func createTokenValidator(opts ...tokenValidatorOption) *TokenValidator {
 	if setup.clock != nil {
 		clock = setup.clock
 	}
+	var keys services.KeyMaterialService = sharedKeyMaterial()
+	if setup.keys != nil {
+		keys = setup.keys
+	}
 
 	clients, err := createClientStore()
 	if err != nil {
@@ -239,7 +249,7 @@ func createTokenValidator(opts ...tokenValidatorOption) *TokenValidator {
 		NewCustomTokenValidator(),
 		clients,
 		validators_mock.NewTestProfileService(true),
-		sharedKeyMaterial(),
+		keys,
 		nil,
 		clock,
 	)

@@ -257,10 +257,11 @@ for {
 
 reference access token 也在须回收之列：client 配置 `AccessTokenType=Reference` 时，令牌端点与授权端点每签发一个 access token（含每次 refresh 换发）就向 `ReferenceTokenStore` 写入一条记录。被撤销的记录会删除；过期而未被撤销的记录 wicket 不回收，须由宿主调用该 store 的 `RemoveExpired`，否则 store 持续增长（in-memory 回退表现为进程内存增长）。
 
-为 Reference client 自备 store 时另有两点：
+为 Reference client 自备 store 时另有三点：
 
 - `RefreshTokenStore` 须完整往返 refresh token 内保存的 access token 模型，至少包括 `ClientId` 与 `AccessTokenType`。refresh 换发时这两个字段改取兑换时 client 的当前配置，丢失它们不再使换发静默签发 JWT 或失败；但它们仍是 refresh token 记录的组成部分，契约套件逐项检查，往返要求不变。核心读写的是按资源分项的 `RefreshToken.AccessTokens`（键 `""` 为默认项，其余键为资源），每一项都须往返；`storagetest` 的 MUST 用例 `AccessTokenAndProofBindingRoundTrip` 经 `StoreRefreshToken` 与 `UpdateRefreshToken` 两条路径逐项检查 `AccessTokens` 各项的 `ClientId` 与 `AccessTokenType`。
 - `ReferenceTokenStore.StoreReferenceToken` 失败时，wicket 不把 store 的错误文本写入响应或自身日志（只保留错误身份，可用 `errors.Is` / `errors.As` 取得），故障原因须由 store 在自己一侧记录；句柄是凭据，store 的错误文本与日志不应包含句柄或记录内容。
+- `ReferenceTokenStore.GetReferenceToken` 未命中须返回 `storage.ErrNotFound`（可 `%w` 包装）或 `nil, nil`，其他错误被当作 store 故障，内省与 userinfo 答 500 固定体。此时 wicket 不把 store 的错误文本写入响应或自身日志（只保留错误身份，可用 `errors.Is` / `errors.As` 取得），故障原因须由 store 在自己一侧记录；句柄是凭据，store 的错误文本不应包含句柄。
 
 启用 DPoP 时另有一点，适用于任何自备的 `RefreshTokenStore`：须持久化并往返 `RefreshToken.DPoPKeyThumbprint`（DPoP proof 密钥指纹，见 [API 契约 · DPoP](./api-contracts.md#dpoprfc-9449)）。public client 带 DPoP proof 获得的 refresh token 靠这个字段绑定到 proof 密钥；适配器丢失它，绑定即静默失效，持有被窃 refresh token 的一方无需私钥就能兑换。MUST 用例 `AccessTokenAndProofBindingRoundTrip` 经存储与更新两条路径检查它。同理，自备 client store 须往返 `Client.RequireDPoP`，丢失它会使按 client 强制 DPoP 静默失效；`RunClientRegistrationStoreSuite` 的夹具设 `RequireDPoP=true`，由 `MUST/RegisterRoundTrip`、`MUST/UpdateWithExpectedRevision` 等逐字段比对 client 的用例检出。自备 `AuthorizationCodeStore` 须往返 `AuthorizationCode.DPoPKeyThumbprint`（authorize 请求 `dpop_jkt` 预绑定的指纹，见 [API 契约 · `dpop_jkt` 预绑定](./api-contracts.md#dpop_jkt-预绑定rfc-9449-10)）；丢失它，预绑定静默失效，截获授权码的一方可用自己的密钥兑换。MUST 用例 `ProofBindingRoundTrips` 经读取与原子取出两条路径检查它。DPoP 服务端 nonce 无状态，不需要任何存储。
 

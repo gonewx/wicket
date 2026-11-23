@@ -88,13 +88,67 @@ func TestParseJwtCleanupInvalidAlgorithmReturnsError(t *testing.T) {
 	}
 }
 
-func TestValidateJwtCleanupInvalidAlgorithmIsInvalidToken(t *testing.T) {
+// A validation key with an unknown algorithm is a server-side configuration
+// fault no token can cause: validateJwt surfaces it as an error, not as
+// invalid_token.
+func TestValidateJwtCleanupInvalidAlgorithmIsError(t *testing.T) {
 	v := createTokenValidator()
 	token, key := cleanupSignedJwt(t)
 	keys := []*models.SecurityKeyInfo{
 		{Key: key, SigningAlgorithm: "RS256"},
 		cleanupBogusKey(t),
 	}
+
+	result, err := v.validateJwt(context.Background(), token, keys, true, cleanupTestAudience)
+	if err == nil {
+		t.Fatalf("validateJwt result = %+v, error = nil; want an error", result)
+	}
+	if result != nil {
+		t.Fatalf("validateJwt result = %+v; want nil", result)
+	}
+	if !errors.Is(err, errValidationKeySetup) || !strings.Contains(err.Error(), "bogus-alg") {
+		t.Fatalf("validateJwt error = %v; want a key setup error naming bogus-alg", err)
+	}
+}
+
+// A validation key jwk.Import cannot accept is likewise a key setup error, and
+// the import error stays reachable through the cause chain.
+func TestValidateJwtCleanupUnimportableKeyIsError(t *testing.T) {
+	v := createTokenValidator()
+	token, key := cleanupSignedJwt(t)
+	keys := []*models.SecurityKeyInfo{
+		{Key: key, SigningAlgorithm: "RS256"},
+		{Key: struct{}{}, SigningAlgorithm: "RS256"},
+	}
+
+	_, importErr := jwk.Import(struct{}{})
+	if importErr == nil {
+		t.Fatal("jwk.Import(struct{}{}) = nil error; the fixture needs an unimportable key")
+	}
+
+	result, err := v.validateJwt(context.Background(), token, keys, true, cleanupTestAudience)
+	if err == nil || result != nil {
+		t.Fatalf("validateJwt result = %+v, error = %v; want nil result and an error", result, err)
+	}
+	if !errors.Is(err, errValidationKeySetup) {
+		t.Fatalf("validateJwt error = %v; want errValidationKeySetup", err)
+	}
+	causes, ok := err.(interface{ Unwrap() []error })
+	if !ok || len(causes.Unwrap()) != 2 || causes.Unwrap()[1].Error() != importErr.Error() {
+		t.Fatalf("validateJwt error = %v; want the import cause %q kept", err, importErr)
+	}
+}
+
+// A token signed by a key the validator does not know is still the token's own
+// failure: invalid_token, no error.
+func TestValidateJwtCleanupWrongSignatureIsInvalidToken(t *testing.T) {
+	v := createTokenValidator()
+	token, _ := cleanupSignedJwt(t)
+	other, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys := []*models.SecurityKeyInfo{{Key: other, SigningAlgorithm: "RS256"}}
 
 	result, err := v.validateJwt(context.Background(), token, keys, true, cleanupTestAudience)
 	if err != nil {

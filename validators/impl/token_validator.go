@@ -170,14 +170,14 @@ func (v *TokenValidator) ValidateAccessToken(ctx context.Context, token string, 
 		sub := subClaim.Value.(string)
 		sid := principal.FindFirst(wicket.JwtClaimTypesSessionId)
 		if sid != nil {
-			subjectId, ok := sid.Value.(string)
+			sessionId, ok := sid.Value.(string)
 			if !ok {
-				subjectId = ""
+				sessionId = ""
 			}
 			sessionResult, err := v.sessionCoordinationService.ValidateSession(ctx,
 				&services.SessionValidationRequest{
 					SubjectId: sub,
-					SessionId: subjectId,
+					SessionId: sessionId,
 					Client:    result.Client,
 					Type:      services.SessionValidationTypeAccessToken,
 				},
@@ -187,7 +187,7 @@ func (v *TokenValidator) ValidateAccessToken(ctx context.Context, token string, 
 				return nil, err
 			}
 			if !sessionResult {
-				v.logger.Error("Server-side session invalid for subject Id and session Id.", slog.String("subjectId", sub), slog.String("sessionId", subjectId))
+				v.logger.Error("Server-side session invalid for subject Id and session Id.", slog.String("subjectId", sub), slog.String("sessionId", sessionId))
 				return v.invalid(wicket.ProtectedResourceErrorsInvalidToken), nil
 			}
 		}
@@ -278,12 +278,20 @@ func (v *TokenValidator) ValidateIdentityToken(ctx context.Context, token string
 	return customResult, nil
 }
 
+// errValidationKeySetup marks a parseJwt failure caused by the server-side
+// validation keys rather than by the token being validated.
+var errValidationKeySetup = errors.New("validation key setup failed")
+
 // parseJwt verifies the signature and validates the issuer (and the audience
-// when given). With validateLifetime false the time-based claims (exp, nbf,
-// iat) are not validated; signature, issuer and audience still are.
+// when given). The time-based claims (exp, nbf, iat) are checked against the
+// injected clock with the jwx default skew. With validateLifetime false they
+// are not validated at all (the clock then has no effect); signature, issuer
+// and audience still are. A failure to assemble the key set from
+// validationKeys is wrapped with errValidationKeySetup.
 func (v *TokenValidator) parseJwt(jwtString string, validationKeys []*models.SecurityKeyInfo, audience string, validateLifetime bool) (jwt.Token, error) {
 	opts := make([]jwt.ParseOption, 0)
 	opts = append(opts, jwt.WithValidate(true))
+	opts = append(opts, jwt.WithClock(v.clock))
 	if !validateLifetime {
 		// Drops the built-in iat/exp/nbf validators only; validators added
 		// through WithIssuer/WithAudience are kept.
@@ -296,30 +304,30 @@ func (v *TokenValidator) parseJwt(jwtString string, validationKeys []*models.Sec
 	for _, key := range validationKeys {
 		k, err := jwk.Import(key.Key)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("%w: %w", errValidationKeySetup, err)
 		}
 		err = jwk.AssignKeyID(k)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("%w: %w", errValidationKeySetup, err)
 		}
 
 		alg, ok := jwa.LookupSignatureAlgorithm(key.SigningAlgorithm)
 		if !ok {
-			return nil, fmt.Errorf("invalid signing algorithm %q for validation key", key.SigningAlgorithm)
+			return nil, fmt.Errorf("%w: invalid signing algorithm %q for validation key", errValidationKeySetup, key.SigningAlgorithm)
 		}
 		if err := k.Set(jwk.AlgorithmKey, alg); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("%w: %w", errValidationKeySetup, err)
 		}
 		if err := set.AddKey(k); err != nil {
 			v.logger.Error("Key add key error", slog.String("error", err.Error()))
-			return nil, err
+			return nil, fmt.Errorf("%w: %w", errValidationKeySetup, err)
 		}
 	}
 
 	pubSet, err := jwk.PublicSetOf(set)
 	if err != nil {
 		v.logger.Error("Key set public key error", slog.String("error", err.Error()))
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", errValidationKeySetup, err)
 	}
 
 	opts = append(opts, jwt.WithKeySet(pubSet))
@@ -346,11 +354,15 @@ func (v *TokenValidator) parseJwt(jwtString string, validationKeys []*models.Sec
 }
 
 // validateJwt returns an invalid result for a token that cannot be accepted
-// and a non-nil error only for an infrastructure failure.
+// and a non-nil error only for an infrastructure failure (a validation key
+// setup failure or a client store failure).
 func (v *TokenValidator) validateJwt(ctx context.Context, jwtString string, validationKeys []*models.SecurityKeyInfo, validateLifetime bool, audience string) (*validators_models.TokenValidationResult, error) {
 	token, err := v.parseJwt(jwtString, validationKeys, audience, validateLifetime)
 	if err != nil {
-		if errors.Is(err, jwt.TokenExpiredError()) {
+		if errors.Is(err, errValidationKeySetup) {
+			v.logger.Error("JWT validation key setup error", slog.String("error", err.Error()))
+			return nil, err
+		} else if errors.Is(err, jwt.TokenExpiredError()) {
 			v.logger.Error("JWT token validation expired error", slog.String("error", err.Error()))
 			return v.invalid(wicket.ProtectedResourceErrorsExpiredToken), nil
 		} else {
@@ -481,9 +493,15 @@ func (v *TokenValidator) getClientIdFromJwt(token string) (string, error) {
 }
 
 // validateReferenceAccessToken returns an invalid result for a token that
-// cannot be accepted and a non-nil error only for a client store failure.
+// cannot be accepted and a non-nil error only for a reference token store
+// failure (any error other than storage.ErrNotFound) or a client store
+// failure.
 func (v *TokenValidator) validateReferenceAccessToken(ctx context.Context, tokenHandle string) (*validators_models.TokenValidationResult, error) {
 	token, err := v.referenceTokenStore.GetReferenceToken(ctx, tokenHandle)
+	if err != nil && !errors.Is(err, storage.ErrNotFound) {
+		v.logger.Error("Reference token store failed while loading reference token", slog.String("errorType", fmt.Sprintf("%T", err)))
+		return nil, &referenceTokenReadError{cause: err}
+	}
 	if err != nil || token == nil {
 		v.logger.Error("Invalid reference token")
 		return v.invalid(wicket.ProtectedResourceErrorsInvalidToken), nil
