@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"testing"
 
+	"github.com/gonewx/wicket"
 	"github.com/gonewx/wicket/claims"
 	config_options "github.com/gonewx/wicket/config/options"
 	"github.com/gonewx/wicket/services"
@@ -131,5 +132,34 @@ func TestOidcReturnUrlParserAllowOriginStripsToLocalCheck(t *testing.T) {
 	}
 	if validator.calls != 0 {
 		t.Fatalf("validator called %d times, want 0", validator.calls)
+	}
+}
+
+// failingAuthorizeValidator answers every request with a validation error
+// and the partial request validated so far.
+type failingAuthorizeValidator struct{ calls int }
+
+func (v *failingAuthorizeValidator) Validate(ctx context.Context, values url.Values, subject *claims.ClaimsPrincipal, phase validators.AuthorizeRequestPhase) *validators_models.AuthorizeRequestValidationResult {
+	v.calls++
+	request := validators_models.NewValidatedAuthorizeRequest()
+	request.ClientId = values.Get("client_id")
+	return validators_models.NewAuthorizeRequestValidationResultWithErr(request, wicket.AuthorizeErrorsInvalidRequestObject, "Invalid JWT request")
+}
+
+// TestOidcReturnUrlParserValidationErrorIsNoRequest proves a return URL whose
+// authorization request no longer validates yields no request and no error,
+// instead of a partial request.
+func TestOidcReturnUrlParserValidationErrorIsNoRequest(t *testing.T) {
+	options := config_options.NewWicketOptions()
+	validator := &failingAuthorizeValidator{}
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	parser := NewOidcReturnUrlParser(options, validator, userOnlySession{}, fixedServerUrls{base: returnUrlTestOrigin}, logger, nil)
+
+	request, err := parser.Parse(context.Background(), returnUrlCallbackQuery)
+	if err != nil || request != nil {
+		t.Fatalf("Parse = (%+v, %v), want (nil, nil)", request, err)
+	}
+	if validator.calls != 1 {
+		t.Fatalf("validator called %d times, want 1", validator.calls)
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -95,7 +96,10 @@ func (v *JwtRequestValidator) Validate(ctx *validators_contexts.JwtRequestValida
 func (v *JwtRequestValidator) ValidateJwt(ctx *validators_contexts.JwtRequestValidationContext, keys jwk.Set) (jwt.Token, error) {
 	pubSet, _ := jwk.PublicSetOf(keys, jwk.WithAllowSymmetric(true))
 
-	token, err := jwt.Parse([]byte(ctx.JwtTokenString), jwt.WithKeySet(pubSet, jws.WithInferAlgorithmFromKey(true)))
+	// Parse verifies the signature only; every claim check runs in the
+	// single Validate call below, where the clock skew and the lifetime skip
+	// apply.
+	token, err := jwt.Parse([]byte(ctx.JwtTokenString), jwt.WithKeySet(pubSet, jws.WithInferAlgorithmFromKey(true)), jwt.WithValidate(false))
 	if err != nil {
 		return nil, err
 	}
@@ -131,9 +135,17 @@ func (v *JwtRequestValidator) ValidateJwt(ctx *validators_contexts.JwtRequestVal
 		validateOpts = append(validateOpts, jwt.WithValidator(validator))
 	}
 
+	if v.options != nil && v.options.JwtRequestClockSkew > 0 {
+		validateOpts = append(validateOpts, jwt.WithAcceptableSkew(v.options.JwtRequestClockSkew))
+	}
 	validateOpts = append(validateOpts, jwt.WithTruncation(time.Second))
+	if ctx.SkipLifetimeValidation {
+		// Drop the default exp/iat/nbf validators only; the issuer, audience
+		// and typ checks above still apply.
+		validateOpts = append(validateOpts, jwt.WithResetValidators(true))
+	}
 
-	// Note: jwx validates the expiration by default
+	// Note: jwx validates exp, iat and nbf by default
 	err = jwt.Validate(token, validateOpts...)
 	if err != nil {
 		return nil, err
@@ -147,7 +159,9 @@ func (v *JwtRequestValidator) ProcessPayload(validationCtx *validators_contexts.
 	// filter JWT validation values
 	filter := wicket.JwtRequestClaimTypesFilter
 	if validationCtx.IncludeJti {
-		// don't filter out the jti claim
+		// don't filter out the jti claim; work on a copy so the shared
+		// filter is never modified
+		filter = slices.Clone(filter)
 		for i, v := range filter {
 			if v == tokjwt.JwtRegisteredClaimNamesJti {
 				filter = append(filter[:i], filter[i+1:]...)

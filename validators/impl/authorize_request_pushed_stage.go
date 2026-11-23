@@ -58,46 +58,51 @@ func NewAuthorizeRequestPushedStage(resolver PushedAuthorizationResolver) *Autho
 //     over from the presented parameters, on a validated round trip only. A request without a pushed
 //     request_uri is refused when the client must push.
 //
+// The returned roundTrip flag reports a validated interaction round trip of a
+// bound request: the InteractionReturn phase with a presented entry receipt
+// equal to the one the pushed request carries. It is false on every other
+// path, including every refusal.
+//
 // The returned settle function must run once validation ends, whatever its
 // outcome. For a bound request it moves the working parameters into
 // PushedParameters and leaves Raw with client_id, request_uri, the entry
 // receipt and the carried marker only. It does nothing otherwise.
-func (s *AuthorizeRequestPushedStage) Bind(ctx context.Context, request *validators_models.ValidatedAuthorizeRequest, phase validators.AuthorizeRequestPhase) (*validators_models.AuthorizeRequestValidationResult, func()) {
+func (s *AuthorizeRequestPushedStage) Bind(ctx context.Context, request *validators_models.ValidatedAuthorizeRequest, phase validators.AuthorizeRequestPhase) (result *validators_models.AuthorizeRequestValidationResult, roundTrip bool, settle func()) {
 	noop := func() {}
 	presented := request.Raw
 	requestURI := strings.TrimSpace(presented.Get(wicket.AuthorizeRequestRequestUri))
 
 	if phase == validators.AuthorizeRequestPhasePush {
 		if _, ok := presented[wicket.AuthorizeRequestRequestUri]; ok {
-			return pushedInvalid(request, wicket.AuthorizeErrorsInvalidRequest, "request_uri is not allowed in a pushed authorization request"), noop
+			return pushedInvalid(request, wicket.AuthorizeErrorsInvalidRequest, "request_uri is not allowed in a pushed authorization request"), false, noop
 		}
-		return pushedValid(request), noop
+		return pushedValid(request), false, noop
 	}
 
 	if !strings.HasPrefix(requestURI, storage.PushedAuthorizationRequestURIPrefix) {
 		if s != nil && s.resolver.Required(request.Client) {
-			return pushedInvalid(request, wicket.AuthorizeErrorsInvalidRequest, "Client must use a pushed authorization request"), noop
+			return pushedInvalid(request, wicket.AuthorizeErrorsInvalidRequest, "Client must use a pushed authorization request"), false, noop
 		}
-		return pushedValid(request), noop
+		return pushedValid(request), false, noop
 	}
 	if s == nil {
-		return pushedInvalid(request, wicket.AuthorizeErrorsInvalidRequestUri, ""), noop
+		return pushedInvalid(request, wicket.AuthorizeErrorsInvalidRequestUri, ""), false, noop
 	}
 
 	presentedReceipt := presented.Get(wicket.AuthorizeRequestPushedEntryReceipt)
 	parameters, receipt, err := s.resolver.Resolve(ctx, requestURI, request.ClientId, presentedReceipt, phase == validators.AuthorizeRequestPhaseInteractionReturn)
 	if err != nil {
 		if errors.Is(err, pushedauth.ErrRequestUriInvalid) {
-			return pushedInvalid(request, wicket.AuthorizeErrorsInvalidRequestUri, ""), noop
+			return pushedInvalid(request, wicket.AuthorizeErrorsInvalidRequestUri, ""), false, noop
 		}
-		return pushedInvalid(request, wicket.AuthorizeErrorsServerError, ""), noop
+		return pushedInvalid(request, wicket.AuthorizeErrorsServerError, ""), false, noop
 	}
 
 	// The suppressed prompt marker is the server's own, written before an
 	// interaction redirect; it is carried over only on a validated round
 	// trip, so a marker added to an entry URL cannot strip a pushed prompt.
 	suppressed, carried := presented[wicket.SuppressedPrompt]
-	roundTrip := phase == validators.AuthorizeRequestPhaseInteractionReturn && presentedReceipt != "" && receipt == presentedReceipt
+	roundTrip = phase == validators.AuthorizeRequestPhaseInteractionReturn && presentedReceipt != "" && receipt == presentedReceipt
 	carried = carried && roundTrip
 	suppressed = slices.Clone(suppressed)
 	working := cloneValues(parameters)
@@ -109,7 +114,7 @@ func (s *AuthorizeRequestPushedStage) Bind(ctx context.Context, request *validat
 	request.Raw = working
 
 	clientId := request.ClientId
-	settle := func() {
+	settle = func() {
 		request.PushedAuthorizationRequestValues = validators_models.PushedAuthorizationRequestValues{
 			PushedRequestUri: requestURI,
 			PushedParameters: request.Raw,
@@ -124,7 +129,7 @@ func (s *AuthorizeRequestPushedStage) Bind(ctx context.Context, request *validat
 		}
 		request.Raw = raw
 	}
-	return pushedValid(request), settle
+	return pushedValid(request), roundTrip, settle
 }
 
 func cloneValues(values url.Values) url.Values {

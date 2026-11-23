@@ -148,31 +148,21 @@ func TestSlowLoginWithShortLivedRequestObject(t *testing.T) {
 				}
 			}
 			s.pipeline.LoginRequest = nil
+			if tt.expires && !time.Now().After(expires) {
+				t.Fatal("the request object has not expired before the login page reads it")
+			}
 			back := s.loginThrough(o.login)
-			// The return URL parser swallows the validation error of the
-			// pushed request and hands the login page a partial request
-			// without the redirect URI, so a read is only a full one.
+			// The request object was validated at push time; on the
+			// validated round trip its lifetime is not checked again, so the
+			// login page reads the full pushed request.
 			login := s.pipeline.LoginRequest
-			loginRead := login != nil && login.RedirectUri == redirectUriOf(jarClient)
-			if loginRead {
-				if login.Client == nil || login.Client.ClientId != jarClient {
-					t.Fatalf("login request = %+v", login)
-				}
-				assertOnlyHandleParameters(t, login.Parameters)
-			} else if !tt.expires {
+			if login == nil || login.RedirectUri != redirectUriOf(jarClient) ||
+				login.Client == nil || login.Client.ClientId != jarClient {
 				t.Fatalf("login page could not read the pushed request: %+v", login)
 			}
+			assertOnlyHandleParameters(t, login.Parameters)
 
 			final := s.authorize(back)
-			if tt.expires && time.Now().After(expires) && !loginRead &&
-				final.code == "" && final.pageError == wicket.AuthorizeErrorsInvalidRequestObject.Error() {
-				t.Skip("known defect: the pushed request object is revalidated after the push and refused once its exp " +
-					"passed during the login: the login page cannot read the pushed request and the authorization callback " +
-					"answers invalid_request_object; the request object should be validated at push time only")
-			}
-			if !loginRead {
-				t.Fatalf("login page could not read the pushed request (%+v); callback outcome = %+v", login, final)
-			}
 			if final.code == "" {
 				t.Fatalf("no code after a slow login: %+v", final)
 			}
