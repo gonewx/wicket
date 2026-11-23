@@ -1,7 +1,12 @@
 // Copyright 2026 Decker.
 // Licensed under the Apache License, Version 2.0.
 
-package impl
+// Package trustedproxy derives the origin of a request from the forwarding
+// headers of a trusted reverse proxy, as declared by
+// config/options.TrustedProxyOptions. It is the single source of the request
+// scheme for the server origin (ServerUrls.Origin) and for the Secure flag
+// of the cookies written for a request.
+package trustedproxy
 
 import (
 	"net/http"
@@ -17,11 +22,11 @@ const (
 	headerXForwardedHost  = "X-Forwarded-Host"
 )
 
-// requestOrigin derives the scheme and host of request. The forwarding
+// Origin derives the scheme and host of request. The forwarding
 // headers declared in proxy are read only when proxy is enabled and the
 // immediate peer of the request is trusted; the scheme and the host each fall
-// back on their own to the request itself.
-func requestOrigin(request *http.Request, proxy *config_options.TrustedProxyOptions) (string, string) {
+// back on their own to the request itself. request must not be nil.
+func Origin(request *http.Request, proxy *config_options.TrustedProxyOptions) (string, string) {
 	scheme := "http"
 	if request.TLS != nil {
 		scheme = "https"
@@ -45,6 +50,16 @@ func requestOrigin(request *http.Request, proxy *config_options.TrustedProxyOpti
 		host = value
 	}
 	return scheme, host
+}
+
+// IsHTTPS reports whether the scheme Origin derives for request is https: a
+// TLS request whose trusted peer forwards http is not, a plain request whose
+// trusted peer forwards https is. When proxy is nil or off, the peer is not
+// trusted or no valid scheme is forwarded, it reports request.TLS != nil.
+// request must not be nil.
+func IsHTTPS(request *http.Request, proxy *config_options.TrustedProxyOptions) bool {
+	scheme, _ := Origin(request, proxy)
+	return scheme == "https"
 }
 
 func forwardedScheme(headers config_options.TrustedProxyHeaders, forwardedProto string, request *http.Request) (string, bool) {

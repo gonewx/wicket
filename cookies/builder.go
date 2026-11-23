@@ -6,6 +6,8 @@ package cookies
 import (
 	"net/http"
 	"time"
+
+	"github.com/gonewx/wicket/trustedproxy"
 )
 
 type CookieSecurePolicy int
@@ -112,7 +114,21 @@ func (b *BaseBuilder) BuildWithExpires(req *http.Request, expiresFrom time.Time)
 		MaxAge:      b.MaxAge,
 		Domain:      b.Domain,
 		IsEssential: b.isEssential,
-		Secure:      b.securePolicy == CookieSecurePolicyAlways || (b.securePolicy == CookieSecurePolicySameAsRequest && req.TLS != nil),
+		Secure:      b.secure(req),
 		Expires:     expires,
 	}
+}
+
+// secure applies the secure policy to req. SameAsRequest follows the scheme
+// trustedproxy derives from the trusted proxy options in the request context
+// (stored by hosting.ScopeMiddleware), which is req.TLS != nil when there are
+// none.
+func (b *BaseBuilder) secure(req *http.Request) bool {
+	switch b.securePolicy {
+	case CookieSecurePolicyAlways:
+		return true
+	case CookieSecurePolicySameAsRequest:
+		return trustedproxy.IsHTTPS(req, trustedproxy.FromContext(req.Context()))
+	}
+	return false
 }

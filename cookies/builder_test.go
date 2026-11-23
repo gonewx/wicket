@@ -8,6 +8,9 @@ import (
 	"net/http"
 	"testing"
 	"time"
+
+	config_options "github.com/gonewx/wicket/config/options"
+	"github.com/gonewx/wicket/trustedproxy"
 )
 
 func TestNewBaseBuilderDefaults(t *testing.T) {
@@ -261,6 +264,65 @@ func TestBuildStampsExpiryFromInjectedClock(t *testing.T) {
 			want := tc.wantStamp.Add(exp)
 			if !opts.Expires.Equal(want) {
 				t.Fatalf("expected expires %v from injected clock, got %v", want, *opts.Expires)
+			}
+		})
+	}
+}
+
+// TestBuildSecureFollowsTrustedProxyInContext checks that the SameAsRequest
+// policy takes the scheme a trusted proxy forwards, read from the trusted
+// proxy options in the request context (DW-456), while Always and None keep
+// ignoring it.
+func TestBuildSecureFollowsTrustedProxyInContext(t *testing.T) {
+	t.Parallel()
+
+	trusted := &config_options.TrustedProxyOptions{
+		Networks: []string{"10.0.0.0/8"},
+		Headers:  config_options.TrustedProxyHeaderXForwardedProto,
+	}
+	untrusted := &config_options.TrustedProxyOptions{
+		Networks: []string{"192.168.0.0/16"},
+		Headers:  config_options.TrustedProxyHeaderXForwardedProto,
+	}
+
+	tests := map[string]struct {
+		policy    CookieSecurePolicy
+		proxy     *config_options.TrustedProxyOptions
+		inContext bool
+		tlsConn   bool
+		forwarded string
+		wantSec   bool
+	}{
+		"same as request, trusted, forwarded https":    {policy: CookieSecurePolicySameAsRequest, proxy: trusted, inContext: true, forwarded: "https", wantSec: true},
+		"same as request, trusted, tls forwarded http": {policy: CookieSecurePolicySameAsRequest, proxy: trusted, inContext: true, tlsConn: true, forwarded: "http", wantSec: false},
+		"same as request, untrusted, forwarded https":  {policy: CookieSecurePolicySameAsRequest, proxy: untrusted, inContext: true, forwarded: "https", wantSec: false},
+		"same as request, untrusted, tls":              {policy: CookieSecurePolicySameAsRequest, proxy: untrusted, inContext: true, tlsConn: true, forwarded: "http", wantSec: true},
+		"same as request, no options, forwarded https": {policy: CookieSecurePolicySameAsRequest, forwarded: "https", wantSec: false},
+		"same as request, no options, tls":             {policy: CookieSecurePolicySameAsRequest, tlsConn: true, forwarded: "http", wantSec: true},
+		"same as request, nil options in context":      {policy: CookieSecurePolicySameAsRequest, inContext: true, forwarded: "https", wantSec: false},
+		"always, trusted, tls forwarded http":          {policy: CookieSecurePolicyAlways, proxy: trusted, inContext: true, tlsConn: true, forwarded: "http", wantSec: true},
+		"none, trusted, forwarded https":               {policy: CookieSecurePolicyNone, proxy: trusted, inContext: true, forwarded: "https", wantSec: false},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			b := NewBaseBuilder()
+			b.SetSecurePolicy(tc.policy)
+
+			req, _ := http.NewRequest(http.MethodGet, "http://internal/", nil)
+			req.RemoteAddr = "10.1.2.3:4567"
+			req.Header.Set("X-Forwarded-Proto", tc.forwarded)
+			if tc.tlsConn {
+				req.TLS = &tls.ConnectionState{}
+			}
+			if tc.inContext {
+				req = req.WithContext(trustedproxy.WithOptions(req.Context(), tc.proxy))
+			}
+
+			if got := b.Build(req).Secure; got != tc.wantSec {
+				t.Fatalf("expected Secure=%v, got %v", tc.wantSec, got)
 			}
 		})
 	}
