@@ -192,8 +192,8 @@ func TestUserInfoHandlerDispatch(t *testing.T) {
 		if recorder.Code != http.StatusUnauthorized {
 			t.Fatalf("status = %d, want 401", recorder.Code)
 		}
-		if len(recorder.Header()["www-authenticate"]) == 0 {
-			t.Fatal("missing WWW-Authenticate challenge")
+		if got := recorder.Header().Values("WWW-Authenticate"); len(got) != 1 || got[0] != `Bearer realm="wicket", error="invalid_token"` {
+			t.Fatalf("challenge = %q, want a single bearer invalid_token", got)
 		}
 	})
 

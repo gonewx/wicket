@@ -343,12 +343,14 @@ func TestUserInfoWithoutDPoP(t *testing.T) {
 	s.storeUserInfoReference("bound-without-dpop", time.Now(), map[string]any{"jkt": key.thumbprint()})
 	s.storeUserInfoReference("unbound-without-dpop", time.Now())
 
-	// The bearer result cannot carry its challenge over HTTP, so only the
-	// status is asserted.
+	// Without DPoP the bearer result answers with its own challenge.
+	bearerChallenge := []string{`Bearer realm="wicket", error="invalid_token"`}
 	r := s.dpopCall(key, "bound-without-dpop")
 	require.Equal(t, http.StatusUnauthorized, r.status, r.body)
+	require.Equal(t, bearerChallenge, r.header.Values("WWW-Authenticate"))
 	r = s.userInfo(userInfoRequest{authorization: "Bearer bound-without-dpop"})
 	require.Equal(t, http.StatusUnauthorized, r.status, r.body)
+	require.Equal(t, bearerChallenge, r.header.Values("WWW-Authenticate"))
 	requireUserInfo(t, "unbound bearer", s.userInfo(userInfoRequest{authorization: "Bearer unbound-without-dpop"}))
 	require.Zero(t, s.registry.registers.Load())
 }

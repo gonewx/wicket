@@ -130,7 +130,11 @@ func TestUserInfoChecksTheCertificateBinding(t *testing.T) {
 			if recorder.Code != http.StatusUnauthorized {
 				t.Fatalf("status = %d, want 401", recorder.Code)
 			}
-			challenge := strings.Join(recorder.Header()["www-authenticate"], " ")
+			values := recorder.Header().Values("WWW-Authenticate")
+			if len(values) != 1 {
+				t.Fatalf("challenge = %q, want exactly one", values)
+			}
+			challenge := values[0]
 			if !strings.Contains(challenge, `error="invalid_token"`) {
 				t.Fatalf("challenge = %q, want invalid_token", challenge)
 			}

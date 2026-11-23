@@ -5,7 +5,6 @@
 package results
 
 import (
-	"fmt"
 	"net/http"
 
 	"github.com/gonewx/wicket"
@@ -34,21 +33,29 @@ func (prer *ProtectedResourceErrorResult) Execute(w http.ResponseWriter, r *http
 		statusCode = code
 	}
 
-	w.WriteHeader(statusCode)
+	errorCode := prer.Error
+	errorDescription := prer.ErrorDescription
+	if errorCode == wicket.ProtectedResourceErrorsExpiredToken {
+		errorCode = wicket.ProtectedResourceErrorsInvalidToken
+		errorDescription = "The access token expired"
+	}
+
+	// Only RFC 6750 codes go on the wire; anything else (including nil) is
+	// reported as invalid_token.
+	if _, ok := wicket.ProtectedResourceErrorStatusCodes[errorCode]; !ok {
+		errorCode = wicket.ProtectedResourceErrorsInvalidToken
+	}
+
+	// RFC 6750 §3: a single Bearer challenge, parameters realm, error,
+	// error_description. Headers must be set before WriteHeader to be sent.
+	challenge := "Bearer realm=\"wicket\", error=" + quotedString(errorCode.Error())
+	if errorDescription != "" {
+		challenge += ", error_description=" + quotedString(errorDescription)
+	}
+
+	w.Header().Set("WWW-Authenticate", challenge)
 	HttpRespSetNoCache(w)
-
-	if prer.Error == wicket.ProtectedResourceErrorsExpiredToken {
-		prer.Error = wicket.ProtectedResourceErrorsInvalidToken
-		prer.ErrorDescription = "The access token expired"
-	}
-
-	errorString := fmt.Sprintf("error=\"%s\"", prer.Error.Error())
-	if prer.ErrorDescription == "" {
-		w.Header()["www-authenticate"] = []string{"Bearer realm=\"wicket\"", errorString}
-	} else {
-		errorDescriptionString := fmt.Sprintf("error_description=\"%s\"", prer.ErrorDescription)
-		w.Header()["www-authenticate"] = []string{"Bearer realm=\"wicket\"", prer.ErrorDescription, errorDescriptionString}
-	}
+	w.WriteHeader(statusCode)
 
 	return nil
 }
