@@ -792,8 +792,14 @@ func TestHighSecurityProfileDiscovery(t *testing.T) {
 	for key := range off {
 		offKeys = append(offKeys, key)
 	}
+	// The profile requires asymmetric request objects, so discovery adds
+	// the CIBA signed request algorithms; it is checked on its own below.
+	cibaAlgorithmsKey := wicket.DiscoveryBackchannelAuthenticationRequestSigningAlgValuesSupported
 	onKeys := make([]string, 0, len(on))
 	for key := range on {
+		if key == cibaAlgorithmsKey {
+			continue
+		}
 		onKeys = append(onKeys, key)
 	}
 	slices.Sort(offKeys)
@@ -866,6 +872,12 @@ func TestHighSecurityProfileDiscovery(t *testing.T) {
 		if !reflect.DeepEqual(off[key], baseline[key]) {
 			t.Fatalf("profile off: %s = %#v, baseline %#v", key, off[key], baseline[key])
 		}
+	}
+	if _, present := off[cibaAlgorithmsKey]; present {
+		t.Fatalf("profile off advertises %s: %v", cibaAlgorithmsKey, off[cibaAlgorithmsKey])
+	}
+	if got := strings_(on[cibaAlgorithmsKey]); !slices.Equal(got, strings_(algorithms)) {
+		t.Fatalf("%s = %v, want %v", cibaAlgorithmsKey, got, algorithms)
 	}
 	if on[wicket.DiscoveryAuthorizationResponseIssParameterSupported] != true {
 		t.Fatalf("authorization_response_iss_parameter_supported %v", on[wicket.DiscoveryAuthorizationResponseIssParameterSupported])

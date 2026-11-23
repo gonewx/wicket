@@ -46,6 +46,7 @@ import (
 
 const (
 	requestObjectClientId    = "ro-client"
+	cibaClientId             = "ciba-client"
 	symmetricOnlyClientId    = "ro-symmetric-client"
 	publicClientId           = "public-client"
 	secretClientId           = "secret-client"
@@ -283,8 +284,20 @@ func newScene(t *testing.T, o options) *scene {
 	_ = wrongMethod.SetAllowedGrantTypes([]string{wicket.GrantTypeClientCredentials})
 	wrongMethod.AllowedScopes = []string{scopeName}
 
+	cibaSecret := storage_models.NewSecret()
+	cibaSecret.Value = utils.Sha256(sharedSecret)
+	ciba := storage_models.NewClient()
+	ciba.ClientId = cibaClientId
+	ciba.ClientSecrets = []*storage_models.Secret{
+		cibaSecret,
+		jwkSecret(t, s.keys.symmetricJwk(t)),
+		jwkSecret(t, publicJwk(t, s.keys.rsa, "rsa")),
+	}
+	_ = ciba.SetAllowedGrantTypes(wicket.GrantTypesBackchannelAuthentication)
+	ciba.AllowedScopes = []string{"openid", "profile", scopeName}
+
 	s.pipeline.Clients = []*storage_models.Client{
-		requestObject, symmetricOnly, public, confidential, tls, wrongMethod,
+		requestObject, symmetricOnly, public, confidential, tls, wrongMethod, ciba,
 		assertionClient(assertionClientId, nil),
 		assertionClient(restrictedClientId, []string{"ES256"}),
 		assertionClient(misconfiguredSymmetric, []string{"HS256"}),
@@ -448,6 +461,99 @@ func (s *scene) mustRefuseRequestObject(name string, clientId string, requestObj
 		if reached, code := s.authorize(clientId, requestObject, byUri); reached || code != invalidRequestObjectCode {
 			s.t.Fatalf("%s (request_uri %v): login reached %v, error %q; want %s", name, byUri, reached, code, invalidRequestObjectCode)
 		}
+	}
+}
+
+// ---- CIBA ----
+
+// cibaClaims are the claims of a CIBA signed authentication request.
+func (s *scene) cibaClaims() map[string]any {
+	now := time.Now()
+	return map[string]any{
+		"iss":             cibaClientId,
+		"aud":             s.issuer,
+		"exp":             now.Add(time.Minute).Unix(),
+		"iat":             now.Unix(),
+		"nbf":             now.Add(-time.Second).Unix(),
+		"jti":             fmt.Sprintf("ciba-%d", s.sequence.Add(1)),
+		"scope":           "openid profile",
+		"login_hint":      "object-user",
+		"binding_message": "from-object",
+	}
+}
+
+func (s *scene) signedCibaRequest(algorithm jwa.SignatureAlgorithm, key any, kid string) string {
+	s.t.Helper()
+	token := jwt.New()
+	for name, value := range s.cibaClaims() {
+		if err := token.Set(name, value); err != nil {
+			s.t.Fatal(err)
+		}
+	}
+	headers := jws.NewHeaders()
+	_ = headers.Set(jws.KeyIDKey, kid)
+	signed, err := jwt.Sign(token, jwt.WithKey(algorithm, key, jws.WithProtectedHeaders(headers)))
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	return string(signed)
+}
+
+// disguisedCibaRequest declares RS256 but carries an HMAC SHA-256 signature
+// made with the client's registered symmetric key.
+func (s *scene) disguisedCibaRequest() string {
+	s.t.Helper()
+	input := segment(s.t, map[string]any{"alg": "RS256", "kid": "sym"}) + "." + segment(s.t, s.cibaClaims())
+	mac := hmac.New(sha256.New, s.keys.symmetric)
+	mac.Write([]byte(input))
+	return input + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+}
+
+// ciba posts a backchannel authentication request of the CIBA client with
+// form parameters that conflict with the request object.
+func (s *scene) ciba(requestObject string) reply {
+	s.t.Helper()
+	form := url.Values{
+		"client_id":       {cibaClientId},
+		"client_secret":   {sharedSecret},
+		"scope":           {"openid " + scopeName},
+		"login_hint":      {"form-user"},
+		"binding_message": {"from-form"},
+		"request":         {requestObject},
+	}
+	response, err := http.PostForm(s.pipeline.TestServer.URL+integration_common.BackchannelAuthenticationEndpoint, form)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	defer response.Body.Close()
+	body, err := io.ReadAll(response.Body)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	return reply{status: response.StatusCode, body: string(body), header: response.Header}
+}
+
+// cibaStored returns the stored request of a successful CIBA reply.
+func (s *scene) cibaStored(name string, r reply) *storage_models.BackchannelAuthenticationRequest {
+	s.t.Helper()
+	id := r.field("auth_req_id")
+	if r.status != http.StatusOK || id == "" {
+		s.t.Fatalf("%s: status %d body %s; want an auth_req_id", name, r.status, r.body)
+	}
+	stored, err := godi.GetRequired[storage.BackchannelAuthenticationRequestStore](s.pipeline.Root).FindBackchannelAuthenticationRequest(context.Background(), id)
+	if err != nil || stored == nil {
+		s.t.Fatalf("%s: stored request %v, %v", name, stored, err)
+	}
+	return stored
+}
+
+func (s *scene) mustRefuseCiba(name string, r reply) {
+	s.t.Helper()
+	if r.status != http.StatusBadRequest || r.field("error") != "invalid_request" || r.field("auth_req_id") != "" {
+		s.t.Fatalf("%s: status %d body %s; want 400 invalid_request", name, r.status, r.body)
+	}
+	if r.field("error_description") != "" {
+		s.t.Fatalf("%s: failure carries a description: %s", name, r.body)
 	}
 }
 

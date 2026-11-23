@@ -221,7 +221,21 @@ func filterDiscoveryAdvertisement(
 	// remain while request objects require an asymmetric signature.
 	if assembly.asymmetricRequestObjectsOnly {
 		filter.keepAsymmetricRequestObjectAlgorithms()
+		filter.writeBackchannelAuthenticationRequestAlgorithms()
 	}
+}
+
+// writeBackchannelAuthenticationRequestAlgorithms advertises the algorithms
+// the asymmetric request object validator accepts for CIBA signed
+// authentication requests, replacing any host value, while the backchannel
+// authentication endpoint is advertised; otherwise the key is removed.
+func (f *discoveryFilter) writeBackchannelAuthenticationRequestAlgorithms() {
+	key := wicket.DiscoveryBackchannelAuthenticationRequestSigningAlgValuesSupported
+	if _, ok := f.document[wicket.DiscoveryBackchannelAuthenticationEndpoint]; !ok {
+		delete(f.document, key)
+		return
+	}
+	f.document[key] = validators_impl.AsymmetricRequestObjectSigningAlgorithms()
 }
 
 // keepAsymmetricRequestObjectAlgorithms rebuilds the request object signing
