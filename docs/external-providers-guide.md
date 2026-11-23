@@ -735,6 +735,18 @@ cfg.SetExternalFailurePath("/account/external-failure")
 
 该路径通过 `auth.Options.ExternalFailurePath` 传递到核心认证中间件。
 
+### 远程认证与 OAuth 事件的错误语义
+
+远程 handler（`auth/core.RemoteHandler` 及其上的 `auth/oauth/core` handler）的事件回调返回 error 时，按"该外部登录腿失败"处理：
+
+- `OnRemoteFailure`、`OnTicketReceived`、`OnAccessDenied` 返回 error：不论事件把 `Result` 置成什么，`HandleRequest` 都返回包装后的错误（`An error was returned from the <事件名> event. …`，可用 `errors.Is` 匹配宿主原错误），不再登录（`SignIn`）、不再跳转；`OnAccessDenied` 的 error 不会被包成 "Invalid return state"，也不会再交给 `OnRemoteFailure`。中间件记一条 Warn（`request-handler processing failed`），并写外部失败响应（配置了 `ExternalFailurePath` 时跳转，否则 500）。
+- 事件已经通过其上下文的 `Response` 写了响应时，中间件不再覆写，客户端只收到事件写的那份；`HandleRequest` 仍返回该错误，供日志使用。
+- `OnTicketReceived` / `OnAccessDenied` 未返回 error、但通过上下文写了响应却没调用 `HandleResponse()`（`Result` 为 nil、Skipped、Fail 或无结果）时，按已处理对待：记一条 Warn（含 scheme），`OnTicketReceived` 之后不再登录、不再跳回 `ReturnUri`，`OnAccessDenied` 之后不再跳 `AccessDeniedPath`、不再进入 `OnRemoteFailure`、也不放行到下游。事件直接写入它自己持有的其他 writer 时不在此列，仍可能被二次写入。
+- `HandleChallenge` / `HandleForbidden` 覆写返回的 error 由 `Handler.Challenge` / `Forbid`（以及 `auth.Service.Challenge` / `Forbid`）原样返回；OAuth 质询中 `OnRedirectToAuthorizationEndpoint` 返回的 error 包装为 `An error was returned from the RedirectToAuthorizationEndpoint event. …` 后由 `Challenge` 返回。
+- 事件保持默认（返回 nil）时行为不变。
+
+这与 `auth/jwt` 事件的语义不同：JWT Handler 的 `OnChallenge` / `OnForbidden` 返回 error 时只记一条 Warn 日志并照写默认的 401 / 403（见上文"事件钩子"），不把错误返回给调用方。
+
 ### 外部登录重定向使用 303 See Other
 
 上游 IdP 以 `form_post` 回到回调地址时，后续跳转若用 302，部分用户代理可能沿用 POST。宿主可让 auth 包发出的外部登录跳转改用 303：

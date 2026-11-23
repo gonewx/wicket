@@ -159,7 +159,9 @@ func (h *Handler[T]) Challenge(properties *auth.Properties) error {
 		properties = auth.NewProperties()
 	}
 
-	_ = h.HandlerOverride.HandleChallenge(properties)
+	if err := h.HandlerOverride.HandleChallenge(properties); err != nil {
+		return err
+	}
 
 	h.Logger.Debug("auth.Scheme was challenged.", slog.String("auth.Scheme", h.Scheme.Name))
 
@@ -180,7 +182,9 @@ func (h *Handler[T]) Forbid(properties *auth.Properties) error {
 		properties = auth.NewProperties()
 	}
 
-	_ = h.HandlerOverride.HandleForbidden(properties)
+	if err := h.HandlerOverride.HandleForbidden(properties); err != nil {
+		return err
+	}
 
 	h.Logger.Debug("auth.Scheme was forbidden.", slog.String("auth.Scheme", h.Scheme.Name))
 

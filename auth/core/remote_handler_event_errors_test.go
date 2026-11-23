@@ -1,0 +1,351 @@
+// Copyright 2026 Decker.
+// Licensed under the Apache License, Version 2.0.
+
+package core
+
+import (
+	"errors"
+	"io"
+	"log"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/gonewx/wicket/auth"
+	authevents "github.com/gonewx/wicket/auth/core/events"
+	"github.com/gonewx/wicket/claims"
+	optspkg "github.com/gonewx/wicket/di/options"
+	"github.com/gonewx/wicket/hosting"
+	"github.com/gonewx/wicket/test/common"
+	"github.com/stretchr/testify/require"
+)
+
+// signInRecorder is an auth.Service test double counting SignIn calls; SignIn
+// writes nothing, so the callback redirect stays the only default response.
+type signInRecorder struct {
+	noopSignInService
+	signIns *atomic.Int32
+}
+
+func (s signInRecorder) SignIn(*http.Request, http.ResponseWriter, string, *claims.ClaimsPrincipal, *auth.Properties) error {
+	s.signIns.Add(1)
+	return nil
+}
+
+// accessDeniedOverride mirrors the oauth handler's access_denied branch: it
+// raises the AccessDenied event through HandleAccessDeniedError and passes its
+// error through unchanged, falling back to a failure when the event leaves no
+// result.
+type accessDeniedOverride struct {
+	h *RemoteHandler[*RemoteOptions]
+}
+
+// errAccessDenied is the remote failure accessDeniedOverride reports when the
+// AccessDenied event leaves no result.
+var errAccessDenied = errors.New("access was denied")
+
+func (o accessDeniedOverride) HandleRemoteAuthenticate() (*auth.HandleRequestResult, error) {
+	props := auth.NewProperties()
+	returnUrl := "/home"
+	props.SetRedirectUri(&returnUrl)
+	result, err := o.h.HandleAccessDeniedError(props)
+	if err != nil {
+		return nil, err
+	}
+	if !result.None {
+		return result, nil
+	}
+	return auth.HandleRequestFail(errAccessDenied, props), nil
+}
+
+func (accessDeniedOverride) CreateEvents() any { return NewRemoteEvents[*RemoteOptions]() }
+
+// eventErrorsHandler is the remote handler under test, with a white-box
+// Initialize so the middleware drives the real HandleRequest.
+type eventErrorsHandler struct {
+	*RemoteHandler[*RemoteOptions]
+}
+
+func (h *eventErrorsHandler) Initialize(r *http.Request, w http.ResponseWriter, scheme *auth.Scheme) error {
+	h.request = r
+	h.response = w
+	h.Scheme = scheme
+	return nil
+}
+
+// eventErrorsCase describes one row of the remote event error matrix.
+type eventErrorsCase struct {
+	accessDenied     bool // drive the access_denied branch instead of a successful ticket
+	accessDeniedPath string
+	onRemoteFailure  func(*authevents.RemoteFailureContext[*RemoteOptions]) error
+	onTicketReceived func(*authevents.TicketReceivedContext[*RemoteOptions]) error
+	onAccessDenied   func(*authevents.AccessDeniedContext[*RemoteOptions]) error
+
+	wantHandled      bool
+	wantErrIs        error  // nil => HandleRequest returns no error
+	wantOriginalErr  bool   // the error also carries the original remote failure ("access was denied")
+	wantErrText      string // substring of the returned error
+	wantStatus       int
+	wantLocation     string
+	wantSignIns      int32
+	wantFailureCalls int32
+	wantWarn         string // substring of a handler WARN line; empty => none from the handler
+}
+
+// buildEventErrorsHandler assembles the handler of a case, counting
+// RemoteFailure invocations and logging to logger.
+func buildEventErrorsHandler(tc eventErrorsCase, logger *slog.Logger, failureCalls *atomic.Int32) *RemoteHandler[*RemoteOptions] {
+	opts := NewRemoteOptions()
+	opts.SetCallbackPath("/signin-ext")
+	opts.SetSignInScheme("cookies")
+	opts.SetAccessDeniedPath(tc.accessDeniedPath)
+	h := &RemoteHandler[*RemoteOptions]{}
+	h.Handler = &Handler[*RemoteOptions]{
+		Options: opts,
+		Scheme:  auth.NewScheme("ext", "handler"),
+		Clock:   common.NewMockSystemClock(),
+		Logger:  logger,
+	}
+	if tc.accessDenied {
+		h.remoteOverride = accessDeniedOverride{h: h}
+	} else {
+		h.remoteOverride = successOverride{returnUri: "/home"}
+	}
+	h.Handler.Events = &RemoteEvents[*RemoteOptions]{
+		OnRemoteFailure: func(ctx *authevents.RemoteFailureContext[*RemoteOptions]) error {
+			failureCalls.Add(1)
+			if tc.onRemoteFailure != nil {
+				return tc.onRemoteFailure(ctx)
+			}
+			return nil
+		},
+		OnTicketReceived: tc.onTicketReceived,
+		OnAccessDenied:   tc.onAccessDenied,
+	}
+	return h
+}
+
+// eventScope builds a request scope exposing auth.Options (302 redirects) and
+// a SignIn-counting auth.Service.
+func eventScope(signIns *atomic.Int32) *keyedProvider {
+	provider := newKeyedProvider()
+	provider.services[reflect.TypeFor[optspkg.Options[*auth.Options]]()] = optspkg.Options[*auth.Options](stubAuthOptions{value: auth.NewOptions()})
+	provider.services[reflect.TypeFor[auth.Service]()] = auth.Service(signInRecorder{signIns: signIns})
+	return provider
+}
+
+func customRedirect(w http.ResponseWriter, r *http.Request) {
+	http.Redirect(w, r, "/custom", http.StatusFound)
+}
+
+// TestRemoteEventErrors covers the remote event error matrix. Each row is
+// driven twice: through a real server and the authentication middleware, to
+// assert what the client receives (status, Location, a single WriteHeader,
+// downstream never reached), and by calling HandleRequest directly, to assert
+// the (handled, error) contract.
+func TestRemoteEventErrors(t *testing.T) {
+	t.Parallel()
+
+	errEvent := errors.New("host event failed")
+	cases := map[string]eventErrorsCase{
+		"default events sign in and redirect": {
+			wantHandled: true, wantStatus: http.StatusFound, wantLocation: "/home", wantSignIns: 1,
+		},
+		"RemoteFailure error without a response": {
+			accessDenied:    true,
+			onRemoteFailure: func(*authevents.RemoteFailureContext[*RemoteOptions]) error { return errEvent },
+			wantHandled:     false, wantErrIs: errEvent, wantOriginalErr: true, wantErrText: "An error was returned from the RemoteFailure event",
+			wantStatus: http.StatusInternalServerError, wantFailureCalls: 1,
+		},
+		"RemoteFailure error that skipped without a response": {
+			accessDenied: true,
+			onRemoteFailure: func(ctx *authevents.RemoteFailureContext[*RemoteOptions]) error {
+				ctx.SkipHandler()
+				return errEvent
+			},
+			wantHandled: false, wantErrIs: errEvent, wantOriginalErr: true,
+			wantStatus: http.StatusInternalServerError, wantFailureCalls: 1,
+		},
+		"RemoteFailure error after a response": {
+			accessDenied: true,
+			onRemoteFailure: func(ctx *authevents.RemoteFailureContext[*RemoteOptions]) error {
+				customRedirect(ctx.Response, ctx.Request)
+				return errEvent
+			},
+			wantHandled: true, wantErrIs: errEvent, wantOriginalErr: true,
+			wantStatus: http.StatusFound, wantLocation: "/custom", wantFailureCalls: 1,
+		},
+		"TicketReceived error without a response": {
+			onTicketReceived: func(ctx *authevents.TicketReceivedContext[*RemoteOptions]) error {
+				ctx.HandleResponse()
+				return errEvent
+			},
+			wantHandled: false, wantErrIs: errEvent, wantErrText: "An error was returned from the TicketReceived event",
+			wantStatus: http.StatusInternalServerError,
+		},
+		"TicketReceived error after a response": {
+			onTicketReceived: func(ctx *authevents.TicketReceivedContext[*RemoteOptions]) error {
+				customRedirect(ctx.Response, ctx.Request)
+				return errEvent
+			},
+			wantHandled: true, wantErrIs: errEvent,
+			wantStatus: http.StatusFound, wantLocation: "/custom",
+		},
+		"TicketReceived response without Handled": {
+			onTicketReceived: func(ctx *authevents.TicketReceivedContext[*RemoteOptions]) error {
+				customRedirect(ctx.Response, ctx.Request)
+				return nil
+			},
+			wantHandled: true, wantStatus: http.StatusFound, wantLocation: "/custom",
+			wantWarn: "The TicketReceived event wrote a response without marking the result Handled",
+		},
+		"TicketReceived response with Skipped": {
+			onTicketReceived: func(ctx *authevents.TicketReceivedContext[*RemoteOptions]) error {
+				customRedirect(ctx.Response, ctx.Request)
+				ctx.SkipHandler()
+				return nil
+			},
+			wantHandled: true, wantStatus: http.StatusFound, wantLocation: "/custom",
+			wantWarn: "The TicketReceived event wrote a response without marking the result Handled",
+		},
+		"AccessDenied error bypasses a skipping RemoteFailure": {
+			accessDenied: true,
+			onAccessDenied: func(*authevents.AccessDeniedContext[*RemoteOptions]) error {
+				return errEvent
+			},
+			onRemoteFailure: func(ctx *authevents.RemoteFailureContext[*RemoteOptions]) error {
+				ctx.SkipHandler()
+				return nil
+			},
+			wantHandled: false, wantErrIs: errEvent, wantErrText: "An error was returned from the AccessDenied event",
+			wantStatus: http.StatusInternalServerError,
+		},
+		"AccessDenied error after a response": {
+			accessDenied: true, accessDeniedPath: "/account/denied",
+			onAccessDenied: func(ctx *authevents.AccessDeniedContext[*RemoteOptions]) error {
+				customRedirect(ctx.Response, ctx.Request)
+				return errEvent
+			},
+			wantHandled: true, wantErrIs: errEvent,
+			wantStatus: http.StatusFound, wantLocation: "/custom",
+		},
+		"AccessDenied response without result and no AccessDeniedPath": {
+			accessDenied: true,
+			onAccessDenied: func(ctx *authevents.AccessDeniedContext[*RemoteOptions]) error {
+				customRedirect(ctx.Response, ctx.Request)
+				return nil
+			},
+			wantHandled: true, wantStatus: http.StatusFound, wantLocation: "/custom",
+			wantWarn: "The AccessDenied event wrote a response without marking the result Handled",
+		},
+		"AccessDenied response without result and an AccessDeniedPath": {
+			accessDenied: true, accessDeniedPath: "/account/denied",
+			onAccessDenied: func(ctx *authevents.AccessDeniedContext[*RemoteOptions]) error {
+				customRedirect(ctx.Response, ctx.Request)
+				return nil
+			},
+			wantHandled: true, wantStatus: http.StatusFound, wantLocation: "/custom",
+			wantWarn: "The AccessDenied event wrote a response without marking the result Handled",
+		},
+		"AccessDenied default redirects to AccessDeniedPath": {
+			accessDenied: true, accessDeniedPath: "/account/denied",
+			wantHandled: true, wantStatus: http.StatusFound,
+			wantLocation: "http://example.com/account/denied?ReturnUrl=%2Fhome",
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			t.Run("middleware", func(t *testing.T) {
+				var signIns, failureCalls atomic.Int32
+				logs := &lockedBuffer{}
+				logger := slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelWarn}))
+
+				schemes := NewSchemeProvider(auth.NewOptions())
+				require.NoError(t, schemes.AddScheme(auth.NewRequestHandlerScheme("ext", "handler")))
+				provider := eventScope(&signIns)
+				provider.factories["ext"] = func() auth.Handler {
+					return &eventErrorsHandler{RemoteHandler: buildEventErrorsHandler(tc, logger, &failureCalls)}
+				}
+				provider.services[reflect.TypeFor[auth.HandlerProvider]()] = auth.HandlerProvider(NewHandlerProvider(schemes, provider))
+
+				var nextCalled atomic.Bool
+				downstream := http.HandlerFunc(func(http.ResponseWriter, *http.Request) { nextCalled.Store(true) })
+				pipeline := Middleware(schemes, logger, "")(downstream)
+
+				var writeHeaders atomic.Int32
+				srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					r = r.WithContext(hosting.ContextWithScope(r.Context(), provider))
+					pipeline.ServeHTTP(&writeHeaderCounter{ResponseWriter: w, calls: &writeHeaders}, r)
+				}))
+				errorLog := &lockedBuffer{}
+				srv.Config.ErrorLog = log.New(errorLog, "", 0)
+				srv.Start()
+
+				client := srv.Client()
+				client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+				resp, err := client.Get(srv.URL + "/signin-ext")
+				require.NoError(t, err)
+				_, _ = io.Copy(io.Discard, resp.Body)
+				_ = resp.Body.Close()
+				srv.Close()
+
+				require.Equal(t, tc.wantStatus, resp.StatusCode, "client status")
+				if tc.wantLocation != "" {
+					location := resp.Header.Get("Location")
+					if strings.HasPrefix(tc.wantLocation, "http://example.com") {
+						location = strings.Replace(location, srv.URL, "http://example.com", 1)
+					}
+					require.Equal(t, tc.wantLocation, location, "client Location")
+				}
+				require.Equal(t, int32(1), writeHeaders.Load(), "WriteHeader calls")
+				require.NotContains(t, errorLog.String(), "superfluous", "server ErrorLog")
+				require.False(t, nextCalled.Load(), "downstream must not run")
+				require.Equal(t, tc.wantSignIns, signIns.Load(), "SignIn calls")
+				require.Equal(t, tc.wantFailureCalls, failureCalls.Load(), "RemoteFailure calls")
+
+				out := logs.String()
+				if tc.wantWarn != "" {
+					require.Contains(t, out, tc.wantWarn, "handler warning")
+					require.Contains(t, out, "scheme=ext", "warning names the scheme")
+				}
+				if tc.wantErrIs != nil {
+					require.Contains(t, out, `msg="request-handler processing failed"`, "middleware logs the leg failure")
+					require.Contains(t, out, errEvent.Error(), "middleware log carries the event error")
+				} else {
+					require.NotContains(t, out, "request-handler processing failed")
+				}
+			})
+
+			t.Run("HandleRequest", func(t *testing.T) {
+				var signIns, failureCalls atomic.Int32
+				request := httptest.NewRequest(http.MethodGet, "http://example.com/signin-ext", nil)
+				request = request.WithContext(hosting.ContextWithScope(request.Context(), eventScope(&signIns)))
+				h := buildEventErrorsHandler(tc, common.NewTestLogger(), &failureCalls)
+				h.request = request
+				h.response = httptest.NewRecorder()
+
+				handled, err := h.HandleRequest()
+
+				require.Equal(t, tc.wantHandled, handled, "handled")
+				if tc.wantErrIs == nil {
+					require.NoError(t, err)
+					return
+				}
+				require.ErrorIs(t, err, tc.wantErrIs)
+				if tc.wantOriginalErr {
+					require.ErrorIs(t, err, errAccessDenied, "the original remote failure stays in the chain")
+				}
+				require.NotContains(t, err.Error(), "Invalid return state", "event error must not be wrapped as an invalid return state")
+				if tc.wantErrText != "" {
+					require.Contains(t, err.Error(), tc.wantErrText)
+				}
+			})
+		})
+	}
+}
