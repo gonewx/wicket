@@ -339,10 +339,11 @@ func (s *UserSession) unprotectSessionCookie(value string) string {
 // state when server-side sessions are enabled. If the cookie references a
 // session that is missing or expired, the cookie is cleared and internal state
 // stays empty (graceful degradation, not an error). Whether or not the
-// revocation is on (SetSessionGrantRevoker), the session is adopted only as
-// restore adopts it: the record has not expired and the request's
-// authenticated subject is the record's subject; otherwise the cookie is
-// cleared too.
+// revocation is on (SetSessionGrantRevoker), the session is adopted only when
+// the record has not expired and the request's authenticated subject is the
+// record's subject; otherwise the cookie is cleared too, also for a request
+// without an authenticated user (unlike restore, which keeps the cookie of
+// such a request without reading the store).
 func (s *UserSession) EnsureSessionIdCookie(ctx context.Context) error {
 	if !s.enabled || s.store == nil {
 		return nil
@@ -403,9 +404,19 @@ func (s *UserSession) RemoveSessionIdCookie() error {
 // restore lazily recovers the session referenced by the session cookie of the
 // current request, at most once per instance. The recovered session is adopted
 // only when the request carries an authenticated user whose subject is the
-// session's subject; otherwise the request is treated as having no session and
-// the cookie is cleared. A store failure is logged and the request is treated
-// as having no session too, but the cookie is kept for a later request; the
+// session's subject.
+//
+// A request without an authenticated user is treated as having no session
+// without reading the store, and a cookie that names a session is kept (a
+// cookie that cannot be unprotected is still cleared by readSessionCookie, as
+// before): a cross-site request, which does not carry the host's
+// authentication cookie, must not be able to clear the session cookie of the
+// browser. An authenticated request is treated as having no session, and the
+// cookie is cleared, when its subject is not the session's subject or the
+// session record is missing or expired; a missing or expired record is logged
+// as a warning, without the session id, since signing out will not notify any
+// relying party. A store failure is logged and the request is treated as
+// having no session too, but the cookie is kept for a later request; the
 // request does not fail.
 func (s *UserSession) restore() {
 	if s.session != "" || s.restoreDone {
@@ -424,10 +435,15 @@ func (s *UserSession) restore() {
 		return
 	}
 
+	subjectId := extensions.GetSubjectIdFromPrincipal(s.GetUser())
+	if subjectId == "" {
+		return
+	}
+
 	rec, err := s.store.GetSession(request.Context(), sessionID)
 	if err != nil {
 		if errors.Is(err, sessionpkg.ErrSessionNotFound) {
-			s.clearSessionCookie()
+			s.dropLostSession("not_found")
 			return
 		}
 		if s.logger != nil {
@@ -435,13 +451,16 @@ func (s *UserSession) restore() {
 		}
 		return
 	}
-	if rec == nil || (s.clock != nil && rec.IsExpired(s.clock.Now())) {
-		s.clearSessionCookie()
+	if rec == nil {
+		s.dropLostSession("not_found")
+		return
+	}
+	if s.clock != nil && rec.IsExpired(s.clock.Now()) {
+		s.dropLostSession("expired")
 		return
 	}
 
-	subjectId := extensions.GetSubjectIdFromPrincipal(s.GetUser())
-	if subjectId == "" || subjectId != rec.SubjectID {
+	if subjectId != rec.SubjectID {
 		s.revokeOnSubjectChange(request.Context(), sessionID, rec, subjectId)
 		s.clearSessionCookie()
 		return
@@ -449,6 +468,18 @@ func (s *UserSession) restore() {
 
 	s.session = rec.SessionID
 	s.clients = append([]string(nil), rec.ClientIDs...)
+}
+
+// dropLostSession clears the session cookie of an authenticated request whose
+// cookie names a session record that is gone for reason ("not_found" or
+// "expired"), and warns that signing out will not notify any relying party.
+// The session id is left out of the log.
+func (s *UserSession) dropLostSession(reason string) {
+	if s.logger != nil {
+		s.logger.Warn("restore session: the session named by the session cookie is missing or expired; signing out will not notify relying parties",
+			slog.String("reason", reason))
+	}
+	s.clearSessionCookie()
 }
 
 // SetSessionGrantRevoker makes the user session revoke the grants of the

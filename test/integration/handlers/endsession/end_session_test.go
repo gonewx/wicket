@@ -221,6 +221,34 @@ func TestSignedOutUserStillPassesRedirectInformation(t *testing.T) {
 	a.Empty(pipeline.LogoutRequest.SignOutIFrameUrl)
 }
 
+// A request that does not carry the host's authentication cookie, such as a
+// cross-site subrequest to the end-session endpoint, must not clear the
+// browser's session cookie (DW-14).
+func TestUnauthenticatedSignoutKeepsTheSessionCookie(t *testing.T) {
+	a := require.New(t)
+
+	pipeline := newEndSessionPipeline()
+
+	a.NoError(pipeline.Login("bob"))
+	sessionCookie := pipeline.BrowserClient.GetCookie(pipeline.TestServer.URL, "wicket.session")
+	a.NotNil(sessionCookie, "signing in sets the session cookie")
+
+	pipeline.RemoveLoginCookie()
+
+	pipeline.BrowserClient.AllowAutoRedirect = false
+	response, err := pipeline.BrowserClient.Get(endSessionUrl(t, pipeline, ""))
+	pipeline.BrowserClient.AllowAutoRedirect = true
+	a.NoError(err)
+	defer func() { _ = response.Body.Close() }()
+
+	for _, cookie := range response.Cookies() {
+		a.NotEqual("wicket.session", cookie.Name, "the end-session response does not touch the session cookie")
+	}
+	kept := pipeline.BrowserClient.GetCookie(pipeline.TestServer.URL, "wicket.session")
+	a.NotNil(kept, "the browser still holds the session cookie")
+	a.Equal(sessionCookie.Value, kept.Value)
+}
+
 func TestSignoutSupportsPost(t *testing.T) {
 	a := require.New(t)
 

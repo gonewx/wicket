@@ -920,7 +920,7 @@ func TestUserSessionProtectedSessionCookieRoundTrips(t *testing.T) {
 	require.Equal(t, created, next.GetSessionId())
 }
 
-func TestUserSessionEnsureAdoptsOnlyAsRestoreDoes(t *testing.T) {
+func TestUserSessionEnsureAdoptsOnlyTheOwnUnexpiredSession(t *testing.T) {
 	t.Parallel()
 	clock := newSessionStateClock()
 	expired := func() *sessionpkg.Record {
