@@ -17,3 +17,4 @@ go.work.sum
 .bmad-loop/policy.toml
 _bmad/render/
 tests/e2e/scratch-*/
+tests/protocol/scratch-*/

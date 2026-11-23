@@ -66,7 +66,8 @@ wicket/                  # Go 库根目录
 ├── phoneverify/         # 阿里号码认证服务端交换
 ├── dynamicscheme/       # 动态认证方案存储 + 解析
 ├── test/                # 集成测试 + 测试辅助
-├── tests/e2e/           # 端到端测试（本地发布窗口执行）
+├── tests/protocol/      # 协议/契约回归（CI 执行）
+├── tests/e2e/           # 溯源与命名卫生门禁（本地发布窗口执行）
 └── docs/                # 项目文档（本目录）
 ```
 

@@ -163,5 +163,6 @@ HTTP Response
 - **单元测试：** 直接构造被测 struct，不经 di/（`*_test.go`）
 - **契约测试：** `storage/storagetest`、`session/sessiontest`、`keymgmt/keymgmttest` — 供适配器作者校验端口合规（含 `SuiteVersion` / `ConformsTo()` 版本凭证）
 - **集成测试：** `test/integration/`，通过 `di.NewRoot()` 组装完整容器
-- **端到端测试：** `tests/e2e/`，完整 HTTP 管道（本地发布窗口执行，不参与 CI）
+- **协议回归：** `tests/protocol/`，协议/契约回归（HTTP 管道、一致性套件子进程、工具链守卫；不读证据仓，CI 执行）
+- **端到端测试：** `tests/e2e/`，溯源与命名卫生门禁（依赖私有证据仓，本地发布窗口执行，不参与 CI）
 - **测试辅助：** `test/common/`（mock/stub）、`test/integration/clients/setup/`（测试客户端配置）

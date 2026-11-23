@@ -1,7 +1,7 @@
 // Copyright 2026 Decker.
 // Licensed under the Apache License, Version 2.0.
 
-package e2e_test
+package protocol_test
 
 import (
 	"context"
@@ -32,7 +32,7 @@ type storeSeamE2EClock struct {
 
 func (c storeSeamE2EClock) Now() time.Time { return c.at }
 
-// storeSeamE2EMessageStore is a minimal in-memory implementation of the
+// storeSeamE2EMessageStore is a minimal in-memory stand-in for the
 // authorization parameters message store port for host-injection assertions.
 type storeSeamE2EMessageStore struct {
 	items map[string]*messages.Message[url.Values]
