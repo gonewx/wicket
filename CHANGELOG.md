@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-11-22
+
 ### Changed
 
 - Sign-in with server-side sessions: with `ServerSideSessions.Enabled`, `auth.Service.SignIn` (`server.WicketAuthenticationService`) now establishes the user's server-side session through `UserSession.CreateSessionId` and writes the session cookie once the inner sign-in succeeded, when the scheme is empty or the default sign-in scheme (`GetDefaultSignInScheme()`); another scheme, such as a temporary external sign-in scheme, establishes none. A host that only calls `SignIn` now gets an ID token `sid` and back-channel logout without calling `CreateSessionId` itself. A failure to establish the session is returned as `sign-in: create session: …` (the authentication cookie is already written). With server-side sessions off nothing changes. `UserSession.CreateSessionId` is now idempotent within a request: once it created or continued a session, another call for the same subject returns the same session id without reading or writing the session store or writing the cookie, so a host that also calls it keeps a single session; another subject still gets a new session, and `RemoveSessionIdCookie` ends the reuse.
@@ -18,6 +20,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Security
 
 - End session: an `id_token_hint` that fails validation (for example a token signed with an unknown key whose `aud` names an existing client) now rejects the end session request: the endpoint redirects to the logout page without a logout id, so the host sees no client (`LogoutRequest.ShowSignoutPrompt()` is true) and no `post_logout_redirect_uri` is honored. Previously the client was read from the unverified token and kept, so a forged hint skipped the sign-out prompt (logout CSRF) and the redirect URI was checked against that client. `TokenValidator.ValidateIdentityToken` no longer returns the client on the result for a token that fails the built-in token checks (signature, issuer, audience, lifetime). With `validateLifetime` false it now really skips the time-based checks (`exp`, `nbf`, `iat`; signature, issuer and audience are still checked), so an expired but correctly signed hint is accepted with its claims: its `sub` is now compared with the signed-in user, and a hint for another user makes the request invalid (`Current user does not match identity token`) instead of being accepted with its client.
+
+[0.9.1]: https://github.com/gonewx/wicket/releases/tag/v0.9.1
 
 ## [0.9.0] - 2026-11-22
 
