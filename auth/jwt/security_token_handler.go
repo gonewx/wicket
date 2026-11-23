@@ -53,6 +53,8 @@ func (h *SecurityTokenHandler) CanReadToken(token string) bool {
 
 // ValidateToken verifies the token signature and standard claims against the
 // supplied parameters, then projects the token claims onto a ClaimsPrincipal.
+// While parameters.RequireExpirationTime is set a token without exp fails
+// with ErrTokenExpirationRequired.
 func (h *SecurityTokenHandler) ValidateToken(
 	token string,
 	parameters *TokenValidationParameters,
@@ -80,6 +82,12 @@ func (h *SecurityTokenHandler) ValidateToken(
 
 	if err := h.validateClaims(parsed, parameters); err != nil {
 		return nil, nil, err
+	}
+
+	if parameters.RequireExpirationTime {
+		if _, ok := parsed.Expiration(); !ok {
+			return nil, nil, ErrTokenExpirationRequired
+		}
 	}
 
 	principal := principalFromToken(parsed)

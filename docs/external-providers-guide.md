@@ -177,13 +177,14 @@ opts.SetAppSecret("your-facebook-app-secret")
 | `MetadataAddress` | `string` | — | 元数据端点（覆盖 Authority 发现） |
 | `Audience` | `string` | — | 有效受众值 |
 | `RequireHttpsMetadata` | `bool` | `true` | 是否要求 HTTPS 元数据 |
-| `Challenge` | `string` | `Bearer` | WWW-Authenticate 头 |
+| `Challenge` | `string` | 空（即 `Bearer`） | Bearer 质询的方案部分；空或全空白即 `Bearer`，可带参数（如 `Bearer realm="api"`，此时 error 等参数以 `, ` 追加）；仅 `IncludeBearerChallenge` 开启且 `DPoP` 为 nil 时使用 |
 | `SaveToken` | `bool` | — | 验证后是否存储令牌到 Properties |
-| `IncludeErrorDetails` | `bool` | `true` | 是否在 WWW-Authenticate 中返回错误详情 |
+| `IncludeErrorDetails` | `bool` | `true`（`jwt.NewOptions`） | Bearer 质询是否带 `error="invalid_token"` 与固定映射的 `error_description`；仅 `IncludeBearerChallenge` 开启时生效 |
+| `IncludeBearerChallenge` | `bool` | false | 仅 `DPoP` 为 nil 时生效：质询 401 带 RFC 6750 `WWW-Authenticate` 头，见下文"Bearer 质询"。容器构造的 handler 在高安全档位下自动开启；宿主手工构造 handler 时不受档位影响 |
 | `RefreshOnIssuerKeyNotFound` | `bool` | `true` | 密钥未找到时自动刷新元数据 |
 | `AutomaticRefreshInterval` | `time.Duration` | 1 天 | 元数据自动刷新间隔 |
 | `RefreshInterval` | `time.Duration` | 30 秒 | 最小刷新间隔 |
-| `TokenValidationParameters` | `*TokenValidationParameters` | — | 令牌验证参数 |
+| `TokenValidationParameters` | `*TokenValidationParameters` | — | 令牌验证参数；其 `RequireExpirationTime`（默认 false）开启后拒绝无 `exp` 的 token（`jwt.ErrTokenExpirationRequired`），见下文"要求过期时间" |
 | `ValidateOptions` | `[]jwt.ValidateOption` | — | jwx 验证选项 |
 | `SecurityTokenValidators` | `[]SecurityTokenValidator` | `[SecurityTokenHandler]` | 验证器链 |
 | `BackchannelHttpHandler` | `http.RoundTripper` | — | 自定义 HTTP 传输 |
@@ -209,8 +210,32 @@ JWT Handler 支持事件回调（通过 `jwt.Events`）：
 - `OnMessageReceived` — 令牌提取前
 - `OnTokenValidated` — 验证成功后
 - `OnAuthenticationFailed` — 验证失败
-- `OnForbidden` — 403 响应
-- `OnChallenge` — 401 质询（`Options.DPoP` 设置时质询由 DPoP 逻辑写出，不触发该事件）
+- `OnForbidden` — 403 响应前触发（任何配置，含 DPoP）；调用 `ctx.HandleResponse()`（置 `ForbiddenContext.Handled`）后 handler 不再写响应，由应用自行写出
+- `OnChallenge` — 401 质询前触发（任何配置）；调用 `ctx.HandleResponse()` 后 handler 不再写响应。`ctx.Error` 为本请求的认证错误或失败（仅在 handler 为质询查询认证结果时设置，见下文"Bearer 质询"；`Options.DPoP` 设置时恒查询）；Bearer 质询开启时可改写 `ctx.ErrorDescription` / `ctx.ErrorUri`。`Options.DPoP` 设置时这些描述字段不影响 DPoP 质询
+
+事件回调返回 error 时，handler 记一条 Warn 日志（只记错误类型）并照常写默认的 401 / 403，即使回调已调用 `HandleResponse()`。`jwt.Events` 字面量中未填的回调按无操作处理。
+
+自定义 `SecurityTokenValidator` 返回 principal、nil `SecurityToken`（含 typed nil）且无 error 时，按该 validator 校验失败处理（`jwt.ErrMissingSecurityToken`），继续尝试下一个 validator。
+
+### Bearer 质询（`IncludeBearerChallenge`）
+
+默认（`IncludeBearerChallenge = false`）质询是裸 401，不带 `WWW-Authenticate`，也不为质询查询认证结果。开启后（`Options.DPoP` 为 nil 时）401 带 RFC 6750 §3 质询头：
+
+- 未出示 token：`WWW-Authenticate: Bearer`（RFC 6750 §3.1，无凭据不带 error）。
+- 认证失败且 `IncludeErrorDetails` 为 true：`Bearer error="invalid_token"`，可识别的失败再带固定的 `error_description`：过期 `The token expired`、未生效 `The token is not valid yet`、issuer 不符 `The token issuer is invalid`、audience 不符 `The token audience is invalid`、无 `exp`（`RequireExpirationTime`）`The token has no expiration time`；其他失败不带描述，绝不回显 validator 的原始错误文本。
+- `IncludeErrorDetails` 为 false：只有方案（`Bearer`），且质询不查询认证结果。
+- 方案取 `Options.Challenge`（去首尾空白，空则 `Bearer`）；方案自带参数（含空格）时其余参数以 `, ` 追加。
+- `OnChallenge` 可改写 `ErrorDescription` / `ErrorUri`，二者只随 `error` 参数输出（无 token 或 `IncludeErrorDetails` 为 false 时不输出）；含 RFC 6749 §5.2 不允许字符（允许 `%x20-21 / %x23-5B / %x5D-7E`，即不含 `"`、`\`、控制字符与非 ASCII）的值整项丢弃。
+- 质询只设 `WWW-Authenticate`，不加缓存头；403 不加任何头。
+- `RejectDPoPBoundBearerTokens` 命中的拒绝仍按下文"DPoP 关闭时拒绝绑定 token"输出。
+
+开启 `IncludeBearerChallenge` 且 `IncludeErrorDetails` 为 true 时，质询会查询本请求的认证结果：先质询、未先认证的宿主会因此触发 `OnMessageReceived` 并运行 validator。
+
+高安全档位（`ServerConfig.EnableHighSecurityProfile()`）开启时，容器物化的 `jwt.Options`（`OptionsMonitor[*jwt.Options]`）自动置 `IncludeBearerChallenge = true`（每次物化时读取档位），容器默认构造的 handler 与上文集成示例那样从容器取选项的 handler 都随之生效；不经容器取选项、使用自有选项手工构造的 handler 不受影响。
+
+### 要求过期时间（`RequireExpirationTime`）
+
+`TokenValidationParameters.RequireExpirationTime` 默认 false，此时无 `exp` 的 token 永不过期。开启后无 `exp` 的 token 以 `jwt.ErrTokenExpirationRequired` 认证失败（触发 `OnAuthenticationFailed`），不受 `ValidateLifetime` 影响；自定义 validator 产出的 token 由 handler 兜底判定（`ValidTo()` 为零值即视为无 `exp`）。高安全档位不代开此项，建议资源服务器自行开启。
 
 ### DPoP 校验（RFC 9449）
 
@@ -229,7 +254,7 @@ if err != nil {
 opts.DPoP = v
 ```
 
-- 唯一启用来源是构造函数 `jwt.NewDPoPValidation`；不读 `ServerConfig`、不经容器注册。`Options.DPoP` 为 nil 时 handler 不识别 `DPoP` 方案；未开 `RejectDPoPBoundBearerTokens` 时与此前逐字节一致（质询仍是裸 401），开启后见下文"DPoP 关闭时拒绝绑定 token"。
+- 唯一启用来源是构造函数 `jwt.NewDPoPValidation`；不读 `ServerConfig`、不经容器注册。`Options.DPoP` 为 nil 时 handler 不识别 `DPoP` 方案；质询在未开 `IncludeBearerChallenge` 与 `RejectDPoPBoundBearerTokens` 时仍是裸 401（只多触发 `OnChallenge`），开启后分别见上文"Bearer 质询"与下文"DPoP 关闭时拒绝绑定 token"。
 - `DPoPValidationConfig` 字段：`Options`（`dpop.Options`，零值字段取默认；`RequireNonce` 选择 nonce 模式）、`Registry`（`replay.Registry`，必填，无内存回退）、`NonceKeys`（`dpop.NonceKeySource`）与 `Resource`（nonce 签发面标识），二者仅 nonce 模式必填、其他模式忽略；`RequestUri`（可选，见下文 htu）；`RequireDPoP`（可选，默认 false，见下文"只接受 DPoP"）。
 - 构造期检查，任一失败返回包装 `jwt.ErrInvalidDPoPConfiguration` 的错误、不返回对象：`Options.Validate()` 不过；`Registry` 为 nil；nonce 模式下 `NonceKeys` 为 nil、读取出错、密钥不合法（同 `dpop.ValidateNonceKeys`），或 `Resource` 为空。
 - 不经构造函数得到的对象（如 `&jwt.DPoPValidation{}`）在请求期一律按不可用失败（500），不会按关闭态放行。
@@ -287,7 +312,8 @@ DPoP 校验与 token 校验（含证书绑定）的一切拒绝都先于登记�
 `Options.DPoP` 为 nil 时 handler 不识别 `DPoP` 方案，默认会把带 `cnf.jkt` 的 DPoP 绑定 token 当作普通 Bearer token 放行，被窃取的绑定 token 在这类资源服务器上失去保护。设置 `RejectDPoPBoundBearerTokens = true` 后：
 
 - validator 校验通过（且证书绑定检查通过）后，token 带 `cnf.jkt`、`cnf` 畸形或读不到（含自定义 `SecurityTokenValidator` 产出的非内置 token，按 fail closed 处理）时，以 `jwt.ErrDPoPTokenBinding` 拒绝，答 401 `Bearer realm="wicket", error="invalid_token"`，带 `Cache-Control: no-store, no-cache, max-age=0` 与 `Pragma: no-cache`，与 userinfo 在 DPoP 关闭时的拒绝一致；日志只记固定原因文本，不记 token。
-- 未绑定或仅 `x5t#S256` 绑定的 token 照常通过（证书绑定检查照旧）；无 token 与其他失败仍是裸 401。
+- 未绑定或仅 `x5t#S256` 绑定的 token 照常通过（证书绑定检查照旧）；无 token 与其他失败仍是默认质询（裸 401，开启 `IncludeBearerChallenge` 时为 Bearer 质询）。
+- `OnChallenge` 先于上述拒绝触发；事件调用 `HandleResponse()` 时 handler 不写响应。
 - `Options.DPoP` 已设置时本开关不产生额外效果（DPoP 校验本已拒绝以 Bearer 出示的绑定 token）。
 
 安全前提：此开关只拒绝绑定 token，不提供 DPoP 的持有证明；资源服务器要接受 DPoP 客户端，应开启 `Options.DPoP`（并视情况开启 `RequireDPoP`）。授权服务器会签发 DPoP 绑定 token、而资源服务器暂不启用 DPoP 校验时，建议开启本开关。

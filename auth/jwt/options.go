@@ -31,6 +31,8 @@ type Options struct {
 	Audience string
 
 	// Gets or sets the challenge to put in the "WWW-Authenticate" header.
+	// An empty (or white space only) value stands for "Bearer". It is read
+	// only while IncludeBearerChallenge is set and Options.DPoP is nil.
 	Challenge string
 
 	// // The HttpMessageHandler used to retrieve metadata.
@@ -76,7 +78,22 @@ type Options struct {
 	// Defines whether the token validation errors should be returned to the caller.
 	// Enabled by default, this option can be disabled to prevent the JWT handler
 	// from returning an error and an error_description in the WWW-Authenticate header.
+	// It is read only while IncludeBearerChallenge is set and Options.DPoP is nil.
 	IncludeErrorDetails bool
+
+	// IncludeBearerChallenge, while DPoP is nil, makes a challenge send the
+	// WWW-Authenticate header of RFC 6750 section 3: the Challenge value
+	// ("Bearer" when empty), followed while IncludeErrorDetails is set and
+	// the authentication failed by error="invalid_token" and a fixed
+	// error_description for an expired, not yet valid, wrongly issued or
+	// wrongly addressed token or one without exp (never the validator's own
+	// error text). A request presenting no token gets the scheme alone.
+	// While it and IncludeErrorDetails are set a challenge consults the
+	// authentication of the request. The default is false, keeping the bare
+	// 401. A handler built by the container turns it on while the high
+	// security profile of the server configuration is enabled; a handler
+	// built by hand from its own options is not affected by the profile.
+	IncludeBearerChallenge bool
 
 	// Gets or sets the <see cref="MapInboundClaims"/> property on the default instance of <see cref="JwtSecurityTokenHandler"/> in SecurityTokenValidators, which is used when determining
 	// whether or not to map claim types that are extracted when validating a <see cref="JwtSecurityToken"/>.
@@ -123,7 +140,8 @@ type Options struct {
 	// handler's). Such a failure is answered 401 Bearer realm="wicket",
 	// error="invalid_token" with Cache-Control: no-store, no-cache,
 	// max-age=0 and Pragma: no-cache, as the userinfo endpoint does; other
-	// failures keep the bare 401. While it is set, a challenge consults the
+	// failures keep the default challenge (the bare 401, or the bearer
+	// challenge while IncludeBearerChallenge is set). While it is set, a challenge consults the
 	// authentication of the request, so a host that challenges without
 	// authenticating first raises MessageReceived and runs the validators. Unbound tokens and
 	// tokens bound to a client certificate only are unaffected. While DPoP is
@@ -139,6 +157,7 @@ func NewOptions() *Options {
 			NewSecurityTokenHandler(),
 		},
 		TokenValidationParameters: NewTokenValidationParameters(),
+		IncludeErrorDetails:       true,
 	}
 }
 

@@ -13,7 +13,8 @@ type Events struct {
 	OnAuthenticationFailed func(ctx *FailedContext) error
 
 	// OnForbidden is invoked if authorization fails and results in a Forbidden
-	// response.
+	// response. Calling ForbiddenContext.HandleResponse leaves the response to
+	// the application.
 	OnForbidden func(ctx *ForbiddenContext) error
 
 	// OnMessageReceived is invoked when a protocol message is first received. The
@@ -27,6 +28,12 @@ type Events struct {
 	OnTokenValidated func(ctx *TokenValidatedContext) error
 
 	// OnChallenge is invoked before a challenge is sent back to the caller.
+	// Calling ChallengeContext.HandleResponse leaves the response to the
+	// application. While Options.DPoP is set the description fields of the
+	// context have no effect on the DPoP challenge. ChallengeContext.Error is
+	// set only when the challenge consults the authentication
+	// (RejectDPoPBoundBearerTokens, IncludeBearerChallenge with
+	// IncludeErrorDetails, or DPoP set), nil otherwise.
 	OnChallenge func(ctx *ChallengeContext) error
 }
 
@@ -51,20 +58,32 @@ func (e *Events) ValidatePrincipal(ctx *FailedContext) error {
 
 // Forbidden invokes OnForbidden: authorization failed and results in a Forbidden response.
 func (e *Events) Forbidden(ctx *ForbiddenContext) error {
+	if e.OnForbidden == nil {
+		return nil
+	}
 	return e.OnForbidden(ctx)
 }
 
 // MessageReceived invokes OnMessageReceived when a protocol message is first received.
 func (e *Events) MessageReceived(ctx *MessageReceivedContext) error {
+	if e.OnMessageReceived == nil {
+		return nil
+	}
 	return e.OnMessageReceived(ctx)
 }
 
 // TokenValidated invokes OnTokenValidated after the security token has passed validation.
 func (e *Events) TokenValidated(ctx *TokenValidatedContext) error {
+	if e.OnTokenValidated == nil {
+		return nil
+	}
 	return e.OnTokenValidated(ctx)
 }
 
 // Challenge invokes OnChallenge before a challenge is sent back to the caller.
 func (e *Events) Challenge(ctx *ChallengeContext) error {
+	if e.OnChallenge == nil {
+		return nil
+	}
 	return e.OnChallenge(ctx)
 }

@@ -291,8 +291,10 @@ func registerCore() {
 		)
 	})
 	// JWT bearer scheme: options assembly + handler factory. Unlike the OAuth
-	// providers above it needs no PostConfigure — jwt.Options embeds the plain
-	// SchemeOptions and carries no data-protection or state-format dependency.
+	// providers above it needs no data-protection PostConfigure — jwt.Options
+	// embeds the plain SchemeOptions and carries no data-protection or
+	// state-format dependency. Its only PostConfigure, registered with the
+	// high security profile, turns on the bearer challenge.
 	AddOptions[*jwt.Options](&r)
 	godi.AddTransientFactory[optspkg.OptionsMonitor[*jwt.Options]](&r, func(p godi.Provider) optspkg.OptionsMonitor[*jwt.Options] {
 		return optspkg.NewOptionsMonitor[*jwt.Options](godi.GetRequired[optspkg.OptionsFactory[*jwt.Options]](p))

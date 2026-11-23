@@ -153,6 +153,8 @@ type Root struct {
 	st_Ptr_PersistentGrantOptions                             uint8
 	f_PostConfigureOptions__options_WicketOptions             options2.PostConfigureOptions[*options.WicketOptions]
 	st_PostConfigureOptions__options_WicketOptions            uint8
+	f_PostConfigureOptions__jwt_Options                       options2.PostConfigureOptions[*jwt.Options]
+	st_PostConfigureOptions__jwt_Options                      uint8
 	f_lazyPersistedGrantStore                                 storage.PersistedGrantStore
 	st_lazyPersistedGrantStore                                uint8
 	f_lazyDeviceFlowStore                                     storage.DeviceFlowStore
@@ -261,6 +263,7 @@ func NewRoot() (root *Root, err error) {
 	r.get_Ptr_WicketOptions()
 	r.get_Ptr_PersistentGrantOptions()
 	r.get_PostConfigureOptions__options_WicketOptions()
+	r.get_PostConfigureOptions__jwt_Options()
 	r.get_lazyPersistedGrantStore()
 	r.get_lazyDeviceFlowStore()
 	r.get_lazyBackchannelAuthenticationRequestStore()
@@ -1376,6 +1379,28 @@ func (r *Root) get_PostConfigureOptions__options_WicketOptions() options2.PostCo
 	r.f_PostConfigureOptions__options_WicketOptions = v
 	r.disp.TrackAny(v)
 	r.st_PostConfigureOptions__options_WicketOptions = 2
+	return v
+}
+
+func (r *Root) get_PostConfigureOptions__jwt_Options() options2.PostConfigureOptions[*jwt.Options] {
+	if r.st_PostConfigureOptions__jwt_Options == 2 {
+		return r.f_PostConfigureOptions__jwt_Options
+	}
+	if r.st_PostConfigureOptions__jwt_Options == 1 {
+		panic(godi.CircularDependencyError("PostConfigureOptions__jwt_Options"))
+	}
+	r.st_PostConfigureOptions__jwt_Options = 1
+	defer func() {
+		if r.st_PostConfigureOptions__jwt_Options != 2 {
+			r.st_PostConfigureOptions__jwt_Options = 0
+		}
+	}()
+	v := (func(p godi.Provider) options2.PostConfigureOptions[*jwt.Options] {
+		return highSecurityProfileBearerChallenge{config: godi.GetRequired[*ServerConfig](p)}
+	})(r)
+	r.f_PostConfigureOptions__jwt_Options = v
+	r.disp.TrackAny(v)
+	r.st_PostConfigureOptions__jwt_Options = 2
 	return v
 }
 
@@ -2992,6 +3017,10 @@ func (r *Root) PostConfigureOptions__options_WicketOptions() options2.PostConfig
 	return r.get_PostConfigureOptions__options_WicketOptions()
 }
 
+func (r *Root) PostConfigureOptions__jwt_Options() options2.PostConfigureOptions[*jwt.Options] {
+	return r.get_PostConfigureOptions__jwt_Options()
+}
+
 func (r *Root) lazyPersistedGrantStore() storage.PersistedGrantStore {
 	return r.get_lazyPersistedGrantStore()
 }
@@ -3266,6 +3295,8 @@ func (r *Root) GetService(t reflect.Type) any {
 		return r.NewSlice_ValidationKeysStore()
 	case reflect.TypeFor[options2.PostConfigureOptions[*options.WicketOptions]]():
 		return r.get_PostConfigureOptions__options_WicketOptions()
+	case reflect.TypeFor[options2.PostConfigureOptions[*jwt.Options]]():
+		return r.get_PostConfigureOptions__jwt_Options()
 	case reflect.TypeFor[storage.ClientStore]():
 		return r.NewClientStore()
 	case reflect.TypeFor[services.CorsPolicyService]():
@@ -3587,6 +3618,8 @@ func (r *Root) IsService(t reflect.Type) bool {
 	case reflect.TypeFor[[]storage.ValidationKeysStore]():
 		return true
 	case reflect.TypeFor[options2.PostConfigureOptions[*options.WicketOptions]]():
+		return true
+	case reflect.TypeFor[options2.PostConfigureOptions[*jwt.Options]]():
 		return true
 	case reflect.TypeFor[storage.ClientStore]():
 		return true
@@ -3967,6 +4000,8 @@ func (r *Root) GetKeyedServices(t reflect.Type, key any) []any {
 			return []any{r.NewSlice_ValidationKeysStore()}
 		case reflect.TypeFor[options2.PostConfigureOptions[*options.WicketOptions]]():
 			return []any{r.get_PostConfigureOptions__options_WicketOptions()}
+		case reflect.TypeFor[options2.PostConfigureOptions[*jwt.Options]]():
+			return []any{r.get_PostConfigureOptions__jwt_Options()}
 		case reflect.TypeFor[storage.ClientStore]():
 			return []any{r.NewClientStore()}
 		case reflect.TypeFor[services.CorsPolicyService]():
@@ -4347,6 +4382,8 @@ func (s *scope) GetService(t reflect.Type) any {
 		return s.NewSlice_ValidationKeysStore()
 	case reflect.TypeFor[options2.PostConfigureOptions[*options.WicketOptions]]():
 		return s.root.get_PostConfigureOptions__options_WicketOptions()
+	case reflect.TypeFor[options2.PostConfigureOptions[*jwt.Options]]():
+		return s.root.get_PostConfigureOptions__jwt_Options()
 	case reflect.TypeFor[storage.ClientStore]():
 		return s.NewClientStore()
 	case reflect.TypeFor[services.CorsPolicyService]():
@@ -4668,6 +4705,8 @@ func (s *scope) IsService(t reflect.Type) bool {
 	case reflect.TypeFor[[]storage.ValidationKeysStore]():
 		return true
 	case reflect.TypeFor[options2.PostConfigureOptions[*options.WicketOptions]]():
+		return true
+	case reflect.TypeFor[options2.PostConfigureOptions[*jwt.Options]]():
 		return true
 	case reflect.TypeFor[storage.ClientStore]():
 		return true
@@ -5027,6 +5066,8 @@ func (s *scope) GetKeyedServices(t reflect.Type, key any) []any {
 			return []any{s.NewSlice_ValidationKeysStore()}
 		case reflect.TypeFor[options2.PostConfigureOptions[*options.WicketOptions]]():
 			return []any{s.root.get_PostConfigureOptions__options_WicketOptions()}
+		case reflect.TypeFor[options2.PostConfigureOptions[*jwt.Options]]():
+			return []any{s.root.get_PostConfigureOptions__jwt_Options()}
 		case reflect.TypeFor[storage.ClientStore]():
 			return []any{s.NewClientStore()}
 		case reflect.TypeFor[services.CorsPolicyService]():
@@ -6429,6 +6470,10 @@ func (s *scope) Ptr_PersistentGrantOptions() *options.PersistentGrantOptions {
 
 func (s *scope) PostConfigureOptions__options_WicketOptions() options2.PostConfigureOptions[*options.WicketOptions] {
 	return s.root.get_PostConfigureOptions__options_WicketOptions()
+}
+
+func (s *scope) PostConfigureOptions__jwt_Options() options2.PostConfigureOptions[*jwt.Options] {
+	return s.root.get_PostConfigureOptions__jwt_Options()
 }
 
 func (s *scope) lazyPersistedGrantStore() storage.PersistedGrantStore {
