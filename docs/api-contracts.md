@@ -113,9 +113,9 @@ options.TrustedProxy = &config_options.TrustedProxyOptions{
 
 ### `~/` 路径的前导斜杠
 
-`ServerUrls.GetWicketRelativeUrl` 处理 `~/` 前缀时，会去掉其后余下的全部前导 `/` 再拼 `BaseUrl()`：`~/error`、`~//error`、`~///error` 都得到 `<BaseUrl>error`，`~/` 得到 `<BaseUrl>`。注意 `utils.IsLocalUrl` 仍把 `~//…` 视为非本地地址（防开放重定向），授权错误页与登出页只对本地地址调用 `GetWicketRelativeUrl`，因此 `ErrorUrl` / `LogoutUrl` 应写成 `~/error` 形式。
+`ServerUrls.GetWicketRelativeUrl` 处理 `~/` 前缀时，会去掉其后余下的全部前导 `/` 再拼 `BaseUrl()`：`~/error`、`~//error`、`~///error` 都得到 `<BaseUrl>error`，`~/` 得到 `<BaseUrl>`。注意 `utils.IsLocalUrl` 仍把 `~//…` 视为非本地地址（防开放重定向），登录、同意、授权错误与登出结果只对本地地址调用 `GetWicketRelativeUrl`，因此 `LoginUrl` / `ConsentUrl` / `ErrorUrl` / `LogoutUrl` 应写成 `~/error` 这类单斜杠形式。
 
-`ServerConfig.Freeze()` 拒绝以 `~//` 或 `~/\` 开头的 `ErrorUrl` / `LogoutUrl`：对容器已物化的每个 `WicketOptions`，任一字段为此形式即 panic，消息点名字段（`UserInteraction.ErrorUrl` / `UserInteraction.LogoutUrl`）与原值，并提示改写为 `~/path`。检查在 `Freeze()` 的其他装配检查之前运行。`Freeze()` 之后再改写这两个字段，或从不调用 `Freeze()` 的装配，不受此检查覆盖。`//host`、`/\host` 等其他非本地形式不在检查范围内。
+`ServerConfig.Freeze()` 检查五个交互地址 `LoginUrl`、`ConsentUrl`、`ErrorUrl`、`LogoutUrl`、`DeviceVerificationUrl`：去掉前导 ASCII 控制字符与空格（字节 ≤ 0x20）后以 `~` 开头的值，原值必须满足 `utils.IsLocalUrl`，否则 panic。因此 `~`、`~error`、`~\error`、`~//error`、`~/\error`、含 ASCII 控制字符的 `~/…`，以及前导空白加 `~…`（如 ` ~/error`；浏览器会剥掉这些前导字节）都被拒绝。对容器已物化的每个 `WicketOptions`，任一字段不合规即 panic，消息点名字段（如 `UserInteraction.LoginUrl`）与原值，并提示改写为 `~/path`；`DeviceVerificationUrl` 例外，提示改写为 `/path`——设备授权响应生成器只把本地值直接拼到 base URL 后面，不解析 `~/`（`~/device` 会得到 `https://host~/device`）。检查在 `Freeze()` 的其他装配检查之前运行。`Freeze()` 之后再改写这些字段，或从不调用 `Freeze()` 的装配，不受此检查覆盖。不以 `~` 开头的值（如 `//host`、`/\host`、`https://…`）不在检查范围内。
 
 ## 推送授权请求（PAR）
 

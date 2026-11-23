@@ -4,6 +4,7 @@
 package di
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -11,40 +12,81 @@ import (
 	config_options "github.com/gonewx/wicket/config/options"
 )
 
-func TestValidateUserInteractionUrls(t *testing.T) {
-	cases := []struct {
-		name      string
-		errorUrl  string
-		logoutUrl string
-		rejected  string
-	}{
-		{name: "defaults", errorUrl: "/home/error", logoutUrl: ""},
-		{name: "local path", errorUrl: "/error", logoutUrl: "/logout"},
-		{name: "tilde path", errorUrl: "~/error", logoutUrl: "~/logout"},
-		{name: "tilde root", errorUrl: "~/", logoutUrl: "~/"},
-		{name: "absolute url", errorUrl: "https://ui.example/error", logoutUrl: "https://ui.example/logout"},
-		{name: "tilde double slash", errorUrl: "~//error", rejected: "ErrorUrl"},
-		{name: "tilde backslash", errorUrl: "/error", logoutUrl: `~/\logout`, rejected: "LogoutUrl"},
+var userInteractionUrlFields = []string{"LoginUrl", "ConsentUrl", "ErrorUrl", "LogoutUrl", "DeviceVerificationUrl"}
+
+// setUserInteractionUrl sets the named interaction address on options.
+func setUserInteractionUrl(t *testing.T, options *config_options.WicketOptions, field, value string) {
+	t.Helper()
+	ui := options.UserInteraction
+	switch field {
+	case "LoginUrl":
+		ui.LoginUrl = value
+	case "ConsentUrl":
+		ui.ConsentUrl = value
+	case "ErrorUrl":
+		ui.ErrorUrl = value
+	case "LogoutUrl":
+		ui.LogoutUrl = value
+	case "DeviceVerificationUrl":
+		ui.DeviceVerificationUrl = value
+	default:
+		t.Fatalf("unknown interaction address field %q", field)
 	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			options := config_options.NewWicketOptions()
-			options.UserInteraction.ErrorUrl = tc.errorUrl
-			options.UserInteraction.LogoutUrl = tc.logoutUrl
-			err := validateUserInteractionUrls(options)
-			if tc.rejected == "" {
-				if err != nil {
+}
+
+var acceptedUserInteractionUrls = []string{
+	"/x",
+	"~/x",
+	"~/",
+	"https://ui.example/x",
+	"",
+	// Values not starting with "~" are out of scope even when not local.
+	"//host/x",
+	`/\host`,
+}
+
+var rejectedUserInteractionUrls = []string{
+	"~//x",
+	`~/\x`,
+	"~",
+	"~error",
+	`~\error`,
+	"~/a\x00b",
+	"~/a\x7fb",
+	" ~/error",
+	"\t~//x",
+}
+
+func TestValidateUserInteractionUrls(t *testing.T) {
+	t.Run("defaults", func(t *testing.T) {
+		if err := validateUserInteractionUrls(config_options.NewWicketOptions()); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+	})
+	for _, field := range userInteractionUrlFields {
+		for _, value := range acceptedUserInteractionUrls {
+			t.Run(fmt.Sprintf("%s accepts %q", field, value), func(t *testing.T) {
+				options := config_options.NewWicketOptions()
+				setUserInteractionUrl(t, options, field, value)
+				if err := validateUserInteractionUrls(options); err != nil {
 					t.Fatalf("unexpected error: %v", err)
 				}
-				return
-			}
-			if err == nil {
-				t.Fatal("no error")
-			}
-			if !strings.Contains(err.Error(), tc.rejected) {
-				t.Fatalf("error %q does not name %s", err, tc.rejected)
-			}
-		})
+			})
+		}
+		for _, value := range rejectedUserInteractionUrls {
+			t.Run(fmt.Sprintf("%s rejects %q", field, value), func(t *testing.T) {
+				options := config_options.NewWicketOptions()
+				setUserInteractionUrl(t, options, field, value)
+				err := validateUserInteractionUrls(options)
+				if err == nil {
+					t.Fatal("no error")
+				}
+				want := fmt.Sprintf("UserInteraction.%s \"%s\"", field, value)
+				if !strings.Contains(err.Error(), want) {
+					t.Fatalf("error %q does not contain %q", err, want)
+				}
+			})
+		}
 	}
 	t.Run("nil user interaction", func(t *testing.T) {
 		options := config_options.NewWicketOptions()
@@ -58,7 +100,9 @@ func TestValidateUserInteractionUrls(t *testing.T) {
 	})
 }
 
-func userInteractionRoot(t *testing.T, errorUrl, logoutUrl string) *ServerConfig {
+// userInteractionRoot builds a root whose materialized WicketOptions carry the
+// given interaction addresses, keyed by field name.
+func userInteractionRoot(t *testing.T, urls map[string]string) *ServerConfig {
 	t.Helper()
 	root, err := NewRoot()
 	if err != nil {
@@ -66,32 +110,43 @@ func userInteractionRoot(t *testing.T, errorUrl, logoutUrl string) *ServerConfig
 	}
 	t.Cleanup(func() { _ = root.Close() })
 	options := godi.GetRequired[*config_options.WicketOptions](root)
-	if errorUrl != "" {
-		options.UserInteraction.ErrorUrl = errorUrl
-	}
-	if logoutUrl != "" {
-		options.UserInteraction.LogoutUrl = logoutUrl
+	for field, value := range urls {
+		setUserInteractionUrl(t, options, field, value)
 	}
 	cfg := root.ServerConfig()
 	cfg.AllowInMemoryFallback()
 	return cfg
 }
 
-func TestFreezeRejectsTildeDoubleSlashUserInteractionUrls(t *testing.T) {
+func TestFreezeRejectsNonLocalTildeUserInteractionUrls(t *testing.T) {
 	cases := []struct {
-		name      string
-		errorUrl  string
-		logoutUrl string
-		want      []string
+		field string
+		value string
 	}{
-		{name: "error url", errorUrl: "~//error", want: []string{"ErrorUrl", "~//error", `"~/path"`}},
-		{name: "logout url", logoutUrl: `~/\logout`, want: []string{"LogoutUrl", `~/\logout`, `"~/path"`}},
+		{"ErrorUrl", "~//error"},
+		{"LogoutUrl", `~/\logout`},
+		{"LoginUrl", "~//login"},
+		{"ConsentUrl", "~//consent"},
+		{"DeviceVerificationUrl", "~//device"},
+		{"ErrorUrl", "~error"},
+		{"LoginUrl", "~/a\x00b"},
+		{"ConsentUrl", " ~/consent"},
+		{"DeviceVerificationUrl", "\t~//device"},
 	}
 	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			cfg := userInteractionRoot(t, tc.errorUrl, tc.logoutUrl)
+		t.Run(fmt.Sprintf("%s %q", tc.field, tc.value), func(t *testing.T) {
+			cfg := userInteractionRoot(t, map[string]string{tc.field: tc.value})
 			text := panicText(t, cfg.Freeze)
-			for _, want := range tc.want {
+			hint := `"~/path"`
+			if tc.field == "DeviceVerificationUrl" {
+				hint = `write it as "/path"`
+				if strings.Contains(text, `"~/path"`) {
+					t.Fatalf("panic text %q suggests \"~/path\" for %s", text, tc.field)
+				}
+			} else if strings.Contains(text, `"/path"`) {
+				t.Fatalf("panic text %q suggests \"/path\" for %s", text, tc.field)
+			}
+			for _, want := range []string{"UserInteraction." + tc.field, `"` + tc.value + `"`, hint} {
 				if !strings.Contains(text, want) {
 					t.Fatalf("panic text %q does not contain %q", text, want)
 				}
@@ -102,19 +157,25 @@ func TestFreezeRejectsTildeDoubleSlashUserInteractionUrls(t *testing.T) {
 
 func TestFreezeAcceptsUserInteractionUrls(t *testing.T) {
 	cases := []struct {
-		name      string
-		errorUrl  string
-		logoutUrl string
+		name  string
+		value string
 	}{
 		{name: "defaults"},
-		{name: "local path", errorUrl: "/error", logoutUrl: "/logout"},
-		{name: "tilde path", errorUrl: "~/error", logoutUrl: "~/logout"},
-		{name: "tilde root", errorUrl: "~/", logoutUrl: "~/"},
-		{name: "absolute url", errorUrl: "https://ui.example/error", logoutUrl: "https://ui.example/logout"},
+		{name: "local path", value: "/x"},
+		{name: "tilde path", value: "~/x"},
+		{name: "tilde root", value: "~/"},
+		{name: "absolute url", value: "https://ui.example/x"},
+		{name: "protocol relative", value: "//host/x"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg := userInteractionRoot(t, tc.errorUrl, tc.logoutUrl)
+			urls := map[string]string{}
+			if tc.value != "" {
+				for _, field := range userInteractionUrlFields {
+					urls[field] = tc.value
+				}
+			}
+			cfg := userInteractionRoot(t, urls)
 			cfg.Freeze()
 		})
 	}
@@ -142,7 +203,7 @@ func TestFreezeChecksUserInteractionUrlsFirst(t *testing.T) {
 // first seam check after data protection panic on its own; the interaction
 // address check still wins.
 func TestFreezeChecksUserInteractionUrlsBeforeHighSecurityProfile(t *testing.T) {
-	cfg := userInteractionRoot(t, "~//error", "")
+	cfg := userInteractionRoot(t, map[string]string{"ErrorUrl": "~//error"})
 	cfg.EnableHighSecurityProfile()
 	text := panicText(t, cfg.Freeze)
 	if !strings.Contains(text, "ErrorUrl") || strings.Contains(text, "high security profile") {
