@@ -314,7 +314,7 @@ func (s *TokenRequestValidator) validateAuthorizationCodeRequest(ctx context.Con
 		s.validatedRequest.CodeVerifier = codeVerifier
 	} else {
 		if codeVerifier != "" {
-			s.Logger.Error("Unexpected code_verifier: This happens when the client is trying to use PKCE, but it is not enabled. Set RequirePkce to true.", slog.String("codeVerifier", codeVerifier))
+			s.Logger.Error("Unexpected code_verifier: This happens when the client is trying to use PKCE, but it is not enabled. Set RequirePkce to true.")
 			return s.invalid(wicket.TokenErrorsInvalidGrant, ""), nil
 		}
 	}
@@ -827,7 +827,7 @@ func (s *TokenRequestValidator) validateAuthorizationCodeWithProofKeyParameters(
 	}
 
 	if !s.validateCodeVerifierAgainstCodeChallenge(codeVerifier, authZcode.CodeChallenge, authZcode.CodeChallengeMethod) {
-		s.Logger.Error("Transformed code verifier does not match code challenge", slog.String("codeVerifier", codeVerifier), slog.String("codeChallenge", authZcode.CodeChallenge), slog.String("codeChallengeMethod", authZcode.CodeChallengeMethod))
+		s.Logger.Error("Transformed code verifier does not match code challenge", slog.String("codeChallengeMethod", authZcode.CodeChallengeMethod))
 
 		return s.invalid(wicket.TokenErrorsInvalidGrant, "")
 	}

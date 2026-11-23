@@ -70,6 +70,11 @@ jobs:
           go test $pkgs
           go test -race ./di/... ./dynamicscheme/... ./auth/core/...
 
+      # slog 容器门禁只读取本仓文件与 go list 输出，不依赖证据档案，CI 单独执行。
+      - name: Run slog container gate
+        working-directory: wicket
+        run: go test -count=1 -run '^TestSlogContainerAttributeGate(Discriminates)?E2E$' ./tests/e2e/
+
       # tests/e2e 整包在本地发布窗口执行（依赖兄弟证据仓，凭据不进 CI）。
       # CI 侧保留编译级覆盖：go build 不编译 _test.go，go vet 可捕获该包
       # 因 API 漂移导致的编译断裂（不执行测试，无需证据仓）。
