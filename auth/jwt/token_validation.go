@@ -4,6 +4,8 @@
 package jwt
 
 import (
+	"errors"
+	"reflect"
 	"time"
 
 	"github.com/gonewx/wicket/claims"
@@ -86,6 +88,38 @@ type TokenValidationParameters struct {
 	// ValidateOptions are additional jwx validate options applied alongside the
 	// temporal checks.
 	ValidateOptions []jwxjwt.ValidateOption
+
+	// RequireExpirationTime, when set, fails a token that carries no exp
+	// claim with ErrTokenExpirationRequired. It applies whatever
+	// ValidateLifetime says. The built-in SecurityTokenHandler checks it
+	// itself; for a token produced by a custom SecurityTokenValidator the
+	// bearer handler fails a token whose expiry is absent (ValidTo returning
+	// the zero time). The default is false, under which a token without exp
+	// never expires; resource servers are advised to set it.
+	RequireExpirationTime bool
+}
+
+// ErrTokenExpirationRequired reports a token without an exp claim refused
+// because TokenValidationParameters.RequireExpirationTime is set.
+var ErrTokenExpirationRequired = errors.New("jwt: the token has no expiration time")
+
+// ErrMissingSecurityToken reports a SecurityTokenValidator that returned a
+// principal without a SecurityToken and without an error. The bearer handler
+// counts it as a failure of that validator and moves on to the next one.
+var ErrMissingSecurityToken = errors.New("jwt: the validator returned no security token")
+
+// isNilSecurityToken reports whether token is nil, including a typed nil
+// held in the interface (a nil pointer, map, slice, func or channel).
+func isNilSecurityToken(token SecurityToken) bool {
+	if token == nil {
+		return true
+	}
+	v := reflect.ValueOf(token)
+	switch v.Kind() {
+	case reflect.Pointer, reflect.Map, reflect.Slice, reflect.Func, reflect.Chan:
+		return v.IsNil()
+	}
+	return false
 }
 
 // DefaultClockSkew is the temporal tolerance applied when none is configured,

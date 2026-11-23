@@ -16,10 +16,14 @@ import (
 // challenge.
 const dpopNonceRequiredDescription = "DPoP proof must carry the server nonce"
 
-// HandleChallenge answers a challenge. With Options.DPoP unset it is the
-// default bare 401, except that while Options.RejectDPoPBoundBearerTokens is
-// set a token refused with ErrDPoPTokenBinding is answered 401 Bearer
-// realm="wicket", error="invalid_token" with the bearer cache headers. With
+// HandleChallenge answers a challenge. It raises the OnChallenge event first;
+// when the event calls ChallengeContext.HandleResponse nothing is written,
+// and an event error is logged by type and ignored. With Options.DPoP unset
+// it is the default bare 401, carrying the bearer challenge while
+// Options.IncludeBearerChallenge is set (see handleBearerChallenge), except
+// that while Options.RejectDPoPBoundBearerTokens is set a token refused with
+// ErrDPoPTokenBinding is answered 401 Bearer realm="wicket",
+// error="invalid_token" with the bearer cache headers. With
 // Options.DPoP set, the challenge follows the authentication result of the
 // request (RFC 9449 section 7.1): a challenge after a successful
 // authentication yields 401 DPoP algs="…"; no presented token yields 401
@@ -32,8 +36,10 @@ const dpopNonceRequiredDescription = "DPoP proof must carry the server nonce"
 // invalid_request; a proof that could not be judged a bare 500; any other
 // failure, ErrDPoPRequired included, 401 invalid_token. In the server nonce
 // mode every 401 carries a fresh nonce in DPoP-Nonce, and a nonce that
-// cannot be issued turns the answer into the bare 500. The OnChallenge
-// event is not raised while DPoP validation is on.
+// cannot be issued turns the answer into the bare 500. While DPoP
+// validation is on the event is raised after the authentication, with
+// ChallengeContext.Error set to its error or failure, and the description
+// fields the event sets have no effect on the DPoP challenge.
 func (h *Handler) HandleChallenge(properties *auth.Properties) error {
 	validation := h.Options.DPoP
 	if validation == nil {
@@ -42,6 +48,16 @@ func (h *Handler) HandleChallenge(properties *auth.Properties) error {
 	w := h.Response()
 
 	result, err := h.Authenticate()
+	ctx := NewChallengeContext(h.Request(), w, h.Scheme, h.Options, properties)
+	if err != nil {
+		ctx.Error = err
+	} else if result != nil {
+		ctx.Error = result.Failure
+	}
+	if h.raiseChallenge(ctx) {
+		return nil
+	}
+
 	var challenge *results.DPoPChallengeResult
 	var joint *results.BearerAndDPoPChallengeResult
 	switch {
@@ -89,22 +105,6 @@ func (h *Handler) HandleChallenge(properties *auth.Properties) error {
 		return joint.Execute(w, h.Request())
 	}
 	return challenge.Execute(w, h.Request())
-}
-
-// handleBearerChallenge answers a challenge while DPoP validation is off. A
-// token refused by Options.RejectDPoPBoundBearerTokens is answered 401 Bearer
-// realm="wicket", error="invalid_token"; anything else, an authentication
-// error included, gets the default bare 401. The authentication is consulted
-// only while that option is set.
-func (h *Handler) handleBearerChallenge(properties *auth.Properties) error {
-	if !h.Options.RejectDPoPBoundBearerTokens {
-		return h.Handler.HandleChallenge(properties)
-	}
-	result, err := h.Authenticate()
-	if err != nil || result == nil || !errors.Is(result.Failure, ErrDPoPTokenBinding) {
-		return h.Handler.HandleChallenge(properties)
-	}
-	return results.NewProtectedResourceErrorResult(wicket.ProtectedResourceErrorsInvalidToken, "").Execute(h.Response(), h.Request())
 }
 
 // writeDPoPUnavailable answers a request whose DPoP proof could not be

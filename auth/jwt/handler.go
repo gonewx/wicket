@@ -154,6 +154,18 @@ func (h *Handler) HandleAuthenticate() (*auth.Result, error) {
 			return auth.NoResult(), nil
 		}
 
+		if isNilSecurityToken(validatedToken) {
+			lastErr = ErrMissingSecurityToken
+			continue
+		}
+
+		if validationParameters != nil && validationParameters.RequireExpirationTime {
+			if _, ok := tokenExpiration(validatedToken); !ok {
+				lastErr = ErrTokenExpirationRequired
+				continue
+			}
+		}
+
 		if err := h.certificateBindingError(r, validatedToken); err != nil {
 			return auth.Fail(err), nil
 		}

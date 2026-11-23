@@ -50,7 +50,10 @@ const highSecurityProfileConsentAnswerLifetime = 5 * time.Minute
 // accepted only with PS256 or ES256 among the configured algorithms; it also
 // enables data protection (see EnableDataProtection), with a random key and a
 // warning when the host set none, and it revokes the online refresh tokens
-// of a browser session at logout (see SetRevokeOnlineRefreshTokensOnLogout).
+// of a browser session at logout (see SetRevokeOnlineRefreshTokensOnLogout);
+// a JWT bearer handler built by the container answers challenges with the
+// RFC 6750 bearer challenge (jwt.Options.IncludeBearerChallenge), while a
+// handler built by hand from its own options is not affected.
 // Freeze fails unless pushed authorization, a sender constraint (DPoP or mutual
 // TLS) and an asymmetric client authentication (private_key_jwt or mutual
 // TLS) are enabled, and fails unless a replay registry source is available

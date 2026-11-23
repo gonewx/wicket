@@ -13,6 +13,10 @@ import (
 
 type ForbiddenContext struct {
 	*authevents.ResultContext[*Options]
+
+	// Handled, set by HandleResponse, tells the handler the application
+	// wrote the response itself.
+	Handled bool
 }
 
 func NewForbiddenContext(
