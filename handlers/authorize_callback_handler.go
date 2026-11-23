@@ -121,6 +121,11 @@ func (h *AuthorizeCallbackHandler) result(r *http.Request) (endpointResult, erro
 	}
 
 	validation := h.base.validate(r.Context(), values, validators.AuthorizeRequestPhaseInteractionReturn)
+	if err := validationFailure(validation); err != nil {
+		// A server-side validation failure keeps the consent answer and the
+		// pushed request for a retry of the same callback.
+		return nil, err
+	}
 
 	if message != nil && message.Data == nil {
 		// The consent message exists but carries no answer: the callback cannot
