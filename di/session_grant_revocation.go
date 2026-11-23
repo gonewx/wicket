@@ -35,9 +35,7 @@ const sessionCookieDataProtectionSeamName = "session cookie data protection"
 // or not server-side sessions are enabled. Off by default. It must be called
 // before Freeze.
 func (c *ServerConfig) SetRevokeGrantsOnSessionSubjectChange(revoke bool) {
-	if c.frozen {
-		panic("SetRevokeGrantsOnSessionSubjectChange must not be called after Freeze")
-	}
+	c.mustBeMutable("SetRevokeGrantsOnSessionSubjectChange")
 	c.sessionGrantRevocation = revoke
 }
 
@@ -65,9 +63,7 @@ func (c *ServerConfig) RevokeGrantsOnSessionSubjectChange() bool {
 // session cookie can be forged, or a value protected for another purpose
 // passes for one. It must be called before Freeze.
 func (c *ServerConfig) SetSessionCookieDataProtectionProvider(provider dp.DataProtectionProvider) {
-	if c.frozen {
-		panic("SetSessionCookieDataProtectionProvider must not be called after Freeze")
-	}
+	c.mustBeMutable("SetSessionCookieDataProtectionProvider")
 	c.sessionCookieDataProtectionProvider = provider
 }
 

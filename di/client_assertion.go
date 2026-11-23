@@ -26,9 +26,7 @@ const privateKeyJwtFeatureName = "private_key_jwt"
 // with the given options. It must be called before Freeze. A repeated call
 // replaces the options.
 func (c *ServerConfig) EnablePrivateKeyJwt(options clientassertion.Options) {
-	if c.frozen {
-		panic("EnablePrivateKeyJwt must not be called after Freeze")
-	}
+	c.mustBeMutable("EnablePrivateKeyJwt")
 	options.SigningAlgorithms = slices.Clone(options.SigningAlgorithms)
 	c.privateKeyJwtOptions = options
 	c.enableReplayDependentFeature(privateKeyJwtFeatureName)

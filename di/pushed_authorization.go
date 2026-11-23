@@ -42,12 +42,14 @@ const (
 // host's pushed authorization request store. The provider is called at most
 // once, on the first use of the store by the enabled feature.
 func (c *ServerConfig) SetPushedAuthorizationRequestStoreProvider(provider func() storage.PushedAuthorizationRequestStore) {
+	c.mustBeMutable("SetPushedAuthorizationRequestStoreProvider")
 	c.pushedAuthorizationRequestStoreProvider = provider
 }
 
 // SetPushedAuthorizationRequestStore installs the host's pushed authorization
 // request store.
 func (c *ServerConfig) SetPushedAuthorizationRequestStore(store storage.PushedAuthorizationRequestStore) {
+	c.mustBeMutable("SetPushedAuthorizationRequestStore")
 	c.SetPushedAuthorizationRequestStoreProvider(func() storage.PushedAuthorizationRequestStore { return store })
 }
 
@@ -56,6 +58,7 @@ func (c *ServerConfig) SetPushedAuthorizationRequestStore(store storage.PushedAu
 // It must not be the default services/impl.DataProtectionProvider, which
 // Freeze rejects.
 func (c *ServerConfig) SetPushedAuthorizationDataProtectionProvider(provider dp.DataProtectionProvider) {
+	c.mustBeMutable("SetPushedAuthorizationDataProtectionProvider")
 	c.pushedAuthorizationDataProtectionProvider = provider
 }
 
@@ -153,9 +156,7 @@ func (c *ServerConfig) requirePushedAuthorizationDataProtectionSeam() {
 // authorization seams become required. It panics after Freeze and for an
 // option with a negative duration.
 func (c *ServerConfig) EnablePushedAuthorizationRequests(options pushedauth.Options) {
-	if c.frozen {
-		panic("EnablePushedAuthorizationRequests must not be called after Freeze")
-	}
+	c.mustBeMutable("EnablePushedAuthorizationRequests")
 	if err := options.Validate(); err != nil {
 		panic(err.Error())
 	}

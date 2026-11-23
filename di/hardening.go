@@ -25,9 +25,7 @@ import (
 // (CIBA Core section 7.1.1). It must be called before Freeze. A repeated
 // call has no further effect.
 func (c *ServerConfig) RequireAsymmetricRequestObjects() {
-	if c.frozen {
-		panic("RequireAsymmetricRequestObjects must not be called after Freeze")
-	}
+	c.mustBeMutable("RequireAsymmetricRequestObjects")
 	c.asymmetricRequestObjectsRequired = true
 }
 
@@ -46,9 +44,7 @@ func (c *ServerConfig) AsymmetricRequestObjectsRequired() bool {
 // required secret is refused with invalid_client. It must be called before
 // Freeze. A repeated call has no further effect.
 func (c *ServerConfig) RequireClientCredentialsAuthentication() {
-	if c.frozen {
-		panic("RequireClientCredentialsAuthentication must not be called after Freeze")
-	}
+	c.mustBeMutable("RequireClientCredentialsAuthentication")
 	c.clientCredentialsAuthenticationRequired = true
 }
 

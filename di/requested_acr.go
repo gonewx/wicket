@@ -10,9 +10,7 @@ package di
 // prompt=none, the client receives unmet_authentication_requirements. It must
 // be called before Freeze. A repeated call has no further effect.
 func (c *ServerConfig) RequireRequestedAcr() {
-	if c.frozen {
-		panic("RequireRequestedAcr must not be called after Freeze")
-	}
+	c.mustBeMutable("RequireRequestedAcr")
 	c.requestedAcrRequired = true
 }
 

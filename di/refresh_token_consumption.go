@@ -19,9 +19,7 @@ import (
 // issued after it. Clients that reuse their refresh tokens are not affected.
 // It must be called before Freeze and panics on an undeclared value.
 func (c *ServerConfig) SetRefreshTokenConsumption(consumption services.RefreshTokenConsumption) {
-	if c.frozen {
-		panic("SetRefreshTokenConsumption must not be called after Freeze")
-	}
+	c.mustBeMutable("SetRefreshTokenConsumption")
 	if !consumption.Valid() {
 		panic(fmt.Sprintf("SetRefreshTokenConsumption: undeclared value %d", int(consumption)))
 	}

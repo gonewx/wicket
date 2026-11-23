@@ -77,9 +77,7 @@ const highSecurityProfileConsentAnswerLifetime = 5 * time.Minute
 // once at Freeze, outside them, and every store that fails to answer. A
 // credential the host store hands out after Freeze is not checked again.
 func (c *ServerConfig) EnableHighSecurityProfile() {
-	if c.frozen {
-		panic("EnableHighSecurityProfile must not be called after Freeze")
-	}
+	c.mustBeMutable("EnableHighSecurityProfile")
 	c.highSecurityProfileEnabled = true
 }
 
