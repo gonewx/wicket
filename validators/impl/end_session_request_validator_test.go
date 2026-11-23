@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"testing"
 
+	"github.com/gonewx/wicket"
 	"github.com/gonewx/wicket/claims"
 	config_options "github.com/gonewx/wicket/config/options"
 	optmock "github.com/gonewx/wicket/config/options/mock"
@@ -214,6 +215,40 @@ func TestEndSessionRequestValidatorpost_logout_uri_fails_validation_should_not_h
 	a.Equal(extensions.GetSubjectIdFromPrincipal(instance.user), extensions.GetSubjectIdFromPrincipal(result.ValidatedRequest.Subject))
 	a.Empty(result.ValidatedRequest.State)
 	a.Empty(result.ValidatedRequest.PostLogOutUri)
+}
+
+func TestEndSessionRequestValidatorinvalid_id_token_hint_should_return_error_without_client(t *testing.T) {
+	a := require.New(t)
+
+	instance := newEndSessionRequestValidatorTests()
+
+	client := storage_models.NewClient()
+	client.ClientId = "client"
+
+	// The validator must not trust a client on a failed result, even when the
+	// token validator attaches one.
+	failed := validators_models.NewTokenValidationResult()
+	failed.Error = wicket.ProtectedResourceErrorsInvalidToken
+	failed.Client = client
+	failed.Claims = []*claims.Claim{
+		claims.NewClaim(
+			claims.WithClaimType("sub"),
+			claims.WithClaimValue(extensions.GetSubjectIdFromPrincipal(instance.user)),
+		),
+	}
+	instance.stubTokenValidator.IdentityTokenValidationResult = failed
+	instance.stubRedirectUriValidator.SetIsPostLogoutRedirectUriValid(true)
+
+	parameters := url.Values{}
+	parameters.Add("id_token_hint", "id_token")
+	parameters.Add("post_logout_redirect_uri", "http://client/signout-cb")
+	parameters.Add("state", "foo")
+
+	result, err := instance.subject.Validate(context.Background(), parameters, instance.user)
+	a.NoError(err)
+	a.Error(result.Error)
+	a.Contains(result.Description, "Error validating id token hint")
+	a.Nil(result.ValidatedRequest)
 }
 
 func TestEndSessionRequestValidatorsubject_mismatch_should_return_error(t *testing.T) {

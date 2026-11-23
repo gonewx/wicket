@@ -85,6 +85,11 @@ func (v *EndSessionRequestValidator) Validate(ctx context.Context, parameters ur
 		if err != nil {
 			return nil, err
 		}
+		// A hint that fails validation must not name the client, the post
+		// logout redirect target or the state: reject the whole request.
+		if r := tokenValidationResult.ValidationResult; r != nil && r.Error != nil {
+			return v.invalid("Error validating id token hint", nil), nil
+		}
 
 		validatedRequest.SetClient(tokenValidationResult.Client, nil, "")
 

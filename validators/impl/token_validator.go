@@ -258,11 +258,13 @@ func (v *TokenValidator) ValidateIdentityToken(ctx context.Context, token string
 		return nil, err
 	}
 
-	result.Client = client
-
+	// An invalid result must not carry the client: the client id was read from
+	// the unverified token, so attaching it would let a forged token name one.
 	if result.Error != nil {
 		return result, nil
 	}
+
+	result.Client = client
 
 	v.logger.Debug("Calling into custom token validator", slog.String("type", fmt.Sprintf("%T", v.customValidator)))
 
@@ -276,9 +278,17 @@ func (v *TokenValidator) ValidateIdentityToken(ctx context.Context, token string
 	return customResult, nil
 }
 
-func (v *TokenValidator) parseJwt(jwtString string, validationKeys []*models.SecurityKeyInfo, audience string) (jwt.Token, error) {
+// parseJwt verifies the signature and validates the issuer (and the audience
+// when given). With validateLifetime false the time-based claims (exp, nbf,
+// iat) are not validated; signature, issuer and audience still are.
+func (v *TokenValidator) parseJwt(jwtString string, validationKeys []*models.SecurityKeyInfo, audience string, validateLifetime bool) (jwt.Token, error) {
 	opts := make([]jwt.ParseOption, 0)
 	opts = append(opts, jwt.WithValidate(true))
+	if !validateLifetime {
+		// Drops the built-in iat/exp/nbf validators only; validators added
+		// through WithIssuer/WithAudience are kept.
+		opts = append(opts, jwt.WithResetValidators(true))
+	}
 	opts = append(opts, jwt.WithVerify(true))
 	opts = append(opts, jwt.WithIssuer(v.issuerNameService.GetCurrent()))
 
@@ -338,7 +348,7 @@ func (v *TokenValidator) parseJwt(jwtString string, validationKeys []*models.Sec
 // validateJwt returns an invalid result for a token that cannot be accepted
 // and a non-nil error only for an infrastructure failure.
 func (v *TokenValidator) validateJwt(ctx context.Context, jwtString string, validationKeys []*models.SecurityKeyInfo, validateLifetime bool, audience string) (*validators_models.TokenValidationResult, error) {
-	token, err := v.parseJwt(jwtString, validationKeys, audience)
+	token, err := v.parseJwt(jwtString, validationKeys, audience, validateLifetime)
 	if err != nil {
 		if errors.Is(err, jwt.TokenExpiredError()) {
 			v.logger.Error("JWT token validation expired error", slog.String("error", err.Error()))
