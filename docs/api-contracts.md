@@ -282,6 +282,38 @@ WWW-Authenticate: DPoP algs="<配置的算法，空格分隔>"
 
 DPoP 启用时 discovery 文档写入 `dpop_signing_alg_values_supported`（配置的算法列表）；未启用时不宣告。该键只由 discovery handler 写入，宿主自定义的同名条目被删除并记录告警。
 
+## 授权与同意（consent 答案）
+
+同意页经 `InteractionService.GrantConsent`（或拒绝时 `DenyAuthorization`）记录用户对一次授权请求的答案，答案以消息形式存进 `storage.ConsentMessageStore`（默认实现为消息 cookie），由授权回调（`/connect/authorize/callback`）读取、应用后删除。
+
+### 答案有效期（`UserInteraction.ConsentAnswerLifetime`）
+
+`config/options.UserInteractionOptions.ConsentAnswerLifetime`（`time.Duration`，默认 0）限定答案自记录起可被回调使用的时长：
+
+- ≤0：答案不过期（默认，与此前行为一致）。
+- >0：以消息的 `Created`（Unix 秒）为起点，当前时间 ≥ `Created` + 有效期即过期，边界时刻算过期；`Created` 晚于当前时间（时钟偏差）不算过期。
+- `Created` 只精确到秒（截断为 Unix 秒），过期时刻据此计算，因此答案实际可用的时长可能比配置的有效期短，最多短不到 1 秒；小于 1 秒的正有效期可能让答案刚记录就已过期。
+- 过期答案按「未作答」处理：回调删除该消息，并以无答案的状态继续授权流程，与没有消息完全相同；需要同意的请求因此回到同意页，用户重新作答。过期答案即使不带 `Data` 也走这一路径，不按 `invalid_request` 处理。
+- 以 `DenyAuthorization` 记录的拒绝（`access_denied` 答案）同样受有效期约束：过期后按「未作答」处理，用户被带回同意页，`access_denied` 不会送达 client。
+- 未过期但不带 `Data` 的消息照旧删除并以 `invalid_request` 回错。
+- 服务端校验失败（`server_error`，中间件答 500）时不判定过期，也不删除消息，与此前一致，供同一回调重试。
+- `Created` 为 0（未盖章）的消息在开启有效期时一律算过期（fail-closed）。默认的 `InteractionService` 记录答案时用容器时钟盖章；宿主绕过它直接写 `ConsentMessageStore` 时须带上 `Created`（`messages.NewMessageWithCreated`），否则开启有效期后答案永远无法使用。
+- 当前时间取回调 handler 的时钟：容器装配时注入容器的 `services.SystemClock`；手工构造 handler 时用 `(*handlers.AuthorizeCallbackHandler).SetClock` 注入，未注入时取系统时间（不会因缺时钟跳过检查）。不持有 options 的 handler（已弃用的 `NewAuthorizeCallbackHandler`）不判定过期。
+
+高安全档位在宿主未设正值时把它置为 5 分钟，见「高安全档位」。
+
+### 一次性消费的限制
+
+答案在回调应用后即被删除：默认的消息 cookie 实现靠回调响应中清除该 cookie 的 `Set-Cookie` 完成删除，**服务端不记录答案是否已被消费**。因此一次性消费依赖浏览器遵守清除指令：
+
+- 正常浏览器重放同一回调时 cookie 已被清除，请求回到同意页（不会复用答案）。
+- 截获了 consent cookie 值的一方可以在别处重新带上该值访问同一回调，服务端无法区分，答案会再次被应用；答案的存储键由用户标识（subject）与授权参数派生，回放者须以同一用户登录并带上同一组授权参数才能命中该答案。
+
+缓解：
+
+- 开启 `ConsentAnswerLifetime`（或高安全档位），把截获值可被回放的窗口限定在有效期内；
+- 全站使用 HTTPS：请求以 TLS 到达 wicket 时消息 cookie 带 `Secure`（消息 cookie 始终带 `HttpOnly`），降低被截获的可能；在终止 TLS 的反向代理之后，到达 wicket 的请求不带 TLS 状态，cookie 不会带 `Secure`。
+
 ## 账户创建（`prompt=create`）
 
 OpenID Connect Prompt Create 1.0 为 `prompt` 增加取值 `create`（`wicket.PromptModesCreate`）：RP 请求 OP 展示账户创建界面而不是登录界面。wicket 不带 UI，账户创建页由宿主提供。
@@ -833,7 +865,7 @@ cfg.EnablePrivateKeyJwt(clientassertion.Options{})          // 前置：非对�
 cfg.Freeze()
 ```
 
-档位不改写宿主在 `ServerConfig` 上声明的特性选项：这些收紧以「单项声明 ∨ 档位」计入 getter 返回的生效值，开关调用顺序不影响结果。例外是 `WicketOptions` 的两个字段：`Freeze` 把 `UseSeeOtherRedirects` 与 `EmitIssuerIdentificationResponseParameter` 置为 true，覆盖宿主显式设置的 false。需要宿主注入缝的特性（PAR、DPoP、`private_key_jwt`、mTLS）档位不代开，也不静默降级。
+档位不改写宿主在 `ServerConfig` 上声明的特性选项：这些收紧以「单项声明 ∨ 档位」计入 getter 返回的生效值，开关调用顺序不影响结果。例外是 `WicketOptions` 的三个字段：`Freeze` 把 `UseSeeOtherRedirects` 与 `EmitIssuerIdentificationResponseParameter` 置为 true，覆盖宿主显式设置的 false；并在 `UserInteraction.ConsentAnswerLifetime` ≤0 时将其置为 5 分钟，宿主设的正值保留。需要宿主注入缝的特性（PAR、DPoP、`private_key_jwt`、mTLS）档位不代开，也不静默降级。
 
 **装配期前置（`Freeze` 一次汇总全部缺项后 panic，消息以 `high security profile cannot be served: ` 开头）**
 
@@ -861,8 +893,9 @@ cfg.Freeze()
 | 外呼地址过滤（仅 DCR 已启用时） | `ClientRegistrationOutboundFilteringEnabled()` 为 true：注册与更新拒绝 http 或字面非公网地址的 `jwks_uri`、`backchannel_logout_uri`、`client_uri`、`logo_uri`，自建外呼 client 拒绝非公网地址，同 `clientregistration.Options.RefusePrivateNetworkUris`（见「动态客户端注册」**外呼地址过滤**）。未启用 DCR 时档位不改变外呼行为 |
 | 数据保护（AEAD） | `DataProtectionEnabled()` 为 true：容器的 `dp.DataProtectionProvider` 绑定自 `Freeze` 起改用 AEAD，见「数据保护（AEAD，默认关闭）」 |
 | 登出时撤销在线 refresh token | `RevokeOnlineRefreshTokensOnLogout()` 为 true，见「登出时撤销在线 refresh token」；不新增 `Freeze` 前置 |
+| consent 答案有效期 | 宿主未设正值时 `Freeze` 把 `WicketOptions.UserInteraction.ConsentAnswerLifetime` 置为 5 分钟；宿主设的正值保留。见「授权与同意（consent 答案）」 |
 
-`WicketOptions` 在构建根容器时就已物化，早于宿主调用开关；因此档位只在物化时登记该值，303 与 `iss` 两项在 `Freeze` 时置真。
+`WicketOptions` 在构建根容器时就已物化，早于宿主调用开关；因此档位只在物化时登记该值，303 与 `iss` 两项在 `Freeze` 时置真，consent 答案有效期也在 `Freeze` 时写入。
 
 档位只作用于本进程的授权服务器，不配置资源端 JWT Bearer handler（`auth/jwt`），也不代开其开关。资源服务器应自行收紧：使用 DPoP 校验时设置 `DPoPValidationConfig.RequireDPoP`（只接受 DPoP 方案），不启用 DPoP 校验时设置 `jwt.Options.RejectDPoPBoundBearerTokens`（拒绝以 Bearer 出示的 DPoP 绑定 token），见 [资源端 JWT Bearer handler](#资源端-jwt-bearer-handler)。
 

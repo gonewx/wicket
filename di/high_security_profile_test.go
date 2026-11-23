@@ -130,6 +130,40 @@ func TestHighSecurityProfileEffectiveValues(t *testing.T) {
 	}
 }
 
+// The consent answer lifetime stays unbounded without the profile, defaults to
+// five minutes with it, and keeps a positive lifetime the host set.
+func TestHighSecurityProfileConsentAnswerLifetime(t *testing.T) {
+	for name, tt := range map[string]struct {
+		enable   bool
+		declared time.Duration
+		want     time.Duration
+	}{
+		"profile off":                 {want: 0},
+		"profile off keeps host":      {declared: 90 * time.Second, want: 90 * time.Second},
+		"profile default":             {enable: true, want: 5 * time.Minute},
+		"profile replaces negative":   {enable: true, declared: -time.Second, want: 5 * time.Minute},
+		"profile keeps host lifetime": {enable: true, declared: 90 * time.Second, want: 90 * time.Second},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root, cfg := highSecurityRoot(t)
+			options := godi.GetRequired[*config_options.WicketOptions](root)
+			if got := options.UserInteraction.ConsentAnswerLifetime; got != 0 {
+				t.Fatalf("default lifetime = %v, want 0", got)
+			}
+			options.UserInteraction.ConsentAnswerLifetime = tt.declared
+			enableHighSecurityPrerequisites(cfg)
+			if tt.enable {
+				cfg.EnableHighSecurityProfile()
+			}
+			cfg.Freeze()
+
+			if got := options.UserInteraction.ConsentAnswerLifetime; got != tt.want {
+				t.Fatalf("lifetime = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestHighSecurityProfileFreezeRequirements(t *testing.T) {
 	cases := map[string]struct {
 		declare func(*ServerConfig)

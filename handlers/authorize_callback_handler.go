@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"time"
 
 	"github.com/gonewx/wicket"
 	"github.com/gonewx/wicket/claims"
@@ -32,11 +33,19 @@ import (
 // switch it shares with the authorize endpoint: while the switch is off it
 // answers 404 to every request and leaves any stored consent answer untouched.
 // A handler without options does not look at the switch and always serves.
+//
+// A handler that holds options also honors UserInteraction.ConsentAnswerLifetime:
+// a stored consent answer older than the lifetime is discarded and the request
+// resumes as if no answer had been given, which normally leads back to the
+// consent page. The current time comes from the clock installed with SetClock,
+// or from the system time when none is installed. A handler without options
+// never expires an answer.
 type AuthorizeCallbackHandler struct {
 	base       authorizeBaseHandler
 	consent    storage.ConsentMessageStore
 	parameters storage.AuthorizationParametersMessageStore
 	options    *config_options.WicketOptions
+	clock      services.SystemClock
 }
 
 // NewAuthorizeCallbackHandler builds an authorize callback handler that holds
@@ -92,6 +101,12 @@ func (h *AuthorizeCallbackHandler) SetPushedAuthorizationConsumer(consumer Pushe
 	h.base.pushed = consumer
 }
 
+// SetClock installs the clock the handler judges the age of a consent answer
+// against. Without a clock the handler uses the system time.
+func (h *AuthorizeCallbackHandler) SetClock(clock services.SystemClock) {
+	h.clock = clock
+}
+
 func (h *AuthorizeCallbackHandler) Process(w http.ResponseWriter, r *http.Request) error {
 	// A switched-off endpoint answers as if it did not exist, whatever the
 	// request looks like, and before anything of the request is read.
@@ -110,7 +125,8 @@ func (h *AuthorizeCallbackHandler) Process(w http.ResponseWriter, r *http.Reques
 
 // result recovers the original parameters, loads any consent answer for the
 // current subject, and replays the shared pipeline. A consumed answer is deleted
-// so a replayed callback cannot reuse it.
+// so a replayed callback cannot reuse it. An expired answer is deleted as well
+// and the pipeline resumes without an answer.
 func (h *AuthorizeCallbackHandler) result(r *http.Request) (endpointResult, error) {
 	values := h.recoverParameters(r)
 	key := consentRequestKey(h.base.session.GetUser(), values)
@@ -125,6 +141,13 @@ func (h *AuthorizeCallbackHandler) result(r *http.Request) (endpointResult, erro
 		// A server-side validation failure keeps the consent answer and the
 		// pushed request for a retry of the same callback.
 		return nil, err
+	}
+
+	if message != nil && h.consentAnswerExpired(message) {
+		// An expired answer is treated as no answer at all: it is discarded and
+		// the request resumes exactly as if the user had not answered yet.
+		_ = h.consent.Delete(r.Context(), key)
+		message = nil
 	}
 
 	if message != nil && message.Data == nil {
@@ -149,6 +172,28 @@ func (h *AuthorizeCallbackHandler) result(r *http.Request) (endpointResult, erro
 		_ = h.consent.Delete(r.Context(), key)
 	}
 	return result, nil
+}
+
+// consentAnswerExpired reports whether message is past the configured
+// consent answer lifetime. The answer expires at Created plus the lifetime,
+// that instant included. An answer created in the future has not expired; an
+// answer without a Created time has expired whenever a lifetime is set.
+func (h *AuthorizeCallbackHandler) consentAnswerExpired(message *messages.Message[*messages.ConsentResponse]) bool {
+	if h.options == nil || h.options.UserInteraction == nil {
+		return false
+	}
+	lifetime := h.options.UserInteraction.ConsentAnswerLifetime
+	if lifetime <= 0 {
+		return false
+	}
+	if message.Created == 0 {
+		return true
+	}
+	now := time.Now()
+	if h.clock != nil {
+		now = h.clock.Now()
+	}
+	return !now.Before(time.Unix(message.Created, 0).Add(lifetime))
 }
 
 // recoverParameters restores the original authorize parameters. When an

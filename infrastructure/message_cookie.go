@@ -101,7 +101,7 @@ func (m *MessageCookie[T]) cookieNames() []string {
 	names := make([]string, 0)
 	for _, cookie := range m.request.Cookies() {
 		if strings.HasPrefix(cookie.Name, key) {
-			return append(names, cookie.Name)
+			names = append(names, cookie.Name)
 		}
 	}
 
