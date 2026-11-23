@@ -9,7 +9,6 @@ import (
 	"log/slog"
 	"net/http"
 	"slices"
-	"strings"
 
 	"github.com/gonewx/wicket"
 	"github.com/gonewx/wicket/claims"
@@ -29,6 +28,9 @@ type userInfoDPoP struct {
 	clock    services.SystemClock
 	// algorithms is what the algs parameter of a challenge lists.
 	algorithms []string
+	// externalBase is the trusted external base URL set by
+	// SetDPoPExternalBaseUrl; "" derives the htu from the request.
+	externalBase string
 }
 
 // SetDPoP makes the userinfo endpoint accept access tokens presented with
@@ -46,25 +48,16 @@ func (h *UserInfoHandler) SetDPoP(verifier *dpop.Verifier, registry replay.Regis
 	h.dpop = &userInfoDPoP{verifier: verifier, registry: registry, options: options, clock: clock, algorithms: algorithms}
 }
 
-// dpopAuthorization reads a DPoP scheme Authorization header. found reports
-// that the header names the DPoP scheme, matched without regard to case;
-// malformed reports that it is not followed by one or more spaces and a
-// token free of whitespace.
-func dpopAuthorization(r *http.Request) (token string, found bool, malformed bool) {
-	header := strings.TrimSpace(r.Header.Get("Authorization"))
-	scheme, rest, _ := strings.Cut(header, " ")
-	if !strings.EqualFold(scheme, wicket.AuthenticationSchemesAuthorizationHeaderDPoP) {
-		return "", false, false
+// SetDPoPExternalBaseUrl makes the endpoint expect the htu claim of a
+// proof to name base, without its trailing slashes, followed by the escaped
+// path of the request, as the token endpoint does (see
+// TokenHandler.SetDPoPExternalBaseUrl). An empty base restores the
+// derivation from the request. It must follow SetDPoP.
+func (h *UserInfoHandler) SetDPoPExternalBaseUrl(base string) {
+	if h.dpop == nil {
+		panic("SetDPoPExternalBaseUrl requires SetDPoP")
 	}
-	token = strings.TrimLeft(rest, " ")
-	if token == "" || strings.ContainsFunc(token, isHeaderWhitespace) {
-		return "", true, true
-	}
-	return token, true, false
-}
-
-func isHeaderWhitespace(c rune) bool {
-	return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\v' || c == '\f'
+	h.dpop.externalBase = base
 }
 
 // carriesFormAccessToken reports whether a form body also presents an access
@@ -90,7 +83,7 @@ func (h *UserInfoHandler) processDPoP(w http.ResponseWriter, r *http.Request, to
 		return d.challenge(w, r, wicket.ProtectedResourceErrorsInvalidRequest, "")
 	}
 
-	proof, err := d.verifier.VerifyForResource(r.Header.Values(wicket.DPoPHeaderName), r.Method, requestEndpointUri(r), token, d.clock.Now())
+	proof, err := d.verifier.VerifyForResource(r.Header.Values(wicket.DPoPHeaderName), r.Method, requestEndpointUri(d.externalBase, r), token, d.clock.Now())
 	if err != nil {
 		h.logDPoPRejection(err.Error())
 		return d.challenge(w, r, wicket.TokenErrorsInvalidDPoPProof, "")
@@ -109,11 +102,16 @@ func (h *UserInfoHandler) processDPoP(w http.ResponseWriter, r *http.Request, to
 	}
 	tokenClaims := validationResult.TokenValidationResult.Claims
 	thumbprint, bound, err := boundThumbprint(tokenClaims)
-	if err != nil || !bound {
+	verdict := dpop.BindingNotBound
+	if err == nil {
+		verdict = dpop.JudgeBinding(&proof, thumbprint, bound)
+	}
+	switch verdict {
+	case dpop.BindingNotBound:
+		// A confirmation that cannot be read is refused as not bound.
 		h.logDPoPRejection("token not bound to a proof key")
 		return d.challenge(w, r, wicket.ProtectedResourceErrorsInvalidToken, "")
-	}
-	if !dpop.ThumbprintMatches(proof, thumbprint) {
+	case dpop.BindingThumbprintMismatch:
 		h.logDPoPRejection("proof key does not match the token")
 		return d.challenge(w, r, wicket.ProtectedResourceErrorsInvalidToken, "")
 	}
@@ -150,8 +148,8 @@ func (h *UserInfoHandler) processDPoP(w http.ResponseWriter, r *http.Request, to
 // section 7.2). It reports whether a response was written. While DPoP is
 // enabled the refusal is a DPoP challenge, otherwise a bearer one.
 func (h *UserInfoHandler) rejectBoundBearer(w http.ResponseWriter, r *http.Request, tokenClaims []*claims.Claim) (written bool, err error) {
-	_, bound, err := boundThumbprint(tokenClaims)
-	if err == nil && !bound {
+	thumbprint, bound, err := boundThumbprint(tokenClaims)
+	if err == nil && dpop.JudgeBinding(nil, thumbprint, bound) == dpop.BindingAccepted {
 		return false, nil
 	}
 	if h.dpop != nil {

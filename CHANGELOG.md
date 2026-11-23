@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `(*di.ServerConfig).SetDPoPExternalBaseUrl(base string)` and `DPoPExternalBaseUrl()` declare a trusted external base URL for the DPoP `htu` claim, for deployments behind a reverse proxy that terminates TLS or strips a path prefix. While DPoP is enabled and a base is set, the token (`/connect/token`), pushed authorization request (`/connect/pushedauthorization`) and userinfo (`/connect/userinfo`) endpoints expect `htu` to be the base without its trailing slashes followed by the escaped request path (for example `https://as.example/auth/connect/token` when the proxy forwards `/auth/connect/token` as `/connect/token`), instead of the URL derived from the request's TLS state and `Host`. The base must be an absolute `http`/`https` URL with a host and no user information, query or fragment, and may carry a path prefix; an invalid value or a call after `Freeze()` panics, and an empty (or white space only) value leaves the base unset, the default. The base applies to every request of those endpoints, the mutual TLS alias routes included (base followed by the alias path); a mutual TLS alias on its own host (`MutualTls.DomainName`) therefore no longer matches the URL its clients see, so such deployments should not set the base. Issuer, discovery, server nonces and the resource side `auth/jwt` handler (which keeps `DPoPValidationConfig.RequestUri`) are not affected. The token, pushed authorization request and userinfo handlers gain a matching `SetDPoPExternalBaseUrl` setter, wired by the container.
+- The `dpop` package exports the request helpers the authorization server and the resource side `auth/jwt` handler now share: `AuthorizationToken` (parses a `DPoP` scheme `Authorization` header), `RequestOrigin`, `EndpointUri` (base plus escaped request path) and `JudgeBinding` with its `BindingVerdict` values. Status codes, error codes, challenges and log reasons of both sides are unchanged.
+
+### Changed
+
+- Without a trusted external base, the `htu` the token, pushed authorization request and userinfo endpoints expect now uses the escaped request path (`r.URL.EscapedPath()`) instead of the decoded one, as the resource side `auth/jwt` handler already did. Behaviour change only for request paths carrying percent-encoded octets: a proof whose `htu` repeats the path as the client sent it is now accepted, one whose `htu` carries the decoded form is refused. Other requests see no change.
+
 ## [0.11.0] - 2026-11-22
 
 ### Changed

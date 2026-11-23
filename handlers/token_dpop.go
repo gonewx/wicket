@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"strings"
 
 	"github.com/gonewx/godi"
 	"github.com/gonewx/wicket"
@@ -19,7 +18,6 @@ import (
 	responses_models "github.com/gonewx/wicket/responses/models"
 	"github.com/gonewx/wicket/services"
 	storage_models "github.com/gonewx/wicket/storage/models"
-	"github.com/gonewx/wicket/utils"
 )
 
 // dpopProofRequiredDescription is the error description answering a client
@@ -46,6 +44,9 @@ type dpopAcceptance struct {
 	nonces *dpop.NonceSealer
 	// surface names the side the nonces of a request are issued for.
 	surface func(*http.Request) (string, bool)
+	// externalBase is the trusted external base URL set by
+	// SetDPoPExternalBaseUrl; "" derives the htu from the request.
+	externalBase string
 }
 
 func newDPoPAcceptance(verifier *dpop.Verifier, registry replay.Registry, options dpop.Options, clock services.SystemClock) *dpopAcceptance {
@@ -58,6 +59,19 @@ func newDPoPAcceptance(verifier *dpop.Verifier, registry replay.Registry, option
 // check and whose client authenticated.
 func (h *TokenHandler) SetDPoP(verifier *dpop.Verifier, registry replay.Registry, options dpop.Options, clock services.SystemClock) {
 	h.dpop = newDPoPAcceptance(verifier, registry, options, clock)
+}
+
+// SetDPoPExternalBaseUrl makes the token endpoint expect the htu claim of
+// a proof to name base, without its trailing slashes, followed by the
+// escaped path of the request, instead of the URL the request was received
+// on. It serves a deployment behind a proxy that terminates TLS or strips a
+// path prefix; base is trusted as given. An empty base restores the
+// derivation from the request. It must follow SetDPoP.
+func (h *TokenHandler) SetDPoPExternalBaseUrl(base string) {
+	if h.dpop == nil {
+		panic("SetDPoPExternalBaseUrl requires SetDPoP")
+	}
+	h.dpop.externalBase = base
 }
 
 // SetDPoPNonces makes the token endpoint demand a server nonce (RFC 9449
@@ -247,28 +261,27 @@ func (d *dpopAcceptance) verifyProof(r *http.Request) (*dpop.Proof, error) {
 	if len(values) == 0 {
 		return nil, nil
 	}
-	proof, err := d.verifier.Verify(values, r.Method, requestEndpointUri(r), d.clock.Now())
+	proof, err := d.verifier.Verify(values, r.Method, requestEndpointUri(d.externalBase, r), d.clock.Now())
 	if err != nil {
 		return nil, err
 	}
 	return &proof, nil
 }
 
-// requestEndpointUri is the URI the proof's htu claim has to name: the base
-// URL of the request followed by the path it was addressed to, so the main
-// route and its mutual TLS alias each stand for themselves.
-func requestEndpointUri(r *http.Request) string {
-	path := strings.TrimPrefix(r.URL.Path, "/")
+// requestEndpointUri is the URI the proof's htu claim has to name: the
+// trusted external base followed by the escaped path of the request when
+// one is set; otherwise the base URL of the request followed by that path,
+// so the main route and its mutual TLS alias each stand for themselves.
+func requestEndpointUri(externalBase string, r *http.Request) string {
+	if externalBase != "" {
+		return dpop.EndpointUri(externalBase, r)
+	}
 	if scope := hosting.ScopeFrom(r.Context()); scope != nil {
 		if urls, ok := godi.Get[services.ServerUrls](scope); ok && urls != nil {
-			return urls.BaseUrl() + path
+			return dpop.EndpointUri(urls.BaseUrl(), r)
 		}
 	}
-	scheme := "http"
-	if r.TLS != nil {
-		scheme = "https"
-	}
-	return utils.EnsureTrailingSlash(scheme+"://"+r.Host) + path
+	return dpop.EndpointUri(dpop.RequestOrigin(r), r)
 }
 
 // writeInvalidDPoPProof answers a request whose proof is invalid or was

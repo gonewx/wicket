@@ -79,43 +79,6 @@ func (k userInfoProofKey) proof(t *testing.T, token string, jti string, now time
 	return input + "." + encode(signature)
 }
 
-func TestDPoPAuthorizationParsing(t *testing.T) {
-	t.Parallel()
-	cases := map[string]struct {
-		header    string
-		token     string
-		found     bool
-		malformed bool
-	}{
-		"DPoP scheme":          {header: "DPoP abc.def", token: "abc.def", found: true},
-		"lower case scheme":    {header: "dpop abc", token: "abc", found: true},
-		"upper case scheme":    {header: "DPOP abc", token: "abc", found: true},
-		"several spaces":       {header: "DPoP   abc", token: "abc", found: true},
-		"surrounding spaces":   {header: "  DPoP abc  ", token: "abc", found: true},
-		"scheme only":          {header: "DPoP", found: true, malformed: true},
-		"scheme and spaces":    {header: "DPoP   ", found: true, malformed: true},
-		"token with a space":   {header: "DPoP abc def", found: true, malformed: true},
-		"token with a tab":     {header: "DPoP abc\tdef", found: true, malformed: true},
-		"bearer scheme":        {header: "Bearer abc"},
-		"no header":            {header: ""},
-		"scheme prefix only":   {header: "DPoPabc"},
-		"tab after the scheme": {header: "DPoP\tabc"},
-	}
-	for name, tc := range cases {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			request := httptest.NewRequest(http.MethodGet, userInfoTestEndpoint, nil)
-			if tc.header != "" {
-				request.Header.Set("Authorization", tc.header)
-			}
-			token, found, malformed := dpopAuthorization(request)
-			if token != tc.token || found != tc.found || malformed != tc.malformed {
-				t.Fatalf("= %q %v %v, want %q %v %v", token, found, malformed, tc.token, tc.found, tc.malformed)
-			}
-		})
-	}
-}
-
 func newDPoPUserInfoHandler(t *testing.T, cnf any, registry replay.Registry, now time.Time, logger *slog.Logger) *UserInfoHandler {
 	t.Helper()
 	handler := newUserInfoHandlerUnderTest(userInfoResultWith(cnf), map[string]any{"sub": "subject-1"})

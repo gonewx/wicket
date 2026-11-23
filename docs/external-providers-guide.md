@@ -239,7 +239,7 @@ opts.DPoP = v
 
 #### htu 推导
 
-proof 的 `htm` 须等于请求方法，`htu` 须指向本次请求：默认取 `scheme://Host/path`（请求经 TLS 到达时 `https`，否则 `http`；不读 `ServerUrls`），比较时 scheme 与 host 不分大小写、省略默认端口、忽略 query 与 fragment。部署在反向代理后、客户端所见 URL 与 handler 收到的不同时，设置 `RequestUri func(*http.Request) string` 返回客户端所见的 URL。它必须返回客户端所寻址的绝对 URI（`scheme://host/path`）；返回空串或相对路径时每个 proof 都会以 `invalid_dpop_proof` 被拒。
+proof 的 `htm` 须等于请求方法，`htu` 须指向本次请求：默认取 `scheme://Host/path`（请求经 TLS 到达时 `https`，否则 `http`；路径取转义形式 `r.URL.EscapedPath()`；不读 `ServerUrls`，也不受授权服务器侧 `ServerConfig.SetDPoPExternalBaseUrl` 影响），比较时 scheme 与 host 不分大小写、省略默认端口、忽略 query 与 fragment。部署在反向代理后、客户端所见 URL 与 handler 收到的不同时，设置 `RequestUri func(*http.Request) string` 返回客户端所见的 URL。它必须返回客户端所寻址的绝对 URI（`scheme://host/path`）；返回空串或相对路径时每个 proof 都会以 `invalid_dpop_proof` 被拒。
 
 #### 校验顺序与登记
 
