@@ -15,6 +15,8 @@ const (
 	apacheUpstreamCopyrightLine = "// Copyright (c) Brock Allen & Dominick Baier. All rights reserved."
 	apacheUpstreamLicenseLine   = "// Licensed under the Apache License, Version 2.0."
 	apacheUpstreamHeaderWindow  = 5
+
+	apacheProvenanceSplitScopeSentence = "Two ledger rows (`di/inmemory.go` and `di/pluggable_services.go`) were each split into an additional current file (`di/dsl_inmemory.go` and `di/dsl_pluggable_services.go`) that keeps the same gois source and upstream reference path, so the Migrated Files table lists `275` current paths (`248` business)."
 )
 
 func TestApacheProvenanceDeclarationE2E(t *testing.T) {
@@ -24,13 +26,17 @@ func TestApacheProvenanceDeclarationE2E(t *testing.T) {
 	rows := readLedgerRows(t, filepath.Join(evidenceRoot, ledgerFileName))
 
 	apacheRefs := map[string]string{}
+	ledgerRows := 0
 	business := 0
 	testFiles := 0
 	for _, row := range rows {
 		if row.SourceClass != "B" {
 			continue
 		}
-		apacheRefs[currentApachePath(row.Path)] = row.RefPath
+		ledgerRows++
+		for _, rel := range currentApachePaths(row.Path) {
+			apacheRefs[rel] = row.RefPath
+		}
 		switch row.Kind {
 		case "business":
 			business++
@@ -38,8 +44,23 @@ func TestApacheProvenanceDeclarationE2E(t *testing.T) {
 			testFiles++
 		}
 	}
-	if len(apacheRefs) != 273 {
-		t.Fatalf("Apache-origin row count = %d, want 273", len(apacheRefs))
+	if ledgerRows != 273 {
+		t.Fatalf("Apache-origin ledger row count = %d, want 273", ledgerRows)
+	}
+	if len(apacheRefs) != 275 {
+		t.Fatalf("Apache-origin current path count = %d, want 275", len(apacheRefs))
+	}
+	for _, split := range []struct{ rel, refSuffix string }{
+		{"di/dsl_inmemory.go", "/Configuration/DependencyInjection/BuilderExtensions/InMemory.cs"},
+		{"di/dsl_pluggable_services.go", "/Configuration/DependencyInjection/BuilderExtensions/Core.cs"},
+	} {
+		got, ok := apacheRefs[split.rel]
+		if !ok {
+			t.Fatalf("Apache-origin current paths missing split file %s", split.rel)
+		}
+		if !strings.HasSuffix(got, split.refSuffix) {
+			t.Fatalf("Apache-origin ref for split file %s = %q, want suffix %q", split.rel, got, split.refSuffix)
+		}
 	}
 	if business != 246 {
 		t.Fatalf("Apache-origin business row count = %d, want 246", business)
@@ -57,6 +78,7 @@ func TestApacheProvenanceDeclarationE2E(t *testing.T) {
 		"Apache-origin rows copied: `273`",
 		"Business files: `246`",
 		"Epic 1 migrated tests: `27`",
+		apacheProvenanceSplitScopeSentence,
 		"Method-level review records and increment handoff records are maintained in the project's evidence archive",
 	} {
 		if !strings.Contains(provenance, want) {
@@ -94,7 +116,9 @@ func TestApacheFromCommentsAndForbiddenCodeE2E(t *testing.T) {
 	apacheRefs := map[string]string{}
 	for _, row := range rows {
 		if row.SourceClass == "B" {
-			apacheRefs[currentApachePath(row.Path)] = row.RefPath
+			for _, rel := range currentApachePaths(row.Path) {
+				apacheRefs[rel] = row.RefPath
+			}
 		}
 	}
 
@@ -211,6 +235,21 @@ func currentApachePath(ledgerPath string) string {
 	}
 }
 
+// apacheSplitPaths lists the additional current files split out of a single
+// Apache-origin ledger row. The original file still exists, so the split file
+// is an extra current path rather than a rename.
+var apacheSplitPaths = map[string][]string{
+	"di/inmemory.go":           {"di/dsl_inmemory.go"},
+	"di/pluggable_services.go": {"di/dsl_pluggable_services.go"},
+}
+
+// currentApachePaths returns every current wicket path that carries the
+// provenance of one Apache-origin ledger row: the 1:1 renamed path from
+// currentApachePath followed by any files split out of it.
+func currentApachePaths(ledgerPath string) []string {
+	return append([]string{currentApachePath(ledgerPath)}, apacheSplitPaths[ledgerPath]...)
+}
+
 // hasApacheUpstreamHeader reports whether the upstream copyright line is
 // immediately followed by the Apache 2.0 license line, with both lines inside
 // the first apacheUpstreamHeaderWindow lines of content.
@@ -229,7 +268,7 @@ func hasApacheUpstreamHeader(content string) bool {
 }
 
 // apacheOriginHeaderViolations checks every source class B ledger row (mapped
-// through currentApachePath) under root and returns the sorted current paths
+// through currentApachePaths) under root and returns the sorted current paths
 // whose file is missing or lacks the upstream Apache header, plus the number
 // of distinct paths checked. It is a one-way gate: files outside source class
 // B are never inspected.
@@ -242,21 +281,22 @@ func apacheOriginHeaderViolations(t *testing.T, root string, rows []ledgerRow) (
 		if row.SourceClass != "B" {
 			continue
 		}
-		rel := currentApachePath(row.Path)
-		if seen[rel] {
-			continue
-		}
-		seen[rel] = true
-		data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
-		if errors.Is(err, fs.ErrNotExist) {
-			violations = append(violations, rel)
-			continue
-		}
-		if err != nil {
-			t.Fatalf("read Apache-origin file %s: %v", rel, err)
-		}
-		if !hasApacheUpstreamHeader(string(data)) {
-			violations = append(violations, rel)
+		for _, rel := range currentApachePaths(row.Path) {
+			if seen[rel] {
+				continue
+			}
+			seen[rel] = true
+			data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
+			if errors.Is(err, fs.ErrNotExist) {
+				violations = append(violations, rel)
+				continue
+			}
+			if err != nil {
+				t.Fatalf("read Apache-origin file %s: %v", rel, err)
+			}
+			if !hasApacheUpstreamHeader(string(data)) {
+				violations = append(violations, rel)
+			}
 		}
 	}
 	sort.Strings(violations)
@@ -292,17 +332,20 @@ func TestApacheOriginHeaderGateDetectsMissingHeaderE2E(t *testing.T) {
 	filler := "// fixture filler\n"
 
 	variants := map[string]string{
-		"fixture/full.go":           source,
-		"fixture/full_crlf.go":      strings.ReplaceAll(source, "\n", "\r\n"),
-		"fixture/stripped.go":       body,
-		"fixture/copyright_only.go": lines[0] + "\n" + body,
-		"fixture/non_adjacent.go":   lines[0] + "\n" + filler + lines[1] + "\n" + body,
-		"fixture/past_window.go":    strings.Repeat(filler, apacheUpstreamHeaderWindow) + lines[0] + "\n" + lines[1] + "\n" + body,
-		"fixture/other_class.go":    body,
-		"fixture/at_window_edge.go": strings.Repeat(filler, apacheUpstreamHeaderWindow-2) + lines[0] + "\n" + lines[1] + "\n" + body,
-		"fixture/license_only.go":   lines[1] + "\n" + body,
-		"fixture/reversed.go":       lines[1] + "\n" + lines[0] + "\n" + body,
-		"di/dsl_core.go":            body,
+		"fixture/full.go":              source,
+		"fixture/full_crlf.go":         strings.ReplaceAll(source, "\n", "\r\n"),
+		"fixture/stripped.go":          body,
+		"fixture/copyright_only.go":    lines[0] + "\n" + body,
+		"fixture/non_adjacent.go":      lines[0] + "\n" + filler + lines[1] + "\n" + body,
+		"fixture/past_window.go":       strings.Repeat(filler, apacheUpstreamHeaderWindow) + lines[0] + "\n" + lines[1] + "\n" + body,
+		"fixture/other_class.go":       body,
+		"fixture/at_window_edge.go":    strings.Repeat(filler, apacheUpstreamHeaderWindow-2) + lines[0] + "\n" + lines[1] + "\n" + body,
+		"fixture/license_only.go":      lines[1] + "\n" + body,
+		"fixture/reversed.go":          lines[1] + "\n" + lines[0] + "\n" + body,
+		"di/dsl_core.go":               body,
+		"di/inmemory.go":               source,
+		"di/pluggable_services.go":     source,
+		"di/dsl_pluggable_services.go": body,
 	}
 	root := t.TempDir()
 	for rel, content := range variants {
@@ -328,12 +371,16 @@ func TestApacheOriginHeaderGateDetectsMissingHeaderE2E(t *testing.T) {
 		{Path: "fixture/license_only.go", SourceClass: "B"},
 		{Path: "fixture/reversed.go", SourceClass: "B"},
 		{Path: "fixture/absent.go", SourceClass: "B"},
+		{Path: "di/inmemory.go", SourceClass: "B"},
+		{Path: "di/pluggable_services.go", SourceClass: "B"},
 		{Path: "fixture/other_class.go", SourceClass: "C"},
 	}
 	violations, checked := apacheOriginHeaderViolations(t, root, rows)
 
 	want := []string{
 		"di/dsl_core.go",
+		"di/dsl_inmemory.go",
+		"di/dsl_pluggable_services.go",
 		"fixture/absent.go",
 		"fixture/copyright_only.go",
 		"fixture/license_only.go",
@@ -345,7 +392,7 @@ func TestApacheOriginHeaderGateDetectsMissingHeaderE2E(t *testing.T) {
 	if !reflect.DeepEqual(violations, want) {
 		t.Fatalf("Apache-origin header violations = %q, want %q", violations, want)
 	}
-	if checked != 11 {
-		t.Fatalf("Apache-origin header gate checked %d rows, want 11", checked)
+	if checked != 15 {
+		t.Fatalf("Apache-origin header gate checked %d rows, want 15", checked)
 	}
 }

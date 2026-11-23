@@ -18,6 +18,8 @@ This document records the Apache 2.0 provenance migrated into wicket.
 - Business files: `246`
 - Epic 1 migrated tests: `27`
 
+Two ledger rows (`di/inmemory.go` and `di/pluggable_services.go`) were each split into an additional current file (`di/dsl_inmemory.go` and `di/dsl_pluggable_services.go`) that keeps the same gois source and upstream reference path, so the Migrated Files table lists `275` current paths (`248` business).
+
 KeyManagement, CIBA, server-side sessions, dynamic providers, federation, and resource-indicator increments are excluded from this declaration. This document covers only Apache-origin ledger rows.
 
 ## Method-Level Review Evidence
@@ -56,8 +58,10 @@ Method-level review records and increment handoff records are maintained in the 
 | `di/dsl_core.go` | business | `gonewx/gois@5d5f97c:di/core.go` | `IdentityServer4/src/IdentityServer/Configuration/DependencyInjection/BuilderExtensions/Core.cs` | Bucket B Apache-era lineage confirmed by ledger and method-level review |
 | `di/dsl_crypto.go` | business | `gonewx/gois@5d5f97c:di/crypto.go` | `IdentityServer4/src/IdentityServer/Configuration/DependencyInjection/BuilderExtensions/Crypto.cs` | Bucket B Apache-era lineage confirmed by ledger and method-level review |
 | `di/inmemory.go` | business | `gonewx/gois@5d5f97c:di/inmemory.go` | `IdentityServer4/src/IdentityServer/Configuration/DependencyInjection/BuilderExtensions/InMemory.cs` | Bucket B Apache-era lineage confirmed by ledger and method-level review |
+| `di/dsl_inmemory.go` | business | `gonewx/gois@5d5f97c:di/inmemory.go` | `IdentityServer4/src/IdentityServer/Configuration/DependencyInjection/BuilderExtensions/InMemory.cs` | Bucket B Apache-era lineage confirmed by ledger and method-level review |
 | `di/dsl_message_cookie.go` | business | `gonewx/gois@5d5f97c:di/message_cookie.go` | `IdentityServer4/src/IdentityServer/Configuration/DependencyInjection/BuilderExtensions/Core.cs` | Bucket B Apache-era lineage confirmed by ledger and method-level review |
 | `di/pluggable_services.go` | business | `gonewx/gois@5d5f97c:di/pluggable_services.go` | `IdentityServer4/src/IdentityServer/Configuration/DependencyInjection/BuilderExtensions/Core.cs` | Bucket B Apache-era lineage confirmed by ledger and method-level review |
+| `di/dsl_pluggable_services.go` | business | `gonewx/gois@5d5f97c:di/pluggable_services.go` | `IdentityServer4/src/IdentityServer/Configuration/DependencyInjection/BuilderExtensions/Core.cs` | Bucket B Apache-era lineage confirmed by ledger and method-level review |
 | `extensions/authentication_properties_extensions.go` | business | `gonewx/gois@5d5f97c:extensions/authentication_properties_extensions.go` | `IdentityServer4/src/IdentityServer/Extensions/AuthenticationPropertiesExtensions.cs` | Bucket B Apache-era lineage confirmed by ledger and method-level review |
 | `extensions/claims_extensions.go` | business | `gonewx/gois@5d5f97c:extensions/claims_extensions.go` | `IdentityServer4/src/IdentityServer/Extensions/ClaimsExtensions.cs` | Bucket B Apache-era lineage confirmed by ledger and method-level review |
 | `extensions/http_context_extensions.go` | business | `gonewx/gois@5d5f97c:extensions/http_context_extensions.go` | `IdentityServer4/src/IdentityServer/Extensions/HttpContextExtensions.cs` | Bucket B Apache-era lineage confirmed by ledger and method-level review |
