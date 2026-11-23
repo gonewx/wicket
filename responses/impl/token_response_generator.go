@@ -108,7 +108,7 @@ func (g *TokenResponseGenerator) handleAuthorizationCodeRequest(ctx context.Cont
 	g.logger.Debug("Creating response for authorization code request")
 
 	// access token
-	accessToken, refreshToken, err := g.createAccessToken(ctx, request.ValidatedRequest)
+	accessToken, rtRequest, err := g.createAccessToken(ctx, request.ValidatedRequest)
 	if err != nil {
 		return nil, err
 	}
@@ -118,11 +118,6 @@ func (g *TokenResponseGenerator) handleAuthorizationCodeRequest(ctx context.Cont
 		AccessTokenLifetime: request.ValidatedRequest.AccessTokenLifetime,
 		Custom:              request.CustomResponse,
 		Scope:               strings.Join(request.ValidatedRequest.ValidatedResources.RawScopeValues(), " "),
-	}
-
-	// refresh token
-	if refreshToken != "" {
-		response.RefreshToken = refreshToken
 	}
 
 	// id token
@@ -157,6 +152,13 @@ func (g *TokenResponseGenerator) handleAuthorizationCodeRequest(ctx context.Cont
 		}
 
 		response.IdentityToken = jwt
+	}
+
+	// refresh token: stored only once every other token of the response
+	// has been issued, so that a failure above leaves no stored refresh
+	// token.
+	if err := g.setRefreshToken(ctx, response, rtRequest); err != nil {
+		return nil, err
 	}
 
 	return response, nil
@@ -235,7 +237,7 @@ func (g *TokenResponseGenerator) handleDeviceCodeRequest(ctx context.Context, re
 	g.logger.Debug("Creating response for device code request")
 
 	// access token
-	accessToken, refreshToken, err := g.createAccessToken(ctx, request.ValidatedRequest)
+	accessToken, rtRequest, err := g.createAccessToken(ctx, request.ValidatedRequest)
 	if err != nil {
 		return nil, err
 	}
@@ -245,11 +247,6 @@ func (g *TokenResponseGenerator) handleDeviceCodeRequest(ctx context.Context, re
 		AccessTokenLifetime: request.ValidatedRequest.AccessTokenLifetime,
 		Custom:              request.CustomResponse,
 		Scope:               strings.Join(request.ValidatedRequest.ValidatedResources.RawScopeValues(), " "),
-	}
-
-	// refresh token
-	if refreshToken != "" {
-		response.RefreshToken = refreshToken
 	}
 
 	// id token
@@ -284,6 +281,13 @@ func (g *TokenResponseGenerator) handleDeviceCodeRequest(ctx context.Context, re
 		response.IdentityToken = jwt
 	}
 
+	// refresh token: stored only once every other token of the response
+	// has been issued, so that a failure above leaves no stored refresh
+	// token.
+	if err := g.setRefreshToken(ctx, response, rtRequest); err != nil {
+		return nil, err
+	}
+
 	return response, nil
 }
 
@@ -310,7 +314,7 @@ func (g *TokenResponseGenerator) handleExtensionGrant(ctx context.Context, reque
 }
 
 func (g *TokenResponseGenerator) handleTokenRequest(ctx context.Context, validationResult *validators_models.TokenRequestValidationResult) (*responses_models.TokenResponse, error) {
-	accessToken, refreshToken, err := g.createAccessToken(ctx, validationResult.ValidatedRequest)
+	accessToken, rtRequest, err := g.createAccessToken(ctx, validationResult.ValidatedRequest)
 	if err != nil {
 		return nil, err
 	}
@@ -321,14 +325,32 @@ func (g *TokenResponseGenerator) handleTokenRequest(ctx context.Context, validat
 		Scope:               strings.Join(validationResult.ValidatedRequest.ValidatedResources.RawScopeValues(), " "),
 	}
 
-	if refreshToken != "" {
-		response.RefreshToken = refreshToken
+	if err := g.setRefreshToken(ctx, response, rtRequest); err != nil {
+		return nil, err
 	}
 
 	return response, nil
 }
 
-func (g *TokenResponseGenerator) createAccessToken(ctx context.Context, request *validators_models.ValidatedTokenRequest) (string, string, error) {
+// setRefreshToken creates and stores the refresh token described by
+// rtRequest and sets it on response; a nil rtRequest creates nothing.
+func (g *TokenResponseGenerator) setRefreshToken(ctx context.Context, response *responses_models.TokenResponse, rtRequest *responses_models.RefreshTokenCreationRequest) error {
+	if rtRequest == nil {
+		return nil
+	}
+	refreshToken, err := g.refreshTokenService.CreateRefreshToken(ctx, rtRequest)
+	if err != nil {
+		return err
+	}
+	response.RefreshToken = refreshToken
+	return nil
+}
+
+// createAccessToken issues the access token and, when offline access was
+// granted, returns the request for the refresh token that goes with it. It
+// stores nothing itself: the caller creates the refresh token once the rest
+// of its response has been issued.
+func (g *TokenResponseGenerator) createAccessToken(ctx context.Context, request *validators_models.ValidatedTokenRequest) (string, *responses_models.RefreshTokenCreationRequest, error) {
 	tokenRequest := &responses_models.TokenCreationRequest{
 		Subject:            request.Subject,
 		ValidatedResources: request.ValidatedResources,
@@ -348,7 +370,7 @@ func (g *TokenResponseGenerator) createAccessToken(ctx context.Context, request 
 			client, err = extensions.FindEnabledClientById(ctx, g.clients, request.AuthorizationCode.ClientId)
 		}
 		if err != nil || client == nil {
-			return "", "", errors.New("Client does not exist anymore.")
+			return "", nil, errors.New("Client does not exist anymore.")
 		}
 
 		tokenRequest.Subject = request.AuthorizationCode.Subject
@@ -364,7 +386,7 @@ func (g *TokenResponseGenerator) createAccessToken(ctx context.Context, request 
 				client, err = extensions.FindEnabledClientById(ctx, g.clients, request.BackchannelAuthenticationRequest.ClientId)
 			}
 			if err != nil || client == nil {
-				return "", "", errors.New("Client does not exist anymore.")
+				return "", nil, errors.New("Client does not exist anymore.")
 			}
 			tokenRequest.Subject = request.BackchannelAuthenticationRequest.Subject
 			authorizedScopes = request.BackchannelAuthenticationRequest.RequestedScopes
@@ -379,7 +401,7 @@ func (g *TokenResponseGenerator) createAccessToken(ctx context.Context, request 
 				}
 
 				if err != nil || client == nil {
-					return "", "", errors.New("Client does not exist anymore.")
+					return "", nil, errors.New("Client does not exist anymore.")
 				}
 
 				tokenRequest.Subject = request.DeviceCode.Subject
@@ -396,11 +418,11 @@ func (g *TokenResponseGenerator) createAccessToken(ctx context.Context, request 
 
 	at, err := g.tokenService.CreateAccessToken(ctx, tokenRequest)
 	if err != nil {
-		return "", "", err
+		return "", nil, err
 	}
 	accessToken, err := g.tokenService.CreateSecurityToken(ctx, at)
 	if err != nil {
-		return "", "", err
+		return "", nil, err
 	}
 
 	if createRefreshToken {
@@ -414,15 +436,10 @@ func (g *TokenResponseGenerator) createAccessToken(ctx context.Context, request 
 			RequestedResourceGap:   request.RequestedResourceGap,
 		}
 
-		refreshToken, err := g.refreshTokenService.CreateRefreshToken(ctx, rtRequest)
-		if err != nil {
-			return "", "", err
-		}
-
-		return accessToken, refreshToken, nil
+		return accessToken, rtRequest, nil
 	}
 
-	return accessToken, "", nil
+	return accessToken, nil, nil
 }
 
 func cloneResourceGaps(values []string) []string {
