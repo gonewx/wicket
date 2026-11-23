@@ -37,8 +37,40 @@ func CleanUrlPath(value string) string {
 	return "/" + strings.Trim(value, "/")
 }
 
+// IsLocalUrl reports whether value is a local (same-origin) URL, with the
+// semantics of ASP.NET Core's Url.IsLocalUrl. It is true only when value
+// contains no ASCII control character (a byte below 0x20 or 0x7F) and either
+// is "/", starts with "/" followed by a byte other than "/" or "\", or starts
+// with "~/" whose next byte, if any, is neither "/" nor "\". So "//host",
+// "/\host", "~//host", "~/\host" and values holding a TAB, CR or LF, such
+// as "/<TAB>/host" (which browsers strip and so resolve to another origin),
+// are not local. The empty string is not local. No percent-decoding is done:
+// "/%09/x" is a same-origin path. Unlike ASP.NET Core's char.IsControl, the
+// control check is limited to ASCII control bytes (C1 characters U+0080 to
+// U+009F are not rejected), and the value is not trimmed: its first byte must
+// be "/" or "~".
 func IsLocalUrl(value string) bool {
-	return strings.HasPrefix(value, "/") || strings.HasPrefix(value, "~/")
+	if value == "" || containsControlChar(value) {
+		return false
+	}
+	if value[0] == '/' {
+		return len(value) == 1 || (value[1] != '/' && value[1] != '\\')
+	}
+	if len(value) >= 2 && value[0] == '~' && value[1] == '/' {
+		return len(value) == 2 || (value[2] != '/' && value[2] != '\\')
+	}
+	return false
+}
+
+// containsControlChar reports whether value holds an ASCII control byte
+// (below 0x20, or 0x7F). Multi-byte UTF-8 sequences never contain such bytes.
+func containsControlChar(value string) bool {
+	for i := 0; i < len(value); i++ {
+		if b := value[i]; b < 0x20 || b == 0x7f {
+			return true
+		}
+	}
+	return false
 }
 
 func IsUri(value string) bool {

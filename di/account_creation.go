@@ -28,9 +28,12 @@ import (
 // authorization endpoint is advertised. Without the declaration
 // prompt=create is refused with invalid_request.
 //
-// url is a local path (starting with "/" or "~/") or an absolute http or
-// https URL with a host; surrounding white space is removed. Any other value
-// panics, as does a call after Freeze. A repeated call replaces the URL.
+// url is a local path (starting with "/" or "~/", as decided by
+// utils.IsLocalUrl: not "//" or "/\" at the start, nor "~//" or "~/\", and
+// no ASCII control character) or an absolute http or https URL with a host;
+// surrounding white space is removed. Any other value, a protocol relative
+// "//host/x" or "/\host/x" included, panics, as does a call after Freeze. A
+// repeated call replaces the URL.
 func (c *ServerConfig) SetAccountCreationUrl(url string) {
 	if c.frozen {
 		panic("SetAccountCreationUrl must not be called after Freeze")

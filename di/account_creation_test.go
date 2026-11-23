@@ -59,13 +59,17 @@ func TestSetAccountCreationUrl(t *testing.T) {
 	}
 
 	rejected := map[string]string{
-		"empty":             "",
-		"white space":       "  \t",
-		"other scheme":      "ftp://x",
-		"no host":           "https:///create",
-		"relative":          "account/create",
-		"scheme only":       "https:",
-		"javascript scheme": "javascript:alert(1)",
+		"empty":                   "",
+		"white space":             "  \t",
+		"other scheme":            "ftp://x",
+		"no host":                 "https:///create",
+		"relative":                "account/create",
+		"scheme only":             "https:",
+		"javascript scheme":       "javascript:alert(1)",
+		"protocol relative":       "//accounts.example/create",
+		"backslash":               "/\\accounts.example/create",
+		"tilde protocol relative": "~//accounts.example/create",
+		"control char":            "/account\tcreate",
 	}
 	for name, value := range rejected {
 		t.Run(name, func(t *testing.T) {
