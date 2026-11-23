@@ -188,6 +188,7 @@ func (g *AuthorizeResponseGenerator) createImplicitFlow(ctx context.Context, req
 	response.AccessToken = accessTokenValue
 	response.AccessTokenLifetime = accessTokenLifetime
 	response.IdentityToken = jwt
+	response.Issuer = req.IssuerName
 	response.SessionState = req.GenerateSessionStateValue()
 	return response, nil
 }

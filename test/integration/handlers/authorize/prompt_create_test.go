@@ -213,6 +213,7 @@ func TestPromptCreateRefused(t *testing.T) {
 			a.Equal(wicket.AuthorizeErrorsInvalidRequest.Error(), clientResponse.Query().Get("error"))
 			a.Equal(tc.wantDescription, clientResponse.Query().Get("error_description"))
 			a.Equal("create-state", clientResponse.Query().Get("state"))
+			a.Equal(p.TestServer.URL, clientResponse.Query().Get("iss"))
 			a.False(p.CustomWasCalled)
 		})
 	}
