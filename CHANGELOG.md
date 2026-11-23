@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- An access token reissued from a refresh token without updating its claims (`UpdateAccessTokenClaimsOnRefresh` off) now takes its form (`AccessTokenType`) and client id from the client's current configuration instead of the values saved when the refresh token was issued. Behaviour change: once a client is switched to `Reference`, refresh tokens issued before the switch (or before upgrading) yield reference handles from their next exchange, so resource servers that validate JWTs locally receive handles after the switch and must use introspection; switching back to `Jwt` likewise yields JWTs, which cannot be revoked. Tokens already issued are not affected (issued JWTs stay valid until they expire, stored handles until they expire or are revoked). An access token model saved without a client id (before v0.3.0) is now reissued as a handle for a client on `Reference` instead of failing. Whether the reissued token carries `jti` still follows the `IncludeJwtId` saved with the refresh token.
+
 ### Fixed
 
 - Protected resource (userinfo) error responses (401, 403, 400) now carry a single `WWW-Authenticate: Bearer realm="wicket", error="<code>"[, error_description="<text>"]` header (RFC 6750 §3; parameter values are quoted-string escaped, `expired_token` is reported as `invalid_token` with `The access token expired`) and the no-store cache headers (`Cache-Control: no-store, no-cache, max-age=0`, `Pragma: no-cache`). Previously the headers were written after the status code and were never sent, and with a description the challenge repeated the description as an extra value. Behaviour change: clients now receive the challenge they were missing. DPoP rejections still answer with the DPoP challenge only.

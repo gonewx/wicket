@@ -184,7 +184,9 @@ func (g *TokenResponseGenerator) handleRefreshTokenRequest(ctx context.Context, 
 			return nil, err
 		}
 	} else {
-		// todo: do we want a new JTI?
+		// The client's current configuration decides the form and owner of a reissued token.
+		accessToken.AccessTokenType = request.ValidatedRequest.AccessTokenType
+		accessToken.ClientId = request.ValidatedRequest.ClientId
 		accessToken.CreationTime = g.clock.Now()
 		accessToken.Lifetime = request.ValidatedRequest.AccessTokenLifetime
 	}
