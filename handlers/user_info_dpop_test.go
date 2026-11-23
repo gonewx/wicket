@@ -298,9 +298,8 @@ func TestUserInfoBearerRefusesBoundTokens(t *testing.T) {
 					return
 				}
 				// Without DPoP the existing bearer result answers.
-				challenge := strings.Join(recorder.Header()["www-authenticate"], " ")
-				if !strings.HasPrefix(challenge, "Bearer") || !strings.Contains(challenge, `error="invalid_token"`) {
-					t.Fatalf("challenge = %q, want a bearer invalid_token", challenge)
+				if got := recorder.Header().Values("WWW-Authenticate"); len(got) != 1 || got[0] != `Bearer realm="wicket", error="invalid_token"` {
+					t.Fatalf("challenge = %q, want a single bearer invalid_token", got)
 				}
 			})
 		}
@@ -321,11 +320,7 @@ func TestUserInfoWithoutDPoPKeepsTheDPoPSchemeUnrecognized(t *testing.T) {
 	if recorder.Code != http.StatusUnauthorized {
 		t.Fatalf("status = %d, want 401", recorder.Code)
 	}
-	challenge := strings.Join(recorder.Header()["www-authenticate"], " ")
-	if !strings.HasPrefix(challenge, "Bearer") || !strings.Contains(challenge, `error="invalid_token"`) {
-		t.Fatalf("challenge = %q, want the bearer invalid_token", challenge)
-	}
-	if recorder.Header().Get("WWW-Authenticate") != "" {
-		t.Fatalf("canonical challenge present: %q", recorder.Header().Get("WWW-Authenticate"))
+	if got := recorder.Header().Values("WWW-Authenticate"); len(got) != 1 || got[0] != `Bearer realm="wicket", error="invalid_token"` {
+		t.Fatalf("challenge = %q, want a single bearer invalid_token", got)
 	}
 }

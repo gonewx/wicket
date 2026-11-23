@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Protected resource (userinfo) error responses (401, 403, 400) now carry a single `WWW-Authenticate: Bearer realm="wicket", error="<code>"[, error_description="<text>"]` header (RFC 6750 §3; parameter values are quoted-string escaped, `expired_token` is reported as `invalid_token` with `The access token expired`) and the no-store cache headers (`Cache-Control: no-store, no-cache, max-age=0`, `Pragma: no-cache`). Previously the headers were written after the status code and were never sent, and with a description the challenge repeated the description as an extra value. Behaviour change: clients now receive the challenge they were missing. DPoP rejections still answer with the DPoP challenge only.
+
 ## [0.10.0] - 2026-11-22
 
 ### Added

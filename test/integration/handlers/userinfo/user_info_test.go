@@ -77,7 +77,28 @@ func TestUserInfoWithoutBearerTokenIsUnauthorized(t *testing.T) {
 	response, err := pipeline.BackChannelClient.Get(pipeline.TestServer.URL + integration_common.UserInfoEndpoint)
 
 	a.NoError(err)
+	_ = response.Body.Close()
 	a.Equal(http.StatusUnauthorized, response.StatusCode)
+	a.Equal([]string{`Bearer realm="wicket", error="invalid_token"`}, response.Header.Values("WWW-Authenticate"))
+	a.Contains(response.Header.Values("Cache-Control"), "no-store")
+}
+
+func TestUserInfoWithInvalidBearerTokenIsUnauthorized(t *testing.T) {
+	a := require.New(t)
+
+	pipeline := newUserInfoPipeline()
+
+	request, err := http.NewRequest(http.MethodGet, pipeline.TestServer.URL+integration_common.UserInfoEndpoint, nil)
+	a.NoError(err)
+	request.Header.Set("Authorization", "Bearer not-a-real-token")
+
+	response, err := pipeline.BackChannelClient.Do(request)
+
+	a.NoError(err)
+	_ = response.Body.Close()
+	a.Equal(http.StatusUnauthorized, response.StatusCode)
+	a.Equal([]string{`Bearer realm="wicket", error="invalid_token"`}, response.Header.Values("WWW-Authenticate"))
+	a.Contains(response.Header.Values("Cache-Control"), "no-store")
 }
 
 func TestUserInfoAcceptsTokenViaPostForm(t *testing.T) {
