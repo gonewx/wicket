@@ -167,16 +167,75 @@ func (v *verifier) recordMissingKidLocked(kid string, now time.Time) {
 
 // loadKeySet returns the cached JWKS, performing the initial fetch if it has
 // not happened yet. Registration defers that fetch (see NewVerifier), so the
-// first Lookup after construction finds an unpopulated resource and reports it
-// as not ready; a Refresh fetches it synchronously under the caller's context.
-// refreshed reports whether that synchronous fetch happened.
+// first Lookup after construction may find an unpopulated resource and report
+// it as not ready; loadKeySet then makes a cold-start fetch itself. refreshed
+// reports whether a cold-start fetch supplied the returned set.
+//
+// The cold-start fetch is rate limited so that an IdP outage at startup does
+// not turn every request into a JWKS fetch (DW-374): concurrent callers share
+// one fetch in flight, and after a failed fetch no new one starts within
+// forcedRefreshCooldown. The fetch runs detached from the caller's
+// cancellation under forcedRefreshTimeout (DW-375); a caller whose context
+// ends returns early while the fetch completes and populates the cache.
+//
+// Lookup is always tried first, so a background fetch that succeeds during
+// the failure cooldown takes effect immediately.
 func (v *verifier) loadKeySet(ctx context.Context) (set jwk.Set, refreshed bool, err error) {
 	set, err = v.cache.Lookup(ctx, v.config.JWKSURI)
 	if err == nil {
 		return set, false, nil
 	}
-	set, err = v.cache.Refresh(ctx, v.config.JWKSURI)
-	return set, true, err
+	// Lookup is itself context-sensitive, so with an ended context its
+	// failure says nothing about the cache: do not treat it as a cold start.
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, false, ctxErr
+	}
+
+	v.refreshMu.Lock()
+	f := v.coldFetch
+	if f == nil {
+		now := v.clock.Now()
+		if !v.lastColdFailure.IsZero() && now.Before(v.lastColdFailure.Add(forcedRefreshCooldown)) {
+			v.refreshMu.Unlock()
+			return nil, false, fmt.Errorf("initial JWKS fetch failed recently, cold-start fetch cooling down: %v", err)
+		}
+		f = &inflight{done: make(chan struct{})}
+		v.coldFetch = f
+		go v.runColdFetch(ctx, f)
+	}
+	v.refreshMu.Unlock()
+
+	select {
+	case <-ctx.Done():
+		return nil, false, ctx.Err()
+	case <-f.done:
+		if f.err != nil {
+			return nil, false, f.err
+		}
+		return f.set, true, nil
+	}
+}
+
+// runColdFetch performs the cold-start fetch f, detached from ctx's
+// cancellation, then publishes its result; a failure frees the slot and
+// starts the cold-start cooldown.
+func (v *verifier) runColdFetch(ctx context.Context, f *inflight) {
+	fetchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), forcedRefreshTimeout)
+	defer cancel()
+	f.set, f.err = v.cache.Refresh(fetchCtx, v.config.JWKSURI)
+
+	// On success the completed fetch stays in coldFetch, so a caller whose
+	// Lookup failed just before the fetch finished takes its set instead of
+	// starting a redundant fetch. Only a failed fetch frees the slot.
+	v.refreshMu.Lock()
+	if f.err != nil {
+		v.coldFetch = nil
+		v.lastColdFailure = v.clock.Now()
+	} else {
+		v.lastColdFailure = time.Time{}
+	}
+	v.refreshMu.Unlock()
+	close(f.done)
 }
 
 func mapParseError(err error) error {
