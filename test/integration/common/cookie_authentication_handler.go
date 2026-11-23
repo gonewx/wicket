@@ -40,10 +40,13 @@ var _ auth.SignOutHandler = (*testCookieAuthenticationHandler)(nil)
 // testCookieAuthenticationHandler is a host-side cookie authentication handler
 // for the integration pipeline. It keeps the authentication ticket in a single
 // HttpOnly cookie named after the scheme: SignIn serializes the principal and
-// properties into the cookie and establishes the server-side session;
-// Authenticate restores the ticket from the cookie. The payload is plain
-// base64-encoded JSON — the handler simulates the hosting environment for
-// tests and does not provide production-grade ticket protection.
+// properties into the cookie and, only when constructed with a UserSession,
+// also establishes the server-side session itself (simulating a host that
+// calls CreateSessionId on its own; otherwise the authentication service
+// establishes it); Authenticate restores the ticket from the cookie. The
+// payload is plain base64-encoded JSON — the handler simulates the hosting
+// environment for tests and does not provide production-grade ticket
+// protection.
 type testCookieAuthenticationHandler struct {
 	request     *http.Request
 	response    http.ResponseWriter

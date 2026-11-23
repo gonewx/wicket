@@ -1015,7 +1015,7 @@ err = interaction.Deny(ctx, userCode)
 **启用条件**：`ServerSideSessions.Enabled=true` 且 `Endpoints.EnableCheckSessionEndpoint=true`（后者默认开启）。只有这时 wicket 才跨请求记住会话与其登录过的客户端，ID Token 才带 `sid`。条件不满足时 discovery 不宣告，服务也不发送任何通知。
 
 **宿主要求**：
-- 登录时经 `services.UserSession.CreateSessionId` 建立会话（集成测试宿主的 cookie 认证处理器在 `SignIn` 中这样做）。之后的请求中，wicket 按会话 cookie 从会话存储恢复会话，但只在当前请求的已认证主体（缺省认证方案）与会话记录的 subject 相同时才采用；否则按无会话处理并清除会话 cookie。
+- 登录时以缺省登录方案（`scheme` 为空或等于 `GetDefaultSignInScheme()`）调用 `auth.Service.SignIn`：内层 `SignIn` 成功后，wicket 自动经 `services.UserSession.CreateSessionId` 建立会话并写会话 cookie；建立失败时 `SignIn` 返回 `sign-in: create session: …` 包装的错误（认证 cookie 此时已写入响应，如何呈现失败由宿主决定）。对其他方案（如外部登录的临时方案）的 `SignIn` 不建立会话；未开启 server-side sessions 时也不建立。宿主仍可自行调用 `CreateSessionId`：同一请求内对同一 subject 重复调用返回同一会话 id，不再读写会话存储、不再写 cookie，因此只有一份会话（换成另一 subject 则新建会话；`RemoveSessionIdCookie` 后再调用也新建）。之后的请求中，wicket 按会话 cookie 从会话存储恢复会话，但只在当前请求的已认证主体（缺省认证方案）与会话记录的 subject 相同时才采用；否则按无会话处理并清除会话 cookie。
 - 对缺省登出方案（`scheme` 为空或等于 `GetDefaultSignOutScheme()`）调用 `SignOut` 会同时清除会话 cookie；对其他方案（如外部登录的临时方案）的 `SignOut` 不影响会话。
 - 宿主登出页经 `InteractionService.GetLogoutContext` 取得 `SignOutIFrameUrl` 并渲染为 iframe。
 - 经 `ServerConfig.SetBackChannelLogoutHttpClient` 注入的 HTTP client 不必自设超时：每次投递以 5 秒为上界（client 自身超时更短时以其为准），响应体总会被有界排空并关闭。未注入时使用缺省 client：5 秒超时，不跟随重定向（避免 logout token 被转发到预注册地址之外）。注入的 client 原样使用，重定向策略由宿主负责：Go 的 `http.Client` 默认跟随重定向，遇到 307 / 308 会把表单（含 logout token）重发到新地址，建议同样设置 `CheckRedirect` 返回 `http.ErrUseLastResponse`。
@@ -1042,7 +1042,7 @@ err = interaction.Deny(ctx, userCode)
 - server-side session 过期或被管理面删除时不发送。
 - 登出上下文句柄由默认数据保护实现编码，不具加密与完整性保护；投递前的会话核对只能挡住指向未知会话的伪造，知道某个会话 `sid` 的一方（如该会话的 RP）可以伪造上下文，让该会话的所有 RP 收到登出通知。
 - 不对 `BackChannelLogoutUri` 做内网地址过滤。
-- 宿主登录未经 `CreateSessionId` 时不建立会话，也就不会投递。
+- 宿主登录既不经缺省登录方案的 `auth.Service.SignIn`、也不调用 `CreateSessionId` 时不建立会话，也就不会投递。
 
 #### 宿主绕过 end-session 时触发 back-channel logout
 

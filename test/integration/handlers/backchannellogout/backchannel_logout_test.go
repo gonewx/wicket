@@ -837,3 +837,85 @@ func TestHandForgedLogoutHandle(t *testing.T) {
 		require.Len(t, rp.received(), 1, "only the genuine handle triggers a back-channel logout")
 	})
 }
+
+// signInDeliversLogout signs bob in to rp1, signs him out and asserts the
+// identity token carried sid and rp1 received a logout token with the same
+// sid and bob's subject; it returns that sid.
+func signInDeliversLogout(t *testing.T, pipeline *integration_common.WicketPipeline, rp *relyingParty) string {
+	t.Helper()
+	require.NoError(t, pipeline.Login("bob"))
+	require.NotNil(t, pipeline.BrowserClient.GetCookie(pipeline.TestServer.URL, sessionCookieName(pipeline)),
+		"signing in establishes the session cookie")
+	idToken := issueIdentityToken(t, pipeline, "rp1")
+	_, idClaims := unverifiedClaims(t, idToken)
+	sid, ok := idClaims["sid"].(string)
+	require.True(t, ok, "identity token issued within a session carries sid")
+	require.NotEmpty(t, sid)
+
+	frameUrl := signOut(t, pipeline, idToken)
+	require.NotEmpty(t, frameUrl)
+	loadCallback(t, pipeline, frameUrl)
+
+	tokens := rp.received()
+	require.Len(t, tokens, 1)
+	_, claims := verifiedClaims(t, pipeline, tokens[0])
+	require.Equal(t, sid, claims["sid"])
+	require.Equal(t, "bob", claims["sub"])
+	return sid
+}
+
+// TestHostSigningInOnlyEstablishesTheSession covers a host whose sign-in only
+// calls auth.Service.SignIn: the authentication service establishes the
+// server-side session, so the identity token carries sid and signing out
+// notifies the relying party.
+func TestHostSigningInOnlyEstablishesTheSession(t *testing.T) {
+	rp := newRelyingParty(t, http.StatusOK)
+	pipeline := newSessionPipeline(relyingPartyClient("rp1", rp))
+	require.False(t, pipeline.HostCreatesSessionInSignIn)
+
+	sid := signInDeliversLogout(t, pipeline, rp)
+
+	records, err := godi.GetRequired[sessionpkg.Store](pipeline.Root).GetSessionsBySubjectID(context.Background(), "bob")
+	require.NoError(t, err)
+	require.Len(t, records, 1, "one sign-in records one session")
+	require.Equal(t, sid, records[0].SessionID)
+}
+
+// TestHostCreatingTheSessionItselfKeepsASingleSession covers a host whose
+// sign-in handler also calls CreateSessionId: the sign-in still records a
+// single session for the subject and signing out notifies the relying party.
+func TestHostCreatingTheSessionItselfKeepsASingleSession(t *testing.T) {
+	rp := newRelyingParty(t, http.StatusOK)
+	pipeline := newSessionPipeline(relyingPartyClient("rp1", rp))
+	pipeline.HostCreatesSessionInSignIn = true
+
+	require.NoError(t, pipeline.Login("bob"))
+	records, err := godi.GetRequired[sessionpkg.Store](pipeline.Root).GetSessionsBySubjectID(context.Background(), "bob")
+	require.NoError(t, err)
+	require.Len(t, records, 1, "one sign-in records one session")
+
+	idToken := issueIdentityToken(t, pipeline, "rp1")
+	_, idClaims := unverifiedClaims(t, idToken)
+	require.Equal(t, records[0].SessionID, idClaims["sid"])
+
+	frameUrl := signOut(t, pipeline, idToken)
+	require.NotEmpty(t, frameUrl)
+	loadCallback(t, pipeline, frameUrl)
+	tokens := rp.received()
+	require.Len(t, tokens, 1)
+	_, claims := verifiedClaims(t, pipeline, tokens[0])
+	require.Equal(t, records[0].SessionID, claims["sid"])
+	require.Equal(t, "bob", claims["sub"])
+}
+
+// TestHostSigningInOnlyWithoutSessionsEstablishesNoSession covers the same
+// host with server-side sessions off: no session is established, so the
+// identity token carries no sid.
+func TestHostSigningInOnlyWithoutSessionsEstablishesNoSession(t *testing.T) {
+	pipeline := newPipeline(relyingPartyClient("rp1", nil))
+
+	require.NoError(t, pipeline.Login("bob"))
+	_, idClaims := unverifiedClaims(t, issueIdentityToken(t, pipeline, "rp1"))
+	require.NotContains(t, idClaims, "sid")
+	require.Nil(t, pipeline.BrowserClient.GetCookie(pipeline.TestServer.URL, sessionCookieName(pipeline)))
+}
