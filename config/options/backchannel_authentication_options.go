@@ -11,6 +11,11 @@ import (
 )
 
 type BackchannelAuthenticationOptions struct {
+	// Enabled is not read anywhere and has no effect: the CIBA endpoint is
+	// served or not whatever it holds.
+	//
+	// Deprecated: Use Endpoints.EnableBackchannelAuthenticationEndpoint to
+	// switch the backchannel authentication endpoint on or off.
 	Enabled                    bool
 	AllowedDeliveryModes       []string
 	DefaultRequestLifetime     int

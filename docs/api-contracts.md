@@ -41,6 +41,8 @@ Wicket 实现标准 OIDC/OAuth 2.0 协议端点，通过 `hosting.EndpointRouter
 | `EnableCheckSessionEndpoint` | Check Session |
 
 - **检查顺序有两种，并存**。Authorize、Authorize Callback、Token、Introspection、CIBA、Revocation、Device Authorization 先检查开关：关闭时对任何请求（不论方法、内容类型、凭据）都返回 404，且不读取请求。Discovery、Discovery JWKS、UserInfo、End Session、End Session Callback、Check Session 先检查请求方法：不允许的方法仍返回 405，End Session 对 POST 还先检查内容类型（415）与表单解析（400）。
+- **方法与内容类型**。Token 与 CIBA 在开关之后、读取请求之前检查：非 POST → 405，非 `application/x-www-form-urlencoded` → 415（此前两者都进入解析与客户端认证并答 400）；这两项检查不依赖 options，以已标 Deprecated 的构造函数直接构造的 handler 同样执行；405/415 时不调用客户端认证、DPoP、请求校验或令牌签发。
+- **405 带 `Allow`**（RFC 9110 §15.5.6）。所有端点的 405 响应都带 `Allow` 头列出该端点允许的方法：只允许 GET 的端点（Discovery、Discovery JWKS、Authorization Server Metadata、Authorize Callback、End Session Callback、Check Session）为 `GET`，只允许 POST 的端点（Token、CIBA、Introspection、Revocation、Device Authorization、PAR）为 `POST`，UserInfo 与 End Session 为 `GET, POST`；DCR 端点的 `Allow` 见下文 DCR 一节。开关关闭答 404 时不带 `Allow`。Authorize 端点没有 405：非 GET 的非表单请求答 415。
 - **被关闭的端点由 wicket 回答 404**，请求不会交给宿主的下一个 handler；宿主不能靠关闭开关让自己的 handler 接管同一路径。
 - **开关只管自己的端点，不联动**。例如关闭 token 端点后，授权端点、设备授权端点、CIBA 端点仍可发起，但签发出的授权码、device code、`auth_req_id` 无处兑换；关闭 authorize 后，进行中的登录 / 同意流程回到 callback 时得到 404。
 - **开关由经组合根装配的 handler 执行**。以 `handlers.NewAuthorizeHandler`、`handlers.NewAuthorizeCallbackHandler`、`handlers.NewTokenHandler`、`handlers.NewIntrospectionHandler`、`handlers.NewBackchannelAuthenticationHandler` 这五个既有构造函数（已标 Deprecated）直接构造的 handler 不持有 options、不执行开关，开关设为 `false` 时仍照常服务；需要自建的 handler 执行开关时，改用接收 options 的 `handlers.NewAuthorizeHandlerWithOptions`、`handlers.NewAuthorizeCallbackHandlerWithOptions`、`handlers.NewTokenHandlerWithOptions`、`handlers.NewIntrospectionHandlerWithOptions`、`handlers.NewBackchannelAuthenticationHandlerWithOptions`。
@@ -905,6 +907,7 @@ grant_type=authorization_code
 &code_verifier=<pkce_verifier>
 ```
 
+- 只接受 `POST`（其他方法 405，带 `Allow: POST`）与 `application/x-www-form-urlencoded` 请求体（其他内容类型或缺 `Content-Type` 时 415，空体）。两项检查在开关之后、表单解析与客户端认证之前；此前这类请求答 400。CIBA 端点（`/connect/ciba`）相同。
 - `EnableTokenEndpoint=false` 时，端点对任何请求都返回 404，discovery 不宣告 `token_endpoint`（generator 不写入该键，宿主以同名自定义条目写入的值同样被撤下，见上文"Discovery 文档结构"一节"按装配事实过滤"的说明）。默认为 `true`。开关的检查顺序、不联动与直接构造 handler 的情形见上文"端点列表"之后关于端点开关的说明。
 - 客户端认证失败（RFC 6749 §5.2）：认证结果为 `invalid_client` 且请求带 `Authorization` 头时，返回 **401**、`{"error":"invalid_client"}`（不含 `error_description`），带 `WWW-Authenticate`（Basic 方案或无法识别的方案为 `Basic realm="wicket"`，其他方案回写方案名）。三个认证器（共享密钥、`private_key_jwt`、mTLS）与 `RequireClientCredentialsAuthentication()` 的拒绝都适用；`RequireNonce` 下带 `DPoP` 头的请求同时带新 `DPoP-Nonce`。以下仍为 **400**：凭据在请求体或缺失（未带 `Authorization` 头）时的 `invalid_client`；客户端认证阶段的 `invalid_request`（请求中解析不出 client：`Authorization: Basic` 的 base64 无效时一律如此；缺 `:` 或 client id 为空的 Basic 头视为未带凭据，转而读取请求体，请求体也没有 client 时才落到这里，否则按请求体凭据认证，失败时因带 `Authorization` 头而答 401）；认证成功之后由请求校验或令牌签发产出的 `invalid_client`（如 client 的协议类型不符）。认证基础设施不可用 → 500 固定体，不看 `Authorization` 头。上述 401 与 400 响应都是 `application/json`，带 `Cache-Control: no-store` 等禁止缓存的头。
 

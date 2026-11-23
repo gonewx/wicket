@@ -15,6 +15,7 @@ import (
 	"github.com/gonewx/wicket/clientassertion"
 	config_options "github.com/gonewx/wicket/config/options"
 	"github.com/gonewx/wicket/dpop"
+	"github.com/gonewx/wicket/extensions"
 	"github.com/gonewx/wicket/handlers/results"
 	"github.com/gonewx/wicket/responses"
 	responses_models "github.com/gonewx/wicket/responses/models"
@@ -31,6 +32,11 @@ import (
 // A handler that holds options enforces Endpoints.EnableTokenEndpoint: while
 // the switch is off it answers 404 to every request. A handler without options
 // does not look at the switch and always serves.
+//
+// Past the switch, every handler answers a request that is not a POST with 405
+// and Allow: POST, and a POST whose body is not
+// application/x-www-form-urlencoded with 415. Both are answered before the
+// form is parsed and before the client is authenticated.
 type TokenHandler struct {
 	clientValidator  validators.ClientSecretValidator
 	requestValidator validators.TokenRequestValidator
@@ -82,6 +88,12 @@ func (h *TokenHandler) Process(w http.ResponseWriter, r *http.Request) error {
 	// request looks like, and before anything of the request is read.
 	if h.options != nil && !h.options.Endpoints.EnableTokenEndpoint {
 		return results.NewStatusCodeResult(http.StatusNotFound).Execute(w, r)
+	}
+	if r.Method != http.MethodPost {
+		return results.NewMethodNotAllowedResult(http.MethodPost).Execute(w, r)
+	}
+	if !extensions.HasApplicationFormContentType(r) {
+		return results.NewStatusCodeResult(http.StatusUnsupportedMediaType).Execute(w, r)
 	}
 	if err := r.ParseForm(); err != nil {
 		return results.NewBadRequestResult(wicket.TokenErrorsInvalidRequest, "").Execute(w, r)

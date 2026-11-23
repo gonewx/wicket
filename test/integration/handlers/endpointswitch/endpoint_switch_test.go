@@ -332,8 +332,8 @@ func TestTokenEndpointSwitch(t *testing.T) {
 				require.NotEmpty(t, gjson.Get(got.body, "access_token").String(), "token: %s", got.body)
 			},
 		},
-		{name: "GET", call: call{method: http.MethodGet, path: path}, openStatus: http.StatusBadRequest},
-		{name: "POST JSON", call: call{method: http.MethodPost, path: path, contentType: jsonType, body: `{"grant_type":"client_credentials"}`}, openStatus: http.StatusBadRequest},
+		{name: "GET", call: call{method: http.MethodGet, path: path}, openStatus: http.StatusMethodNotAllowed},
+		{name: "POST JSON", call: call{method: http.MethodPost, path: path, contentType: jsonType, body: `{"grant_type":"client_credentials"}`}, openStatus: http.StatusUnsupportedMediaType},
 		{name: "POST form without credentials", call: call{method: http.MethodPost, path: path, contentType: formType, body: "grant_type=client_credentials"}, openStatus: http.StatusBadRequest},
 		{
 			name:       "wrong secret in Basic header",
@@ -417,8 +417,8 @@ func TestBackchannelAuthenticationEndpointSwitch(t *testing.T) {
 	})
 
 	runProbes(t, fixture, enabled, []probe{
-		{name: "GET", call: call{method: http.MethodGet, path: path}, openStatus: http.StatusBadRequest},
-		{name: "POST JSON", call: call{method: http.MethodPost, path: path, contentType: jsonType, body: `{"scope":"openid"}`}, openStatus: http.StatusBadRequest},
+		{name: "GET", call: call{method: http.MethodGet, path: path}, openStatus: http.StatusMethodNotAllowed},
+		{name: "POST JSON", call: call{method: http.MethodPost, path: path, contentType: jsonType, body: `{"scope":"openid"}`}, openStatus: http.StatusUnsupportedMediaType},
 		{name: "POST form without credentials", call: call{method: http.MethodPost, path: path, contentType: formType, body: "scope=openid&login_hint=bob"}, openStatus: http.StatusBadRequest},
 	})
 

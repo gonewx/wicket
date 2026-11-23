@@ -6,6 +6,7 @@ package extensions
 
 import (
 	"context"
+	"mime"
 	"net/http"
 	"net/url"
 	"strings"
@@ -18,8 +19,13 @@ import (
 	"github.com/gonewx/wicket/utils"
 )
 
+// HasApplicationFormContentType reports whether the request's Content-Type
+// media type is exactly application/x-www-form-urlencoded, compared without
+// regard to case and ignoring parameters such as charset. A malformed
+// parameter does not disqualify a matching media type.
 func HasApplicationFormContentType(r *http.Request) bool {
-	return strings.Contains(r.Header.Get("Content-Type"), "application/x-www-form-urlencoded")
+	mediaType, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	return mediaType == "application/x-www-form-urlencoded"
 }
 
 // From: IdentityServer4/src/IdentityServer/Extensions/HttpRequestExtensions.cs

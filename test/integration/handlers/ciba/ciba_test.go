@@ -87,7 +87,8 @@ func TestBackchannelAuthenticationRejectsGet(t *testing.T) {
 	response, err := pipeline.BackChannelClient.Get(pipeline.TestServer.URL + integration_common.BackchannelAuthenticationEndpoint)
 
 	a.NoError(err)
-	a.Equal(http.StatusBadRequest, response.StatusCode)
+	a.Equal(http.StatusMethodNotAllowed, response.StatusCode)
+	a.Equal(http.MethodPost, response.Header.Get("Allow"))
 }
 
 func TestBackchannelAuthenticationRejectsMalformedForm(t *testing.T) {

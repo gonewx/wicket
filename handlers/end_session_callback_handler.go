@@ -75,7 +75,7 @@ func (h *EndSessionCallbackHandler) SetOnlineRefreshTokenRevoker(revoker OnlineR
 
 func (h *EndSessionCallbackHandler) Process(w http.ResponseWriter, r *http.Request) error {
 	if r.Method != http.MethodGet {
-		return results.NewStatusCodeResult(http.StatusMethodNotAllowed).Execute(w, r)
+		return results.NewMethodNotAllowedResult(http.MethodGet).Execute(w, r)
 	}
 	if !h.options.Endpoints.EnableEndSessionEndpoint {
 		return results.NewStatusCodeResult(http.StatusNotFound).Execute(w, r)

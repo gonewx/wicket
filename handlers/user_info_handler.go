@@ -47,7 +47,7 @@ func NewUserInfoHandler(
 
 func (h *UserInfoHandler) Process(w http.ResponseWriter, r *http.Request) error {
 	if r.Method != http.MethodGet && r.Method != http.MethodPost {
-		return results.NewStatusCodeResult(http.StatusMethodNotAllowed).Execute(w, r)
+		return results.NewMethodNotAllowedResult(http.MethodGet, http.MethodPost).Execute(w, r)
 	}
 	if !h.options.Endpoints.EnableUserInfoEndpoint {
 		return results.NewStatusCodeResult(http.StatusNotFound).Execute(w, r)

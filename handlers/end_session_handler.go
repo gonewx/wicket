@@ -52,7 +52,7 @@ func (h *EndSessionHandler) Process(w http.ResponseWriter, r *http.Request) erro
 		}
 		parameters = r.PostForm
 	default:
-		return results.NewStatusCodeResult(http.StatusMethodNotAllowed).Execute(w, r)
+		return results.NewMethodNotAllowedResult(http.MethodGet, http.MethodPost).Execute(w, r)
 	}
 	if !h.options.Endpoints.EnableEndSessionEndpoint {
 		return results.NewStatusCodeResult(http.StatusNotFound).Execute(w, r)
