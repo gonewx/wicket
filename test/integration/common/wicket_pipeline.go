@@ -94,6 +94,10 @@ type WicketPipeline struct {
 	LoginReturnUrl string
 	LoginRequest   *messages.AuthorizationRequest
 	Subject        *claimspkg.ClaimsPrincipal
+	// LoginDenied, when set, makes the login page cancel the request via
+	// InteractionService.DenyAuthorization for the anonymous user and redirect
+	// to the return URL without signing anyone in. It is reset once used.
+	LoginDenied bool
 
 	LogoutWasCalled bool
 	LogoutRequest   *messages.LogoutRequest
@@ -163,6 +167,10 @@ func (p *WicketPipeline) onLogin() http.HandlerFunc {
 		p.LoginWasCalled = true
 
 		p.readLoginRequest(r, w)
+		if p.LoginDenied {
+			p.denyLogin(r, w)
+			return
+		}
 		p.issueLoginCookie(r, w)
 	}
 }
@@ -177,6 +185,26 @@ func (p *WicketPipeline) readLoginRequest(r *http.Request, w http.ResponseWriter
 	if err != nil {
 		panic(err)
 	}
+}
+
+// denyLogin cancels the login like a host's cancel button: the refusal is
+// recorded for the anonymous user and the browser returns to the callback.
+func (p *WicketPipeline) denyLogin(r *http.Request, w http.ResponseWriter) {
+	p.LoginDenied = false
+	if p.LoginRequest == nil {
+		panic("denyLogin: LoginRequest is nil; DenyAuthorization would record nothing")
+	}
+	interaction := p.createInteractionService(r)
+	if err := interaction.DenyAuthorization(r.Context(), p.LoginRequest, ""); err != nil {
+		panic(err)
+	}
+
+	u := r.URL.Query().Get(p.Options.UserInteraction.LoginReturnUrlParameter)
+	if u != "" {
+		http.Redirect(w, r, u, http.StatusFound)
+		return
+	}
+	w.WriteHeader(http.StatusOK)
 }
 
 func service(ctx context.Context) (auth.Service, error) {

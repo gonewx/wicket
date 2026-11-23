@@ -84,9 +84,21 @@ func NewAuthorizeInteractionResponseGenerator(
 // while one is served, see ServeAccountCreation. While the requested acr
 // values are enforced, a session that does not satisfy them is sent to the
 // login page once before the request is refused, see RequireRequestedAcr.
+// An unauthenticated user whose interaction was refused with an error, such as
+// a login page cancelled through InteractionService.DenyAuthorization, gets
+// that error back instead of the login page; prompt=none returns the same
+// error. An authenticated user's answer is judged by HandleConsent as before.
 func (g *AuthorizeInteractionResponseGenerator) Handle(ctx context.Context, req *validators_models.ValidatedAuthorizeRequest, consent *messages.ConsentResponse) *responses_models.InteractionResponse {
 	if creation := g.handleAccountCreation(req); creation != nil {
 		return creation
+	}
+	// DW-414: the login stage would answer an unauthenticated subject with the
+	// login page and the refusal recorded for it would never reach the client.
+	if consent != nil && !consent.Granted() && consent.Error != nil && !extensions.ClaimsPrincipalIsAuthenticated(req.Subject) {
+		return &responses_models.InteractionResponse{
+			Error:            consentAuthorizationError(*consent.Error),
+			ErrorDescription: consent.ErrorDescription,
+		}
 	}
 	loginHandler := g.loginHandler
 	if loginHandler == nil {

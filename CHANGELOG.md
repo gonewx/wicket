@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Sign-in with server-side sessions: with `ServerSideSessions.Enabled`, `auth.Service.SignIn` (`server.WicketAuthenticationService`) now establishes the user's server-side session through `UserSession.CreateSessionId` and writes the session cookie once the inner sign-in succeeded, when the scheme is empty or the default sign-in scheme (`GetDefaultSignInScheme()`); another scheme, such as a temporary external sign-in scheme, establishes none. A host that only calls `SignIn` now gets an ID token `sid` and back-channel logout without calling `CreateSessionId` itself. A failure to establish the session is returned as `sign-in: create session: …` (the authentication cookie is already written). With server-side sessions off nothing changes. `UserSession.CreateSessionId` is now idempotent within a request: once it created or continued a session, another call for the same subject returns the same session id without reading or writing the session store or writing the cookie, so a host that also calls it keeps a single session; another subject still gets a new session, and `RemoveSessionIdCookie` ends the reuse.
 
+### Fixed
+
+- Authorize interaction: a user who is not signed in and whose request the host refuses through `InteractionService.DenyAuthorization` (for example a cancel button on the login page) now gets that error back at the client: the authorize callback redirects to the client with the recorded error (`access_denied` by default) and description and the original `state`, also under `prompt=none`, and consumes the answer once. Previously the login stage ran first, sent the user back to the login page and dropped the refusal, so the client never received `error=access_denied`. An answer without an error, or one recorded for a signed-in user, is handled as before.
+
 ## [0.9.0] - 2026-11-22
 
 ### Added
