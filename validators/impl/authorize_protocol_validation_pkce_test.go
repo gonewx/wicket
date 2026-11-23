@@ -113,7 +113,7 @@ func TestAuthorizeProtocolValidationPkce(t *testing.T) {
 			},
 			expected: func(r *require.Assertions, result *validators_models.AuthorizeRequestValidationResult) {
 				r.Error(result.Error)
-				r.ErrorIs(wicket.AuthorizeErrorsInvalidRequest, result.Error)
+				r.ErrorIs(result.Error, wicket.AuthorizeErrorsInvalidRequest)
 				r.Equal("code challenge required", result.Description)
 			},
 		},
@@ -131,7 +131,7 @@ func TestAuthorizeProtocolValidationPkce(t *testing.T) {
 			},
 			expected: func(r *require.Assertions, result *validators_models.AuthorizeRequestValidationResult) {
 				r.Error(result.Error)
-				r.ErrorIs(wicket.AuthorizeErrorsInvalidRequest, result.Error)
+				r.ErrorIs(result.Error, wicket.AuthorizeErrorsInvalidRequest)
 				r.Equal("code challenge required", result.Description)
 			},
 		},
@@ -151,7 +151,7 @@ func TestAuthorizeProtocolValidationPkce(t *testing.T) {
 			},
 			expected: func(r *require.Assertions, result *validators_models.AuthorizeRequestValidationResult) {
 				r.Error(result.Error)
-				r.ErrorIs(wicket.AuthorizeErrorsInvalidRequest, result.Error)
+				r.ErrorIs(result.Error, wicket.AuthorizeErrorsInvalidRequest)
 				r.Equal("Transform algorithm not supported", result.Description)
 			},
 		},
@@ -171,7 +171,7 @@ func TestAuthorizeProtocolValidationPkce(t *testing.T) {
 			},
 			expected: func(r *require.Assertions, result *validators_models.AuthorizeRequestValidationResult) {
 				r.Error(result.Error)
-				r.ErrorIs(wicket.AuthorizeErrorsInvalidRequest, result.Error)
+				r.ErrorIs(result.Error, wicket.AuthorizeErrorsInvalidRequest)
 			},
 		},
 		{
@@ -190,7 +190,7 @@ func TestAuthorizeProtocolValidationPkce(t *testing.T) {
 			},
 			expected: func(r *require.Assertions, result *validators_models.AuthorizeRequestValidationResult) {
 				r.Error(result.Error)
-				r.ErrorIs(wicket.AuthorizeErrorsInvalidRequest, result.Error)
+				r.ErrorIs(result.Error, wicket.AuthorizeErrorsInvalidRequest)
 			},
 		},
 	}
