@@ -58,14 +58,19 @@ func TestRefreshTokenUpdateInPlaceDoesNotReviveRemovedRecord(t *testing.T) {
 	}
 }
 
-// Every other store failure surfaces unchanged.
+// Every other store failure surfaces behind a fixed text, with the store's
+// error still reachable.
 func TestRefreshTokenUpdateInPlacePassesOtherFailuresThrough(t *testing.T) {
 	t.Parallel()
 
 	service := NewRefreshTokenService(failingRefreshStore{}, nil)
 	_, err := service.UpdateRefreshToken(context.Background(), reuseUpdateRequest("handle", 1))
-	if err == nil || err.Error() != "store unavailable" {
-		t.Fatalf("err = %v, want the store failure unchanged", err)
+	var storeErr *refreshTokenStoreError
+	if !errors.As(err, &storeErr) || err.Error() != refreshTokenUpdateFailureMessage {
+		t.Fatalf("err = %v, want the store failure behind the fixed update text", err)
+	}
+	if cause := errors.Unwrap(err); cause == nil || cause.Error() != "store unavailable" {
+		t.Fatalf("cause = %v, want the store failure", cause)
 	}
 	if errors.Is(err, storage.ErrVersionConflict) {
 		t.Fatalf("a store failure was answered as a version conflict: %v", err)

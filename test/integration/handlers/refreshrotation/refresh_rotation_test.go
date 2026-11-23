@@ -62,6 +62,13 @@ type fixture struct {
 // further ones; a nil consumption leaves the declaration out.
 func newFixture(t *testing.T, store storage.RefreshTokenStore, consumption *services.RefreshTokenConsumption, clients ...*storage_models.Client) *fixture {
 	t.Helper()
+	return newConfiguredFixture(t, store, consumption, nil, clients...)
+}
+
+// newConfiguredFixture is newFixture with configure, when not nil, applied
+// to the pipeline before it is initialized.
+func newConfiguredFixture(t *testing.T, store storage.RefreshTokenStore, consumption *services.RefreshTokenConsumption, configure func(*integration_common.WicketPipeline), clients ...*storage_models.Client) *fixture {
+	t.Helper()
 	pipeline := integration_common.NewWicketPipeline()
 	cfg := pipeline.Root.ServerConfig()
 	cfg.SetRefreshTokenStore(store)
@@ -89,6 +96,9 @@ func newFixture(t *testing.T, store storage.RefreshTokenStore, consumption *serv
 	user.Password = "bob"
 	pipeline.Users = append(pipeline.Users, user)
 
+	if configure != nil {
+		configure(pipeline)
+	}
 	pipeline.Initialize()
 	t.Cleanup(pipeline.TestServer.Close)
 	return &fixture{WicketPipeline: pipeline, store: store}
