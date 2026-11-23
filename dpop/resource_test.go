@@ -7,6 +7,7 @@ import (
 	"crypto/elliptic"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"testing"
 )
@@ -117,7 +118,24 @@ func TestConfirmationThumbprint(t *testing.T) {
 		"null jkt":                {cnf: map[string]any{"jkt": nil}, malformed: true},
 		"numeric jkt in text":     {cnf: `{"jkt":12}`, malformed: true},
 		"other type":              {cnf: 12, malformed: true},
-		"string map":              {cnf: map[string]string{"jkt": "abc"}, malformed: true},
+		"string map":              {cnf: map[string]string{"jkt": "abc"}, thumbprint: "abc", bound: true},
+		"string map without jkt":  {cnf: map[string]string{"x5t#S256": "def"}},
+		"string map empty jkt":    {cnf: map[string]string{"jkt": ""}, malformed: true},
+		"raw message with jkt":    {cnf: json.RawMessage(`{"jkt":"abc"}`), thumbprint: "abc", bound: true},
+		"raw message without jkt": {cnf: json.RawMessage(`{"x5t#S256":"def"}`)},
+		"broken raw message":      {cnf: json.RawMessage(`{"jkt":`), malformed: true},
+		"raw message of null":     {cnf: json.RawMessage(`null`), malformed: true},
+		"raw message of an array": {cnf: json.RawMessage(`["jkt"]`), malformed: true},
+		"empty raw message":       {cnf: json.RawMessage(nil), malformed: true},
+		"bytes with jkt":          {cnf: []byte(`{"jkt":"abc"}`), thumbprint: "abc", bound: true},
+		"bytes without jkt":       {cnf: []byte(`{"x5t#S256":"def"}`)},
+		"broken bytes":            {cnf: []byte(`{"jkt":`), malformed: true},
+		"bytes of null":           {cnf: []byte(`null`), malformed: true},
+		"bytes of an array":       {cnf: []byte(`["jkt"]`), malformed: true},
+		"empty bytes":             {cnf: []byte{}, malformed: true},
+		"slice of any":            {cnf: []any{map[string]any{"jkt": "abc"}}, malformed: true},
+		"struct":                  {cnf: struct{ Jkt string }{Jkt: "abc"}, malformed: true},
+		"pointer to object":       {cnf: &map[string]any{"jkt": "abc"}, malformed: true},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {

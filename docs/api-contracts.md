@@ -259,7 +259,7 @@ WWW-Authenticate: DPoP error="<code>"[, error_description="<desc>"], algs="<配�
 
 并带 `Cache-Control: no-store`，无响应体。`invalid_dpop_proof` 为 401，其余错误码的状态码同 Bearer（`invalid_request` 400、`insufficient_scope` 403、其他 401）。
 
-**绑定 token 不得以 Bearer 出示**（RFC 9449 §7.2）：带 `cnf.jkt` 的 token 以 `Authorization: Bearer` 或表单 `access_token` 出示，且 token 本身校验通过时，回 401 `invalid_token`（有无 `DPoP` 头都一样）；`cnf` 畸形（不是对象或 JSON 损坏、`jkt` 不是非空字符串、多个 `cnf`）同样拒绝。这一拒绝在 token 校验之后判定：token 无效、过期或 scope 不足时，仍按既有方式回校验器给出的错误（如 403 `insufficient_scope`）。DPoP 启用时发上述 DPoP 质询，未启用时用既有 Bearer 结果。`cnf` 可以是对象，也可以是适配器往返后的 JSON 文本，两者等价。未绑定的 token 以 Bearer 出示时行为不变，请求所带的 `DPoP` 头被忽略。
+**绑定 token 不得以 Bearer 出示**（RFC 9449 §7.2）：带 `cnf.jkt` 的 token 以 `Authorization: Bearer` 或表单 `access_token` 出示，且 token 本身校验通过时，回 401 `invalid_token`（有无 `DPoP` 头都一样）；`cnf` 畸形（不是对象或 JSON 损坏、`jkt` 不是非空字符串、多个 `cnf`）同样拒绝。这一拒绝在 token 校验之后判定：token 无效、过期或 scope 不足时，仍按既有方式回校验器给出的错误（如 403 `insufficient_scope`）。DPoP 启用时发上述 DPoP 质询，未启用时用既有 Bearer 结果。`cnf` 可以是对象（`map[string]any` 或 `map[string]string`），也可以是适配器往返后的对象 JSON 文本（`string`、`json.RawMessage` 或 `[]byte`），这几种形态等价；其他 Go 类型，或解析不出 JSON 对象的文本（损坏、`null`、数组、空），按畸形拒绝。未绑定的 token 以 Bearer 出示时行为不变，请求所带的 `DPoP` 头被忽略。
 
 DPoP 未启用时 userinfo 不识别 `DPoP` 方案（与此前一致，按缺少 Bearer token 回 401），也不解析重放登记端口。
 
@@ -272,7 +272,7 @@ WWW-Authenticate: DPoP algs="<配置的算法，空格分隔>"
 
 （RFC 9449 §7.1：资源同时接受两种方案时并列质询；DPoP 值不带 `error`，算法列表为空时为裸 `DPoP`），缓存头与 Bearer 结果相同（`Cache-Control: no-store, no-cache, max-age=0`、`Pragma: no-cache`），无响应体，不带 `DPoP-Nonce`。**行为变化**：此前只回 Bearer 质询。DPoP 未启用时仍只回 Bearer 质询。
 
-**introspection**：active 响应对绑定的 token 返回 `cnf`（`{"jkt":"<指纹>"}`，与证书绑定并存时同时含 `x5t#S256`），JWT 与 reference token 一致；未绑定 token 不含 `cnf`。响应不含 `token_type`。reference token 的 `cnf` 取自存储副本的 `cnf` claim，按存入的形态原样返回。
+**introspection**：active 响应对绑定的 token 返回 `cnf`（`{"jkt":"<指纹>"}`，与证书绑定并存时同时含 `x5t#S256`），JWT 与 reference token 一致；未绑定 token 不含 `cnf`。响应不含 `token_type`。reference token 的 `cnf` 取自存储副本的 `cnf` claim：存为对象时原样返回；存为字符串且能解析为 JSON 对象（适配器往返后的 JSON 文本）时，作为对象返回，与存为对象时相同；其余字符串（数组文本、损坏文本、`null`、普通字符串）原样返回；其他类型原样交给 JSON 编码器，因此 `[]byte` 值仍按 base64 字符串写出（只有字符串形态的 JSON 文本会被归一）。
 
 ### 资源端 JWT Bearer handler
 

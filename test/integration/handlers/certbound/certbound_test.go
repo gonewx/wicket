@@ -184,6 +184,14 @@ func TestIntrospectionReturnsTheConfirmation(t *testing.T) {
 		require.Equal(t, true, document["active"])
 		requireBoundTo(t, document, s.a)
 	})
+	t.Run("reference record with a JSON text confirmation", func(t *testing.T) {
+		confirmation := `{"x5t#S256":"` + thumbprint(s.a) + `"}`
+		s.storeReference(t, "fixture-bound-text", plainClientId, confirmation,
+			claimspkg.NewClaim(claimspkg.WithClaimType(wicket.JwtClaimTypesConfirmation), claimspkg.WithClaimValue(confirmation)))
+		document := s.introspect("fixture-bound-text")
+		require.Equal(t, true, document["active"])
+		requireBoundTo(t, document, s.a)
+	})
 	t.Run("unbound JWT", func(t *testing.T) {
 		issued := s.post(integration_common.TokenEndpoint, passwordRequest(plainClientId))
 		mustIssue(t, "unbound", issued)
