@@ -53,12 +53,48 @@ var issuedHandlePattern = regexp.MustCompile(`^[0-9A-F]{64}$`)
 // of every write it is asked for and can be switched to refuse writes, so a
 // test can watch what the token endpoint stores without placing anything in
 // the store itself.
+//
+// It can also age the records it hands out. The container gives the token
+// validator the system clock and offers no seam to replace it, so instead of
+// moving the validator's clock forward the store moves the creation time of
+// every record it reads back backward by how far the test advanced its
+// adjustable clock: the validator then sees each record exactly as old as the
+// adjustable clock says. The inner store returns a copy, so the stored record
+// itself is never changed. Without a clock the store reads back unchanged.
+//
+// Only reads are aged: a record written after the clock has advanced would
+// still be aged by the full advance and look older than it is. useClock must
+// therefore be called once, before issuing, and every handle must be issued
+// before the clock is advanced.
 type observedReferenceStore struct {
 	*storage_impl.ReferenceTokenStore
 
 	mu     sync.Mutex
 	writes []string
 	refuse func(handle string) error
+	clock  *integration_common.AdjustableClock
+	start  time.Time
+}
+
+// useClock makes the store age the records it reads back by how far clock
+// has moved since this call. Call it once, before issuing any handle, and
+// issue every handle before advancing clock: writes are not aged.
+func (s *observedReferenceStore) useClock(clock *integration_common.AdjustableClock) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.clock = clock
+	s.start = clock.Now()
+}
+
+func (s *observedReferenceStore) GetReferenceToken(ctx context.Context, handle string) (*storage_models.Token, error) {
+	token, err := s.ReferenceTokenStore.GetReferenceToken(ctx, handle)
+	s.mu.Lock()
+	clock, start := s.clock, s.start
+	s.mu.Unlock()
+	if err == nil && clock != nil && token != nil && !token.CreationTime.IsZero() {
+		token.CreationTime = token.CreationTime.Add(-clock.Now().Sub(start))
+	}
+	return token, err
 }
 
 func (s *observedReferenceStore) StoreReferenceToken(ctx context.Context, handle string, token *storage_models.Token) error {
@@ -503,21 +539,30 @@ func TestReferenceClientCredentialsGrant(t *testing.T) {
 }
 
 // TestIssuedReferenceTokenExpires: a handle stops being active once its
-// lifetime has passed. The pipeline offers no controllable clock, so the test
-// issues a handle from a client with a lifetime of a few seconds through the
-// real token endpoint and waits it out; a handle of a long lived client
-// issued at that moment shows the inactive answer comes from expiry.
+// lifetime has passed. The test issues a handle from a client with a lifetime
+// of a few seconds and one from a long lived client through the real token
+// endpoint, then advances an adjustable clock past the short lifetime by a
+// minute; the store ages the records it reads back by the same amount, so no
+// real time has to pass. The long lived handle, issued at the same moment and
+// aged alike, shows the inactive answer comes from expiry. The validator still
+// reads the system clock, which keeps running by milliseconds between
+// requests; the extra minute in the advance is the margin that keeps the
+// assertions away from the expiry boundary.
 func TestIssuedReferenceTokenExpires(t *testing.T) {
 	f := newIssuanceFixture(t)
+	clock := integration_common.NewAdjustableClock(time.Now())
+	f.store.useClock(clock)
 
 	shortLived := f.passwordGrant(t, issuanceShortLived, "bob", "api1")
 	requireIssuedHandle(t, shortLived.access)
 	require.Equal(t, int64(issuanceShortLifetime), gjson.Get(shortLived.body, "expires_in").Int())
-	require.True(t, f.active(t, shortLived.access), "the handle must be active before it expires")
-
-	time.Sleep(issuanceShortLifetime*time.Second + 1500*time.Millisecond)
-
 	longLived := f.passwordGrant(t, issuanceReferenceA, "bob", "api1")
+	requireIssuedHandle(t, longLived.access)
+	require.True(t, f.active(t, shortLived.access), "the handle must be active before it expires")
+	require.True(t, f.active(t, longLived.access))
+
+	clock.Advance(issuanceShortLifetime*time.Second + time.Minute)
+
 	require.False(t, f.active(t, shortLived.access))
 	require.True(t, f.active(t, longLived.access))
 }
