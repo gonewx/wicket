@@ -95,8 +95,9 @@ type WicketPipeline struct {
 	LoginRequest   *messages.AuthorizationRequest
 	Subject        *claimspkg.ClaimsPrincipal
 	// LoginDenied, when set, makes the login page cancel the request via
-	// InteractionService.DenyAuthorization for the anonymous user and redirect
-	// to the return URL without signing anyone in. It is reset once used.
+	// InteractionService.DenyAuthorization for the current user (anonymous, or
+	// the signed-in session user) and redirect to the return URL without
+	// performing a sign-in. It is reset once used.
 	LoginDenied bool
 
 	LogoutWasCalled bool
@@ -188,7 +189,8 @@ func (p *WicketPipeline) readLoginRequest(r *http.Request, w http.ResponseWriter
 }
 
 // denyLogin cancels the login like a host's cancel button: the refusal is
-// recorded for the anonymous user and the browser returns to the callback.
+// recorded for the current user (anonymous, or the signed-in session user), no
+// sign-in is performed, and the browser returns to the callback.
 func (p *WicketPipeline) denyLogin(r *http.Request, w http.ResponseWriter) {
 	p.LoginDenied = false
 	if p.LoginRequest == nil {
