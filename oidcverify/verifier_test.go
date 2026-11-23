@@ -715,6 +715,27 @@ func TestNewVerifierRejectsDegenerateConfig(t *testing.T) {
 			cfg:     ProviderConfig{Issuer: AppleIssuer, JWKSURI: AppleJWKSURI, Audience: "\t"},
 			wantErr: "audience entries must not be empty",
 		},
+		{
+			name:    "padded singular audience",
+			cfg:     ProviderConfig{Issuer: AppleIssuer, JWKSURI: AppleJWKSURI, Audience: " web "},
+			wantErr: "audience entries must not have leading or trailing whitespace (index 0)",
+		},
+		{
+			name:    "trailing newline audience entry",
+			cfg:     ProviderConfig{Issuer: AppleIssuer, JWKSURI: AppleJWKSURI, Audiences: []string{"a", "b\n"}},
+			wantErr: "audience entries must not have leading or trailing whitespace (index 1)",
+		},
+		{
+			name:    "padded singular issuer",
+			cfg:     ProviderConfig{Issuer: " x", JWKSURI: AppleJWKSURI, Audience: "web"},
+			wantErr: "issuer entries must not have leading or trailing whitespace (index 0)",
+		},
+		{
+			name:    "padded issuer entry",
+			cfg:     ProviderConfig{Issuers: []string{"x", "y "}, JWKSURI: AppleJWKSURI, Audience: "web"},
+			wantErr: "issuer entries must not have leading or trailing whitespace (index 1)",
+		},
+		{name: "apple padded audience", cfg: AppleConfig("web\n"), wantErr: "leading or trailing whitespace (index 0)"},
 		{name: "apple valid", cfg: withLocalJWKS(AppleConfig("com.example.app"))},
 		{name: "google valid", cfg: withLocalJWKS(GoogleConfig("web", "ios"))},
 	}
@@ -1181,6 +1202,27 @@ func TestVerifyColdStartUnknownKidCountsAsRefresh(t *testing.T) {
 	}
 }
 
+func TestVerifyColdStartSuccessDoesNotDelayForcedRefresh(t *testing.T) {
+	t.Parallel()
+
+	env := newTestEnv(t)
+	// Holding the fetch deferred by registration forces the first Verify
+	// through the cold-start path.
+	jwks := newCountingJWKSWithFirstDelay(t, publicSetFor(t, env.privKey, env.kid), 300*time.Millisecond)
+	v := env.newVerifier(t, ProviderConfig{JWKSURI: jwks.srv.URL})
+	if _, err := v.Verify(context.Background(), env.signToken(t, nil)); err != nil {
+		t.Fatalf("cold-start Verify: %v", err)
+	}
+	base := jwks.settle(t)
+
+	// The successful cold-start fetch claimed no forced-refresh cooldown, so
+	// the first unknown kid afterwards forces exactly one fetch.
+	expectKeyNotFound(t, v, env.signTokenWithKid(t, "post-cold-start-kid", nil))
+	if got := jwks.requests() - base; got != 1 {
+		t.Fatalf("JWKS fetches for first unknown kid after cold start = %d, want 1", got)
+	}
+}
+
 func TestMissingKidCachePrunesExpiredAndRespectsCapacity(t *testing.T) {
 	t.Parallel()
 
@@ -1214,5 +1256,290 @@ func TestMissingKidCachePrunesExpiredAndRespectsCapacity(t *testing.T) {
 	}
 	if len(v.missingKids) != missingKidCapacity {
 		t.Fatalf("negative cache size = %d, want %d", len(v.missingKids), missingKidCapacity)
+	}
+}
+
+// newColdFailingVerifier returns a verifier whose JWKS endpoint has failed
+// every request so far, so its cache has never been populated, plus the
+// endpoint and the settled request count.
+func newColdFailingVerifier(t *testing.T, env *testEnv) (Verifier, *countingJWKS, int) {
+	t.Helper()
+	jwks := newCountingJWKS(t, publicSetFor(t, env.privKey, env.kid))
+	jwks.setFailing(true)
+	v := env.newVerifier(t, ProviderConfig{JWKSURI: jwks.srv.URL})
+	return v, jwks, jwks.settle(t)
+}
+
+func TestVerifyColdStartFailureIsRateLimited(t *testing.T) {
+	t.Parallel()
+
+	env := newTestEnv(t)
+	v, jwks, _ := newColdFailingVerifier(t, env)
+	token := env.signToken(t, nil)
+
+	// The first Verify makes one cold-start fetch, which fails.
+	before := jwks.requests()
+	expectKeyNotFound(t, v, token)
+	base := jwks.settle(t)
+	if got := base - before; got != 1 {
+		t.Fatalf("JWKS fetches for first cold-start Verify = %d, want 1", got)
+	}
+
+	// Within the cooldown further Verifies are rejected without fetching.
+	for i := 0; i < 10; i++ {
+		_, err := v.Verify(context.Background(), token)
+		if !errors.Is(err, ErrKeyNotFound) {
+			t.Fatalf("Verify %d during cold-start cooldown: expected ErrKeyNotFound, got: %v", i, err)
+		}
+		if !strings.Contains(err.Error(), "cold-start fetch cooling down") {
+			t.Errorf("Verify %d error = %q, want it to mention the cooldown", i, err.Error())
+		}
+	}
+	if got := jwks.settle(t) - base; got != 0 {
+		t.Fatalf("JWKS fetches during cold-start cooldown = %d, want 0", got)
+	}
+
+	// Past the cooldown, with the IdP recovered, the next Verify fetches and
+	// succeeds.
+	jwks.setFailing(false)
+	env.clock.SetNow(env.fixedNow.Add(forcedRefreshCooldown + time.Second))
+	result, err := v.Verify(context.Background(), token)
+	if err != nil {
+		t.Fatalf("Verify after cold-start cooldown: %v", err)
+	}
+	if result.Subject != testSubject {
+		t.Errorf("Subject = %q, want %q", result.Subject, testSubject)
+	}
+	if got := jwks.requests() - base; got != 1 {
+		t.Fatalf("JWKS fetches after cold-start cooldown = %d, want 1", got)
+	}
+}
+
+func TestVerifyConcurrentColdStartSharesFetch(t *testing.T) {
+	t.Parallel()
+
+	env := newTestEnv(t)
+	jwks := newCountingJWKSWithFirstDelay(t, publicSetFor(t, env.privKey, env.kid), 300*time.Millisecond)
+	v := env.newVerifier(t, ProviderConfig{JWKSURI: jwks.srv.URL})
+	token := env.signToken(t, nil)
+
+	const n = 32
+	var wg sync.WaitGroup
+	errs := make([]error, n)
+	start := make(chan struct{})
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			<-start
+			_, errs[i] = v.Verify(context.Background(), token)
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+
+	for i, err := range errs {
+		if err != nil {
+			t.Errorf("Verify %d during concurrent cold start: %v", i, err)
+		}
+	}
+	// At most the fetch deferred by registration plus one shared cold-start
+	// fetch.
+	if got := jwks.settle(t); got > 2 {
+		t.Fatalf("JWKS fetches during concurrent cold start = %d, want at most 2", got)
+	}
+}
+
+// gatedJWKS is a JWKS endpoint that fails until open is called, then holds
+// each response until release is called, so a cold-start fetch can be kept in
+// flight while callers come and go.
+type gatedJWKS struct {
+	srv     *httptest.Server
+	set     jwk.Set
+	mu      sync.Mutex
+	count   int
+	fail    bool
+	hold    bool
+	gate    chan struct{}
+	release func()
+}
+
+func newGatedJWKS(t *testing.T, set jwk.Set) *gatedJWKS {
+	t.Helper()
+	g := &gatedJWKS{set: set, fail: true, gate: make(chan struct{})}
+	g.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		g.mu.Lock()
+		g.count++
+		fail, hold := g.fail, g.hold
+		g.mu.Unlock()
+		if hold {
+			<-g.gate
+		}
+		if fail {
+			http.Error(w, "unavailable", http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		buf, _ := json.Marshal(g.set)
+		w.Write(buf)
+	}))
+	t.Cleanup(g.srv.Close)
+	var once sync.Once
+	g.release = func() { once.Do(func() { close(g.gate) }) }
+	t.Cleanup(g.release) // runs before srv.Close
+	return g
+}
+
+// open makes the endpoint succeed, holding responses until release.
+func (g *gatedJWKS) open() {
+	g.mu.Lock()
+	g.fail, g.hold = false, true
+	g.mu.Unlock()
+}
+
+func (g *gatedJWKS) requests() int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.count
+}
+
+func (g *gatedJWKS) settle(t *testing.T) int {
+	t.Helper()
+	last := g.requests()
+	for i := 0; i < 50; i++ {
+		time.Sleep(100 * time.Millisecond)
+		cur := g.requests()
+		if cur == last && i >= 2 {
+			return cur
+		}
+		last = cur
+	}
+	t.Fatalf("JWKS request count did not settle (last %d)", last)
+	return 0
+}
+
+// waitRequests polls until the request count reaches want or 2s elapse.
+func (g *gatedJWKS) waitRequests(t *testing.T, want int) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for g.requests() < want && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got := g.requests(); got != want {
+		t.Fatalf("JWKS requests = %d, want %d", got, want)
+	}
+}
+
+func TestVerifyColdStartFetchSurvivesCallerCancel(t *testing.T) {
+	t.Parallel()
+
+	env := newTestEnv(t)
+	jwks := newGatedJWKS(t, publicSetFor(t, env.privKey, env.kid))
+	v := env.newVerifier(t, ProviderConfig{JWKSURI: jwks.srv.URL})
+	base := jwks.settle(t) // the failed fetch deferred by registration
+	jwks.open()
+
+	token := env.signToken(t, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	started := time.Now()
+	_, err := v.Verify(ctx, token)
+	if !errors.Is(err, ErrKeyNotFound) {
+		t.Fatalf("Verify with cancelled caller: expected ErrKeyNotFound, got: %v", err)
+	}
+	if elapsed := time.Since(started); elapsed > 2*time.Second {
+		t.Fatalf("Verify returned %v after its context ended, want prompt return", elapsed)
+	}
+	jwks.waitRequests(t, base+1)
+
+	// The fetch outlives the cancelled caller and populates the cache, so the
+	// next Verify succeeds without fetching again.
+	jwks.release()
+	after := jwks.settle(t)
+	if got := after - base; got != 1 {
+		t.Fatalf("JWKS fetches after releasing the cold-start fetch = %d, want 1", got)
+	}
+	result, err := v.Verify(context.Background(), token)
+	if err != nil {
+		t.Fatalf("Verify after cancelled cold start: %v", err)
+	}
+	if result.Subject != testSubject {
+		t.Errorf("Subject = %q, want %q", result.Subject, testSubject)
+	}
+	if got := jwks.requests() - after; got != 0 {
+		t.Fatalf("JWKS fetches by Verify after cancelled cold start = %d, want 0", got)
+	}
+}
+
+func TestVerifyColdStartCancelledStarterDoesNotFailLiveWaiter(t *testing.T) {
+	t.Parallel()
+
+	env := newTestEnv(t)
+	jwks := newGatedJWKS(t, publicSetFor(t, env.privKey, env.kid))
+	v := env.newVerifier(t, ProviderConfig{JWKSURI: jwks.srv.URL})
+	base := jwks.settle(t) // the failed fetch deferred by registration
+	jwks.open()
+	token := env.signToken(t, nil)
+
+	// The starter's context expires while its cold-start fetch is held.
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	if _, err := v.Verify(ctx, token); !errors.Is(err, ErrKeyNotFound) {
+		t.Fatalf("starter Verify: expected ErrKeyNotFound, got: %v", err)
+	}
+	jwks.waitRequests(t, base+1)
+
+	// A live caller arrives while the fetch is still held, then it completes.
+	done := make(chan error, 1)
+	go func() {
+		_, err := v.Verify(context.Background(), token)
+		done <- err
+	}()
+	time.Sleep(100 * time.Millisecond)
+	jwks.release()
+
+	select {
+	case err := <-done:
+		if err != nil {
+			if strings.Contains(err.Error(), "cooling down") {
+				t.Fatalf("live waiter failed by the cancelled starter's cooldown: %v", err)
+			}
+			t.Fatalf("live waiter Verify: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("live waiter Verify did not return")
+	}
+	if got := jwks.settle(t) - base; got != 1 {
+		t.Fatalf("cold-start JWKS fetches = %d, want 1", got)
+	}
+}
+
+func TestVerifyColdStartPreCancelledContextDoesNotFetch(t *testing.T) {
+	t.Parallel()
+
+	env := newTestEnv(t)
+	v, jwks, base := newColdFailingVerifier(t, env)
+	jwks.setFailing(false)
+	token := env.signToken(t, nil)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := v.Verify(ctx, token)
+	if !errors.Is(err, ErrKeyNotFound) {
+		t.Fatalf("Verify with pre-cancelled ctx: expected ErrKeyNotFound, got: %v", err)
+	}
+	if !strings.Contains(err.Error(), context.Canceled.Error()) {
+		t.Errorf("error = %q, want it to carry %q", err.Error(), context.Canceled.Error())
+	}
+	if got := jwks.settle(t) - base; got != 0 {
+		t.Fatalf("JWKS fetches for pre-cancelled ctx = %d, want 0", got)
+	}
+
+	// The skipped fetch claimed no cooldown: a live caller fetches at once.
+	if _, err := v.Verify(context.Background(), token); err != nil {
+		t.Fatalf("Verify after pre-cancelled ctx: %v", err)
+	}
+	if got := jwks.requests() - base; got != 1 {
+		t.Fatalf("JWKS fetches after pre-cancelled ctx = %d, want 1", got)
 	}
 }

@@ -61,11 +61,14 @@ func (c ProviderConfig) effectiveAudiences() []string {
 
 // Limits on forced JWKS refreshes triggered by tokens whose kid is not in the
 // cached key set. Without them every unauthenticated request carrying a random
-// kid would make the verifier fetch the IdP's JWKS (DW-124).
+// kid would make the verifier fetch the IdP's JWKS (DW-124). The cooldown and
+// timeout also govern the cold-start fetch made while the initial JWKS fetch
+// has never succeeded (DW-374, DW-375); see loadKeySet.
 const (
 	// forcedRefreshCooldown is the minimum time between two forced refreshes of
 	// this verifier's JWKS URI. A kid that misses during the cooldown is
-	// rejected without fetching.
+	// rejected without fetching. After a failed cold-start fetch, no further
+	// cold-start fetch is attempted for the same duration.
 	forcedRefreshCooldown = time.Minute
 	// missingKidTTL is how long a kid confirmed absent by a real fetch keeps
 	// being rejected without fetching. It must exceed forcedRefreshCooldown so
@@ -74,9 +77,13 @@ const (
 	// publishes it (propagation race), that kid stays rejected for up to this
 	// long unless the cache's own periodic refresh picks it up first.
 	missingKidTTL = 2 * time.Minute
-	// forcedRefreshTimeout bounds a forced refresh. The fetch is detached from
-	// the caller's cancellation so that a claimed cooldown slot always issues
-	// a real fetch, even if the triggering request was already cancelled.
+	// forcedRefreshTimeout bounds how long a forced refresh or a cold-start
+	// fetch waits for the cache's Refresh to return. It does not bound the
+	// underlying HTTP request, which httprc runs on its own worker context.
+	// The wait is detached from the caller's cancellation so that a claimed
+	// cooldown slot always issues a real fetch, even if the triggering request
+	// was already cancelled, and so that a cancelled caller cannot fail a
+	// cold-start fetch other callers are waiting on.
 	forcedRefreshTimeout = 10 * time.Second
 	// missingKidCapacity bounds the negative cache. When it is full (after
 	// pruning expired entries) new misses are simply not cached; the cooldown
@@ -89,17 +96,37 @@ type verifier struct {
 	config ProviderConfig
 	clock  services.SystemClock
 
-	// refreshMu guards lastForcedRefresh and missingKids. It is never held
-	// across network I/O.
+	// refreshMu guards lastForcedRefresh, missingKids, coldFetch and
+	// lastColdFailure. It is never held across network I/O.
 	refreshMu         sync.Mutex
 	lastForcedRefresh time.Time
 	missingKids       map[string]time.Time
+	// coldFetch is the cold-start fetch in flight or, once one has succeeded,
+	// that completed fetch; it is nil before the first cold start and after a
+	// failed one. Cold-start callers wait on it (or take its set at once if it
+	// has completed) instead of fetching again.
+	coldFetch *inflight
+	// lastColdFailure is when the most recent cold-start fetch failed; zero
+	// if none failed or the last one succeeded. It is kept apart from
+	// lastForcedRefresh so a successful cold start does not delay the next
+	// forced refresh.
+	lastColdFailure time.Time
+}
+
+// inflight is a JWKS fetch shared by concurrent callers. set and err are
+// written before done is closed and only read after it is closed.
+type inflight struct {
+	done chan struct{}
+	set  jwk.Set
+	err  error
 }
 
 // NewVerifier builds a Verifier for cfg. It fails at construction when no
-// issuer or no audience is configured, or when any issuer/audience entry is
-// blank after strings.TrimSpace, so degenerate configs such as AppleConfig("")
-// and GoogleConfig() are rejected here rather than on the first Verify.
+// issuer or no audience is configured, when any issuer/audience entry is blank
+// after strings.TrimSpace, or when an entry has leading or trailing whitespace
+// (which Verify's exact comparison could never match). Degenerate configs such
+// as AppleConfig(""), AppleConfig(" web ") and GoogleConfig() are therefore
+// rejected here rather than on every Verify.
 func NewVerifier(ctx context.Context, cfg ProviderConfig, clock services.SystemClock) (Verifier, error) {
 	issuers := cfg.effectiveIssuers()
 	audiences := cfg.effectiveAudiences()
@@ -111,15 +138,24 @@ func NewVerifier(ctx context.Context, cfg ProviderConfig, clock services.SystemC
 	}
 	// Reject blank entries at construction so a degenerate config such as
 	// AppleConfig("") surfaces at startup instead of failing every Verify
-	// (DW-242). Values are only checked, never rewritten.
+	// (DW-242), and entries with surrounding whitespace for the same reason
+	// (DW-402). Values are only checked, never rewritten.
 	for i, iss := range issuers {
-		if strings.TrimSpace(iss) == "" {
+		trimmed := strings.TrimSpace(iss)
+		if trimmed == "" {
 			return nil, fmt.Errorf("oidcverify: issuer entries must not be empty (index %d)", i)
+		}
+		if trimmed != iss {
+			return nil, fmt.Errorf("oidcverify: issuer entries must not have leading or trailing whitespace (index %d)", i)
 		}
 	}
 	for i, aud := range audiences {
-		if strings.TrimSpace(aud) == "" {
+		trimmed := strings.TrimSpace(aud)
+		if trimmed == "" {
 			return nil, fmt.Errorf("oidcverify: audience entries must not be empty (index %d)", i)
+		}
+		if trimmed != aud {
+			return nil, fmt.Errorf("oidcverify: audience entries must not have leading or trailing whitespace (index %d)", i)
 		}
 	}
 
