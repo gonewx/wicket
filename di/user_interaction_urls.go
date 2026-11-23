@@ -5,10 +5,10 @@ package di
 
 import (
 	"fmt"
-	"strings"
 
 	config_options "github.com/gonewx/wicket/config/options"
 	optspkg "github.com/gonewx/wicket/di/options"
+	"github.com/gonewx/wicket/utils"
 )
 
 // userInteractionUrlsValidator checks the interaction addresses of a
@@ -21,39 +21,68 @@ var userInteractionUrlsValidator = optspkg.NewValidateOptions(
 	optspkg.DefaultValidationFailureMessage,
 )
 
-// validateUserInteractionUrls rejects an ErrorUrl or LogoutUrl starting with
-// "~//" or "~/\". utils.IsLocalUrl treats such a value as non-local, so the
-// authorize error and end session results would redirect to it verbatim
-// instead of resolving it against the base URL.
+const (
+	tildePathHint = "write it as \"~/path\" (\"~\" then a single slash, with nothing before \"~\" and no control characters)"
+	rootPathHint  = "write it as \"/path\" (the device authorization response appends it to the base URL without resolving \"~/\")"
+)
+
+// validateUserInteractionUrls rejects an interaction address (LoginUrl,
+// ConsentUrl, ErrorUrl, LogoutUrl or DeviceVerificationUrl) that starts with
+// "~", once leading ASCII control characters and spaces (bytes up to 0x20) are
+// skipped, but is not local per utils.IsLocalUrl: "~", "~error", "~\error",
+// "~//error", "~/\error", a "~/" value holding a control character, or such a
+// value behind leading whitespace. The interaction results use a non-local
+// value verbatim instead of resolving it against the base URL, and browsers
+// strip the leading bytes the check skips. Values that do not start with "~"
+// (such as "//host" or "/\host") are not checked. The error suggests the
+// "~/path" form, except for DeviceVerificationUrl: the device authorization
+// response appends a local value to the base URL without resolving "~/", so
+// it suggests "/path".
 func validateUserInteractionUrls(options *config_options.WicketOptions) error {
 	if options == nil || options.UserInteraction == nil {
 		return nil
 	}
+	ui := options.UserInteraction
 	fields := []struct {
 		name  string
 		value string
+		hint  string
 	}{
-		{"ErrorUrl", options.UserInteraction.ErrorUrl},
-		{"LogoutUrl", options.UserInteraction.LogoutUrl},
+		{"LoginUrl", ui.LoginUrl, tildePathHint},
+		{"ConsentUrl", ui.ConsentUrl, tildePathHint},
+		{"ErrorUrl", ui.ErrorUrl, tildePathHint},
+		{"LogoutUrl", ui.LogoutUrl, tildePathHint},
+		{"DeviceVerificationUrl", ui.DeviceVerificationUrl, rootPathHint},
 	}
 	for _, field := range fields {
-		if strings.HasPrefix(field.value, "~//") || strings.HasPrefix(field.value, `~/\`) {
-			return fmt.Errorf("UserInteraction.%s \"%s\" starts with \"~//\" or \"~/\\\" and is not a local address", field.name, field.value)
+		if startsWithTilde(field.value) && !utils.IsLocalUrl(field.value) {
+			return fmt.Errorf("UserInteraction.%s \"%s\" starts with \"~\" and is not a local address; %s", field.name, field.value, field.hint)
 		}
 	}
 	return nil
 }
 
+// startsWithTilde reports whether value starts with "~" once leading bytes up
+// to 0x20 (ASCII control characters and space) are skipped.
+func startsWithTilde(value string) bool {
+	i := 0
+	for i < len(value) && value[i] <= 0x20 {
+		i++
+	}
+	return i < len(value) && value[i] == '~'
+}
+
 // requireUserInteractionUrls fails assembly when a WicketOptions value bound to
-// the configuration carries an ErrorUrl or LogoutUrl of the "~//" or "~/\"
-// form. Values changed after Freeze are not checked.
+// the configuration carries an interaction address that starts with "~" but is
+// not local (see validateUserInteractionUrls). Values changed after Freeze are
+// not checked.
 func (c *ServerConfig) requireUserInteractionUrls() {
 	c.highSecurityProfileOptionsMu.Lock()
 	bound := append([]*config_options.WicketOptions(nil), c.highSecurityProfileOptions...)
 	c.highSecurityProfileOptionsMu.Unlock()
 	for _, options := range bound {
 		if err := userInteractionUrlsValidator.Validate(optspkg.DefaultName, options); err != nil {
-			panic(fmt.Sprintf("%v; write it as \"~/path\" (a single slash after \"~\")", err))
+			panic(err.Error())
 		}
 	}
 }
