@@ -115,6 +115,10 @@ func (h *Handler) HandleAuthenticate() (*auth.Result, error) {
 		}
 	}
 
+	if dpopResult := h.dpopRequired(presentation, token); dpopResult != nil {
+		return dpopResult, nil
+	}
+
 	//Note: Don't use configuration manager
 
 	// Wire the injected clock into the validation parameters when the caller left
@@ -156,6 +160,10 @@ func (h *Handler) HandleAuthenticate() (*auth.Result, error) {
 
 		if dpopResult := h.dpopBinding(r, presentation, validatedToken); dpopResult != nil {
 			return dpopResult, nil
+		}
+
+		if bindingResult := h.boundBearerRejection(validatedToken); bindingResult != nil {
+			return bindingResult, nil
 		}
 
 		tokenValidatedContext := NewTokenValidatedContext(r, w, h.Scheme, h.Options)

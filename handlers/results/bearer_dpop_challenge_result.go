@@ -5,6 +5,8 @@ package results
 
 import (
 	"net/http"
+
+	"github.com/gonewx/wicket"
 )
 
 // BearerAndDPoPChallengeResult answers a protected resource request that
@@ -24,6 +26,9 @@ type BearerAndDPoPChallengeResult struct {
 	Bearer *ProtectedResourceErrorResult
 	// Algorithms lists the accepted proof signature algorithms.
 	Algorithms []string
+	// Nonce, when not empty, is sent in the DPoP-Nonce header as the server
+	// nonce the next proof has to carry (RFC 9449 section 8).
+	Nonce string
 }
 
 // NewBearerAndDPoPChallengeResult returns the bearer challenge for err and
@@ -38,6 +43,9 @@ func NewBearerAndDPoPChallengeResult(err error, description string, algorithms [
 // Execute writes the bearer result with the DPoP challenge appended when
 // the status code is written, so the bearer value comes first.
 func (r *BearerAndDPoPChallengeResult) Execute(w http.ResponseWriter, req *http.Request) error {
+	if r.Nonce != "" {
+		w.Header().Set(wicket.DPoPNonceHeaderName, r.Nonce)
+	}
 	appending := &challengeAppendingWriter{ResponseWriter: w, challenge: dpopChallenge(nil, r.Algorithms)}
 	err := r.Bearer.Execute(appending, req)
 	appending.appendChallenge()

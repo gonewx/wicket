@@ -19,8 +19,10 @@ func TestBearerAndDPoPChallengeResultOnTheWire(t *testing.T) {
 		err         error
 		description string
 		algorithms  []string
+		nonce       string
 		wantStatus  int
 		wantHeaders []string
+		wantNonce   []string
 	}{
 		"no token": {
 			err: wicket.ProtectedResourceErrorsInvalidToken, algorithms: []string{"ES256", "PS256"}, wantStatus: http.StatusUnauthorized,
@@ -34,12 +36,19 @@ func TestBearerAndDPoPChallengeResultOnTheWire(t *testing.T) {
 			err: wicket.ProtectedResourceErrorsInsufficientScope, description: "more", algorithms: []string{"ES256"}, wantStatus: http.StatusForbidden,
 			wantHeaders: []string{`Bearer realm="wicket", error="insufficient_scope", error_description="more"`, `DPoP algs="ES256"`},
 		},
+		"with a nonce": {
+			err: wicket.ProtectedResourceErrorsInvalidToken, algorithms: []string{"ES256"}, nonce: "server-nonce", wantStatus: http.StatusUnauthorized,
+			wantHeaders: []string{`Bearer realm="wicket", error="invalid_token"`, `DPoP algs="ES256"`},
+			wantNonce:   []string{"server-nonce"},
+		},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if err := NewBearerAndDPoPChallengeResult(tc.err, tc.description, tc.algorithms).Execute(w, r); err != nil {
+				result := NewBearerAndDPoPChallengeResult(tc.err, tc.description, tc.algorithms)
+				result.Nonce = tc.nonce
+				if err := result.Execute(w, r); err != nil {
 					t.Errorf("Execute: %v", err)
 				}
 			}))
@@ -64,8 +73,8 @@ func TestBearerAndDPoPChallengeResultOnTheWire(t *testing.T) {
 			if got := response.Header.Get("Pragma"); got != "no-cache" {
 				t.Fatalf("Pragma = %q", got)
 			}
-			if response.Header.Get(wicket.DPoPNonceHeaderName) != "" {
-				t.Fatal("DPoP-Nonce sent")
+			if got := response.Header.Values(wicket.DPoPNonceHeaderName); !slices.Equal(got, tc.wantNonce) {
+				t.Fatalf("DPoP-Nonce = %q, want %q", got, tc.wantNonce)
 			}
 			if len(body) != 0 {
 				t.Fatalf("body = %q", body)

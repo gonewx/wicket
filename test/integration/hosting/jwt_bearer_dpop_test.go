@@ -105,15 +105,21 @@ type dpopFlow struct {
 
 func newDPoPFlow(t *testing.T, config func(registry replay.Registry) jwt.DPoPValidationConfig) *dpopFlow {
 	t.Helper()
+	validation, err := jwt.NewDPoPValidation(config(replay.NewMemoryRegistry()))
+	require.NoError(t, err)
+	return newResourceFlow(t, func(opts *jwt.Options) { opts.DPoP = validation })
+}
+
+// newResourceFlow serves the protected resource with a bearer handler whose
+// options configure adjusts.
+func newResourceFlow(t *testing.T, configure func(*jwt.Options)) *dpopFlow {
+	t.Helper()
 	flow := &dpopFlow{signingKey: newJWTSigningKey(t, strings.Repeat("a", 128)), proofKey: newFlowProofKey(t)}
 	verifyKeys := jwk.NewSet()
 	require.NoError(t, verifyKeys.AddKey(flow.signingKey))
 
-	validation, err := jwt.NewDPoPValidation(config(replay.NewMemoryRegistry()))
-	require.NoError(t, err)
-
 	root := newAuthRoot(t)
-	installDPoPSeamHandler(t, root, verifyKeys, validation)
+	installDPoPSeamHandler(t, root, verifyKeys, configure)
 	flow.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		scope := root.CreateScope()
 		defer scope.Close()
@@ -131,9 +137,10 @@ func newDPoPFlow(t *testing.T, config func(registry replay.Registry) jwt.DPoPVal
 	return flow
 }
 
-// installDPoPSeamHandler wires a bearer handler with DPoP validation through
-// the ServerConfig seam, the way installJWTSeamHandler does without it.
-func installDPoPSeamHandler(t *testing.T, root *di.Root, verifyKeys jwk.Set, validation *jwt.DPoPValidation) {
+// installDPoPSeamHandler wires a bearer handler, its options adjusted by
+// configure (which sets DPoP validation, if any), through the ServerConfig
+// seam, the way installJWTSeamHandler does without it.
+func installDPoPSeamHandler(t *testing.T, root *di.Root, verifyKeys jwk.Set, configure func(*jwt.Options)) {
 	t.Helper()
 	root.ServerConfig().SetAuthenticationHandlerProvider(wicket.JwtBearerAuthenticationScheme, func(p godi.Provider) auth.Handler {
 		opts := jwt.NewOptions()
@@ -144,7 +151,7 @@ func installDPoPSeamHandler(t *testing.T, root *di.Root, verifyKeys jwk.Set, val
 			RequireSignedTokens: true,
 			ValidateLifetime:    true,
 		}
-		opts.DPoP = validation
+		configure(opts)
 		return jwt.NewHandler(staticJWTMonitor{opts: opts}, discardJWTLogger(t), fixedFlowClock{now: dpopFlowNow})
 	})
 	require.NoError(t, godi.GetRequired[auth.SchemeProvider](root).AddScheme(auth.NewScheme(wicket.JwtBearerAuthenticationScheme, "handler")))
@@ -185,16 +192,19 @@ func (f *dpopFlow) proof(t *testing.T, key flowProofKey, token string, extra map
 }
 
 type flowResponse struct {
-	status    int
-	challenge []string
-	nonce     string
+	status       int
+	challenge    []string
+	nonce        string
+	cacheControl []string
 }
 
 func (f *dpopFlow) get(t *testing.T, authorization string, proof string) flowResponse {
 	t.Helper()
 	request, err := http.NewRequest(http.MethodGet, f.server.URL+dpopFlowPath, nil)
 	require.NoError(t, err)
-	request.Header.Set("Authorization", authorization)
+	if authorization != "" {
+		request.Header.Set("Authorization", authorization)
+	}
 	if proof != "" {
 		request.Header.Set("DPoP", proof)
 	}
@@ -202,9 +212,10 @@ func (f *dpopFlow) get(t *testing.T, authorization string, proof string) flowRes
 	require.NoError(t, err)
 	defer response.Body.Close()
 	return flowResponse{
-		status:    response.StatusCode,
-		challenge: response.Header.Values("WWW-Authenticate"),
-		nonce:     response.Header.Get("DPoP-Nonce"),
+		status:       response.StatusCode,
+		challenge:    response.Header.Values("WWW-Authenticate"),
+		nonce:        response.Header.Get("DPoP-Nonce"),
+		cacheControl: response.Header.Values("Cache-Control"),
 	}
 }
 
@@ -273,6 +284,89 @@ func TestJWTBearerDPoPIatModeThroughCompositionRoot(t *testing.T) {
 		t.Parallel()
 		flow := newDPoPFlow(t, iatModeConfig)
 		require.Equal(t, http.StatusOK, flow.get(t, "Bearer "+flow.token(t, false), "").status)
+	})
+
+	t.Run("no token offers both schemes", func(t *testing.T) {
+		t.Parallel()
+		flow := newDPoPFlow(t, iatModeConfig)
+		got := flow.get(t, "", "")
+		require.Equal(t, http.StatusUnauthorized, got.status)
+		require.Equal(t, []string{bearerInvalidTokenChallenge, `DPoP algs="ES256"`}, got.challenge)
+		require.Equal(t, []string{"no-store", "no-cache", "max-age=0"}, got.cacheControl)
+	})
+}
+
+// bearerInvalidTokenChallenge is the bearer challenge userinfo sends to a
+// request presenting no token or a DPoP bound token as a bearer token.
+const bearerInvalidTokenChallenge = `Bearer realm="wicket", error="invalid_token"`
+
+func TestJWTBearerRequireDPoPThroughCompositionRoot(t *testing.T) {
+	t.Parallel()
+	requireDPoPConfig := func(registry replay.Registry) jwt.DPoPValidationConfig {
+		config := iatModeConfig(registry)
+		config.RequireDPoP = true
+		return config
+	}
+
+	t.Run("unbound bearer token refused", func(t *testing.T) {
+		t.Parallel()
+		flow := newDPoPFlow(t, requireDPoPConfig)
+		got := flow.get(t, "Bearer "+flow.token(t, false), "")
+		require.Equal(t, http.StatusUnauthorized, got.status)
+		require.Equal(t, []string{`DPoP error="invalid_token", algs="ES256"`}, got.challenge)
+		require.Equal(t, []string{"no-store"}, got.cacheControl)
+	})
+
+	t.Run("no token offers the DPoP scheme alone", func(t *testing.T) {
+		t.Parallel()
+		flow := newDPoPFlow(t, requireDPoPConfig)
+		got := flow.get(t, "", "")
+		require.Equal(t, http.StatusUnauthorized, got.status)
+		require.Equal(t, []string{`DPoP algs="ES256"`}, got.challenge)
+	})
+
+	t.Run("bound token with the DPoP scheme passes", func(t *testing.T) {
+		t.Parallel()
+		flow := newDPoPFlow(t, requireDPoPConfig)
+		token := flow.token(t, true)
+		require.Equal(t, http.StatusOK, flow.get(t, "DPoP "+token, flow.proof(t, flow.proofKey, token, nil)).status)
+	})
+}
+
+func TestJWTBearerRejectDPoPBoundBearerTokensThroughCompositionRoot(t *testing.T) {
+	t.Parallel()
+	rejecting := func(opts *jwt.Options) {
+		opts.DPoP = nil
+		opts.RejectDPoPBoundBearerTokens = true
+	}
+
+	t.Run("bound bearer token refused", func(t *testing.T) {
+		t.Parallel()
+		flow := newResourceFlow(t, rejecting)
+		got := flow.get(t, "Bearer "+flow.token(t, true), "")
+		require.Equal(t, http.StatusUnauthorized, got.status)
+		require.Equal(t, []string{bearerInvalidTokenChallenge}, got.challenge)
+		require.Equal(t, []string{"no-store", "no-cache", "max-age=0"}, got.cacheControl)
+	})
+
+	t.Run("unbound bearer token passes", func(t *testing.T) {
+		t.Parallel()
+		flow := newResourceFlow(t, rejecting)
+		require.Equal(t, http.StatusOK, flow.get(t, "Bearer "+flow.token(t, false), "").status)
+	})
+
+	t.Run("no token keeps the bare 401", func(t *testing.T) {
+		t.Parallel()
+		flow := newResourceFlow(t, rejecting)
+		got := flow.get(t, "", "")
+		require.Equal(t, http.StatusUnauthorized, got.status)
+		require.Empty(t, got.challenge)
+	})
+
+	t.Run("bound bearer token passes without the option", func(t *testing.T) {
+		t.Parallel()
+		flow := newResourceFlow(t, func(opts *jwt.Options) { opts.DPoP = nil })
+		require.Equal(t, http.StatusOK, flow.get(t, "Bearer "+flow.token(t, true), "").status)
 	})
 }
 
