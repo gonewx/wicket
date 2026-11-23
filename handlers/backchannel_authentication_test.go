@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 
 	"github.com/gonewx/wicket"
@@ -141,5 +142,64 @@ func TestBackchannelAuthenticationHandlerReplayRegistryUnavailable(t *testing.T)
 	}
 	if got := rec.Body.String(); got != "Internal Server Error\n" {
 		t.Fatalf("body = %q", got)
+	}
+}
+
+// A client authentication failure is answered like the revocation endpoint
+// answers it: 401 with a challenge when the client authenticated through the
+// Authorization header, 400 otherwise, always invalid_client and never cached.
+func TestBackchannelAuthenticationHandlerClientAuthenticationFailure(t *testing.T) {
+	t.Parallel()
+
+	for name, tt := range map[string]struct {
+		authorization string
+		noError       bool
+		wantStatus    int
+		wantChallenge string
+	}{
+		"basic header":  {authorization: "Basic Y2xpZW50Ondyb25n", wantStatus: http.StatusUnauthorized, wantChallenge: `Basic realm="wicket"`},
+		"bearer header": {authorization: "Bearer x", wantStatus: http.StatusUnauthorized, wantChallenge: "Bearer"},
+		"no header":     {wantStatus: http.StatusBadRequest},
+		// A result reporting neither an error nor a client is still a failure.
+		"no error and no client": {noError: true, wantStatus: http.StatusBadRequest},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			failed := validators_models.NewClientSecretValidationResult()
+			if !tt.noError {
+				failed.Error = wicket.TokenErrorsInvalidClient
+			}
+			handler := NewBackchannelAuthenticationHandler(
+				cibaHandlerClientValidator{result: failed},
+				cibaHandlerRequestValidator{},
+			)
+			req := httptest.NewRequest(http.MethodPost, "/connect/ciba", nil)
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			if tt.authorization != "" {
+				req.Header.Set("Authorization", tt.authorization)
+			}
+			rec := httptest.NewRecorder()
+
+			if err := handler.Process(rec, req); err != nil {
+				t.Fatalf("process: %v", err)
+			}
+			if rec.Code != tt.wantStatus {
+				t.Fatalf("status = %d, want %d", rec.Code, tt.wantStatus)
+			}
+			if got := rec.Header().Get("WWW-Authenticate"); got != tt.wantChallenge {
+				t.Fatalf("WWW-Authenticate = %q, want %q", got, tt.wantChallenge)
+			}
+			if got := rec.Header().Get("Cache-Control"); !strings.Contains(got, "no-store") {
+				t.Fatalf("Cache-Control = %q, want no-store", got)
+			}
+			var body map[string]any
+			if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+				t.Fatalf("decode body: %v", err)
+			}
+			if len(body) != 1 || body["error"] != wicket.TokenErrorsInvalidClient.Error() {
+				t.Fatalf("body = %#v, want only error invalid_client", body)
+			}
+		})
 	}
 }

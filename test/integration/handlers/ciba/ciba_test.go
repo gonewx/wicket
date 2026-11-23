@@ -5,6 +5,7 @@ package ciba
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -126,4 +127,68 @@ func TestBackchannelAuthenticationPassesTheLoginHintToTheUserValidator(t *testin
 	a.Equal("this means bob", userValidator.captured.LoginHint)
 	a.NotNil(userValidator.captured.Client)
 	a.Equal("client1", userValidator.captured.Client.ClientId)
+}
+
+// CIBA answers a client authentication failure as the revocation endpoint
+// does: 401 with a challenge when the client tried the Authorization header,
+// 400 otherwise, always invalid_client and never cached. A request naming no
+// client at all is invalid_client too (RFC 6749 §5.2: "no client
+// authentication included").
+func TestBackchannelAuthenticationClientAuthenticationFailure(t *testing.T) {
+	for name, tc := range map[string]struct {
+		authorization string
+		basicId       string
+		basicSecret   string
+		form          url.Values
+		wantStatus    int
+		wantChallenge string
+	}{
+		"basic header with a wrong secret": {
+			basicId: "client1", basicSecret: "wrong",
+			wantStatus: http.StatusUnauthorized, wantChallenge: `Basic realm="wicket"`,
+		},
+		"non-basic authorization scheme": {
+			authorization: "Bearer x",
+			wantStatus:    http.StatusUnauthorized, wantChallenge: "Bearer",
+		},
+		"body credentials with a wrong secret": {
+			form:       url.Values{"client_id": {"client1"}, "client_secret": {"wrong"}},
+			wantStatus: http.StatusBadRequest,
+		},
+		"no client in the request": {
+			wantStatus: http.StatusBadRequest,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := require.New(t)
+			pipeline := newCibaPipeline(&capturingUserValidator{subject: "123"})
+
+			form := url.Values{"scope": {"openid"}, "login_hint": {"bob"}}
+			for key, values := range tc.form {
+				form[key] = values
+			}
+			request, err := http.NewRequest(http.MethodPost, pipeline.TestServer.URL+integration_common.BackchannelAuthenticationEndpoint, strings.NewReader(form.Encode()))
+			a.NoError(err)
+			request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			if tc.basicId != "" {
+				request.SetBasicAuth(tc.basicId, tc.basicSecret)
+			}
+			if tc.authorization != "" {
+				request.Header.Set("Authorization", tc.authorization)
+			}
+
+			response, err := pipeline.BackChannelClient.Do(request)
+			a.NoError(err)
+			body, err := io.ReadAll(response.Body)
+			a.NoError(err)
+			_ = response.Body.Close()
+
+			a.Equal(tc.wantStatus, response.StatusCode)
+			a.Equal(tc.wantChallenge, response.Header.Get("WWW-Authenticate"))
+			_, hasChallenge := response.Header["Www-Authenticate"]
+			a.Equal(tc.wantChallenge != "", hasChallenge)
+			a.Contains(strings.Join(response.Header.Values("Cache-Control"), ","), "no-store")
+			a.JSONEq(`{"error":"invalid_client"}`, string(body))
+		})
+	}
 }
