@@ -358,3 +358,28 @@ func TestHandleConsentReturnsPageSuppliedError(t *testing.T) {
 		})
 	}
 }
+
+// TestHandleConsentStoreErrorBecomesServerError covers a consent service
+// failure: the raw error is logged, never returned, and the request ends in a
+// generic server_error.
+func TestHandleConsentStoreErrorBecomesServerError(t *testing.T) {
+	t.Parallel()
+
+	storeErr := errors.New("consent store: connection refused")
+	consent := common.NewMockConsentService()
+	consent.RequiresConsentErr = storeErr
+	req := consentRequest(t)
+	g := consentGenerator(consent)
+
+	resp := g.HandleConsent(context.Background(), req, nil)
+
+	if !resp.IsError() {
+		t.Fatalf("expected an error result, got %+v", resp)
+	}
+	if !errors.Is(resp.Error, wicket.AuthorizeErrorsServerError) {
+		t.Fatalf("Error = %v, want server_error", resp.Error)
+	}
+	if errors.Is(resp.Error, storeErr) || resp.Error.Error() != wicket.AuthorizeErrorsServerError.Error() {
+		t.Fatalf("raw store error leaked: %v", resp.Error)
+	}
+}

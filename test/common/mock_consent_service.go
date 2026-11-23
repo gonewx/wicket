@@ -5,6 +5,8 @@
 package common
 
 import (
+	"context"
+
 	"github.com/gonewx/wicket/claims"
 	"github.com/gonewx/wicket/models/messages"
 	storage_models "github.com/gonewx/wicket/storage/models"
@@ -14,6 +16,7 @@ import (
 
 type MockConsentService struct {
 	RequiresConsentResult bool
+	RequiresConsentErr    error
 
 	ConsentSubject *claims.ClaimsPrincipal
 	ConsentClient  *storage_models.Client
@@ -24,11 +27,11 @@ func NewMockConsentService() *MockConsentService {
 	return &MockConsentService{}
 }
 
-func (s *MockConsentService) RequiresConsent(subject *claims.ClaimsPrincipal, client *storage_models.Client, parsedScopes []*validators_models.ParsedScopeValue) (bool, error) {
-	return s.RequiresConsentResult, nil
+func (s *MockConsentService) RequiresConsent(ctx context.Context, subject *claims.ClaimsPrincipal, client *storage_models.Client, parsedScopes []*validators_models.ParsedScopeValue) (bool, error) {
+	return s.RequiresConsentResult, s.RequiresConsentErr
 }
 
-func (s *MockConsentService) UpdateConsent(subject *claims.ClaimsPrincipal, client *storage_models.Client, parsedScopes []*validators_models.ParsedScopeValue) error {
+func (s *MockConsentService) UpdateConsent(ctx context.Context, subject *claims.ClaimsPrincipal, client *storage_models.Client, parsedScopes []*validators_models.ParsedScopeValue) error {
 	s.ConsentSubject = subject
 	s.ConsentClient = client
 	s.ConsentScopes = utils.Select(parsedScopes,

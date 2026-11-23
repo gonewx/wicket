@@ -67,7 +67,7 @@ func TestInteractionServiceGrantConsentStoresAnswerUnderDerivedKey(t *testing.T)
 
 	store := &recordingConsentStore{}
 	clock := newSessionStateClock()
-	svc := &InteractionService{consent: NewConsentService(), consentStore: store, clock: clock}
+	svc := &InteractionService{consent: NewConsentService(nil, nil), consentStore: store, clock: clock}
 
 	parameters := url.Values{"client_id": {"client"}, "scope": {"openid profile"}}
 	response := &messages.ConsentResponse{ScopesValuesConsented: []string{"openid", "profile"}}
@@ -97,7 +97,7 @@ func TestInteractionServiceGrantConsentFallsBackToSessionSubject(t *testing.T) {
 
 	store := &recordingConsentStore{}
 	svc := &InteractionService{
-		consent:      NewConsentService(),
+		consent:      NewConsentService(nil, nil),
 		consentStore: store,
 		clock:        newSessionStateClock(),
 		user:         &subjectOnlySession{user: principalWithSubject("bob")},
@@ -119,8 +119,8 @@ func TestInteractionServiceGrantConsentWithoutStoreDoesNotFail(t *testing.T) {
 	t.Parallel()
 
 	tests := map[string]*InteractionService{
-		"nil store":   {consent: NewConsentService()},
-		"nil request": {consent: NewConsentService(), consentStore: &recordingConsentStore{}},
+		"nil store":   {consent: NewConsentService(nil, nil)},
+		"nil request": {consent: NewConsentService(nil, nil), consentStore: &recordingConsentStore{}},
 	}
 	for name, svc := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -158,7 +158,7 @@ func TestInteractionServiceDenyAuthorizationStoresAccessDenied(t *testing.T) {
 
 	store := &recordingConsentStore{}
 	clock := newSessionStateClock()
-	svc := &InteractionService{consent: NewConsentService(), consentStore: store, clock: clock}
+	svc := &InteractionService{consent: NewConsentService(nil, nil), consentStore: store, clock: clock}
 
 	parameters := url.Values{"client_id": {"client"}, "scope": {"openid profile"}}
 	if err := svc.DenyAuthorization(context.Background(), consentRequestWithParameters(parameters), "alice"); err != nil {
@@ -195,7 +195,7 @@ func TestInteractionServiceDenyAuthorizationFallsBackToSessionSubject(t *testing
 
 	store := &recordingConsentStore{}
 	svc := &InteractionService{
-		consent:      NewConsentService(),
+		consent:      NewConsentService(nil, nil),
 		consentStore: store,
 		clock:        newSessionStateClock(),
 		user:         &subjectOnlySession{user: principalWithSubject("bob")},
@@ -217,7 +217,7 @@ func TestInteractionServiceDenyAuthorizationWithoutStoreDoesNotFail(t *testing.T
 
 	t.Run("nil store", func(t *testing.T) {
 		t.Parallel()
-		svc := &InteractionService{consent: NewConsentService()}
+		svc := &InteractionService{consent: NewConsentService(nil, nil)}
 		if err := svc.DenyAuthorization(context.Background(), consentRequestWithParameters(url.Values{}), "alice"); err != nil {
 			t.Fatalf("DenyAuthorization: %v", err)
 		}
@@ -225,7 +225,7 @@ func TestInteractionServiceDenyAuthorizationWithoutStoreDoesNotFail(t *testing.T
 	t.Run("nil request", func(t *testing.T) {
 		t.Parallel()
 		store := &recordingConsentStore{}
-		svc := &InteractionService{consent: NewConsentService(), consentStore: store}
+		svc := &InteractionService{consent: NewConsentService(nil, nil), consentStore: store}
 		if err := svc.DenyAuthorization(context.Background(), nil, "alice"); err != nil {
 			t.Fatalf("DenyAuthorization: %v", err)
 		}
@@ -241,7 +241,7 @@ func TestInteractionServiceDenyAuthorizationPropagatesStoreError(t *testing.T) {
 	t.Parallel()
 
 	want := errors.New("store unavailable")
-	svc := &InteractionService{consent: NewConsentService(), consentStore: &failingConsentStore{err: want}}
+	svc := &InteractionService{consent: NewConsentService(nil, nil), consentStore: &failingConsentStore{err: want}}
 	err := svc.DenyAuthorization(context.Background(), consentRequestWithParameters(url.Values{"client_id": {"client"}}), "alice")
 	if !errors.Is(err, want) {
 		t.Fatalf("DenyAuthorization error = %v, want %v", err, want)
@@ -253,7 +253,7 @@ func TestInteractionServiceDenyAuthorizationPropagatesStoreError(t *testing.T) {
 func TestInteractionServiceGetAuthorizationContextWithoutParser(t *testing.T) {
 	t.Parallel()
 
-	svc := &InteractionService{consent: NewConsentService()}
+	svc := &InteractionService{consent: NewConsentService(nil, nil)}
 	request, err := svc.GetAuthorizationContext(context.Background(), "/authorize/callback?client_id=client")
 	if err != nil {
 		t.Fatalf("GetAuthorizationContext: %v", err)

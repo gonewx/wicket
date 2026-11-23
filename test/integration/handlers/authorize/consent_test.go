@@ -689,3 +689,118 @@ func TestLogin_denied_by_host_for_authenticated_user_should_return_access_denied
 		}
 	}
 }
+
+// DW-160: a consent remembered for client2 lets a later request for a subset of
+// the remembered scopes skip the consent page (also under prompt=none), while a
+// request exceeding them, or a consent given without "remember", still asks.
+func TestRemembered_consent_should_skip_consent_page_for_covered_scopes(t *testing.T) {
+	authorize := func(a *require.Assertions, ti *ConsentTests, scope string, extra url.Values) *http.Response {
+		ti.mockPipeline.ConsentWasCalled = false
+		ti.mockPipeline.ConsentResponse = nil
+		ti.mockPipeline.BrowserClient.AllowAutoRedirect = false
+		routePath, err := ti.mockPipeline.CreateAuthorizeUrl(
+			&integration_common.AuthorizeUrl{
+				ClientId:     "client2",
+				ResponseType: "id_token token",
+				Scope:        scope,
+				RedirectUri:  "https://client2/callback",
+				State:        "123_state",
+				Nonce:        "123_nonce",
+				Extra:        extra,
+			},
+		)
+		a.NoError(err)
+		response, err := ti.mockPipeline.BrowserClient.Get(routePath.String())
+		a.NoError(err)
+		a.Equal(http.StatusFound, response.StatusCode)
+		return response
+	}
+	consentFirst := func(a *require.Assertions, ti *ConsentTests, remember bool, extra url.Values) {
+		ti.mockPipeline.ConsentWasCalled = false
+		a.NoError(ti.mockPipeline.Login("bob"))
+		ti.mockPipeline.ConsentResponse = models_messages.NewConsentResponse()
+		ti.mockPipeline.ConsentResponse.ScopesValuesConsented = []string{"openid", "api2"}
+		ti.mockPipeline.ConsentResponse.RememberConsent = remember
+		ti.mockPipeline.BrowserClient.AllowAutoRedirect = true
+		ti.mockPipeline.BrowserClient.StopRedirectingAfter = 2
+
+		routePath, err := ti.mockPipeline.CreateAuthorizeUrl(
+			&integration_common.AuthorizeUrl{
+				ClientId:     "client2",
+				ResponseType: "id_token token",
+				Scope:        "openid api2",
+				RedirectUri:  "https://client2/callback",
+				State:        "123_state",
+				Nonce:        "123_nonce",
+				Extra:        extra,
+			},
+		)
+		a.NoError(err)
+		response, err := ti.mockPipeline.BrowserClient.Get(routePath.String())
+		a.NoError(err)
+		a.True(ti.mockPipeline.ConsentWasCalled)
+		a.Equal(http.StatusFound, response.StatusCode)
+		a.True(strings.HasPrefix(response.Header.Get("Location"), "https://client2/callback"), response.Header.Get("Location"))
+	}
+	assertCallbackSuccess := func(a *require.Assertions, response *http.Response) {
+		location := response.Header.Get("Location")
+		a.True(strings.HasPrefix(location, "https://client2/callback"), location)
+		u, err := url.Parse(location)
+		a.NoError(err)
+		fragments, _ := url.ParseQuery(u.Fragment)
+		a.Empty(fragments.Get("error"))
+		a.NotEmpty(fragments.Get("id_token"))
+		a.Equal("123_state", fragments.Get("state"))
+		a.ElementsMatch([]string{"openid", "api2"}, strings.Split(fragments.Get("scope"), " "))
+	}
+
+	t.Run("covered request skips consent page", func(t *testing.T) {
+		a := require.New(t)
+		ti := newConsentTests()
+		consentFirst(a, ti, true, nil)
+
+		response := authorize(a, ti, "openid api2", nil)
+		a.False(ti.mockPipeline.ConsentWasCalled)
+		assertCallbackSuccess(a, response)
+	})
+	t.Run("covered request with prompt=none succeeds", func(t *testing.T) {
+		a := require.New(t)
+		ti := newConsentTests()
+		consentFirst(a, ti, true, nil)
+
+		response := authorize(a, ti, "openid api2", url.Values{"prompt": {"none"}})
+		a.False(ti.mockPipeline.ConsentWasCalled)
+		assertCallbackSuccess(a, response)
+	})
+	t.Run("request exceeding remembered scopes shows consent page", func(t *testing.T) {
+		a := require.New(t)
+		ti := newConsentTests()
+		consentFirst(a, ti, true, nil)
+
+		response := authorize(a, ti, "openid profile", nil)
+		location := response.Header.Get("Location")
+		a.True(strings.HasPrefix(location, ti.mockPipeline.TestServer.URL+"/consent"), location)
+	})
+	t.Run("consenting without remember removes remembered consent", func(t *testing.T) {
+		a := require.New(t)
+		ti := newConsentTests()
+		consentFirst(a, ti, true, nil)
+		consentFirst(a, ti, false, url.Values{"prompt": {"consent"}})
+
+		response := authorize(a, ti, "openid api2", nil)
+		location := response.Header.Get("Location")
+		a.True(strings.HasPrefix(location, ti.mockPipeline.TestServer.URL+"/consent"), location)
+		_, err := ti.mockPipeline.BrowserClient.Get(location)
+		a.NoError(err)
+		a.True(ti.mockPipeline.ConsentWasCalled)
+	})
+	t.Run("consent not remembered shows consent page again", func(t *testing.T) {
+		a := require.New(t)
+		ti := newConsentTests()
+		consentFirst(a, ti, false, nil)
+
+		response := authorize(a, ti, "openid api2", nil)
+		location := response.Header.Get("Location")
+		a.True(strings.HasPrefix(location, ti.mockPipeline.TestServer.URL+"/consent"), location)
+	})
+}
