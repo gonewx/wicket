@@ -101,8 +101,15 @@ func (h *IntrospectionHandler) Process(w http.ResponseWriter, r *http.Request) e
 	}
 	if apiResult == nil || apiResult.Error != nil {
 		// RFC 7662 protects the endpoint itself: a caller that cannot
-		// authenticate as an API must not learn anything about tokens.
-		return results.NewStatusCodeResult(http.StatusUnauthorized).Execute(w, r)
+		// authenticate as an API must not learn anything about tokens. The
+		// answer is always 401, and RFC 9110 §15.5.2 requires a 401 to carry
+		// a challenge, so a request without an Authorization header gets the
+		// Basic one.
+		challenge := authorizationChallenge(r)
+		if challenge == "" {
+			challenge = basicChallenge
+		}
+		return results.NewClientAuthenticationErrorResult(challenge).Execute(w, r)
 	}
 
 	validationResult, err := h.requestValidator.Validate(r.Context(), r.Form, apiResult.Resource)

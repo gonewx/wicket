@@ -119,7 +119,9 @@ func TestCIBABackchannelAuthenticationErrorsE2E(t *testing.T) {
 				wicket.BackchannelAuthenticationRequestScope:     {wicket.StandardScopesOpenId},
 				wicket.BackchannelAuthenticationRequestLoginHint: {"alice"},
 			},
-			wantError: wicket.TokenErrorsInvalidRequest,
+			// RFC 6749 §5.2: no client authentication included is
+			// invalid_client, as at the revocation endpoint.
+			wantError: wicket.TokenErrorsInvalidClient,
 		},
 		"missing user hint": {
 			form: url.Values{

@@ -82,12 +82,10 @@ func (h *BackchannelAuthenticationHandler) Process(w http.ResponseWriter, r *htt
 		writeClientAuthenticationUnavailable(w)
 		return nil
 	}
-	if clientResult == nil || clientResult.Error != nil {
-		err := wicket.TokenErrorsInvalidClient
-		if clientResult != nil && clientResult.Error != nil {
-			err = clientResult.Error
-		}
-		return results.NewBadRequestResult(err, "").Execute(w, r)
+	// CIBA Core §13 answers client authentication failures with RFC 6749
+	// §5.2 invalid_client, exactly as the revocation endpoint does.
+	if clientResult == nil || clientResult.Error != nil || clientResult.Client == nil {
+		return results.NewClientAuthenticationErrorResult(authorizationChallenge(r)).Execute(w, r)
 	}
 	result := h.requestValidator.Validate(r.Context(), r.Form, clientResult.Client)
 	// A replay registry failure decides nothing about the request; it is

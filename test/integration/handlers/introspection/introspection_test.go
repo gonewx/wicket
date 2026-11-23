@@ -201,6 +201,74 @@ func TestIntrospectionAuthenticationGuards(t *testing.T) {
 	}
 }
 
+// A caller that fails API authentication always gets 401 invalid_client with
+// a challenge (RFC 9110 §15.5.2): the scheme of its Authorization header, or
+// the Basic challenge for Basic, for an unreadable scheme and for a request
+// without the header. The answer is never cached.
+func TestIntrospectionAuthenticationFailureCarriesAChallenge(t *testing.T) {
+	basic := func(id string, secret string) string {
+		request := &http.Request{Header: http.Header{}}
+		request.SetBasicAuth(id, secret)
+		return request.Header.Get("Authorization")
+	}
+	for name, tc := range map[string]struct {
+		authorization string
+		wantChallenge string
+	}{
+		"no authorization header":  {wantChallenge: `Basic realm="wicket"`},
+		"wrong api secret":         {authorization: basic("api1", "invalid"), wantChallenge: `Basic realm="wicket"`},
+		"unknown api":              {authorization: basic("unknown", "invalid"), wantChallenge: `Basic realm="wicket"`},
+		"lowercase basic scheme":   {authorization: "basic " + basic("api1", "invalid")[len("Basic "):], wantChallenge: `Basic realm="wicket"`},
+		"non-basic scheme echoed":  {authorization: "Bearer x", wantChallenge: "Bearer"},
+		"unreadable scheme header": {authorization: "(bad) x", wantChallenge: `Basic realm="wicket"`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := require.New(t)
+			pipeline := newIntrospectionPipeline()
+
+			request, err := http.NewRequest(http.MethodPost, pipeline.TestServer.URL+integration_common.IntrospectionEndpoint, strings.NewReader("token=x"))
+			a.NoError(err)
+			request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			if tc.authorization != "" {
+				request.Header.Set("Authorization", tc.authorization)
+			}
+			response, err := pipeline.BackChannelClient.Do(request)
+			a.NoError(err)
+			body, err := io.ReadAll(response.Body)
+			a.NoError(err)
+			_ = response.Body.Close()
+
+			a.Equal(http.StatusUnauthorized, response.StatusCode)
+			a.Equal(tc.wantChallenge, response.Header.Get("WWW-Authenticate"))
+			a.Equal("application/json", response.Header.Get("Content-Type"))
+			a.Contains(strings.Join(response.Header.Values("Cache-Control"), ","), "no-store")
+			a.JSONEq(`{"error":"invalid_client"}`, string(body))
+		})
+	}
+}
+
+// RFC 9110 §11.1: a lowercase "basic" scheme authenticates the API like
+// "Basic" does.
+func TestIntrospectionLowercaseBasicSchemeAuthenticates(t *testing.T) {
+	a := require.New(t)
+	pipeline := newIntrospectionPipeline()
+
+	request, err := http.NewRequest(http.MethodPost, pipeline.TestServer.URL+integration_common.IntrospectionEndpoint, strings.NewReader("token=x"))
+	a.NoError(err)
+	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	request.SetBasicAuth("api1", "secret")
+	request.Header.Set("Authorization", "basic "+request.Header.Get("Authorization")[len("Basic "):])
+	response, err := pipeline.BackChannelClient.Do(request)
+	a.NoError(err)
+	body, err := io.ReadAll(response.Body)
+	a.NoError(err)
+	_ = response.Body.Close()
+
+	a.Equal(http.StatusOK, response.StatusCode, string(body))
+	a.Empty(response.Header.Get("WWW-Authenticate"))
+	a.JSONEq(`{"active":false}`, string(body))
+}
+
 func TestIntrospectionRejectsNonFormContent(t *testing.T) {
 	a := require.New(t)
 

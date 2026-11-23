@@ -292,3 +292,44 @@ func TestFailingClientStoreIsAServerError(t *testing.T) {
 		})
 	}
 }
+
+// A failing client store at the revocation endpoint is the fixed server
+// error, whatever the Authorization header says: never invalid_client, never
+// a challenge, and never cached.
+func TestRevocationClientStoreFailureIsAFixedServerError(t *testing.T) {
+	for name, basic := range map[string]bool{
+		"credentials in the body": false,
+		"client basic header":     true,
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			tokens := f.issue(t, referenceClientId)
+
+			f.clients.fail(errStoreDown)
+
+			form := url.Values{"token": {tokens.refresh}}
+			if !basic {
+				form.Set("client_id", referenceClientId)
+				form.Set("client_secret", secret)
+			}
+			request, err := http.NewRequest(http.MethodPost, f.TestServer.URL+integration_common.RevocationEndpoint, strings.NewReader(form.Encode()))
+			require.NoError(t, err)
+			request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			if basic {
+				request.SetBasicAuth(referenceClientId, secret)
+			}
+			response, err := f.BackChannelClient.Do(request)
+			require.NoError(t, err)
+			body, err := io.ReadAll(response.Body)
+			require.NoError(t, err)
+			_ = response.Body.Close()
+
+			require.Equal(t, http.StatusInternalServerError, response.StatusCode, "body: %s", body)
+			require.Equal(t, "text/plain; charset=utf-8", response.Header.Get("Content-Type"))
+			require.Equal(t, "Internal Server Error\n", string(body))
+			require.Contains(t, strings.Join(response.Header.Values("Cache-Control"), ","), "no-store")
+			_, hasChallenge := response.Header["Www-Authenticate"]
+			require.False(t, hasChallenge, "WWW-Authenticate = %q", response.Header.Get("WWW-Authenticate"))
+		})
+	}
+}

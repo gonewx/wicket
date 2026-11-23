@@ -42,11 +42,11 @@ func (p *BasicAuthenticationSecretParser) Parse(request *http.Request) (*models.
 		return nil, nil
 	}
 
-	if !strings.HasPrefix(authorizationHeader, "Basic ") {
+	if len(authorizationHeader) < 6 || !strings.EqualFold(authorizationHeader[:6], "Basic ") {
 		return nil, nil
 	}
 
-	parameter := strings.TrimPrefix(authorizationHeader, "Basic ")
+	parameter := authorizationHeader[6:]
 
 	pair, err := base64.StdEncoding.DecodeString(parameter)
 	if err != nil {

@@ -796,6 +796,8 @@ RAT 轮换；`client_secret` 过期（恒为 0）；软件声明；`tos_uri`、`
 | `client_secret_post` | `PostBodySecretParser` |
 | `client_secret_hashed` | `HashedSharedSecretValidator` |
 
+`Authorization` 头的方案名不区分大小写（RFC 9110 §11.1）：`basic`、`BASIC` 与 `Basic` 同样按 `client_secret_basic` 解析，令牌、CIBA、撤销、设备授权、PAR 与内省端点都适用。
+
 ## 收紧选项（默认全关）
 
 三项收紧选项可单独开启、任意组合，均默认关闭；关闭时行为与以往完全相同。前两项在 `ServerConfig` 上声明，须在 `Freeze()` 之前调用，之后调用会 panic；重复调用幂等。
@@ -940,8 +942,9 @@ grant_type=authorization_code
 ```
 
 - 只接受 `POST`（其他方法 405，带 `Allow: POST`）与 `application/x-www-form-urlencoded` 请求体（其他内容类型或缺 `Content-Type` 时 415，空体）。两项检查在开关之后、表单解析与客户端认证之前；此前这类请求答 400。CIBA 端点（`/connect/ciba`）相同。
+- CIBA 端点（`/connect/ciba`）的客户端认证失败与撤销端点一致（CIBA Core §13、RFC 6749 §5.2）：认证基础设施不可用 → 500 固定体，不看 `Authorization` 头；除此之外，认证失败一律返回 `{"error":"invalid_client"}`（`application/json`，带 `Cache-Control: no-store` 等禁止缓存的头），请求带 `Authorization` 头时为 **401** 并带 `WWW-Authenticate`（Basic 方案或无法识别的方案为 `Basic realm="wicket"`，其他方案回写方案名），未带该头（凭据在请求体或缺失）时为 **400**。与令牌端点不同，解析不出 client 也答 `invalid_client`（此前答 400 `invalid_request`），令牌端点对此答 400 `invalid_request`。
 - `EnableTokenEndpoint=false` 时，端点对任何请求都返回 404，discovery 不宣告 `token_endpoint`（generator 不写入该键，宿主以同名自定义条目写入的值同样被撤下，见上文"Discovery 文档结构"一节"按装配事实过滤"的说明）。默认为 `true`。开关的检查顺序、不联动与直接构造 handler 的情形见上文"端点列表"之后关于端点开关的说明。
-- 客户端认证失败（RFC 6749 §5.2）：认证结果为 `invalid_client` 且请求带 `Authorization` 头时，返回 **401**、`{"error":"invalid_client"}`（不含 `error_description`），带 `WWW-Authenticate`（Basic 方案或无法识别的方案为 `Basic realm="wicket"`，其他方案回写方案名）。三个认证器（共享密钥、`private_key_jwt`、mTLS）与 `RequireClientCredentialsAuthentication()` 的拒绝都适用；`RequireNonce` 下带 `DPoP` 头的请求同时带新 `DPoP-Nonce`。以下仍为 **400**：凭据在请求体或缺失（未带 `Authorization` 头）时的 `invalid_client`；客户端认证阶段的 `invalid_request`（请求中解析不出 client：`Authorization: Basic` 的 base64 无效时一律如此；缺 `:` 或 client id 为空的 Basic 头视为未带凭据，转而读取请求体，请求体也没有 client 时才落到这里，否则按请求体凭据认证，失败时因带 `Authorization` 头而答 401）；认证成功之后由请求校验或令牌签发产出的 `invalid_client`（如 client 的协议类型不符）。认证基础设施不可用 → 500 固定体，不看 `Authorization` 头。上述 401 与 400 响应都是 `application/json`，带 `Cache-Control: no-store` 等禁止缓存的头。
+- 客户端认证失败（RFC 6749 §5.2）：认证结果为 `invalid_client` 且请求带 `Authorization` 头时，返回 **401**、`{"error":"invalid_client"}`（不含 `error_description`），带 `WWW-Authenticate`（Basic 方案或无法识别的方案为 `Basic realm="wicket"`，其他方案回写方案名）。三个认证器（共享密钥、`private_key_jwt`、mTLS）与 `RequireClientCredentialsAuthentication()` 的拒绝都适用；`RequireNonce` 下带 `DPoP` 头的请求同时带新 `DPoP-Nonce`。以下仍为 **400**：凭据在请求体或缺失（未带 `Authorization` 头）时的 `invalid_client`；客户端认证阶段的 `invalid_request`（请求中解析不出 client：`Authorization: Basic`（方案名不区分大小写）的 base64 无效时一律如此；缺 `:` 或 client id 为空的 Basic 头视为未带凭据，转而读取请求体，请求体也没有 client 时才落到这里，否则按请求体凭据认证，失败时因带 `Authorization` 头而答 401）；认证成功之后由请求校验或令牌签发产出的 `invalid_client`（如 client 的协议类型不符）。认证基础设施不可用 → 500 固定体，不看 `Authorization` 头。上述 401 与 400 响应都是 `application/json`，带 `Cache-Control: no-store` 等禁止缓存的头。
 
 ### 令牌响应
 
@@ -973,7 +976,7 @@ token=<refresh_token_or_reference_access_token>
 
 - `EnableTokenRevocationEndpoint=false` 时，端点对任何请求都返回 404，discovery 不宣告 `revocation_endpoint`（generator 不写入该键，宿主以同名自定义条目写入的值同样被撤下，见上文"Discovery 文档结构"一节"按装配事实过滤"的说明）。默认为 `true`。以下各条均以开关打开为前提。
 - 只接受 `POST`（其他方法 405）与 `application/x-www-form-urlencoded` 请求体（其他内容类型 415）。参数只从请求体读取，查询串中的 `token` 不生效。
-- 客户端认证与令牌端点相同：经 DI 注册的 secret parser 解析凭据（默认含 `client_secret_basic`、`client_secret_post`），不要求密钥的公共客户端（`RequireClientSecret=false`）只凭 `client_id` 即可撤销自己的令牌。认证先于参数校验执行，认证失败一律返回 `{"error":"invalid_client"}`（`application/json`，带 `Cache-Control: no-store` 等禁止缓存的头；与令牌端点不同，解析不出 client 也答 `invalid_client`，令牌端点对此答 400 `invalid_request`）：请求带 `Authorization` 头时为 **401**，并带 `WWW-Authenticate`（Basic 方案或无法识别的方案为 `Basic realm="wicket"`，其他方案回写方案名）；未带该头（凭据在请求体或缺失）时为 **400**。例外：请求体无法按表单解析时，在认证之前即返回 400 `invalid_request`。
+- 客户端认证与令牌端点相同：经 DI 注册的 secret parser 解析凭据（默认含 `client_secret_basic`、`client_secret_post`），不要求密钥的公共客户端（`RequireClientSecret=false`）只凭 `client_id` 即可撤销自己的令牌。认证先于参数校验执行。认证基础设施不可用 → 500 固定体（不看 `Authorization` 头，见本节末条）；除此之外，认证失败一律返回 `{"error":"invalid_client"}`（`application/json`，带 `Cache-Control: no-store` 等禁止缓存的头；与令牌端点不同，解析不出 client 也答 `invalid_client`，令牌端点对此答 400 `invalid_request`）：请求带 `Authorization` 头时为 **401**，并带 `WWW-Authenticate`（Basic 方案或无法识别的方案为 `Basic realm="wicket"`，其他方案回写方案名）；未带该头（凭据在请求体或缺失）时为 **400**。例外：请求体无法按表单解析时，在认证之前即返回 400 `invalid_request`。
 - 撤销端点的其他 400 错误响应（表单解析失败、`token` 缺失、请求体为空、校验失败、`unsupported_token_type`）均为 `application/json`，带 `Cache-Control: no-store` 等禁止缓存的头。
 - 认证通过后 `token` 缺失：400 `invalid_request`。请求体为空时，只有凭据放在 `Authorization` 头中才返回 400 `invalid_request`；未带该头时请求体中没有凭据，按上一条返回 400 `invalid_client`。
 - `token_type_hint` 只接受 `access_token`、`refresh_token`，其他值返回 400 `unsupported_token_type`。这是对 RFC 7009 §2.2 的已知偏离（该节规定服务端忽略无效的 hint 值），为与现有请求校验器保持兼容而保留。`unsupported_token_type` 还有第二个来源：JWT 形态的令牌，见下条。
@@ -989,7 +992,7 @@ token=<refresh_token_or_reference_access_token>
 - **请求**：在 `Accept` 请求头中列出 `application/token-introspection+jwt`（`wicket.MediaTypesTokenIntrospectionJwt`）。判定按逗号拆分媒体范围，去掉参数后不区分大小写比较；该项 `q` 为 0（或无法解析）时不算请求，缺省视为 1。`*/*`、`application/*` 等通配不触发 JWT。其他请求（包括无 `Accept`）一律返回与此前完全相同的 JSON。
 - **响应**：200，`Content-Type: application/token-introspection+jwt`，`Cache-Control`/`Pragma` 与 JSON 内省响应相同，body 为紧凑序列化 JWT（无末尾换行）。JOSE 头 `typ` 为 `token-introspection+jwt`（`wicket.JwtTypesTokenIntrospection`），`alg` 为签名凭据的算法，凭据有 key id 时带 `kid`。载荷顶层恰好四个 claim：`iss`（当前 issuer）、`aud`（已认证 API 的名称，字符串）、`iat`（签发时刻，Unix 秒）与 `token_introspection`（`wicket.ClaimTypesTokenIntrospection`，即 JSON 形态的内省对象，原样；非活跃 token 为 `{"active":false}`）。顶层不放 `sub`、`exp`、`jti` 等其他 claim，因此该 JWT 不会被当作访问令牌或 ID token。
 - **签名来源**：`KeyMaterialService.GetSigningCredentials(ctx, nil)`，即 KeyManagement 的统一选择规则，不按 API 的 `AllowedAccessTokenSigningAlgorithms` 限定。签名可用 discovery `jwks_uri` 公布的 JWKS 验证。取不到凭据或签名失败时请求以错误结束（中间件既有 5xx），不回退到 JSON。
-- **错误路径**：开关关闭（404）、非 POST（405）、非表单（415）、表单解析失败（400）、API 认证失败（401）、认证不可用、请求校验失败（400）的响应与此前完全相同，不看 `Accept`。
+- **错误路径**：开关关闭（404）、非 POST（405）、非表单（415）、表单解析失败（400）、API 认证失败（401）、认证不可用（500 固定体）、请求校验失败（400）的响应与不请求 JWT 时完全相同，不看 `Accept`。API 认证失败一律为 **401** `{"error":"invalid_client"}`（`application/json`，不含 `error_description`），带 `Cache-Control: no-store` 等禁止缓存的头与 `WWW-Authenticate`：带 `Authorization` 头时按撤销节的规则（Basic 方案或无法识别的方案为 `Basic realm="wicket"`，其他方案回写方案名），未带该头时为 `Basic realm="wicket"`（RFC 7662 §2.1 要求保护该端点，RFC 9110 §15.5.2 要求 401 带挑战）。
 - **宣告**：discovery 与授权服务器元数据文档宣告 `introspection_signing_alg_values_supported`，条件见下文「按装配事实过滤」。
 - **装配**：组合根总是为 introspection handler 注入签名依赖（`(*handlers.IntrospectionHandler).ServeSignedResponses`），并为 discovery handler 声明签名内省（`(*handlers.DiscoveryHandler).ServeSignedIntrospection`），无新增开关。以 `handlers.NewIntrospectionHandler` / `NewIntrospectionHandlerWithOptions` 直接构造且未调用 `ServeSignedResponses` 的 handler 对任何请求都返回 JSON（RFC 9701 允许不支持的服务器这样做）。
 - **不支持**：JWT 内省响应的加密（`introspection_encrypted_response_alg` / `_enc`）与资源服务器自选签名算法（`introspection_signed_response_alg`）。
