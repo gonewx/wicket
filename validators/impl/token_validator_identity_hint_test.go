@@ -17,7 +17,6 @@ import (
 
 	"github.com/gonewx/wicket"
 	"github.com/gonewx/wicket/claims"
-	test_common "github.com/gonewx/wicket/test/common"
 )
 
 // forgedIdentityTokenHint signs an identity token for an existing client
@@ -44,14 +43,11 @@ func forgedIdentityTokenHint(t *testing.T) string {
 }
 
 // expiredIdentityTokenHint issues a correctly signed identity token for
-// "roclient" an hour in the past, so its exp lies well before the wall clock.
+// "roclient" an hour before tokenTestNow, so its exp lies well before the
+// validator's default clock.
 func expiredIdentityTokenHint(t *testing.T, sub string) string {
 	t.Helper()
-	issueClock := test_common.NewStubClock()
-	issuedAt := time.Now().Add(-time.Hour)
-	issueClock.NowFunc = func() time.Time { return issuedAt }
-
-	signer := createTokenCreatorWithClock(nil, issueClock)
+	signer := createTokenCreatorWithClock(nil, fixedTestClock{now: tokenTestNow.Add(-time.Hour)})
 	signed, err := signer.CreateToken(context.Background(), createIdentityToken("roclient", sub))
 	require.NoError(t, err)
 	return signed

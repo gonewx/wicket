@@ -49,6 +49,12 @@ func namedApiResource(name string, scopes []string) *storage_models.ApiResource 
 }
 
 func newIntrospectionPipeline() *integration_common.WicketPipeline {
+	return newIntrospectionPipelineWith(nil)
+}
+
+// newIntrospectionPipelineWith is newIntrospectionPipeline with a hook that adjusts the
+// pipeline just before Initialize.
+func newIntrospectionPipelineWith(configure func(*integration_common.WicketPipeline)) *integration_common.WicketPipeline {
 	pipeline := integration_common.NewWicketPipeline()
 
 	passwordClient := storage_models.NewClient()
@@ -86,6 +92,9 @@ func newIntrospectionPipeline() *integration_common.WicketPipeline {
 	user.Password = "bob"
 	pipeline.Users = append(pipeline.Users, user)
 
+	if configure != nil {
+		configure(pipeline)
+	}
 	pipeline.Initialize()
 	return pipeline
 }

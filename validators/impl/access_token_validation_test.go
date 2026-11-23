@@ -217,23 +217,41 @@ func TestExpired_JWT_Token(t *testing.T) {
 
 	token := createAccessToken(client, "valid", 600, []string{"read", "write"})
 
-	// Issue an hour in the past: exp = issue time + 600s lies well before the
-	// wall clock that jwx verification uses (beyond any acceptable skew).
-	issueClock := test_common.NewStubClock()
-	issuedAt := time.Now().Add(-time.Hour)
-	issueClock.NowFunc = func() time.Time { return issuedAt }
-
-	signer := createTokenCreatorWithClock(nil, issueClock)
+	// Issued now on the wall clock, so by the wall clock it is still valid;
+	// only the validator's clock lies an hour past exp.
+	signer := createTokenCreatorWithClock(nil, test_common.NewStubClock())
 	jwt, err := signer.CreateToken(context.Background(), token)
 	r.NoError(err)
 
-	validator := createTokenValidator()
+	validator := createTokenValidator(withTokenValidatorClock(fixedTestClock{now: time.Now().Add(time.Hour)}))
 
 	result, err := validator.ValidateAccessToken(context.Background(), jwt, "")
 	r.NoError(err)
 
 	r.Error(result.Error)
 	r.ErrorIs(result.Error, wicket.ProtectedResourceErrorsExpiredToken)
+}
+
+// The reverse of TestExpired_JWT_Token: a token whose exp lies well before the
+// wall clock is accepted while the validator's clock is inside its lifetime.
+func TestWallClockExpired_JWT_Token_valid_on_validator_clock(t *testing.T) {
+	r := require.New(t)
+
+	client := storage_models.NewClient()
+	client.ClientId = "roclient"
+
+	token := createAccessToken(client, "valid", 600, []string{"read", "write"})
+
+	issuedAt := time.Now().Add(-24 * time.Hour)
+	signer := createTokenCreatorWithClock(nil, fixedTestClock{now: issuedAt})
+	jwt, err := signer.CreateToken(context.Background(), token)
+	r.NoError(err)
+
+	validator := createTokenValidator(withTokenValidatorClock(fixedTestClock{now: issuedAt.Add(5 * time.Minute)}))
+
+	result, err := validator.ValidateAccessToken(context.Background(), jwt, "")
+	r.NoError(err)
+	r.NoError(result.Error)
 }
 
 func TestJWT_Token_with_scopes_have_expected_claims(t *testing.T) {

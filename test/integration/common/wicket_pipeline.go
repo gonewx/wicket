@@ -124,6 +124,10 @@ type WicketPipeline struct {
 	// storage.ClientOriginLookup.
 	ClientStore storage.ClientStore
 
+	// ReferenceTokenStore, when set before Initialize, is injected as the
+	// host reference token store in place of the in-memory default.
+	ReferenceTokenStore storage.ReferenceTokenStore
+
 	// HostCreatesSessionInSignIn, when set before signing in, makes the host
 	// cookie handler also establish the server-side session itself through
 	// UserSession.CreateSessionId during SignIn, like hosts written before the
@@ -449,6 +453,9 @@ func (p *WicketPipeline) configureServices() {
 	cfg.SetValidationKeysStoresProvider(func() []storage.ValidationKeysStore {
 		return p.ValidationKeysStores
 	})
+	if p.ReferenceTokenStore != nil {
+		cfg.SetReferenceTokenStore(p.ReferenceTokenStore)
+	}
 	if p.ClientStore != nil {
 		cfg.SetClientStore(p.ClientStore)
 	} else {
