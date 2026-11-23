@@ -67,3 +67,41 @@ func TestBasicAuthenticationSecretParserIgnoresOtherHeaders(t *testing.T) {
 		})
 	}
 }
+
+// RFC 9110 §11.4: one or more spaces separate the Basic scheme from its
+// credentials; a credential of spaces only is read like an empty one.
+func TestBasicAuthenticationSecretParserSchemeSeparatorSpaces(t *testing.T) {
+	t.Parallel()
+
+	credential := base64.StdEncoding.EncodeToString([]byte("client1:secret"))
+	for _, tc := range []struct {
+		name          string
+		authorization string
+		wantParsed    bool
+	}{
+		{name: "one space", authorization: "Basic " + credential, wantParsed: true},
+		{name: "several spaces", authorization: "Basic   " + credential, wantParsed: true},
+		{name: "spaces only", authorization: "Basic   ", wantParsed: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			parsed, err := newTestBasicAuthenticationSecretParser().Parse(basicParserRequest(tc.authorization))
+			if err != nil {
+				t.Fatalf("parse: %v", err)
+			}
+			if !tc.wantParsed {
+				if parsed != nil {
+					t.Fatalf("parsed = %+v, want nil", parsed)
+				}
+				return
+			}
+			if parsed == nil {
+				t.Fatal("parsed secret = nil, want client1")
+			}
+			if parsed.Id != "client1" || parsed.Credential != "secret" || parsed.Type != wicket.ParsedSecretTypesSharedSecret {
+				t.Fatalf("parsed = %+v, want client1/secret shared secret", parsed)
+			}
+		})
+	}
+}

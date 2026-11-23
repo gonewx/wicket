@@ -56,8 +56,9 @@ func (v *BearerTokenUsageValidator) Validate(req *http.Request) (*validators_mod
 func (v *BearerTokenUsageValidator) validateAuthorizationHeader(req *http.Request) *validators_models.BearerTokenUsageValidationResult {
 	header := strings.TrimSpace(req.Header.Get("Authorization"))
 	if header != "" {
-		if strings.HasPrefix(header, wicket.AuthenticationSchemesAuthorizationHeaderBearer) {
-			value := strings.TrimSpace(strings.TrimPrefix(header, wicket.AuthenticationSchemesAuthorizationHeaderBearer))
+		scheme, rest, found := strings.Cut(header, " ")
+		if found && strings.EqualFold(scheme, wicket.AuthenticationSchemesAuthorizationHeaderBearer) {
+			value := strings.TrimSpace(rest)
 			if value != "" {
 				return &validators_models.BearerTokenUsageValidationResult{
 					TokenFound: true,
