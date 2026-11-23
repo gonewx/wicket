@@ -100,7 +100,7 @@ func requireNoHandleTrace(t *testing.T, text string, handle string) {
 
 // TestCreateAccessTokenCarriesClientAndForm: the assembled access token names
 // the requesting client and the access token form that client is configured
-// with; without a validated request both stay at their zero value.
+// with; without a validated request no token is assembled.
 func TestCreateAccessTokenCarriesClientAndForm(t *testing.T) {
 	svc := newReferenceTokenService(nil, nil, nil)
 
@@ -131,9 +131,8 @@ func TestCreateAccessTokenCarriesClientAndForm(t *testing.T) {
 	t.Run("no validated request", func(t *testing.T) {
 		token, err := svc.CreateAccessToken(context.Background(), &responses_models.TokenCreationRequest{})
 
-		require.NoError(t, err)
-		require.Empty(t, token.ClientId)
-		require.Equal(t, wicket.AccessTokenTypeJwt, token.AccessTokenType)
+		require.EqualError(t, err, "create access token: validated request is required")
+		require.Nil(t, token)
 	})
 }
 

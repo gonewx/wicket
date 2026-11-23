@@ -32,6 +32,7 @@ func TestTokenServiceUsesSelectedApiResourcesAsAudience(t *testing.T) {
 			models.WithResourcesApiResources([]*models.ApiResource{apiResource}),
 			models.WithResourcesApiScopes([]*models.ApiScope{apiScope}),
 		)),
+		ValidatedRequest: &validators_models.ValidatedRequest{},
 	})
 	if err != nil {
 		t.Fatalf("CreateAccessToken error: %v", err)

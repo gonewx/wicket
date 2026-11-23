@@ -248,7 +248,7 @@ func TestCreateIdentityTokenSessionBinding(t *testing.T) {
 			svc := NewTokenService(nil, nil, nil, fixedClock{}, nil, config_options.NewWicketOptions(), nil, nil, nil)
 			request := &responses_models.TokenCreationRequest{
 				Subject:          tc.subject,
-				ValidatedRequest: &validators_models.ValidatedRequest{SessionId: tc.sessionId, ClientId: "relying-party"},
+				ValidatedRequest: &validators_models.ValidatedRequest{SessionId: tc.sessionId, ClientId: "relying-party", Client: storage_models.NewClient()},
 			}
 
 			token, err := svc.CreateIdentityToken(context.Background(), request)

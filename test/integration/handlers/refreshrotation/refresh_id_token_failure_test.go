@@ -150,8 +150,11 @@ func (f *idTokenFixture) failRedemption(t *testing.T, clientId string, refresh s
 	status, body := f.exchange(t, clientId, refresh)
 	f.failSigning(false)
 	// A handler error that is not a protocol error reaches the hosting
-	// middleware, which answers it with 501 (hosting/middleware.go).
-	require.Equal(t, http.StatusNotImplemented, status, "refresh exchange: %s", body)
+	// middleware, which answers it with a fixed 500 that carries no detail
+	// of the failure (hosting/middleware.go).
+	require.Equal(t, http.StatusInternalServerError, status, "refresh exchange: %s", body)
+	require.Equal(t, "Internal Server Error\n", body)
+	require.NotContains(t, body, errSigningUnavailable.Error())
 	for _, field := range []string{"access_token", "refresh_token", "id_token"} {
 		require.Empty(t, gjson.Get(body, field).String(), "the failed redemption answered %s: %s", field, body)
 	}

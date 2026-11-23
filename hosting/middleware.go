@@ -48,13 +48,13 @@ func (m *Middleware) Use(next http.Handler) http.Handler {
 		r = r.WithContext(ContextWithScope(r.Context(), scope))
 		handler, err := m.router.Find(r)
 		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
+			m.failRequest(w, r, "hosting: endpoint routing failed", err)
 			return
 		}
 		if handler == nil {
 			handler, err = findAuthorizationServerMetadataHandler(m.router, r)
 			if err != nil {
-				http.Error(w, err.Error(), http.StatusInternalServerError)
+				m.failRequest(w, r, "hosting: endpoint routing failed", err)
 				return
 			}
 		}
@@ -63,7 +63,32 @@ func (m *Middleware) Use(next http.Handler) http.Handler {
 			return
 		}
 		if err := handler.Process(w, r); err != nil {
-			http.Error(w, err.Error(), http.StatusNotImplemented)
+			m.failRequest(w, r, "hosting: endpoint handler failed", err)
 		}
 	})
+}
+
+// internalServerErrorBody is the whole response body written when routing or
+// an endpoint handler fails.
+const internalServerErrorBody = "Internal Server Error\n"
+
+// failRequest logs err at error level and answers the request with the fixed
+// internal server error response, so no detail of the failure reaches the
+// caller.
+func (m *Middleware) failRequest(w http.ResponseWriter, r *http.Request, msg string, err error) {
+	m.closeLogger().Error(msg, "method", r.Method, "path", r.URL.Path, "error", err)
+	writeInternalServerError(w)
+}
+
+// writeInternalServerError writes the fixed 500 response: no protocol error,
+// no detail of the failure, and not cacheable.
+func writeInternalServerError(w http.ResponseWriter) {
+	h := w.Header()
+	// A length a handler may have set no longer matches the body.
+	h.Del("Content-Length")
+	h.Set("Cache-Control", "no-store")
+	h.Set("Content-Type", "text/plain; charset=utf-8")
+	h.Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(http.StatusInternalServerError)
+	_, _ = w.Write([]byte(internalServerErrorBody))
 }
