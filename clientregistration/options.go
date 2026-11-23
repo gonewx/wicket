@@ -49,7 +49,9 @@ type Options struct {
 	// address after name resolution and use no proxy. A client or
 	// transport the host injected, with
 	// di.ServerConfig.SetBackChannelLogoutHttpClient or
-	// clientassertion.Options.HTTPClient, is used as it is. While the high
+	// clientassertion.Options.HTTPClient, keeps its transport as it is
+	// (back-channel logout delivery still forces the injected client not to
+	// follow redirects). While the high
 	// security profile is enabled, all of this is in force whatever the
 	// switch says. An http jwks_uri is then refused at registration even
 	// when clientassertion.Options.AllowInsecureJwksUri is true.

@@ -707,14 +707,22 @@ func (c *ServerConfig) ProfileProvider() func() services.ProfileService {
 	return c.profileProvider
 }
 
+// SetBackChannelLogoutHttpClient injects the client used to post back-channel
+// logout tokens. The client itself is not modified: the back-channel logout
+// poster shallow-copies it at construction and forces the copy's CheckRedirect
+// to return http.ErrUseLastResponse, so redirects are never followed and a
+// CheckRedirect set by the host is ignored.
 func (c *ServerConfig) SetBackChannelLogoutHttpClient(client *http.Client) {
 	c.backChannelLogoutHttpClient = client
 }
 
-// BackChannelLogoutHttpClient returns the host-provided client used to post
-// back-channel logout tokens, or, when the host provided none, a default client
-// with a bounded timeout that does not follow redirects, so a logout token is
-// never forwarded to a location other than the pre-registered logout URI.
+// BackChannelLogoutHttpClient returns the host-provided client unchanged, or,
+// when the host provided none, a default client with a bounded timeout that
+// does not follow redirects. Either way the back-channel logout poster
+// shallow-copies the returned client at construction and forces the copy's
+// CheckRedirect to return http.ErrUseLastResponse (a host CheckRedirect is
+// ignored, the host's object is not modified), so a logout token is never
+// forwarded to a location other than the pre-registered logout URI.
 func (c *ServerConfig) BackChannelLogoutHttpClient() *http.Client {
 	if c == nil {
 		return nil
