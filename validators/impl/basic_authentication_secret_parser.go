@@ -47,6 +47,7 @@ func (p *BasicAuthenticationSecretParser) Parse(request *http.Request) (*models.
 	}
 
 	parameter := authorizationHeader[6:]
+	parameter = strings.TrimLeft(parameter, " ")
 
 	pair, err := base64.StdEncoding.DecodeString(parameter)
 	if err != nil {
