@@ -618,7 +618,7 @@ cfg.Freeze()
 - **注册时**（`RefusePrivateNetworkUris` 或档位）：上述四个成员非空时必须是带主机的绝对 https URI，主机不得是拒绝范围内的字面地址，否则返回 400 `invalid_client_metadata`，描述点名该成员，不写存储；POST 与 PUT 相同。主机先去掉 IPv6 方括号、zone 与末尾点；最后一个 label 为纯 ASCII 十进制数字或 `0x` 加 ASCII 十六进制数字、而整体不是规范点分 IPv4 的（如 `2130706433`、`0x7f.1`、`127.1`）一律拒绝；含全角数字等其他字符的 label 不按数字识别。主机名（含 `localhost`）不做字面拒绝，交给拨号期过滤。`redirect_uris`、`initiate_login_uri` 不在此列；已存储的 client 不复检。此时 http 的 `jwks_uri` 在注册时即被拒绝，即使 `clientassertion.Options.AllowInsecureJwksUri` 为 true。
 - **外呼时**（只看生效值）：`PrivateKeyJwtOptions()` 置 `clientassertion.Options.RefusePrivateNetworkAddresses`，KeySource 的专用 transport 改用过滤拨号器；`BackChannelLogoutHttpClient()` 的默认 client 改用一个共享的过滤 transport（超时与不跟随重定向不变）。拨号器在 `net.Dialer.Control` 中检查实际连接的 `ip:port`，挡住解析到私网的名字与 DNS rebinding。被拒的抓取在 KeySource 记 `category=refused_address` 的 warn，token 端点照旧答 `invalid_client`；被拒的 back-channel logout POST 返回包装 `netguard.ErrRefusedAddress` 的错误。
 - **代理**：过滤 transport 的 `Proxy` 为 nil，不读环境代理——经代理时检查只会落在代理地址上。需要经代理外呼的宿主应注入自己的 client。
-- **宿主注入的 client 不受影响**：`SetBackChannelLogoutHttpClient` 注入的 client、`clientassertion.Options.HTTPClient.Transport` 原样使用，档位下也一样；宿主对它们自负其责，可用 `netguard.DialContext` / `netguard.Control` / `netguard.NewTransport()` 自行装配同样的过滤。`request_uri` 抓取、CIBA 通知、wechatverify 与 `auth/*` 的外呼不在过滤范围内。
+- **宿主注入的 client 的 transport 不受过滤**：`SetBackChannelLogoutHttpClient` 注入的 client 的 transport、`clientassertion.Options.HTTPClient.Transport` 原样使用，档位下也一样（back-channel logout 投递时对注入的 client 本身另行强制不跟随重定向（`CheckRedirect`），见 Back-Channel Logout 宿主要求）；宿主对它们自负其责，可用 `netguard.DialContext` / `netguard.Control` / `netguard.NewTransport()` 自行装配同样的过滤。`request_uri` 抓取、CIBA 通知、wechatverify 与 `auth/*` 的外呼不在过滤范围内。
 - **`netguard` 包**：只依赖标准库的叶子包，导出 `IsRefusedAddr`、`IsRefusedHostLiteral`、`Control`、`NewDialer`、`DialContext`、`NewTransport` 与 `ErrRefusedAddress`。
 
 ### 端点契约
@@ -1074,7 +1074,7 @@ err = interaction.Deny(ctx, userCode)
 - 登录时以缺省登录方案（`scheme` 为空或等于 `GetDefaultSignInScheme()`）调用 `auth.Service.SignIn`：内层 `SignIn` 成功后，wicket 自动经 `services.UserSession.CreateSessionId` 建立会话并写会话 cookie；建立失败时 `SignIn` 返回 `sign-in: create session: …` 包装的错误（认证 cookie 此时已写入响应，如何呈现失败由宿主决定）。对其他方案（如外部登录的临时方案）的 `SignIn` 不建立会话；未开启 server-side sessions 时也不建立。宿主仍可自行调用 `CreateSessionId`：同一请求内对同一 subject 重复调用返回同一会话 id，不再读写会话存储、不再写 cookie，因此只有一份会话（换成另一 subject 则新建会话；`RemoveSessionIdCookie` 后再调用也新建）。之后的请求中，wicket 按会话 cookie 从会话存储恢复会话，但只在当前请求的已认证主体（缺省认证方案）与会话记录的 subject 相同时才采用；否则按无会话处理并清除会话 cookie。
 - 对缺省登出方案（`scheme` 为空或等于 `GetDefaultSignOutScheme()`）调用 `SignOut` 会同时清除会话 cookie；对其他方案（如外部登录的临时方案）的 `SignOut` 不影响会话。
 - 宿主登出页经 `InteractionService.GetLogoutContext` 取得 `SignOutIFrameUrl` 并渲染为 iframe。
-- 经 `ServerConfig.SetBackChannelLogoutHttpClient` 注入的 HTTP client 不必自设超时：每次投递以 5 秒为上界（client 自身超时更短时以其为准），响应体总会被有界排空并关闭。未注入时使用缺省 client：5 秒超时，不跟随重定向（避免 logout token 被转发到预注册地址之外）。注入的 client 原样使用，重定向策略由宿主负责：Go 的 `http.Client` 默认跟随重定向，遇到 307 / 308 会把表单（含 logout token）重发到新地址，建议同样设置 `CheckRedirect` 返回 `http.ErrUseLastResponse`。
+- 经 `ServerConfig.SetBackChannelLogoutHttpClient` 注入的 HTTP client 不必自设超时：每次投递以 5 秒为上界（client 自身超时更短时以其为准），响应体总会被有界排空并关闭。未注入时使用缺省 client：5 秒超时，不跟随重定向（避免 logout token 被转发到预注册地址之外）。注入的 client 同样不跟随重定向：wicket 在构造时浅拷贝该 client（保留 Transport、Timeout、Jar 等字段），并把拷贝的 `CheckRedirect` 设为返回 `http.ErrUseLastResponse`，因此 3xx（含 307 / 308）一律按投递失败处理，表单（含 logout token）不会被重发到预注册地址之外；宿主自设的 `CheckRedirect` 被忽略（不再调用），宿主的 client 对象本身不被修改。
 
 **触发点**：浏览器加载 `/connect/endsession/callback?endSessionId=…`（即上述 iframe）且回调校验通过时，按同一句柄读取登出上下文并投递，然后照常渲染 front-channel 页面。校验失败（400）不投递。上下文写入超过 300 秒后（按注入的 `SystemClock` 判定）再加载回调不再投递。
 
@@ -1087,7 +1087,7 @@ err = interaction.Deny(ctx, userCode)
 - claims 只含 `iss`（当前 issuer；登出上下文中携带的 issuer 不被采用）、`aud`（client_id，序列化为单元素数组，RFC 7519 下与字符串等价）、`iat`、`nbf`、`exp`（`iat`+120 秒）、`jti`（每个 token 新生成）、`events`（`{"http://schemas.openid.net/event/backchannel-logout":{}}`）、`sid`（会话标识）与 `sub`（会话记录的 subject）；不含 `nonce`。
 - 跳过并记 Warn 的情形：`BackChannelLogoutUri` 不是绝对 http(s) URI 或含 fragment；`sub` 与 `sid` 都没有；客户端要求 `BackChannelLogoutSessionRequired` 但没有 `sid`；签发前再次查询时客户端已停用或查不到；签发失败。已停用或不存在的客户端通常在生成通知列表时就被排除，这一步不记日志。
 
-**发送**：对每个客户端以 `application/x-www-form-urlencoded` POST `logout_token=…`，并发进行，回调最多等待 5 秒；不重发。200 与 204 视为成功（§2.8），只记 Debug；其他状态码（含 3xx）、连接错误与超时记 Warn（`back-channel logout: delivery failed`，带 client_id 与错误，状态码在错误中），连接错误与超时另由 HTTP client 记一条 Error。单个 RP 失败不影响其他 RP，也不影响回调页面。到 5 秒等待上界时仍未结束的投递在后台继续，直至其自身的 5 秒上界，并记 Warn `back-channel logout: delivery still running at the wait bound`（带未结束的 client_ids）。日志不含 logout token。
+**发送**：对每个客户端以 `application/x-www-form-urlencoded` POST `logout_token=…`，并发进行，回调最多等待 5 秒；不重发。200 与 204 视为成功（§2.8），只记 Debug；其他状态码（含 3xx）、连接错误与超时记 Warn（`back-channel logout: delivery failed`，带 client_id 与错误，状态码在错误中），每次失败恰好记这一条，HTTP client 自身不再另记日志。单个 RP 失败不影响其他 RP，也不影响回调页面。到 5 秒等待上界时仍未结束的投递在后台继续，直至其自身的 5 秒上界，并记 Warn `back-channel logout: delivery still running at the wait bound`（带未结束的 client_ids）。日志不含 logout token。
 
 **ID Token `sid`**：会话内签发的 ID Token 带 `sid`，与 logout token 的 `sid` 相同，匿名请求不带。
 

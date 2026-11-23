@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -161,12 +162,7 @@ func TestBackChannelLogoutHttpClientReturnsRedirectsItDoesNotFollow(t *testing.T
 			srv := httptest.NewServer(mux)
 			t.Cleanup(srv.Close)
 			transport := &closeRecordingTransport{next: srv.Client().Transport}
-			client, _ := newTestLogoutHttpClient(&http.Client{
-				Transport: transport,
-				CheckRedirect: func(*http.Request, []*http.Request) error {
-					return http.ErrUseLastResponse
-				},
-			})
+			client, _ := newTestLogoutHttpClient(&http.Client{Transport: transport})
 
 			err := client.Post(srv.URL+"/bc", url.Values{"logout_token": {"token-value"}})
 
@@ -177,6 +173,92 @@ func TestBackChannelLogoutHttpClientReturnsRedirectsItDoesNotFollow(t *testing.T
 		})
 	}
 }
+
+// newRedirectingRelyingParty starts a relying party answering status with a
+// Location on another server, and returns its logout URI and a counter of the
+// posts the redirect target received.
+func newRedirectingRelyingParty(t *testing.T, status int) (string, *atomic.Int32) {
+	t.Helper()
+	var redirectedHits atomic.Int32
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		redirectedHits.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(target.Close)
+	rp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Location", target.URL+"/elsewhere")
+		w.WriteHeader(status)
+	}))
+	t.Cleanup(rp.Close)
+	return rp.URL + "/bc", &redirectedHits
+}
+
+var redirectStatuses = []int{
+	http.StatusMovedPermanently, http.StatusFound, http.StatusSeeOther,
+	http.StatusTemporaryRedirect, http.StatusPermanentRedirect,
+}
+
+func TestBackChannelLogoutHttpClientNeverFollowsRedirectsOfAnInjectedClient(t *testing.T) {
+	for _, status := range redirectStatuses {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			logoutUri, redirectedHits := newRedirectingRelyingParty(t, status)
+			transport := &closeRecordingTransport{next: http.DefaultTransport}
+			jar := &noCookies{}
+			host := &http.Client{Transport: transport, Timeout: 7 * time.Second, Jar: jar} // follows redirects
+			client, logs := newTestLogoutHttpClient(host)
+
+			err := client.Post(logoutUri, url.Values{"logout_token": {"token-value"}})
+
+			require.Error(t, err)
+			require.Contains(t, err.Error(), "status "+strconv.Itoa(status))
+			require.NotContains(t, err.Error(), "token-value")
+			require.Zero(t, redirectedHits.Load(), "the redirect target must not be posted to")
+			require.True(t, transport.closed.Load(), "response body must be closed")
+			require.NotContains(t, logs.String(), "level=ERROR")
+			require.NotContains(t, logs.String(), "level=WARN")
+
+			// The host's client is left as it was; the copy keeps its other fields.
+			require.Nil(t, host.CheckRedirect)
+			require.Same(t, transport, host.Transport)
+			require.Equal(t, 7*time.Second, host.Timeout)
+			require.Same(t, jar, host.Jar)
+			require.NotSame(t, host, client.client)
+			require.Same(t, transport, client.client.Transport)
+			require.Equal(t, 7*time.Second, client.client.Timeout)
+			require.Same(t, jar, client.client.Jar)
+		})
+	}
+}
+
+func TestBackChannelLogoutHttpClientIgnoresTheHostsCheckRedirect(t *testing.T) {
+	for _, status := range redirectStatuses {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			logoutUri, redirectedHits := newRedirectingRelyingParty(t, status)
+			var hostCalls atomic.Int32
+			hostCheckRedirect := func(*http.Request, []*http.Request) error {
+				hostCalls.Add(1)
+				return nil // would follow
+			}
+			host := &http.Client{CheckRedirect: hostCheckRedirect}
+			client, _ := newTestLogoutHttpClient(host)
+
+			err := client.Post(logoutUri, url.Values{"logout_token": {"token-value"}})
+
+			require.Error(t, err)
+			require.Contains(t, err.Error(), "status "+strconv.Itoa(status))
+			require.Zero(t, redirectedHits.Load(), "the redirect target must not be posted to")
+			require.Zero(t, hostCalls.Load(), "the host's CheckRedirect must not be called")
+			require.Equal(t, reflect.ValueOf(hostCheckRedirect).Pointer(), reflect.ValueOf(host.CheckRedirect).Pointer(),
+				"the host's CheckRedirect must be left in place")
+		})
+	}
+}
+
+// noCookies is a cookie jar that stores nothing.
+type noCookies struct{}
+
+func (*noCookies) SetCookies(*url.URL, []*http.Cookie) {}
+func (*noCookies) Cookies(*url.URL) []*http.Cookie     { return nil }
 
 func TestBackChannelLogoutHttpClientDrainsALargeBodyOnlyUpToTheLimit(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -230,11 +312,19 @@ func TestBackChannelLogoutHttpClientReportsTransportErrors(t *testing.T) {
 
 	err := client.Post(target, url.Values{"logout_token": {"token-value"}})
 	require.Error(t, err)
-	require.Contains(t, logs.String(), "level=ERROR")
-	require.Contains(t, logs.String(), "url="+target)
+	require.Contains(t, err.Error(), "post back-channel logout: ")
+	var urlErr *url.Error
+	require.True(t, errors.As(err, &urlErr), "the transport error is wrapped, got %v", err)
+	require.NotContains(t, err.Error(), "token-value")
 
 	err = client.Post("://not a url", url.Values{"logout_token": {"token-value"}})
 	require.Error(t, err)
+	require.Contains(t, err.Error(), "create back-channel logout request: ")
+	require.NotContains(t, err.Error(), "token-value")
+
+	// Failures are returned, not logged: the caller logs them once.
+	require.NotContains(t, logs.String(), "level=ERROR")
+	require.NotContains(t, logs.String(), "level=WARN")
 	require.NotContains(t, logs.String(), "token-value")
 }
 
@@ -338,4 +428,43 @@ func TestBackchannelLogoutDeliveryOverHttpEndsAHangingPost(t *testing.T) {
 	require.Contains(t, logs, `msg="back-channel logout: delivery failed" client_id=rp`)
 	require.Contains(t, logs, "context deadline exceeded")
 	require.NotContains(t, logs, "delivery still running at the wait bound")
+	require.Equal(t, 1, strings.Count(logs, "delivery failed"), "the failure is logged exactly once")
+	require.NotContains(t, logs, "level=ERROR")
+}
+
+func TestBackchannelLogoutDeliveryOverHttpDoesNotFollowRedirects(t *testing.T) {
+	for _, status := range []int{http.StatusTemporaryRedirect, http.StatusPermanentRedirect} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			logoutUri, redirectedHits := newRedirectingRelyingParty(t, status)
+			f := newDeliveryFixture(&services.BackchannelLogoutRequest{ClientId: "rp", LogoutUri: logoutUri, SubjectId: "bob"})
+			host := &http.Client{} // follows redirects by default
+			useRealLogoutHttpClient(f, host)
+
+			f.send(t)
+
+			require.Zero(t, redirectedHits.Load(), "the redirect target must not receive the logout token")
+			require.Nil(t, host.CheckRedirect, "the host's client must not be modified")
+			logs := f.logs.String()
+			require.Equal(t, 1, strings.Count(logs, "delivery failed"), "the failure is logged exactly once")
+			require.Contains(t, logs, `msg="back-channel logout: delivery failed" client_id=rp`)
+			require.Contains(t, logs, "status "+strconv.Itoa(status))
+			require.NotContains(t, logs, "level=ERROR")
+		})
+	}
+}
+
+func TestBackchannelLogoutDeliveryOverHttpLogsARefusedConnectionOnce(t *testing.T) {
+	srv := httptest.NewServer(http.NotFoundHandler())
+	logoutUri := srv.URL + "/bc"
+	srv.Close()
+	f := newDeliveryFixture(&services.BackchannelLogoutRequest{ClientId: "rp", LogoutUri: logoutUri, SubjectId: "bob"})
+	useRealLogoutHttpClient(f, &http.Client{})
+
+	f.send(t)
+
+	logs := f.logs.String()
+	require.Equal(t, 1, strings.Count(logs, "delivery failed"), "the failure is logged exactly once")
+	require.Contains(t, logs, `msg="back-channel logout: delivery failed" client_id=rp`)
+	require.Contains(t, logs, "post back-channel logout: ")
+	require.NotContains(t, logs, "level=ERROR")
 }

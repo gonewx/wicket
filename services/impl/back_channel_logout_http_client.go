@@ -33,7 +33,20 @@ type BackChannelLogoutHttpClient struct {
 }
 
 // NewBackChannelLogoutHttpClient Creates a new instance of BackChannelLogoutHttpClient.
+//
+// A non-nil client is shallow-copied and the copy never follows redirects: a
+// 307/308 would otherwise resend the form carrying the logout token to a
+// location other than the registered logout URI. The copy keeps the client's
+// Transport, Timeout and Jar; its CheckRedirect is replaced (the host's own
+// CheckRedirect is never called), and the host's client is left unmodified.
 func NewBackChannelLogoutHttpClient(logger *slog.Logger, client *http.Client) *BackChannelLogoutHttpClient {
+	if client != nil {
+		copied := *client
+		copied.CheckRedirect = func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		}
+		client = &copied
+	}
 	return &BackChannelLogoutHttpClient{
 		client:  client,
 		logger:  logger,
@@ -45,8 +58,9 @@ func NewBackChannelLogoutHttpClient(logger *slog.Logger, client *http.Client) *B
 // form. Each post is bounded by BackChannelLogoutTimeout, or by the client's own
 // timeout when it is shorter, and the response body is always closed. 200 and
 // 204 (OIDC Back-Channel Logout 1.0 §2.8) are success; any other status,
-// including a redirect the client does not follow, is returned as an error
-// carrying the status code.
+// including every 3xx (redirects are never followed), is returned as an error
+// carrying the status code. Failures are not logged here: the returned error
+// wraps the cause and the caller logs it once.
 func (c *BackChannelLogoutHttpClient) Post(target string, payload url.Values) error {
 	if c == nil || c.client == nil {
 		return errors.New("back-channel logout: no HTTP client configured")
@@ -65,14 +79,12 @@ func (c *BackChannelLogoutHttpClient) Post(target string, payload url.Values) er
 
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, target, strings.NewReader(payload.Encode()))
 	if err != nil {
-		logger.Error("Exception invoking back-channel logout for url", slog.String("err", err.Error()), slog.String("url", target))
 		return fmt.Errorf("create back-channel logout request: %w", err)
 	}
 	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 
 	response, err := c.client.Do(request)
 	if err != nil {
-		logger.Error("Exception invoking back-channel logout for url", slog.String("err", err.Error()), slog.String("url", target))
 		return fmt.Errorf("post back-channel logout: %w", err)
 	}
 	defer func() {
