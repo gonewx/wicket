@@ -95,21 +95,105 @@ func TestMessageCookie_cookieNamesReturnsEveryMatch(t *testing.T) {
 	require.Equal(t, []string{m.cookieFullName("a"), m.cookieFullName("b"), m.cookieFullName("c")}, names)
 }
 
-// The overflow purge keeps the newest CookieMessageThreshold messages before
-// the write, so up to threshold+1 messages exist after it.
-func TestMessageCookie_WritePurgesOverflow(t *testing.T) {
-	m, recorder := newTestMessageCookie(t, 2, map[string]int64{"oldest": 100, "middle": 200, "newest": 300})
-
-	require.NoError(t, m.Write("fresh", models_messages.NewMessageWithCreated("payload-fresh", 400)))
-
-	require.Equal(t, []string{m.cookieFullName("oldest")}, expiredCookieNames(recorder))
-	var written []string
+// survivingCookieNames lists the message cookies left after a response: the
+// request's cookies of the type, minus those the response clears, plus those
+// it sets; the last Set-Cookie of a name decides.
+func survivingCookieNames(requestNames []string, recorder *httptest.ResponseRecorder) []string {
+	alive := map[string]bool{}
+	for _, name := range requestNames {
+		alive[name] = true
+	}
 	for _, cookie := range recorder.Result().Cookies() {
-		if cookie.Name == m.cookieFullName("fresh") {
-			written = append(written, cookie.Name)
+		alive[cookie.Name] = !(cookie.Expires.Equal(time.Unix(0, 0)) || cookie.MaxAge < 0)
+	}
+	var names []string
+	for name, ok := range alive {
+		if ok {
+			names = append(names, name)
 		}
 	}
-	require.Len(t, written, 1)
+	slices.Sort(names)
+	return names
+}
+
+func fullNames(m *MessageCookie[string], ids ...string) []string {
+	var names []string
+	for _, id := range ids {
+		names = append(names, m.cookieFullName(id))
+	}
+	slices.Sort(names)
+	return names
+}
+
+// Writing a message keeps the newest CookieMessageThreshold-1 messages before
+// the write, so at most max(CookieMessageThreshold, 1) messages of the type
+// exist after it (DW-448).
+func TestMessageCookie_WritePurgesOverflow(t *testing.T) {
+	cases := []struct {
+		name      string
+		threshold int
+		created   map[string]int64
+		purged    []string
+		surviving []string
+	}{
+		{
+			name:      "above threshold",
+			threshold: 2,
+			created:   map[string]int64{"oldest": 100, "middle": 200, "newest": 300},
+			purged:    []string{"oldest", "middle"},
+			surviving: []string{"newest", "fresh"},
+		},
+		{
+			name:      "at threshold",
+			threshold: 2,
+			created:   map[string]int64{"a": 100, "b": 200},
+			purged:    []string{"a"},
+			surviving: []string{"b", "fresh"},
+		},
+		{
+			name:      "threshold one",
+			threshold: 1,
+			created:   map[string]int64{"a": 100},
+			purged:    []string{"a"},
+			surviving: []string{"fresh"},
+		},
+		{
+			name:      "threshold minus one existing",
+			threshold: 2,
+			created:   map[string]int64{"a": 100},
+			purged:    nil,
+			surviving: []string{"a", "fresh"},
+		},
+		{
+			name:      "negative threshold",
+			threshold: -1,
+			created:   map[string]int64{"a": 100},
+			purged:    []string{"a"},
+			surviving: []string{"fresh"},
+		},
+		{
+			name:      "threshold zero",
+			threshold: 0,
+			created:   map[string]int64{"a": 100, "b": 200},
+			purged:    []string{"a", "b"},
+			surviving: []string{"fresh"},
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			m, recorder := newTestMessageCookie(t, c.threshold, c.created)
+			requestNames := m.cookieNames()
+
+			require.NoError(t, m.Write("fresh", models_messages.NewMessageWithCreated("payload-fresh", 400)))
+
+			purged := expiredCookieNames(recorder)
+			require.Equal(t, fullNames(m, c.purged...), purged)
+			require.NotContains(t, purged, "other.type.x")
+			surviving := survivingCookieNames(requestNames, recorder)
+			require.Equal(t, fullNames(m, c.surviving...), surviving)
+			require.LessOrEqual(t, len(surviving), max(c.threshold, 1))
+		})
+	}
 }
 
 func TestMessageCookie_WriteBelowThresholdPurgesNothing(t *testing.T) {

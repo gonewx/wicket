@@ -173,11 +173,7 @@ func (m *MessageCookie[T]) clearOverflow() {
 		return rank
 	})
 
-	if toKeep-1 < 0 {
-		toKeep = 0
-	}
-
-	purge := utils.Skip(rankedCookieNames, toKeep)
+	purge := utils.Skip(rankedCookieNames, max(0, toKeep-1))
 	for _, name := range purge {
 		m.logger.Debug("Purging stale cookie:", slog.String("cookieName", name))
 		m.clearByCookieName(name)
