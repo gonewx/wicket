@@ -5,6 +5,8 @@
 package options
 
 import (
+	"time"
+
 	"github.com/gonewx/wicket"
 )
 
@@ -22,6 +24,10 @@ type UserInteractionOptions struct {
 	DeviceVerificationUrl               string
 	DeviceVerificationUserCodeParameter string
 	AllowOriginInReturnUrl              bool
+	// ConsentAnswerLifetime bounds how long a recorded consent answer stays
+	// usable by the authorize callback, measured from the answer's Created
+	// time. A value of zero or less means the answer never expires.
+	ConsentAnswerLifetime time.Duration
 }
 
 func NewUserInteractionOptions() *UserInteractionOptions {

@@ -166,6 +166,7 @@ func newAuthorizeCallbackHandlerFromProvider(p godi.Provider) *handlers.Authoriz
 		godi.GetRequired[*config_options.WicketOptions](p),
 		godi.GetRequired[*slog.Logger](p),
 	)
+	handler.SetClock(godi.GetRequired[services.SystemClock](p))
 	if cfg, ok := godi.Get[*ServerConfig](p); ok && cfg.PushedAuthorizationRequestsEnabled() {
 		handler.SetPushedAuthorizationConsumer(pushedAuthorizationFromProvider(p))
 	}

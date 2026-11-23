@@ -17,10 +17,12 @@ import (
 // Security Profile behind one switch. It does not rewrite the feature
 // options the host declared on ServerConfig: those tightenings are folded
 // into the effective value a getter returns ("declared or profile"), so the
-// order in which the host calls the switches does not matter. Two
+// order in which the host calls the switches does not matter. Three
 // WicketOptions fields are the exception: Freeze sets UseSeeOtherRedirects
 // and EmitIssuerIdentificationResponseParameter to true on the bound
-// options, overriding an explicit false of the host. Features that need host seams
+// options, overriding an explicit false of the host, and sets
+// UserInteraction.ConsentAnswerLifetime to five minutes unless the host set
+// a positive lifetime. Features that need host seams
 // (pushed authorization, DPoP, private_key_jwt, mutual TLS) are not enabled
 // by the profile; Freeze reports every missing one at once.
 
@@ -32,13 +34,19 @@ var highSecurityProfileSigningAlgorithms = []string{"PS256", "ES256"}
 // request_uri lifetime the effective server lifetime must stay below.
 const highSecurityProfileRequestUriLifetimeLimit = validators_impl.HighSecurityProfileRequestUriLifetimeLimit * time.Second
 
+// highSecurityProfileConsentAnswerLifetime is the consent answer lifetime the
+// profile sets when the host set none.
+const highSecurityProfileConsentAnswerLifetime = 5 * time.Minute
+
 // EnableHighSecurityProfile declares the high security profile enabled. It
 // must be called before Freeze. A repeated call has no further effect.
 //
 // While it is enabled, pushed authorization is required of every client,
 // request objects need an asymmetric signature, the client_credentials grant
 // needs client authentication, browser redirects use 303, the authorization
-// response carries iss, and private_key_jwt assertions and DPoP proofs are
+// response carries iss, a consent answer expires five minutes after it was
+// recorded unless the host set a positive UserInteraction.ConsentAnswerLifetime,
+// and private_key_jwt assertions and DPoP proofs are
 // accepted only with PS256 or ES256 among the configured algorithms; it also
 // enables data protection (see EnableDataProtection), with a random key and a
 // warning when the host set none, and it revokes the online refresh tokens
@@ -94,10 +102,14 @@ func (c *ServerConfig) bindHighSecurityProfileOptions(options *config_options.Wi
 }
 
 // applyHighSecurityProfileOptions turns on the protocol options the profile
-// requires: 303 redirects and the iss authorization response parameter.
+// requires: 303 redirects and the iss authorization response parameter. It
+// also bounds the consent answer lifetime when the host left it unbounded.
 func applyHighSecurityProfileOptions(options *config_options.WicketOptions) {
 	options.UseSeeOtherRedirects = true
 	options.EmitIssuerIdentificationResponseParameter = true
+	if options.UserInteraction != nil && options.UserInteraction.ConsentAnswerLifetime <= 0 {
+		options.UserInteraction.ConsentAnswerLifetime = highSecurityProfileConsentAnswerLifetime
+	}
 }
 
 // applyHighSecurityProfileToOptions applies the enabled profile to every
