@@ -35,6 +35,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Security
 
 - A relying party answering a back-channel logout post with 307 or 308 can no longer make wicket resend the form carrying the logout token to a location other than its registered `BackChannelLogoutUri`: when the host injected a client that follows redirects (the Go default), the redirect was followed and a final 200 counted as a successful delivery. Redirects are now never followed (see Changed).
+- The token request validator no longer writes the PKCE code verifier or the stored code challenge to the log. Its two proof key failure records, Error `Unexpected code_verifier: …` (a verifier sent while no proof key is in use) and Error `Transformed code verifier does not match code challenge`, drop the `codeVerifier` and `codeChallenge` attributes; the second keeps `codeChallengeMethod`. Messages and levels are unchanged. Log queries or alerts reading the removed keys need updating, and logs written by earlier versions may hold these values and should be purged.
+- A repository test now type-checks the production code and rejects any `log/slog` call (attribute constructors, `Group`, logger methods, `With`, loose key-value arguments) handed a validator result, validation context or authorization code directly, alone or inside a pointer, slice, array or map, since such containers bypass `slog.LogValuer` and are written out through reflection with the credentials they hold. A `validators/models` type implementing `slog.LogValuer` (the validated request models) stays allowed only when it is itself the argument; a slice or map of those models is rejected too.
 
 ## [0.11.0] - 2026-11-22
 
