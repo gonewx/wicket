@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 
+	config_options "github.com/gonewx/wicket/config/options"
 	"github.com/gonewx/wicket/hosting"
 	"github.com/gonewx/wicket/services"
 	"github.com/gonewx/wicket/storage"
@@ -51,6 +52,14 @@ type ClientRegistrationServices struct {
 	// registration has been deleted. Without it the client configuration
 	// endpoint does not delete registrations.
 	GrantRevoker ClientGrantRevoker
+	// Validation is the host's validation options. Registration and update
+	// refuse a redirect_uris value, client_uri, logo_uri or
+	// backchannel_logout_uri that starts with one of its
+	// InvalidRedirectUriPrefixes. Nil, or options whose list holds no
+	// non-empty prefix (empty, or empty strings only), stand for the default
+	// list of config_options.NewValidationOptions: such a list does not turn
+	// the scheme check off.
+	Validation *config_options.ValidationOptions
 }
 
 // ClientGrantRevoker removes the grants of a client from the stores:

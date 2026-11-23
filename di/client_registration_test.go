@@ -9,12 +9,14 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/gonewx/godi"
 	"github.com/gonewx/wicket"
+	config_options "github.com/gonewx/wicket/config/options"
 	"github.com/gonewx/wicket/hosting"
 	"github.com/gonewx/wicket/storage"
 	storage_memory "github.com/gonewx/wicket/storage/memory"
@@ -195,6 +197,9 @@ func TestClientRegistrationRoute(t *testing.T) {
 		factory := &recordingFactory{}
 		cfg.EnableClientRegistration(factory.build)
 		cfg.Freeze()
+		// The host rewrites the singleton options of the container.
+		hostPrefixes := []string{"com.example.", "javascript:"}
+		godi.GetRequired[*config_options.WicketOptions](root).Validation.InvalidRedirectUriPrefixes = hostPrefixes
 
 		if status := registrationRouteStatus(t, root, http.MethodPost); status != 299 {
 			t.Fatalf("status = %d, want the stub handler's 299", status)
@@ -208,6 +213,9 @@ func TestClientRegistrationRoute(t *testing.T) {
 		}
 		if services.HighSecurityProfileEnabled {
 			t.Fatal("HighSecurityProfileEnabled set without the profile")
+		}
+		if services.Validation == nil || !slices.Equal(services.Validation.InvalidRedirectUriPrefixes, hostPrefixes) {
+			t.Fatalf("Validation = %+v, want the host's prefixes %v", services.Validation, hostPrefixes)
 		}
 		if !strings.HasPrefix(services.BaseUrl, "http://127.0.0.1:") || strings.HasSuffix(services.BaseUrl, "/") {
 			t.Fatalf("BaseUrl = %q, want the request base URL without a trailing slash", services.BaseUrl)

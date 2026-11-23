@@ -55,6 +55,12 @@ type Options struct {
 	// security profile is enabled, all of this is in force whatever the
 	// switch says. An http jwks_uri is then refused at registration even
 	// when clientassertion.Options.AllowInsecureJwksUri is true.
+	//
+	// The scheme prefix check does not depend on this switch: whether it
+	// is on or off, a redirect_uris value, client_uri, logo_uri or
+	// backchannel_logout_uri that starts with one of the host's
+	// WicketOptions.Validation.InvalidRedirectUriPrefixes (the default list
+	// when that list is empty), such as javascript: or data:, is refused.
 	RefusePrivateNetworkUris bool
 }
 

@@ -288,7 +288,7 @@ func (h *handler) updatedRegistration(request metadataRequest, stored *models.Cl
 	if presentedSecret != nil && !holdsSecret(stored.Client, *presentedSecret) {
 		return nil, credentials, invalidMetadata("%s is not the secret of the client", memberClientSecret), nil
 	}
-	registered, refusal := clientFromMetadata(request, h.options, h.services.HighSecurityProfileEnabled)
+	registered, refusal := clientFromMetadata(request, h.options, h.services.HighSecurityProfileEnabled, h.invalidRedirectUriPrefixes())
 	if refusal != nil {
 		return nil, credentials, refusal, nil
 	}

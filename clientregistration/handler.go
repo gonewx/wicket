@@ -11,9 +11,11 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/gonewx/wicket"
+	config_options "github.com/gonewx/wicket/config/options"
 	"github.com/gonewx/wicket/di"
 	"github.com/gonewx/wicket/storage"
 	"github.com/gonewx/wicket/storage/models"
@@ -41,6 +43,19 @@ type handler struct {
 
 func newHandler(services di.ClientRegistrationServices, options Options) *handler {
 	return &handler{services: services, options: options}
+}
+
+// invalidRedirectUriPrefixes returns the URI prefixes registration and
+// update refuse in redirect_uris, client_uri, logo_uri and
+// backchannel_logout_uri: those of the host's validation options, or of the
+// default options when the services carry none or a list without a
+// non-empty prefix (fail closed: such a list never turns the scheme check
+// off).
+func (h *handler) invalidRedirectUriPrefixes() []string {
+	if h.services.Validation == nil || !slices.ContainsFunc(h.services.Validation.InvalidRedirectUriPrefixes, func(prefix string) bool { return prefix != "" }) {
+		return config_options.NewValidationOptions().InvalidRedirectUriPrefixes
+	}
+	return h.services.Validation.InvalidRedirectUriPrefixes
 }
 
 // Process serves the client registration endpoint and, on the same route
@@ -108,7 +123,7 @@ func (h *handler) registerClient(w http.ResponseWriter, r *http.Request) error {
 	if refusal != nil {
 		return h.writeRegistrationError(w, refusal)
 	}
-	registered, refusal := clientFromMetadata(request, h.options, h.services.HighSecurityProfileEnabled)
+	registered, refusal := clientFromMetadata(request, h.options, h.services.HighSecurityProfileEnabled, h.invalidRedirectUriPrefixes())
 	if refusal != nil {
 		return h.writeRegistrationError(w, refusal)
 	}
