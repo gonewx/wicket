@@ -33,7 +33,7 @@ const (
 	secret  = "secret"
 )
 
-func referenceClient(id string) *storage_models.Client {
+func revocationClient(id string) *storage_models.Client {
 	client := storage_models.NewClient()
 	client.ClientId = id
 
@@ -67,7 +67,7 @@ func newRevocationPipeline() *revocationFixture {
 	pipeline.Root.ServerConfig().SetReferenceTokenStore(referenceTokens)
 	refreshTokens := storage_impl.NewRefreshTokenStore()
 	pipeline.Root.ServerConfig().SetRefreshTokenStore(refreshTokens)
-	pipeline.Clients = append(pipeline.Clients, referenceClient(clientA), referenceClient(clientB))
+	pipeline.Clients = append(pipeline.Clients, revocationClient(clientA), revocationClient(clientB))
 
 	resource := storage_models.NewApiResource()
 	resource.Name = "api1"

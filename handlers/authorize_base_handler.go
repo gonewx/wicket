@@ -78,7 +78,8 @@ func (h *authorizeBaseHandler) dispatch(ctx context.Context, validation *validat
 	if err != nil {
 		// A generator failure is surfaced to the client through the authorize
 		// result: safe errors return to the client, everything else renders the
-		// error page. This keeps a failed response from being reported as 501.
+		// error page. This keeps a failed response from reaching the hosting
+		// middleware as an internal server error.
 		return h.pushedErrorResult(ctx, request, err, "")
 	}
 	return results.NewAuthorizeResult(response), nil

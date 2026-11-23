@@ -787,7 +787,16 @@ func NewTokenService(
 	return &TokenService{claims: claims, reference: reference, tokenCreation: tokenCreation, clock: clock, keys: keys, options: options, logger: logger, request: request, confirmation: confirmation}
 }
 
+// CreateAccessToken assembles an access token for request. It requires a
+// non-nil request and ValidatedRequest; ValidatedRequest.Client is optional,
+// and when present its IncludeJwtId is copied onto the token.
 func (s *TokenService) CreateAccessToken(ctx context.Context, request *responses_models.TokenCreationRequest) (*storage_models.Token, error) {
+	if request == nil {
+		return nil, errors.New("create access token: request is required")
+	}
+	if request.ValidatedRequest == nil {
+		return nil, errors.New("create access token: validated request is required")
+	}
 	tokenClaims := []*claims.Claim(nil)
 	if request.Subject != nil {
 		tokenClaims = request.Subject.Claims()
@@ -805,7 +814,7 @@ func (s *TokenService) CreateAccessToken(ctx context.Context, request *responses
 	// validation can coordinate server-side session lifetime. Any session id
 	// carried in from the subject's claims is dropped first so the token never
 	// ends up with more than one, which would serialize as a JSON array.
-	if request.ValidatedRequest != nil && request.ValidatedRequest.SessionId != "" {
+	if request.ValidatedRequest.SessionId != "" {
 		tokenClaims = append(
 			utils.Where(tokenClaims, func(c *claims.Claim) bool { return c.Type != wicket.JwtClaimTypesSessionId }),
 			claims.NewClaim(
@@ -817,7 +826,7 @@ func (s *TokenService) CreateAccessToken(ctx context.Context, request *responses
 	// The token itself names the requesting client and the granted scopes
 	// (RFC 9068 §2.2); any same-typed claims carried in from the subject are
 	// dropped first so each stays single-valued per grant.
-	if request.ValidatedRequest != nil && request.ValidatedRequest.ClientId != "" {
+	if request.ValidatedRequest.ClientId != "" {
 		tokenClaims = append(
 			utils.Where(tokenClaims, func(c *claims.Claim) bool { return c.Type != wicket.JwtClaimTypesClientId }),
 			claims.NewClaim(
@@ -836,19 +845,33 @@ func (s *TokenService) CreateAccessToken(ctx context.Context, request *responses
 		}
 	}
 	token := &storage_models.Token{CreationTime: s.clock.Now(), Type: wicket.TokenTypesAccessToken, Claims: tokenClaims, Audiences: audiences}
-	if request.ValidatedRequest != nil {
-		token.Issuer = request.ValidatedRequest.IssuerName
-		token.Lifetime = request.ValidatedRequest.AccessTokenLifetime
-		// The token names its client and the form that client is configured
-		// to receive, so the serialization step can tell a self-contained
-		// token from one kept server side.
-		token.ClientId = request.ValidatedRequest.ClientId
-		token.AccessTokenType = request.ValidatedRequest.AccessTokenType
+	token.Issuer = request.ValidatedRequest.IssuerName
+	token.Lifetime = request.ValidatedRequest.AccessTokenLifetime
+	// The token names its client and the form that client is configured
+	// to receive, so the serialization step can tell a self-contained
+	// token from one kept server side.
+	token.ClientId = request.ValidatedRequest.ClientId
+	token.AccessTokenType = request.ValidatedRequest.AccessTokenType
+	// The client decides whether its access tokens carry a jwt id; the id
+	// itself is generated when the token is serialized.
+	if request.ValidatedRequest.Client != nil {
+		token.IncludeJwtId = request.ValidatedRequest.Client.IncludeJwtId
 	}
 	return token, nil
 }
 
+// CreateIdentityToken assembles an identity token for request. It requires a
+// non-nil request, ValidatedRequest and ValidatedRequest.Client.
 func (s *TokenService) CreateIdentityToken(ctx context.Context, request *responses_models.TokenCreationRequest) (*storage_models.Token, error) {
+	if request == nil {
+		return nil, errors.New("create identity token: request is required")
+	}
+	if request.ValidatedRequest == nil {
+		return nil, errors.New("create identity token: validated request is required")
+	}
+	if request.ValidatedRequest.Client == nil {
+		return nil, errors.New("create identity token: client is required")
+	}
 	tokenClaims := []*claims.Claim(nil)
 	if request.Subject != nil {
 		tokenClaims = request.Subject.Claims()
@@ -867,9 +890,7 @@ func (s *TokenService) CreateIdentityToken(ctx context.Context, request *respons
 	// An identity token issued within a user session names that session
 	// (OIDC Front-Channel and Back-Channel Logout: sid), so a relying party can
 	// match a later logout notification to it. Anonymous requests carry none.
-	if request.ValidatedRequest != nil {
-		appendClaim(wicket.JwtClaimTypesSessionId, request.ValidatedRequest.SessionId)
-	}
+	appendClaim(wicket.JwtClaimTypesSessionId, request.ValidatedRequest.SessionId)
 	if request.AccessTokenToHash != "" || request.AuthorizationCodeToHash != "" {
 		algorithm, err := s.identitySigningAlgorithm(ctx, request)
 		if err != nil {
@@ -891,17 +912,13 @@ func (s *TokenService) CreateIdentityToken(ctx context.Context, request *respons
 		}
 	}
 	token := &storage_models.Token{CreationTime: s.clock.Now(), Type: wicket.TokenTypesIdentityToken, Claims: tokenClaims}
-	if request.ValidatedRequest != nil {
-		token.Issuer = request.ValidatedRequest.IssuerName
-		// An identity token is addressed to the requesting client (OIDC Core
-		// §2: aud MUST contain the relying party's client_id).
-		if request.ValidatedRequest.ClientId != "" {
-			token.Audiences = []string{request.ValidatedRequest.ClientId}
-		}
-		if request.ValidatedRequest.Client != nil {
-			token.Lifetime = request.ValidatedRequest.Client.IdentityTokenLifetime
-		}
+	token.Issuer = request.ValidatedRequest.IssuerName
+	// An identity token is addressed to the requesting client (OIDC Core
+	// §2: aud MUST contain the relying party's client_id).
+	if request.ValidatedRequest.ClientId != "" {
+		token.Audiences = []string{request.ValidatedRequest.ClientId}
 	}
+	token.Lifetime = request.ValidatedRequest.Client.IdentityTokenLifetime
 	return token, nil
 }
 
