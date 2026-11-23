@@ -62,6 +62,39 @@ func checkRequestObjectsOn(t *testing.T, s *scene) {
 	}
 }
 
+// ---- CIBA request objects ----
+
+const cibaAlgorithms = "backchannel_authentication_request_signing_alg_values_supported"
+
+func checkCibaRequestObjectsOff(t *testing.T, s *scene) {
+	t.Helper()
+	hs256 := s.signedCibaRequest(jwa.HS256(), s.keys.symmetricJwk(t), "sym")
+	stored := s.cibaStored("HS256", s.ciba(hs256))
+	if stored.RequestObject != hs256 || stored.SubjectId != "form-user" || stored.BindingMessage != "from-form" {
+		t.Fatalf("HS256: stored %#v; want the form parameters and the raw object", stored)
+	}
+	s.cibaStored("garbage", s.ciba("garbage"))
+	if value, present := s.discovery()[cibaAlgorithms]; present {
+		t.Fatalf("%s advertised: %v", cibaAlgorithms, value)
+	}
+}
+
+func checkCibaRequestObjectsOn(t *testing.T, s *scene) {
+	t.Helper()
+	rs256 := s.signedCibaRequest(jwa.RS256(), s.keys.rsa, "rsa")
+	stored := s.cibaStored("RS256", s.ciba(rs256))
+	if stored.RequestObject != rs256 || stored.SubjectId != "object-user" || stored.BindingMessage != "from-object" ||
+		!slices.Equal(stored.RequestedScopes, []string{"openid", "profile"}) {
+		t.Fatalf("RS256: stored %#v; want the object's parameters", stored)
+	}
+	s.mustRefuseCiba("HS256", s.ciba(s.signedCibaRequest(jwa.HS256(), s.keys.symmetricJwk(t), "sym")))
+	s.mustRefuseCiba("disguised HMAC under RS256", s.ciba(s.disguisedCibaRequest()))
+	s.mustRefuseCiba("garbage", s.ciba("garbage"))
+	if got := listOf(s.discovery()[cibaAlgorithms]); !slices.Equal(got, asymmetricAlgorithms) {
+		t.Fatalf("%s = %v, want %v", cibaAlgorithms, got, asymmetricAlgorithms)
+	}
+}
+
 // ---- client assertion algorithms ----
 
 func checkAssertionAlgorithms(t *testing.T, s *scene) {
@@ -135,6 +168,7 @@ func checkClientCredentialsOn(t *testing.T, s *scene) {
 func TestDefaultAssemblyKeepsEveryBehavior(t *testing.T) {
 	s := newScene(t, options{})
 	checkRequestObjectsOff(t, s)
+	checkCibaRequestObjectsOff(t, s)
 	checkClientCredentialsOff(t, s)
 	checkAssertionAlgorithms(t, s)
 }
@@ -142,6 +176,7 @@ func TestDefaultAssemblyKeepsEveryBehavior(t *testing.T) {
 func TestAsymmetricRequestObjectsAlone(t *testing.T) {
 	s := newScene(t, options{asymmetricRequestObjects: true})
 	checkRequestObjectsOn(t, s)
+	checkCibaRequestObjectsOn(t, s)
 	checkClientCredentialsOff(t, s)
 	checkAssertionAlgorithms(t, s)
 }
@@ -150,12 +185,14 @@ func TestClientCredentialsAuthenticationAlone(t *testing.T) {
 	s := newScene(t, options{clientCredentials: true})
 	checkClientCredentialsOn(t, s)
 	checkRequestObjectsOff(t, s)
+	checkCibaRequestObjectsOff(t, s)
 	checkAssertionAlgorithms(t, s)
 }
 
 func TestEveryOptionTogether(t *testing.T) {
 	s := newScene(t, options{asymmetricRequestObjects: true, clientCredentials: true})
 	checkRequestObjectsOn(t, s)
+	checkCibaRequestObjectsOn(t, s)
 	checkClientCredentialsOn(t, s)
 	checkAssertionAlgorithms(t, s)
 }

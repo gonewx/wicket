@@ -15,11 +15,14 @@ import (
 )
 
 // RequireAsymmetricRequestObjects declares that request objects (the
-// request and request_uri authorize parameters) are accepted only when
+// request and request_uri authorize parameters, and the request parameter of
+// the CIBA backchannel authentication endpoint) are accepted only when
 // signed with an asymmetric algorithm (RS, PS or ES with SHA-256, -384 or
 // -512); symmetric signatures and keys are refused, and discovery advertises
-// only those algorithms. It must be called before Freeze. A repeated call
-// has no further effect.
+// only those algorithms. A CIBA request object must also carry aud, iss,
+// exp, iat, nbf and jti, and its parameters replace the form parameters
+// (CIBA Core section 7.1.1). It must be called before Freeze. A repeated
+// call has no further effect.
 func (c *ServerConfig) RequireAsymmetricRequestObjects() {
 	if c.frozen {
 		panic("RequireAsymmetricRequestObjects must not be called after Freeze")
@@ -29,7 +32,8 @@ func (c *ServerConfig) RequireAsymmetricRequestObjects() {
 
 // AsymmetricRequestObjectsRequired reports whether request objects require
 // an asymmetric signature: declared so, or the high security profile is
-// enabled.
+// enabled. It covers the authorize request objects and the CIBA request
+// parameter alike.
 func (c *ServerConfig) AsymmetricRequestObjectsRequired() bool {
 	return c != nil && (c.asymmetricRequestObjectsRequired || c.HighSecurityProfileEnabled())
 }
@@ -88,4 +92,20 @@ func jwtRequestValidatorFromProvider(p godi.Provider) validators.JwtRequestValid
 		return inner
 	}
 	return validators_impl.NewAsymmetricRequestObjectValidator(inner)
+}
+
+// withBackchannelAuthenticationRequestObjects wraps the CIBA request
+// validator so that a request object is verified with the asymmetric request
+// object validator and becomes the only source of the request parameters. It
+// returns inner while request objects do not require an asymmetric
+// signature.
+func withBackchannelAuthenticationRequestObjects(p godi.Provider, inner validators.BackchannelAuthenticationRequestValidator) validators.BackchannelAuthenticationRequestValidator {
+	if cfg, ok := godi.Get[*ServerConfig](p); !ok || !cfg.AsymmetricRequestObjectsRequired() {
+		return inner
+	}
+	return validators_impl.NewBackchannelAuthenticationRequestObjectValidator(
+		inner,
+		jwtRequestValidatorFromProvider(p),
+		godi.GetRequired[*config_options.WicketOptions](p),
+	)
 }

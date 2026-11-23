@@ -4,6 +4,9 @@
 package di
 
 import (
+	"context"
+	"net/url"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -11,8 +14,10 @@ import (
 	"github.com/gonewx/godi"
 	"github.com/gonewx/wicket/clientassertion"
 	"github.com/gonewx/wicket/handlers"
+	storage_models "github.com/gonewx/wicket/storage/models"
 	"github.com/gonewx/wicket/validators"
 	validators_impl "github.com/gonewx/wicket/validators/impl"
+	validators_models "github.com/gonewx/wicket/validators/models"
 )
 
 func TestHardeningOptionsAreOffByDefault(t *testing.T) {
@@ -63,6 +68,53 @@ func TestHardeningOptionsDeclaredAfterTheRootIsBuilt(t *testing.T) {
 		if name != "token" && strings.Contains(held, "ClientCredentialsAuthentication") {
 			t.Fatalf("%s handler holds %s", name, held)
 		}
+	}
+}
+
+// hostCIBAValidator stands in for a CIBA request validator a host provides.
+type hostCIBAValidator struct{}
+
+func (hostCIBAValidator) Validate(context.Context, url.Values, *storage_models.Client) *validators_models.BackchannelAuthenticationRequestValidationResult {
+	return nil
+}
+
+// hostCIBAProvider resolves the CIBA request validator to the host's and
+// everything else from the root.
+type hostCIBAProvider struct {
+	godi.Provider
+	host validators.BackchannelAuthenticationRequestValidator
+}
+
+func (p hostCIBAProvider) GetService(t reflect.Type) any {
+	if t == reflect.TypeFor[validators.BackchannelAuthenticationRequestValidator]() {
+		return p.host
+	}
+	return p.Provider.GetService(t)
+}
+
+func TestAsymmetricRequestObjectsWrapAHostCIBAValidator(t *testing.T) {
+	root, cfg := newAssertionRoot(t)
+	cfg.RequireAsymmetricRequestObjects()
+	cfg.Freeze()
+
+	host := &hostCIBAValidator{}
+	provider := hostCIBAProvider{Provider: root, host: host}
+	if godi.GetRequired[validators.BackchannelAuthenticationRequestValidator](provider) != host {
+		t.Fatal("the provider does not yield the host validator")
+	}
+	handler := newBackchannelAuthenticationHandlerFromProvider(provider)
+	if got := heldValidatorType(handler, "requestValidator"); got != "*impl.BackchannelAuthenticationRequestObjectValidator" {
+		t.Fatalf("CIBA handler holds %s, want the request object decorator", got)
+	}
+	held := reflect.ValueOf(handler).Elem().FieldByName("requestValidator")
+	decorator := reflect.NewAt(held.Type(), held.Addr().UnsafePointer()).Elem().Interface().(*validators_impl.BackchannelAuthenticationRequestObjectValidator)
+	if decorator.Inner() != host {
+		t.Fatalf("decorator wraps %T, want the host validator", decorator.Inner())
+	}
+
+	// The default assembly is wrapped the same way.
+	if got := heldValidatorType(godi.GetRequired[*handlers.BackchannelAuthenticationHandler](root), "requestValidator"); got != "*impl.BackchannelAuthenticationRequestObjectValidator" {
+		t.Fatalf("default CIBA handler holds %s", got)
 	}
 }
 

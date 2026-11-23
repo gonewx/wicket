@@ -282,7 +282,7 @@ func newCheckSessionHandlerFromProvider(p godi.Provider) *handlers.CheckSessionH
 func newBackchannelAuthenticationHandlerFromProvider(p godi.Provider) *handlers.BackchannelAuthenticationHandler {
 	return handlers.NewBackchannelAuthenticationHandlerWithOptions(
 		clientAuthenticatorFromProvider(p),
-		godi.GetRequired[validators.BackchannelAuthenticationRequestValidator](p),
+		withBackchannelAuthenticationRequestObjects(p, godi.GetRequired[validators.BackchannelAuthenticationRequestValidator](p)),
 		godi.GetRequired[*config_options.WicketOptions](p),
 	)
 }
