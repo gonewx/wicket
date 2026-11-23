@@ -53,9 +53,10 @@ func (c *ServerConfig) AllowInMemoryReplayRegistryFallback() {
 }
 
 // enableReplayDependentFeature records that a feature depending on the replay
-// registry is enabled: "private_key_jwt" or "dpop". The record keeps
-// first-enabled order and holds each name once; the seam is required exactly
-// when the record is non-empty.
+// registry is enabled: "private_key_jwt", "dpop" or "ciba_request_object"
+// (the jti replay check of CIBA request objects, recorded by Freeze). The
+// record keeps first-enabled order and holds each name once; the seam is
+// required exactly when the record is non-empty.
 func (c *ServerConfig) enableReplayDependentFeature(name string) {
 	if c.replayDependentFeatureEnabled(name) {
 		return

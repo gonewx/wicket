@@ -9,6 +9,7 @@ import (
 
 	"github.com/gonewx/godi"
 	config_options "github.com/gonewx/wicket/config/options"
+	"github.com/gonewx/wicket/replay"
 	"github.com/gonewx/wicket/services"
 	"github.com/gonewx/wicket/validators"
 	validators_impl "github.com/gonewx/wicket/validators/impl"
@@ -98,14 +99,24 @@ func jwtRequestValidatorFromProvider(p godi.Provider) validators.JwtRequestValid
 // validator so that a request object is verified with the asymmetric request
 // object validator and becomes the only source of the request parameters. It
 // returns inner while request objects do not require an asymmetric
-// signature.
+// signature. The decorator rejects a replayed jti while Freeze recorded the
+// CIBA request object replay check (see enableCIBARequestObjectReplay).
 func withBackchannelAuthenticationRequestObjects(p godi.Provider, inner validators.BackchannelAuthenticationRequestValidator) validators.BackchannelAuthenticationRequestValidator {
-	if cfg, ok := godi.Get[*ServerConfig](p); !ok || !cfg.AsymmetricRequestObjectsRequired() {
+	cfg, ok := godi.Get[*ServerConfig](p)
+	if !ok || !cfg.AsymmetricRequestObjectsRequired() {
 		return inner
 	}
-	return validators_impl.NewBackchannelAuthenticationRequestObjectValidator(
+	decorator := validators_impl.NewBackchannelAuthenticationRequestObjectValidator(
 		inner,
 		jwtRequestValidatorFromProvider(p),
 		godi.GetRequired[*config_options.WicketOptions](p),
 	)
+	if cfg.replayDependentFeatureEnabled(cibaRequestObjectFeatureName) {
+		decorator.SetReplayRegistry(
+			godi.GetRequired[replay.Registry](p),
+			godi.GetRequired[services.SystemClock](p),
+			godi.GetRequired[*slog.Logger](p),
+		)
+	}
+	return decorator
 }

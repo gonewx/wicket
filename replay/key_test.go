@@ -160,9 +160,34 @@ func TestPurposeValues(t *testing.T) {
 	if replay.PurposeDPoPProof() != replay.PurposeDPoPProof() {
 		t.Fatal("PurposeDPoPProof() is not equal to itself across calls")
 	}
+	if replay.PurposeCIBARequestObject() != replay.PurposeCIBARequestObject() {
+		t.Fatal("PurposeCIBARequestObject() is not equal to itself across calls")
+	}
+	if replay.PurposeCIBARequestObject() == replay.PurposeClientAssertion() || replay.PurposeCIBARequestObject() == replay.PurposeDPoPProof() {
+		t.Fatal("PurposeCIBARequestObject() equals another purpose")
+	}
 	var zero replay.Purpose
-	if zero == replay.PurposeClientAssertion() || zero == replay.PurposeDPoPProof() {
+	if zero == replay.PurposeClientAssertion() || zero == replay.PurposeDPoPProof() || zero == replay.PurposeCIBARequestObject() {
 		t.Fatal("the zero Purpose equals a defined purpose")
+	}
+}
+
+func TestPurposeKeysAreDistinct(t *testing.T) {
+	purposes := []replay.Purpose{replay.PurposeClientAssertion(), replay.PurposeDPoPProof(), replay.PurposeCIBARequestObject()}
+	keys := make([]string, len(purposes))
+	for i, purpose := range purposes {
+		key, err := replay.Key(purpose, "client-a", "jti-1")
+		if err != nil {
+			t.Fatalf("Key(purpose %d): %v", i, err)
+		}
+		keys[i] = key
+	}
+	for i := range keys {
+		for j := i + 1; j < len(keys); j++ {
+			if keys[i] == keys[j] {
+				t.Fatalf("purposes %d and %d derive the same key", i, j)
+			}
+		}
 	}
 }
 

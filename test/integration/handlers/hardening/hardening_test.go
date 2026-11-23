@@ -77,6 +77,15 @@ func checkCibaRequestObjectsOff(t *testing.T, s *scene) {
 	if value, present := s.discovery()[cibaAlgorithms]; present {
 		t.Fatalf("%s advertised: %v", cibaAlgorithms, value)
 	}
+	// Without the option a request object is not checked for replay, and
+	// RequireRequestObject does not apply to CIBA.
+	rs256 := s.signedCibaRequest(jwa.RS256(), s.keys.rsa, "rsa")
+	s.cibaStored("RS256 first", s.ciba(rs256))
+	s.cibaStored("RS256 again", s.ciba(rs256))
+	flagged := s.cibaStored("flagged client without request", s.cibaOf(flaggedCibaClientId, ""))
+	if flagged.SubjectId != "form-user" || flagged.RequestObject != "" {
+		t.Fatalf("flagged client without request: stored %#v", flagged)
+	}
 }
 
 func checkCibaRequestObjectsOn(t *testing.T, s *scene) {
@@ -92,6 +101,41 @@ func checkCibaRequestObjectsOn(t *testing.T, s *scene) {
 	s.mustRefuseCiba("garbage", s.ciba("garbage"))
 	if got := listOf(s.discovery()[cibaAlgorithms]); !slices.Equal(got, asymmetricAlgorithms) {
 		t.Fatalf("%s = %v, want %v", cibaAlgorithms, got, asymmetricAlgorithms)
+	}
+	checkCibaReplayRefused(t, s)
+	checkCibaRequestObjectRequired(t, s)
+}
+
+// checkCibaReplayRefused submits one signed CIBA object twice: the second
+// submission is refused before anything is stored.
+func checkCibaReplayRefused(t *testing.T, s *scene) {
+	t.Helper()
+	s.drainCibaRequests()
+	before := s.registry.registers.Load()
+	replayed := s.signedCibaRequest(jwa.RS256(), s.keys.rsa, "rsa")
+	s.cibaStored("first submission", s.ciba(replayed))
+	s.mustRefuseCiba("replayed object", s.ciba(replayed))
+	if stored := s.drainCibaRequests(); stored != 1 {
+		t.Fatalf("replay: %d requests stored, want 1", stored)
+	}
+	if registers := s.registry.registers.Load() - before; registers != 2 {
+		t.Fatalf("replay: %d registrations, want 2", registers)
+	}
+	s.cibaStored("fresh jti", s.ciba(s.signedCibaRequest(jwa.RS256(), s.keys.rsa, "rsa")))
+}
+
+// checkCibaRequestObjectRequired posts the requests of a client that sets
+// RequireRequestObject.
+func checkCibaRequestObjectRequired(t *testing.T, s *scene) {
+	t.Helper()
+	s.drainCibaRequests()
+	s.mustRefuseCiba("flagged client without request", s.cibaOf(flaggedCibaClientId, ""))
+	if stored := s.drainCibaRequests(); stored != 0 {
+		t.Fatalf("flagged client without request: %d requests stored", stored)
+	}
+	stored := s.cibaStored("flagged client with request", s.cibaOf(flaggedCibaClientId, s.signedCibaRequestOf(flaggedCibaClientId, jwa.RS256(), s.keys.rsa, "rsa")))
+	if stored.SubjectId != "object-user" {
+		t.Fatalf("flagged client with request: stored %#v; want the object's parameters", stored)
 	}
 }
 

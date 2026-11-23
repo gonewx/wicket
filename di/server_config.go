@@ -339,6 +339,7 @@ func (c *ServerConfig) Freeze() {
 	c.requirePrivateKeyJwtOptions()
 	c.requireDPoPOptions()
 	c.requireDPoPNonceKeySeam()
+	c.enableCIBARequestObjectReplay()
 	c.requireReplayRegistrySeam()
 	c.requireClientStoreSeam()
 	c.requireClientInitiateLoginUris()

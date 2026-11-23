@@ -6,6 +6,7 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/gonewx/wicket"
 	storage_models "github.com/gonewx/wicket/storage/models"
+	"github.com/gonewx/wicket/validators"
 	validators_models "github.com/gonewx/wicket/validators/models"
 )
 
@@ -102,5 +104,42 @@ func TestBackchannelAuthenticationHandlerProcessTable(t *testing.T) {
 				t.Fatalf("response = %#v", body)
 			}
 		})
+	}
+}
+
+// A replay registry failure reported by the request validator is answered
+// with the fixed server error; the text of the wrapped error, which may carry
+// the registry key, never reaches the response.
+func TestBackchannelAuthenticationHandlerReplayRegistryUnavailable(t *testing.T) {
+	t.Parallel()
+
+	client := storage_models.NewClient()
+	client.ClientId = "client"
+	clientResult := validators_models.NewClientSecretValidationResult()
+	clientResult.Client = client
+	failure := fmt.Errorf("%w: registry key secret-key-text", validators.ErrRequestObjectReplayUnavailable)
+
+	handler := NewBackchannelAuthenticationHandler(
+		cibaHandlerClientValidator{result: clientResult},
+		cibaHandlerRequestValidator{result: validators_models.NewBackchannelAuthenticationRequestValidationError(failure, "")},
+	)
+	req := httptest.NewRequest(http.MethodPost, "/connect/ciba", nil)
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	rec := httptest.NewRecorder()
+
+	if err := handler.Process(rec, req); err != nil {
+		t.Fatalf("process: %v", err)
+	}
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500", rec.Code)
+	}
+	if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("Cache-Control = %q, want no-store", got)
+	}
+	if got := rec.Header().Get("Content-Type"); got != "text/plain; charset=utf-8" {
+		t.Fatalf("Content-Type = %q", got)
+	}
+	if got := rec.Body.String(); got != "Internal Server Error\n" {
+		t.Fatalf("body = %q", got)
 	}
 }
