@@ -5,10 +5,13 @@ package handlers
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/url"
 
+	"github.com/gonewx/wicket"
 	"github.com/gonewx/wicket/handlers/results"
 	"github.com/gonewx/wicket/models/messages"
 	"github.com/gonewx/wicket/responses"
@@ -55,6 +58,9 @@ func (h *authorizeBaseHandler) validate(ctx context.Context, values url.Values, 
 // authorize_pushed_consumption.go.
 func (h *authorizeBaseHandler) dispatch(ctx context.Context, validation *validators_models.AuthorizeRequestValidationResult, consent *messages.ConsentResponse) (endpointResult, error) {
 	if validation.Error != nil {
+		if err := validationFailure(validation); err != nil {
+			return nil, err
+		}
 		return h.pushedErrorResult(ctx, validation.ValidatedRequest, validation.Error, validation.Description)
 	}
 
@@ -83,6 +89,20 @@ func (h *authorizeBaseHandler) dispatch(ctx context.Context, validation *validat
 		return h.pushedErrorResult(ctx, request, err, "")
 	}
 	return results.NewAuthorizeResult(response), nil
+}
+
+// validationFailure reports a validation result that failed on server
+// infrastructure (server_error) as a Process error, so the hosting middleware
+// answers it with its fixed 500 response instead of a protocol error, and the
+// pushed authorization request it came from is not consumed. The error names
+// only the protocol code: a client load failure is logged by the validator
+// with its detail, any other server_error result reaches the middleware log
+// only as this error.
+func validationFailure(validation *validators_models.AuthorizeRequestValidationResult) error {
+	if validation != nil && errors.Is(validation.Error, wicket.AuthorizeErrorsServerError) {
+		return fmt.Errorf("authorize request validation failed: %w", wicket.AuthorizeErrorsServerError)
+	}
+	return nil
 }
 
 // errorResult wraps a protocol error in an authorize result. For an OpenID

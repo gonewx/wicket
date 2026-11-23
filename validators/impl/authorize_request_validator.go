@@ -164,6 +164,12 @@ func (v *AuthorizeRequestValidator) loadClient(ctx context.Context, request *val
 
 	// check for valid client
 	client, err := extensions.FindEnabledClientById(ctx, v.clients, clientId)
+	if err != nil && !extensions.IsClientRejected(err) {
+		// A client store failure is not an unknown client: it is answered as
+		// a server error and its detail stays in the server log.
+		v.logger.Error("Client store failed while loading client", slog.String("clientId", clientId), slog.String("error", err.Error()))
+		return invalid(request, wicket.AuthorizeErrorsServerError, "")
+	}
 	if err != nil || client == nil {
 		v.logger.Error("Unknown client or not enabled", slog.String("clientId", clientId))
 		return invalid(request, wicket.AuthorizeErrorsUnauthorizedClient, "Unknown client or client not enabled")
