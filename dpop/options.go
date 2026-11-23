@@ -45,11 +45,16 @@ type Options struct {
 	// ProofLifetime is how long after its iat a proof is accepted.
 	ProofLifetime time.Duration
 	// ClockSkew is the tolerated clock difference when iat or a server
-	// nonce is judged.
+	// nonce is judged. Zero takes the 60 second default like every other
+	// zero field, so a strict zero tolerance cannot be configured; the
+	// smallest tolerance is one nanosecond.
 	ClockSkew time.Duration
-	// RequireNonce makes the token endpoint demand a server nonce in every
-	// proof (RFC 9449 section 8). It is off by default; once on, the host
-	// has to inject the nonce key source.
+	// RequireNonce makes the token, pushed authorization request and
+	// userinfo endpoints demand a server nonce in every proof (RFC 9449
+	// section 8); the three share one nonce surface. It is off by default;
+	// once on, the host has to inject the nonce key source. The verifier
+	// only reads the nonce claim of a proof while it is set, so the
+	// handlers' SetDPoPNonces panics on options without it.
 	RequireNonce bool
 	// NonceLifetime is how long after it was issued a server nonce is
 	// accepted. It only matters while RequireNonce is set.

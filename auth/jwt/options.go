@@ -107,6 +107,12 @@ type Options struct {
 	// NewDPoPValidation; nil disables DPoP validation. While it is set, a
 	// token produced by a custom SecurityTokenValidator (any SecurityToken
 	// other than the built-in handler's) fails authentication.
+	//
+	// A token supplied by the MessageReceived event excludes the DPoP
+	// scheme: it counts as a bearer token, the Authorization header is not
+	// read, so no DPoP proof is checked and a DPoP bound token supplied
+	// that way is refused. Hosts using DPoP should not supply tokens from
+	// MessageReceived.
 	DPoP *DPoPValidation
 }
 

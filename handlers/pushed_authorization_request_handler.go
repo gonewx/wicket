@@ -107,10 +107,14 @@ func (h *PushedAuthorizationRequestHandler) SetDPoPExternalBaseUrl(base string) 
 // 8) in every DPoP proof, issued and checked by sealer on the surface the
 // token endpoint uses, so the nonces of either endpoint are accepted by the
 // other. Every response to a push carrying a DPoP header then carries a
-// fresh nonce in the DPoP-Nonce header. It must follow SetDPoP.
+// fresh nonce in the DPoP-Nonce header. It must follow SetDPoP, whose
+// options have to set RequireNonce; it panics otherwise.
 func (h *PushedAuthorizationRequestHandler) SetDPoPNonces(sealer *dpop.NonceSealer) {
 	if h.dpop == nil {
 		panic("SetDPoPNonces requires SetDPoP")
+	}
+	if !h.dpop.options.RequireNonce {
+		panic(dpopNoncesWithoutRequireNonce)
 	}
 	h.dpop.nonces = sealer
 }

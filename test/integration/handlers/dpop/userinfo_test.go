@@ -320,21 +320,143 @@ func TestUserInfoRegistryFailureIsAServerError(t *testing.T) {
 	require.NotContains(t, r.body, subjectId)
 }
 
-func TestUserInfoIgnoresServerNonces(t *testing.T) {
+// challengeUseNonce is the challenge answering a userinfo proof without an
+// accepted server nonce.
+const challengeUseNonce = `DPoP error="use_dpop_nonce", error_description="DPoP proof must carry the server nonce", algs="ES256 PS256"`
+
+// requireUserInfoUseNonce asserts the use_dpop_nonce challenge and returns
+// the fresh nonce it carries.
+func requireUserInfoUseNonce(t *testing.T, name string, r reply) string {
+	t.Helper()
+	requireChallenge(t, name, r, http.StatusUnauthorized, challengeUseNonce)
+	nonce := r.header.Get(wicket.DPoPNonceHeaderName)
+	require.NotEmptyf(t, nonce, "%s: no DPoP-Nonce header", name)
+	return nonce
+}
+
+// nonceCall presents the token stored under handle with the DPoP scheme and
+// a proof of key carrying extra.
+func (s *scene) nonceCall(key proofKey, handle string, extra map[string]any) reply {
+	s.t.Helper()
+	return s.userInfo(userInfoRequest{
+		authorization: "DPoP " + handle, proofs: []string{s.userInfoProof(key, handle, proofSpec{extra: extra})},
+	})
+}
+
+func TestUserInfoServerNonceChallengeAndRetry(t *testing.T) {
 	keys := nonceKeys(t, nonceKey("k1", 1))
 	s := newScene(t, sceneOptions{enable: true, nonceKeys: keys})
 	key := newProofKey(t)
 	s.storeUserInfoReference("nonce-bound", time.Now(), map[string]any{"jkt": key.thumbprint()})
-	call := func(extra map[string]any) reply {
-		return s.userInfo(userInfoRequest{
-			authorization: "DPoP nonce-bound", proofs: []string{s.userInfoProof(key, "nonce-bound", proofSpec{extra: extra})},
-		})
+
+	// A proof without a nonce is challenged; its identifier is not
+	// registered.
+	before := s.registry.registers.Load()
+	nonce := requireUserInfoUseNonce(t, "no nonce", s.nonceCall(key, "nonce-bound", nil))
+	require.Equal(t, before, s.registry.registers.Load(), "a challenged proof was registered")
+
+	// The retry with the nonce succeeds, without a nonce in the response.
+	r := s.nonceCall(key, "nonce-bound", map[string]any{"nonce": nonce})
+	requireUserInfo(t, "retry", r)
+	require.Empty(t, r.header.Get(wicket.DPoPNonceHeaderName))
+	require.Equal(t, before+1, s.registry.registers.Load())
+
+	// A refused nonce is challenged with a fresh one.
+	surface := s.surface()
+	for name, refused := range map[string]string{
+		"expired":     s.nonceIssuedBy(keys, surface, time.Now().Add(-10*time.Minute)),
+		"forged":      s.nonceIssuedBy(nonceKeys(t, nonceKey("k1", 2)), surface, time.Now()),
+		"not a nonce": "garbage",
+	} {
+		fresh := requireUserInfoUseNonce(t, name, s.nonceCall(key, "nonce-bound", map[string]any{"nonce": refused}))
+		require.NotEqualf(t, refused, fresh, "%s", name)
 	}
 
-	requireUserInfo(t, "no nonce", call(nil))
-	requireUserInfo(t, "any nonce", call(map[string]any{"nonce": "not-a-server-nonce"}))
-	requireChallenge(t, "empty nonce", call(map[string]any{"nonce": ""}), http.StatusUnauthorized, challengeInvalidProof)
-	requireChallenge(t, "numeric nonce", call(map[string]any{"nonce": 12}), http.StatusUnauthorized, challengeInvalidProof)
+	// A nonce of an invalid format makes the proof invalid; the proof
+	// checks precede the nonce, so no nonce is sent.
+	for name, malformed := range map[string]any{"empty nonce": "", "numeric nonce": 12} {
+		r := s.nonceCall(key, "nonce-bound", map[string]any{"nonce": malformed})
+		requireChallenge(t, name, r, http.StatusUnauthorized, challengeInvalidProof)
+		require.Emptyf(t, r.header.Get(wicket.DPoPNonceHeaderName), "%s", name)
+	}
+	r = s.userInfo(userInfoRequest{authorization: "DPoP nonce-bound", proofs: []string{
+		s.userInfoProof(key, "nonce-bound", proofSpec{htm: http.MethodPost, extra: map[string]any{"nonce": nonce}}),
+	}})
+	requireChallenge(t, "wrong htm", r, http.StatusUnauthorized, challengeInvalidProof)
+	require.Empty(t, r.header.Get(wicket.DPoPNonceHeaderName))
+
+	// A malformed authorization header is refused before any nonce.
+	r = s.userInfo(userInfoRequest{authorization: "DPoP", proofs: []string{s.userInfoProof(key, "nonce-bound", proofSpec{})}})
+	requireChallenge(t, "scheme without token", r, http.StatusBadRequest, challengeInvalidRequest)
+	require.Empty(t, r.header.Get(wicket.DPoPNonceHeaderName))
+}
+
+func TestUserInfoServerNoncesSharedWithTheTokenEndpoint(t *testing.T) {
+	s := newScene(t, sceneOptions{enable: true, nonceKeys: nonceKeys(t, nonceKey("k1", 1))})
+	key := newProofKey(t)
+
+	// A nonce from the token endpoint obtains a token and serves userinfo.
+	tokenNonce := requireUseNonce(t, "token without nonce", s.token(passwordRequest(secretClientId), s.proof(key, proofSpec{})))
+	issued := s.token(passwordRequest(secretClientId), s.proof(key, withNonce(tokenNonce)))
+	token := requireRealToken(t, "token with nonce", s, issued, key)
+	requireUserInfo(t, "userinfo with the token endpoint's nonce", s.nonceCall(key, token, map[string]any{"nonce": tokenNonce}))
+
+	// A nonce from a userinfo challenge serves the token endpoint.
+	userInfoNonce := requireUserInfoUseNonce(t, "userinfo without nonce", s.nonceCall(key, token, nil))
+	requireRealToken(t, "token with the userinfo nonce", s,
+		s.token(passwordRequest(secretClientId), s.proof(key, withNonce(userInfoNonce))), key)
+}
+
+func TestUserInfoRefusesResourceServerNonces(t *testing.T) {
+	// The authorization server and the resource share one nonce key source;
+	// the surfaces alone keep their nonces apart.
+	keys := nonceKeys(t, nonceKey("k1", 1))
+	s := newScene(t, sceneOptions{enable: true, nonceKeys: keys})
+	rs := newResourceServer(s, resourceOptions{nonceKeys: keys})
+	key := newProofKey(t)
+	s.storeUserInfoReference("nonce-resource", time.Now(), map[string]any{"jkt": key.thumbprint()})
+
+	challenged := rs.get("nonce-resource", rs.proof(key, "nonce-resource", proofSpec{}), false)
+	requireResourceChallenge(t, "resource without nonce", challenged, resourceUseNonce)
+	resourceNonce := challenged.header.Get(wicket.DPoPNonceHeaderName)
+	require.NotEmpty(t, resourceNonce)
+
+	fresh := requireUserInfoUseNonce(t, "resource nonce at userinfo", s.nonceCall(key, "nonce-resource", map[string]any{"nonce": resourceNonce}))
+	require.NotEqual(t, resourceNonce, fresh)
+	requireUserInfo(t, "server nonce at userinfo", s.nonceCall(key, "nonce-resource", map[string]any{"nonce": fresh}))
+}
+
+func TestUserInfoServerNonceKeySourceFailureIsAServerError(t *testing.T) {
+	source := &switchingNonceKeys{keys: nonceKeys(t, nonceKey("k1", 1))}
+	s := newScene(t, sceneOptions{enable: true, nonceKeys: source})
+	key := newProofKey(t)
+	s.storeUserInfoReference("nonce-failure", time.Now(), map[string]any{"jkt": key.thumbprint()})
+
+	// A well-formed nonce issued while the keys still work reaches the key
+	// read of the check, not only the format checks before it.
+	nonce := requireUserInfoUseNonce(t, "setup", s.nonceCall(key, "nonce-failure", nil))
+	source.broken.Store(true)
+	for name, extra := range map[string]map[string]any{"without nonce": nil, "with nonce": {"nonce": nonce}} {
+		r := s.nonceCall(key, "nonce-failure", extra)
+		requireFixedServerError(t, name, r)
+		require.Emptyf(t, r.header.Get(wicket.DPoPNonceHeaderName), "%s", name)
+		require.NotContainsf(t, r.body, subjectId, "%s", name)
+	}
+	require.Zero(t, s.registry.registers.Load())
+}
+
+func TestUserInfoWithoutATokenOffersBothSchemes(t *testing.T) {
+	enabled := newScene(t, sceneOptions{enable: true})
+	r := enabled.userInfo(userInfoRequest{})
+	require.Equal(t, http.StatusUnauthorized, r.status, r.body)
+	require.Equal(t, []string{`Bearer realm="wicket", error="invalid_token"`, `DPoP algs="ES256 PS256"`}, r.header.Values("WWW-Authenticate"))
+	require.Equal(t, []string{"no-store", "no-cache", "max-age=0"}, r.header.Values("Cache-Control"))
+	require.Empty(t, r.body)
+
+	disabled := newScene(t, sceneOptions{})
+	r = disabled.userInfo(userInfoRequest{})
+	require.Equal(t, http.StatusUnauthorized, r.status, r.body)
+	require.Equal(t, []string{`Bearer realm="wicket", error="invalid_token"`}, r.header.Values("WWW-Authenticate"))
 }
 
 func TestUserInfoWithoutDPoP(t *testing.T) {
