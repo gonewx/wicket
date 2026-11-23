@@ -6,6 +6,7 @@ package core
 
 import (
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -85,6 +86,13 @@ func (h *RemoteHandler[T]) HandleRequest() (bool, error) {
 	var err error
 	var properties *auth.Properties
 	authResult, err := h.remoteOverride.HandleRemoteAuthenticate()
+	// An AccessDenied event error fails the external login leg like the other
+	// remote events: it is returned as is, never wrapped as an invalid return
+	// state nor handed to the RemoteFailure event.
+	var eventErr *remoteEventError
+	if errors.As(err, &eventErr) {
+		return eventErr.committed, err
+	}
 	if err != nil || authResult == nil {
 		if err != nil {
 			// 保留 HandleRemoteAuthenticate 返回的真实失败原因（例如后端换取 token
@@ -123,7 +131,11 @@ func (h *RemoteHandler[T]) HandleRequest() (bool, error) {
 		tracker := &responseCommitTracker{ResponseWriter: h.Response()}
 		errorContext := authevents.NewRemoteFailureContext(h.Request(), tracker, h.Scheme, h.Options, err)
 		errorContext.Properties = properties
-		_ = h.Events().RemoteFailure(errorContext)
+		if eventErr := h.Events().RemoteFailure(errorContext); eventErr != nil {
+			// An event error fails the leg whatever Result says; a response the
+			// event already wrote must not be written over.
+			return tracker.committed, fmt.Errorf("An error was returned from the RemoteFailure event. %w (remote failure: %w)", eventErr, err)
+		}
 
 		if tracker.committed && (errorContext.Result == nil || !errorContext.Result.Handled) {
 			// The response is already written, so neither the middleware's
@@ -168,8 +180,11 @@ func (h *RemoteHandler[T]) HandleRequest() (bool, error) {
 		return false, fmt.Errorf("No authentication ticket is available. %w", wicket.InvalidOperationException)
 	}
 
-	// We have a ticket if we get here
-	ticketContext := authevents.NewTicketReceivedContext(h.Request(), h.Response(), h.Scheme, h.Options, ticket)
+	// We have a ticket if we get here. As for RemoteFailure, only the writer
+	// handed to the event is tracked; the sign-in and redirect below write to
+	// h.Response() directly.
+	ticketTracker := &responseCommitTracker{ResponseWriter: h.Response()}
+	ticketContext := authevents.NewTicketReceivedContext(h.Request(), ticketTracker, h.Scheme, h.Options, ticket)
 
 	returnUri := ticket.Properties.RedirectUri()
 
@@ -182,7 +197,20 @@ func (h *RemoteHandler[T]) HandleRequest() (bool, error) {
 	// Mark which provider produced this identity so we can cross-check later in HandleAuthenticateAsync
 	ticket.Properties.Items[AuthSchemeKey] = h.Scheme.Name
 
-	_ = h.Events().TicketReceived(ticketContext)
+	if eventErr := h.Events().TicketReceived(ticketContext); eventErr != nil {
+		return ticketTracker.committed, fmt.Errorf("An error was returned from the TicketReceived event. %w", eventErr)
+	}
+
+	if ticketTracker.committed && (ticketContext.Result == nil || !ticketContext.Result.Handled) {
+		// The event wrote a response without marking the result Handled: the
+		// response is final, so neither sign in nor redirect over it.
+		attrs := []any{slog.String("scheme", h.Scheme.Name)}
+		if ticketContext.Result != nil && ticketContext.Result.Failure != nil {
+			attrs = append(attrs, slog.String("failure", ticketContext.Result.Failure.Error()))
+		}
+		h.Logger.Warn("The TicketReceived event wrote a response without marking the result Handled; treating the request as handled.", attrs...)
+		return true, nil
+	}
 
 	if ticketContext.Result != nil {
 		if ticketContext.Result.Handled {
@@ -365,10 +393,20 @@ func (h *RemoteHandler[T]) ValidateCorrelationId(properties *auth.Properties) (b
 }
 
 // / Derived types may override this method to handle access denied errors.
+//
+// The result is nil whenever the error is non-nil. An AccessDenied event error
+// is returned as an error HandleRequest recognizes; a RemoteHandlerOverride
+// that calls this method from HandleRemoteAuthenticate must return that error
+// unchanged or wrapped with %w, otherwise HandleRequest treats it as an
+// ordinary HandleRemoteAuthenticate failure (an invalid return state handed
+// to the RemoteFailure event).
 func (h *RemoteHandler[T]) HandleAccessDeniedError(properties *auth.Properties) (*auth.HandleRequestResult, error) {
 	h.Logger.Info("Access was denied by the resource owner or by the remote server.")
 
-	ctx := authevents.NewAccessDeniedContext(h.Request(), h.Response(), h.Scheme, h.Options)
+	// Track whether the event commits a response through its context, as for
+	// RemoteFailure; the AccessDeniedPath redirect below writes to h.Response().
+	tracker := &responseCommitTracker{ResponseWriter: h.Response()}
+	ctx := authevents.NewAccessDeniedContext(h.Request(), tracker, h.Scheme, h.Options)
 	ctx.AccessDeniedPath = h.Options.AccessDeniedPath()
 	ctx.Properties = properties
 
@@ -378,7 +416,24 @@ func (h *RemoteHandler[T]) HandleAccessDeniedError(properties *auth.Properties) 
 
 	ctx.ReturnUrlParameter = h.Options.ReturnUrlParameter()
 
-	_ = h.Events().AccessDenied(ctx)
+	if eventErr := h.Events().AccessDenied(ctx); eventErr != nil {
+		return nil, &remoteEventError{
+			err:       fmt.Errorf("An error was returned from the AccessDenied event. %w", eventErr),
+			committed: tracker.committed,
+		}
+	}
+
+	if tracker.committed && (ctx.Result == nil || !ctx.Result.Handled) {
+		// The event wrote a response without marking the result Handled: the
+		// response is final, so neither redirect to AccessDeniedPath nor fall
+		// through to RemoteFailure or downstream.
+		attrs := []any{slog.String("scheme", h.Scheme.Name)}
+		if ctx.Result != nil && ctx.Result.Failure != nil {
+			attrs = append(attrs, slog.String("failure", ctx.Result.Failure.Error()))
+		}
+		h.Logger.Warn("The AccessDenied event wrote a response without marking the result Handled; treating the request as handled.", attrs...)
+		return auth.Handle(), nil
+	}
 
 	if ctx.Result != nil {
 		if ctx.Result.Handled {
@@ -409,8 +464,23 @@ func (h *RemoteHandler[T]) HandleAccessDeniedError(properties *auth.Properties) 
 	return auth.HandleRequestNoResult(), nil
 }
 
-// responseCommitTracker wraps the response writer handed to the RemoteFailure
-// event and records whether the event committed a response through it.
+// remoteEventError carries an error returned by a remote event raised below
+// HandleRemoteAuthenticate (the AccessDenied event) up to HandleRequest,
+// together with whether the event committed a response. HandleRequest returns
+// it as the leg's failure instead of wrapping it as an invalid return state
+// and raising RemoteFailure.
+type remoteEventError struct {
+	err       error
+	committed bool
+}
+
+func (e *remoteEventError) Error() string { return e.err.Error() }
+
+func (e *remoteEventError) Unwrap() error { return e.err }
+
+// responseCommitTracker wraps the response writer handed to a remote event
+// (RemoteFailure, TicketReceived, AccessDenied) and records whether the event
+// committed a response through it.
 // Informational 1xx headers (other than 101 Switching Protocols) do not commit
 // the response.
 type responseCommitTracker struct {

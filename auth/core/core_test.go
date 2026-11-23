@@ -394,6 +394,120 @@ func TestMiddlewareRequestHandlerWarningsDeduplicated(t *testing.T) {
 	}
 }
 
+// initFailingHandler is an auth.Handler whose Initialize always fails.
+type initFailingHandler struct{ plainHandler }
+
+func (initFailingHandler) Initialize(*http.Request, http.ResponseWriter, *auth.Scheme) error {
+	return errors.New("initialize failed")
+}
+
+// TestMiddlewareHandlerNotRegisteredWarnsOnce verifies that a request-handler
+// scheme registered without a keyed handler — a constant wiring error matched
+// by ErrHandlerNotRegistered — is warned once per scheme and middleware
+// instance, while any other resolution failure (a failing Initialize) is
+// still warned on every request.
+func TestMiddlewareHandlerNotRegisteredWarnsOnce(t *testing.T) {
+	t.Parallel()
+
+	const requests = 3
+	cases := map[string]struct {
+		factories map[string]func() auth.Handler // keyed handlers; a scheme missing here is not registered
+		schemes   []string
+		want      map[string]int // log substring -> occurrences
+	}{
+		"handler not registered warns once per scheme": {
+			schemes: []string{"ext", "ext2"},
+			want: map[string]int{
+				`msg="request-handler resolution failed" scheme=ext `:  1,
+				`msg="request-handler resolution failed" scheme=ext2 `: 1,
+			},
+		},
+		"initialize failure warns on every request": {
+			schemes:   []string{"ext"},
+			factories: map[string]func() auth.Handler{"ext": func() auth.Handler { return initFailingHandler{} }},
+			want: map[string]int{
+				`msg="request-handler resolution failed" scheme=ext error="initialize failed"`: requests,
+			},
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			schemes := NewSchemeProvider(auth.NewOptions())
+			provider := newKeyedProvider()
+			for _, scheme := range tc.schemes {
+				require.NoError(t, schemes.AddScheme(auth.NewRequestHandlerScheme(scheme, "handler")))
+			}
+			for scheme, factory := range tc.factories {
+				provider.factories[scheme] = factory
+			}
+			provider.services[reflect.TypeFor[auth.HandlerProvider]()] = auth.HandlerProvider(NewHandlerProvider(schemes, provider))
+
+			var logBuf bytes.Buffer
+			logger := slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelWarn}))
+			nextCalls := 0
+			downstream := http.HandlerFunc(func(http.ResponseWriter, *http.Request) { nextCalls++ })
+			pipeline := Middleware(schemes, logger, "")(downstream)
+
+			for range requests {
+				request := httptest.NewRequest(http.MethodGet, "/signin-ext", nil)
+				request = request.WithContext(hosting.ContextWithScope(request.Context(), provider))
+				pipeline.ServeHTTP(httptest.NewRecorder(), request)
+			}
+
+			require.Equal(t, requests, nextCalls, "every request must reach downstream")
+			logs := logBuf.String()
+			total := 0
+			for text, want := range tc.want {
+				require.Equal(t, want, strings.Count(logs, text), "occurrences of %q in log: %s", text, logs)
+				total += want
+			}
+			require.Equal(t, total, strings.Count(logs, "level=WARN"), "unexpected extra warnings: %s", logs)
+		})
+	}
+
+	// The dedupe is per middleware instance: two instances on the same
+	// SchemeProvider and logger each warn once for the scheme.
+	t.Run("dedupe is per middleware instance", func(t *testing.T) {
+		t.Parallel()
+
+		schemes := NewSchemeProvider(auth.NewOptions())
+		require.NoError(t, schemes.AddScheme(auth.NewRequestHandlerScheme("ext", "handler")))
+		provider := newKeyedProvider()
+		provider.services[reflect.TypeFor[auth.HandlerProvider]()] = auth.HandlerProvider(NewHandlerProvider(schemes, provider))
+
+		var logBuf bytes.Buffer
+		logger := slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelWarn}))
+		downstream := http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})
+		for range 2 {
+			request := httptest.NewRequest(http.MethodGet, "/signin-ext", nil)
+			request = request.WithContext(hosting.ContextWithScope(request.Context(), provider))
+			Middleware(schemes, logger, "")(downstream).ServeHTTP(httptest.NewRecorder(), request)
+		}
+
+		logs := logBuf.String()
+		require.Equal(t, 2, strings.Count(logs, `msg="request-handler resolution failed" scheme=ext `), "log: %s", logs)
+	})
+}
+
+// TestHandlerProviderNotRegisteredSentinel verifies that a registered scheme
+// without a keyed handler yields an error matching ErrHandlerNotRegistered
+// with the established message.
+func TestHandlerProviderNotRegisteredSentinel(t *testing.T) {
+	t.Parallel()
+
+	schemes := NewSchemeProvider(auth.NewOptions())
+	require.NoError(t, schemes.AddScheme(auth.NewScheme("ext", "handler")))
+	handlers := NewHandlerProvider(schemes, newKeyedProvider())
+
+	handler, err := handlers.GetHandler(httptest.NewRequest(http.MethodGet, "/", nil), httptest.NewRecorder(), "ext")
+
+	require.Nil(t, handler)
+	require.ErrorIs(t, err, ErrHandlerNotRegistered)
+	require.EqualError(t, err, `no authentication handler registered for scheme "ext"`)
+}
+
 // verbCaptureHandler records authenticate, challenge and forbid invocations so
 // a test can assert which scheme the service routed each verb to.
 type verbCaptureHandler struct {

@@ -308,7 +308,9 @@ func (h *Handler[T]) HandleChallenge(properties *auth.Properties) error {
 		return err
 	}
 	redirectContext := authevents.NewRedirectContext[T](h.Request(), h.Response(), h.Scheme, h.Options, properties, authorizationEndpoint)
-	_ = h.Events().RedirectToAuthorizationEndpoint(redirectContext)
+	if err := h.Events().RedirectToAuthorizationEndpoint(redirectContext); err != nil {
+		return fmt.Errorf("An error was returned from the RedirectToAuthorizationEndpoint event. %w", err)
+	}
 
 	location := h.Response().Header().Get("Location")
 	if location == "" {

@@ -183,10 +183,18 @@ func NewHandlerProvider(schemes auth.SchemeProvider, provider godi.Provider) *Ha
 	return &HandlerProvider{schemes: schemes, provider: provider, handlers: map[string]auth.Handler{}}
 }
 
+// ErrHandlerNotRegistered reports that a registered scheme has no keyed
+// auth.Handler in the request scope: a constant wiring error. Errors returned
+// by HandlerProvider.GetHandler for that case wrap it, so callers can match it
+// with errors.Is.
+var ErrHandlerNotRegistered = errors.New("no authentication handler registered")
+
 // GetHandler resolves the handler for a scheme name through the request scope,
 // keyed by the scheme name, initializes it, and reuses it for the remainder of
 // the request. An unregistered scheme yields no handler and no error; a
-// registered scheme with no resolvable handler yields an error naming it.
+// registered scheme with no resolvable handler yields an error naming it that
+// wraps ErrHandlerNotRegistered. A failing Initialize is returned as is and
+// does not match ErrHandlerNotRegistered.
 func (p *HandlerProvider) GetHandler(request *http.Request, response http.ResponseWriter, schemeName string) (auth.Handler, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -199,7 +207,7 @@ func (p *HandlerProvider) GetHandler(request *http.Request, response http.Respon
 	}
 	handler, ok := godi.GetKeyed[auth.Handler](p.provider, schemeName)
 	if !ok || handler == nil {
-		return nil, fmt.Errorf("no authentication handler registered for scheme %q", schemeName)
+		return nil, fmt.Errorf("%w for scheme %q", ErrHandlerNotRegistered, schemeName)
 	}
 	if err := handler.Initialize(request, response, scheme); err != nil {
 		return nil, err
@@ -324,10 +332,14 @@ func Middleware(provider auth.SchemeProvider, logger *slog.Logger, failurePath s
 	// Wiring diagnostics for the request-handler dispatch are deduplicated per
 	// middleware instance, each cause tracked on its own: a missing scope and a
 	// missing HandlerProvider warn once each, a handler missing the
-	// auth.RequestHandler contract once per scheme. They are constant wiring
-	// errors, so warning on every request would only flood the log.
+	// auth.RequestHandler contract once per scheme, and a registered scheme
+	// with no keyed handler (ErrHandlerNotRegistered) once per scheme. They are
+	// constant wiring errors, so warning on every request would only flood the
+	// log. Other resolution failures, such as a failing Initialize, may depend
+	// on the request and still warn on every request.
 	var missingScopeOnce, missingHandlersOnce sync.Once
-	var contractWarned sync.Map // scheme name -> struct{}
+	var contractWarned sync.Map      // scheme name -> struct{}
+	var notRegisteredWarned sync.Map // scheme name -> struct{}
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if scheme := provider.GetDefaultAuthenticateScheme(); scheme != nil {
@@ -365,10 +377,12 @@ func Middleware(provider auth.SchemeProvider, logger *slog.Logger, failurePath s
 			// pipeline; a processing failure — a leg that owns the request but
 			// cannot complete it — terminates the request with a definite
 			// failure response so it never falls through to a bare 404.
-			// A missing request scope or HandlerProvider, and a resolved
-			// handler missing the auth.RequestHandler contract, also pass
-			// through; each is warned once per middleware instance (the
-			// contract warning once per scheme) rather than on every request.
+			// A missing request scope or HandlerProvider, a registered scheme
+			// with no keyed handler, and a resolved handler missing the
+			// auth.RequestHandler contract, also pass through; each is warned
+			// once per middleware instance (the missing-handler and contract
+			// warnings once per scheme) rather than on every request. Any
+			// other resolution failure is warned on every request.
 			if schemes, err := provider.GetRequestHandlerSchemes(); err != nil {
 				logWarn(logger, "request-handler scheme enumeration failed", "", err)
 			} else if len(schemes) > 0 {
@@ -386,6 +400,11 @@ func Middleware(provider auth.SchemeProvider, logger *slog.Logger, failurePath s
 					for _, scheme := range schemes {
 						handler, err := handlers.GetHandler(r, w, scheme.Name)
 						if err != nil {
+							if errors.Is(err, ErrHandlerNotRegistered) {
+								if _, warned := notRegisteredWarned.LoadOrStore(scheme.Name, struct{}{}); warned {
+									continue
+								}
+							}
 							logWarn(logger, "request-handler resolution failed", scheme.Name, err)
 							continue
 						}
