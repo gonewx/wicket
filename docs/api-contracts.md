@@ -335,7 +335,7 @@ WWW-Authenticate: DPoP algs="<配置的算法，空格分隔>"
 
 （RFC 9449 §7.1：资源同时接受两种方案时并列质询；DPoP 值不带 `error`，算法列表为空时为裸 `DPoP`），缓存头与 Bearer 结果相同（`Cache-Control: no-store, no-cache, max-age=0`、`Pragma: no-cache`），无响应体，不带 `DPoP-Nonce`。**行为变化**：此前只回 Bearer 质询。DPoP 未启用时仍只回 Bearer 质询。
 
-**introspection**：active 响应对绑定的 token 返回 `cnf`（`{"jkt":"<指纹>"}`，与证书绑定并存时同时含 `x5t#S256`），JWT 与 reference token 一致；未绑定 token 不含 `cnf`。响应不含 `token_type`。reference token 的 `cnf` 取自存储副本的 `cnf` claim：存为对象时原样返回；存为字符串且能解析为 JSON 对象（适配器往返后的 JSON 文本）时，作为对象返回，与存为对象时相同；其余字符串（数组文本、损坏文本、`null`、普通字符串）原样返回；其他类型原样交给 JSON 编码器，因此 `[]byte` 值仍按 base64 字符串写出（只有字符串形态的 JSON 文本会被归一）。
+**introspection**：active 响应对绑定的 token 返回 `cnf`（`{"jkt":"<指纹>"}`，与证书绑定并存时同时含 `x5t#S256`），JWT 与 reference token 一致；未绑定 token 不含 `cnf`。响应不含 `token_type`。reference token 的 `cnf` 取自存储副本的 `cnf` claim：存为对象时原样返回；存为字符串且能解析为 JSON 对象（适配器往返后的 JSON 文本）时，作为对象返回，与存为对象时相同；其余字符串（数组文本、损坏文本、`null`、普通字符串）原样返回；存为原始 JSON 字节（`[]byte` 或 `json.RawMessage`，与 userinfo 侧接受的形态一致）且能解码为 JSON 对象时，作为对象返回；不能解码为对象（损坏、`null`、数组、标量、空）时响应省略 `cnf`、其余部分照常返回，并记一条 Warn `Introspection response omits a cnf claim that is not a JSON object`，只带 Go 类型名（`type`），不记 cnf 原文。其他类型原样交给 JSON 编码器。
 
 ### 资源端 JWT Bearer handler
 

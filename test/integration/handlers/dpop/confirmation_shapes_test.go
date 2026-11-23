@@ -48,6 +48,41 @@ func TestIntrospectionReturnsAStoredConfirmationTextAsAnObject(t *testing.T) {
 	}
 }
 
+// A token store adapter may hand the cnf claim back as raw JSON bytes;
+// introspection returns bytes holding an object as that object and leaves
+// out bytes it cannot read as one, still answering the rest of the response.
+func TestIntrospectionReadsAStoredConfirmationFromRawJSONBytes(t *testing.T) {
+	s := newScene(t, sceneOptions{enable: true})
+	key := newProofKey(t)
+	object := `{"jkt":"` + key.thumbprint() + `"}`
+	want := map[string]any{"jkt": key.thumbprint()}
+
+	for name, cnf := range map[string]any{
+		"bytes":       []byte(object),
+		"raw message": json.RawMessage(object),
+	} {
+		t.Run(name, func(t *testing.T) {
+			handle := "introspected-binary-" + strings.ReplaceAll(name, " ", "-")
+			s.storeUserInfoReference(handle, time.Now(), cnf)
+			introspection := s.introspect(handle)
+			require.Equal(t, true, introspection["active"])
+			require.Equal(t, want, introspection["cnf"])
+		})
+	}
+	for name, cnf := range map[string]any{
+		"broken bytes":       []byte(`{"jkt":`),
+		"broken raw message": json.RawMessage(`{"jkt":`),
+	} {
+		t.Run(name, func(t *testing.T) {
+			handle := "introspected-" + strings.ReplaceAll(name, " ", "-")
+			s.storeUserInfoReference(handle, time.Now(), cnf)
+			introspection := s.introspect(handle)
+			require.Equal(t, true, introspection["active"])
+			require.NotContains(t, introspection, "cnf")
+		})
+	}
+}
+
 // A token store adapter may hand the cnf claim back as raw JSON bytes or as
 // a map of strings; the userinfo endpoint reads the binding from each.
 func TestUserInfoAcceptsOtherConfirmationShapes(t *testing.T) {
