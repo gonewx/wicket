@@ -1,6 +1,6 @@
 # 存储持久化接入指南
 
-> 状态：**目标形态已落地**。本文对应 wicket 未发布版本（Unreleased，`v0.9.1` 之后），契约套件 `storagetest` / `sessiontest` / `keymgmttest` 为 `4.0.0`（`replaytest` 单独计版本，为 `1.0.0`；`v0.8.0` 至 `v0.9.1` 为 `3.0.0`）；从 `3.0.0` 升级见「升级到契约套件 4.0.0（Unreleased）」，从 `2.0.0` 升级见「升级到契约套件 3.0.0（v0.8.0）」，更早的 `1.1.0` 升级见「升级到契约套件 2.0.0（v0.5.0）」。使用 Go 1.27 工具链时适配器仓即可直接 `require github.com/gonewx/wicket`。
+> 状态：**目标形态已落地**。本文对应 wicket `v0.10.0`，契约套件 `storagetest` / `sessiontest` / `keymgmttest` 为 `4.0.0`（`replaytest` 单独计版本，为 `1.0.0`；`v0.8.0` 至 `v0.9.1` 为 `3.0.0`）；从 `3.0.0` 升级见「升级到契约套件 4.0.0（v0.10.0）」，从 `2.0.0` 升级见「升级到契约套件 3.0.0（v0.8.0）」，更早的 `1.1.0` 升级见「升级到契约套件 2.0.0（v0.5.0）」。使用 Go 1.27 工具链时适配器仓即可直接 `require github.com/gonewx/wicket`。
 > 权威约束见 ARCHITECTURE-SPINE（AD-2 至 AD-22；该文档位于开发工作区 `_bmad-output/` 下，不随发布产物分发，适配器作者如需查阅请自开发仓库获取）。
 
 ## 概述
@@ -423,7 +423,7 @@ PAR 存储的契约套件入口为 `storagetest.RunPushedAuthorizationRequestSto
 
 删零条返回 `(0, nil)`，不算错误；参数为空串时不匹配任何记录、返回 `(0, nil)`，不得清掉"字段为空"的记录。不支持事务的介质可以部分完成，但必须返回错误。适配器须把 `client_id` 与会话标识存成可见、可索引的列，不得只藏在序列化载荷里——否则批量删除只能全表扫描并逐条反序列化。`PersistedGrantStore` 继续用 `RemoveAll` 的 `ClientId` / `SessionId` 过滤。
 
-## 升级到契约套件 4.0.0（Unreleased）
+## 升级到契约套件 4.0.0（v0.10.0）
 
 本版本做端口契约的第三次统一升版：`storagetest`、`sessiontest`、`keymgmttest` 三套 lockstep 由 `3.0.0` 升至 `4.0.0`。判定依据是本批改了既有接口（`RefreshTokenStore` 新增方法），属大版本；`sessiontest` 与 `keymgmttest` 没有用例变化，只因 lockstep 同步，宿主仍只比一个数。wicket 本身不检查 `ConformsTo()`；按相等比较 `ConformsTo()` 与 `SuiteVersion` 的宿主，会在自己的装配校验中拒绝仍返回 `3.0.0` 的适配器。
 

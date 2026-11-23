@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-11-22
+
 ### Added
 
 - Revocation of online refresh tokens at logout: `di.ServerConfig.SetRevokeOnlineRefreshTokensOnLogout(bool)` (off by default, must be called before `Freeze`, panics after it naming the method) and `RevokeOnlineRefreshTokensOnLogout()`, which reports the declared value or the high security profile (`EnableHighSecurityProfile()` turns it on as well; a nil `*ServerConfig` reports false). While it is in effect, a refresh token whose `AuthorizedScopes` does not hold the exact element `offline_access` records the browser session its access token was issued in (`RefreshToken.SessionId`; `offline_access_extended` does not count as offline), and when the browser loads the end-session callback iframe the online refresh tokens of the session named by the logout context are removed. The logout context is read once; a context older than 300 seconds revokes nothing; otherwise it must pass the session check back-channel logout applies (the session exists and has not expired, a subject the context names is the session's, a client of the context is recorded for the session) and the revocation runs before back-channel delivery, also without a back-channel logout service. Offline refresh tokens, tokens of other sessions and tokens recorded without a session are kept. The store removal is not cancelled with the request (reading the logout context and the session lookup use the request context). A failed removal is logged once as a warning (error type and session id prefix only) and does not affect the callback page or back-channel delivery. It requires server-side sessions and a session with a recorded client, without which there is no callback iframe. The built-in issuance creates a refresh token only when `offline_access` was requested, so the tokens it issues are not affected: the switch applies to online refresh tokens written by a host's own services, extension grants or migrated data. It adds no `Freeze` requirement and needs no session cookie data protection provider, so hosts on the high security profile need no assembly change. With `SetRevokeGrantsOnSessionSubjectChange` declared as well, refresh tokens holding `offline_access` keep recording their session as before.
@@ -51,6 +53,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Online refresh token removal by session: implement `RefreshTokenStore.RemoveOnlineRefreshTokensBySession`, returning the count removed, `(0, nil)` for no match and for an empty argument; compare scopes element by element (`offline_access_extended` is not offline), not as a substring, and remove tokens whose scopes are nil or empty (in SQL, `scopes IS NULL OR NOT ('offline_access' = ANY(scopes))`).
 - Return `4.0.0` from `ConformsTo()` on every `storage`, `session` and `keymgmt` store type once it passes the 4.0.0 suites; a replay registry keeps returning `replaytest.SuiteVersion` (`1.0.0`).
+
+[0.10.0]: https://github.com/gonewx/wicket/releases/tag/v0.10.0
 
 ## [0.9.1] - 2026-11-22
 

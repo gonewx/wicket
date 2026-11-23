@@ -9,7 +9,7 @@
 
 ## 快速参考
 
-- **Module：** `github.com/gonewx/wicket`（已发布至 v0.9.1，明细见 [CHANGELOG](../CHANGELOG.md)）
+- **Module：** `github.com/gonewx/wicket`（已发布至 v0.10.0，明细见 [CHANGELOG](../CHANGELOG.md)）
 - **DI 框架：** godi v0.2.0（以 `go.mod` 为准；生成器经 `go tool godi-gen` 调用，生成指令自带 `GOWORK=off`）
 - **入口点：** `server.UseWicket()` → 中间件链
 - **组合根：** `di/root.go` → `di/container_gen.go`
@@ -68,4 +68,4 @@ http.ListenAndServe(":8080", mux)
 
 ---
 
-*生成时间：2026-08-08 | 更新：2026-08-08 全面同步至当时的 v0.1.2；2026-11-22 仅同步版本状态至 v0.9.1（其余内容未全面刷新） | 工作流版本：1.2.0*
+*生成时间：2026-08-08 | 更新：2026-08-08 全面同步至当时的 v0.1.2；2026-11-22 仅同步版本状态至 v0.10.0（其余内容未全面刷新） | 工作流版本：1.2.0*
