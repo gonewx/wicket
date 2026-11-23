@@ -16,7 +16,9 @@ import (
 	"github.com/gonewx/wicket/extensions"
 	"github.com/gonewx/wicket/handlers/results"
 	"github.com/gonewx/wicket/responses"
+	"github.com/gonewx/wicket/storage"
 	"github.com/gonewx/wicket/validators"
+	validators_models "github.com/gonewx/wicket/validators/models"
 )
 
 // basicChallenge is the challenge written when the client authenticated with
@@ -28,26 +30,32 @@ const basicChallenge = `Basic realm="wicket"`
 // clients. It revokes refresh tokens and reference access tokens; a JWT
 // access token carries no server-side state and is refused.
 type TokenRevocationHandler struct {
-	clientValidator  validators.ClientSecretValidator
-	requestValidator validators.TokenRevocationRequestValidator
-	generator        responses.TokenRevocationResponseGenerator
-	options          *config_options.WicketOptions
-	logger           *slog.Logger
+	clientValidator   validators.ClientSecretValidator
+	requestValidator  validators.TokenRevocationRequestValidator
+	generator         responses.TokenRevocationResponseGenerator
+	refreshTokenStore storage.RefreshTokenStore
+	options           *config_options.WicketOptions
+	logger            *slog.Logger
 }
 
+// NewTokenRevocationHandler builds the revocation handler. refreshTokenStore
+// lets a refresh token handle containing a "." be revoked (see Process); a
+// nil store refuses every token containing a "." as a JWT.
 func NewTokenRevocationHandler(
 	clientValidator validators.ClientSecretValidator,
 	requestValidator validators.TokenRevocationRequestValidator,
 	generator responses.TokenRevocationResponseGenerator,
+	refreshTokenStore storage.RefreshTokenStore,
 	options *config_options.WicketOptions,
 	logger *slog.Logger,
 ) *TokenRevocationHandler {
 	return &TokenRevocationHandler{
-		clientValidator:  clientValidator,
-		requestValidator: requestValidator,
-		generator:        generator,
-		options:          options,
-		logger:           logger,
+		clientValidator:   clientValidator,
+		requestValidator:  requestValidator,
+		generator:         generator,
+		refreshTokenStore: refreshTokenStore,
+		options:           options,
+		logger:            logger,
 	}
 }
 
@@ -97,9 +105,25 @@ func (h *TokenRevocationHandler) Process(w http.ResponseWriter, r *http.Request)
 	// §2.2.1). The test for the JWT form is the same one access token
 	// validation uses to tell a JWT from a reference handle; see
 	// ValidateAccessToken in validators/impl/token_validator.go. It looks at
-	// the form only: the token is not parsed and the hint plays no part, so
-	// the answer does not depend on whose token it is or whether it is valid.
+	// the form only: the token is not parsed.
+	//
+	// A refresh token handle may contain a "." too (a host-written or
+	// migrated one is redeemable at the token endpoint), so with the
+	// refresh_token hint or no hint the refresh token store is asked first.
+	// Only the requesting client's own refresh token is revoked; anything
+	// else (a miss, another client's token, the access_token hint, a
+	// reference handle containing a ".") gets the same refusal, so the answer
+	// does not tell whether another client's handle exists.
 	if strings.Contains(validation.Token, ".") {
+		revoked, err := h.revokeDottedRefreshToken(r, validation, clientResult.Client.ClientId)
+		if err != nil {
+			return err
+		}
+		if revoked {
+			results.HttpRespSetNoCache(w)
+			w.WriteHeader(http.StatusOK)
+			return nil
+		}
 		h.debug("revocation request rejected",
 			slog.String("clientId", clientResult.Client.ClientId),
 			slog.String("tokenTypeHint", validation.TokenTypeHint),
@@ -124,6 +148,58 @@ func (h *TokenRevocationHandler) Process(w http.ResponseWriter, r *http.Request)
 	results.HttpRespSetNoCache(w)
 	w.WriteHeader(http.StatusOK)
 	return nil
+}
+
+// revokeDottedRefreshToken revokes a token containing a "." when it is a
+// refresh token of the requesting client and the hint allows a refresh
+// token. It reports false, leaving every store untouched, when the token
+// must be refused instead.
+func (h *TokenRevocationHandler) revokeDottedRefreshToken(
+	r *http.Request,
+	validation *validators_models.TokenRevocationRequestValidationResult,
+	clientId string,
+) (bool, error) {
+	if h.refreshTokenStore == nil {
+		return false, nil
+	}
+	if validation.TokenTypeHint != "" && validation.TokenTypeHint != wicket.TokenTypeHintsRefreshToken {
+		return false, nil
+	}
+
+	token, err := h.refreshTokenStore.GetRefreshToken(r.Context(), validation.Token)
+	if err != nil {
+		if errors.Is(err, storage.ErrNotFound) {
+			return false, nil
+		}
+		return false, fmt.Errorf("look up refresh token: %w", err)
+	}
+	if token == nil || token.ClientId != clientId {
+		return false, nil
+	}
+
+	// The generator does the revocation, so the ownership check and the
+	// cascade to the pair's reference tokens are the usual ones. The hint is
+	// forced to refresh_token: without a hint the generator would search the
+	// reference token store first and could stop at a reference token stored
+	// under the same handle. This does not fully keep the dotted handle out
+	// of the reference token store: if the refresh token is removed
+	// concurrently between the lookup above and the generator's own lookup,
+	// the generator's refresh_token-hint fallback searches the reference
+	// token store and may revoke a same-client reference token stored under
+	// the same handle, and the answer is 200 whatever the generator reports.
+	forced := *validation
+	forced.TokenTypeHint = wicket.TokenTypeHintsRefreshToken
+	response, err := h.generator.Handle(r.Context(), &forced)
+	if err != nil {
+		return false, fmt.Errorf("revoke token: %w", err)
+	}
+
+	h.debug("revocation request processed",
+		slog.String("clientId", clientId),
+		slog.String("tokenTypeHint", validation.TokenTypeHint),
+		slog.Bool("found", response != nil && response.Success),
+	)
+	return true, nil
 }
 
 func (h *TokenRevocationHandler) debug(msg string, args ...any) {

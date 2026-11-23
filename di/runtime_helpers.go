@@ -308,6 +308,7 @@ func newTokenRevocationHandlerFromProvider(p godi.Provider) *handlers.TokenRevoc
 		clientAuthenticatorFromProvider(p),
 		godi.GetRequired[validators.TokenRevocationRequestValidator](p),
 		godi.GetRequired[responses.TokenRevocationResponseGenerator](p),
+		godi.GetRequired[storage.RefreshTokenStore](p),
 		godi.GetRequired[*config_options.WicketOptions](p),
 		godi.GetRequired[*slog.Logger](p),
 	)

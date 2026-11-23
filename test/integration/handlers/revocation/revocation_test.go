@@ -5,6 +5,7 @@ package revocation
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/gonewx/wicket"
 	claimspkg "github.com/gonewx/wicket/claims"
+	"github.com/gonewx/wicket/storage"
 	storage_impl "github.com/gonewx/wicket/storage/impl"
 	storage_models "github.com/gonewx/wicket/storage/models"
 	"github.com/gonewx/wicket/test"
@@ -47,13 +49,15 @@ func referenceClient(id string) *storage_models.Client {
 	return client
 }
 
-// revocationFixture is a pipeline whose reference token store the test can
-// seed: the token endpoint issues JWT access tokens, so reference access
-// tokens are placed in the store directly and read back through
-// introspection.
+// revocationFixture is a pipeline whose reference and refresh token stores
+// the test can seed: the token endpoint issues JWT access tokens, so
+// reference access tokens are placed in the store directly and read back
+// through introspection, and a refresh token is placed under a handle the
+// test chooses as a host would write one.
 type revocationFixture struct {
 	*integration_common.WicketPipeline
 	referenceTokens *storage_impl.ReferenceTokenStore
+	refreshTokens   *storage_impl.RefreshTokenStore
 	handles         int
 }
 
@@ -61,6 +65,8 @@ func newRevocationPipeline() *revocationFixture {
 	pipeline := integration_common.NewWicketPipeline()
 	referenceTokens := storage_impl.NewReferenceTokenStore()
 	pipeline.Root.ServerConfig().SetReferenceTokenStore(referenceTokens)
+	refreshTokens := storage_impl.NewRefreshTokenStore()
+	pipeline.Root.ServerConfig().SetRefreshTokenStore(refreshTokens)
 	pipeline.Clients = append(pipeline.Clients, referenceClient(clientA), referenceClient(clientB))
 
 	resource := storage_models.NewApiResource()
@@ -82,7 +88,28 @@ func newRevocationPipeline() *revocationFixture {
 	pipeline.Users = append(pipeline.Users, user)
 
 	pipeline.Initialize()
-	return &revocationFixture{WicketPipeline: pipeline, referenceTokens: referenceTokens}
+	return &revocationFixture{WicketPipeline: pipeline, referenceTokens: referenceTokens, refreshTokens: refreshTokens}
+}
+
+// storeRefreshTokenUnder copies the refresh token issued under issued to the
+// given handle, as a host writing or migrating its own handles would, and
+// returns the copy's handle.
+func (f *revocationFixture) storeRefreshTokenUnder(t *testing.T, issued string, handle string) string {
+	t.Helper()
+	token, err := f.refreshTokens.GetRefreshToken(context.Background(), issued)
+	require.NoError(t, err, "the issued refresh token must be in the fixture's store")
+	require.NoError(t, f.refreshTokens.StoreRefreshToken(context.Background(), handle, token))
+	return handle
+}
+
+func (f *revocationFixture) refreshTokenStored(t *testing.T, handle string) bool {
+	t.Helper()
+	_, err := f.refreshTokens.GetRefreshToken(context.Background(), handle)
+	if errors.Is(err, storage.ErrNotFound) {
+		return false
+	}
+	require.NoError(t, err)
+	return true
 }
 
 // storeReferenceToken places a reference access token for bob issued to
@@ -418,8 +445,9 @@ func TestRevocationKnownLimitationJwtAccessTokenStaysActive(t *testing.T) {
 	require.True(t, introspectActive(t, pipeline, tokens.jwt))
 }
 
-// The hint plays no part in refusing a JWT access token: without a hint, and
-// with a hint naming a refresh token, the answer is the same.
+// A JWT access token is refused whatever the hint: without a hint, and with a
+// hint naming a refresh token (which only adds a refresh token store lookup
+// that misses), the answer is the same.
 func TestRevocationRejectsJwtAccessTokenWhateverTheHint(t *testing.T) {
 	pipeline := newRevocationPipeline()
 
@@ -567,12 +595,77 @@ func TestRevocationJwtRejectionHasNoSideEffects(t *testing.T) {
 	requireRefreshUsable(t, pipeline, clientA, tokens.refresh)
 }
 
+// A refresh token store accepts any handle a host writes, and the token
+// endpoint redeems a refresh token whatever its handle. The revocation
+// endpoint therefore looks a handle with a dot up as a refresh token before
+// refusing it as a JWT, when the hint names a refresh token or no hint is
+// given, and revokes the requesting client's own refresh token together with
+// the reference tokens of the same subject and client.
+func TestRevocationOfDottedRefreshHandle(t *testing.T) {
+	pipeline := newRevocationPipeline()
+
+	for name, hint := range map[string]string{
+		"without hint":            "",
+		"with refresh_token hint": wicket.TokenTypeHintsRefreshToken,
+	} {
+		t.Run(name, func(t *testing.T) {
+			tokens := issueTokens(t, pipeline, clientA)
+			handle := pipeline.storeRefreshTokenUnder(t, tokens.refresh, "host.written.refresh."+strings.ReplaceAll(name, " ", "-"))
+			require.Contains(t, handle, ".")
+			requireRefreshUsable(t, pipeline, clientA, handle)
+
+			requireRevocationOk(t, revokeAs(t, pipeline, clientA, handle, hint))
+
+			require.False(t, pipeline.refreshTokenStored(t, handle), "the dotted refresh token must be removed")
+			requireRefreshRevoked(t, pipeline, clientA, handle)
+			require.False(t, introspectActive(t, pipeline, tokens.reference), "reference token of the same subject and client must be revoked")
+		})
+	}
+}
+
+// With the access_token hint a handle with a dot is not looked up as a
+// refresh token: it is refused as a JWT and the refresh token stays valid.
+func TestRevocationDottedRefreshHandleWithAccessTokenHintIsRefused(t *testing.T) {
+	pipeline := newRevocationPipeline()
+	tokens := issueTokens(t, pipeline, clientA)
+	handle := pipeline.storeRefreshTokenUnder(t, tokens.refresh, "host.written.refresh")
+
+	answer := revokeAs(t, pipeline, clientA, handle, wicket.TokenTypeHintsAccessToken)
+	requireRevocationError(t, answer, http.StatusBadRequest, "unsupported_token_type")
+
+	require.True(t, pipeline.refreshTokenStored(t, handle))
+	requireRefreshUsable(t, pipeline, clientA, handle)
+	require.True(t, introspectActive(t, pipeline, tokens.reference))
+}
+
+// Another client's refresh token with a dot in its handle is refused exactly
+// as a dotted value no store holds, so the answer does not reveal that the
+// handle exists, and the token stays valid.
+func TestRevocationAnotherClientsDottedRefreshHandleIsRefused(t *testing.T) {
+	pipeline := newRevocationPipeline()
+	tokens := issueTokens(t, pipeline, clientA)
+	handle := pipeline.storeRefreshTokenUnder(t, tokens.refresh, "host.written.refresh")
+
+	for _, hint := range []string{"", wicket.TokenTypeHintsRefreshToken, wicket.TokenTypeHintsAccessToken} {
+		answer := revokeAs(t, pipeline, clientB, handle, hint)
+		requireRevocationError(t, answer, http.StatusBadRequest, "unsupported_token_type")
+		unknown := revokeAs(t, pipeline, clientB, "host.written.unknown", hint)
+		require.Equal(t, unknown.status, answer.status)
+		require.Equal(t, unknown.body, answer.body)
+	}
+
+	require.True(t, pipeline.refreshTokenStored(t, handle))
+	requireRefreshUsable(t, pipeline, clientA, handle)
+	require.True(t, introspectActive(t, pipeline, tokens.reference))
+}
+
 // A reference token store accepts any handle a host writes, but a handle with
 // a dot never passed access token validation, which reads a dotted value as a
-// JWT. This pins the matching limitation of the revocation endpoint: such a
-// handle is refused and stays in the store, so the host can only remove it
-// from the store directly. Update this test together with that behavior.
-func TestRevocationKnownLimitationDottedReferenceHandleCannotBeRevoked(t *testing.T) {
+// JWT. Only the refresh token store is consulted for a dotted handle, so such
+// a reference handle is refused and stays in the store; the host can only
+// remove it from the store directly. Update this test together with that
+// behavior.
+func TestRevocationKnownLimitationDottedReferenceHandleIsRefused(t *testing.T) {
 	pipeline := newRevocationPipeline()
 	handle := "host.written.handle"
 	require.Contains(t, handle, ".")
@@ -581,7 +674,7 @@ func TestRevocationKnownLimitationDottedReferenceHandleCannotBeRevoked(t *testin
 	require.NoError(t, err)
 	require.NotNil(t, stored)
 
-	for _, hint := range []string{wicket.TokenTypeHintsAccessToken, ""} {
+	for _, hint := range []string{wicket.TokenTypeHintsAccessToken, wicket.TokenTypeHintsRefreshToken, ""} {
 		answer := revokeAs(t, pipeline, clientA, handle, hint)
 		requireRevocationError(t, answer, http.StatusBadRequest, "unsupported_token_type")
 	}
@@ -592,16 +685,28 @@ func TestRevocationKnownLimitationDottedReferenceHandleCannotBeRevoked(t *testin
 	require.Equal(t, clientA, stored.ClientId)
 }
 
-// The generator does not search the other token type when the hint names the
-// wrong one; RFC 7009 §2.1 asks it to. Update this test together with that
-// behavior.
-func TestRevocationKnownDeviationMismatchedHintLeavesRefreshTokenValid(t *testing.T) {
+// RFC 7009 §2.1: when the hint names the wrong token type, the other type is
+// searched as well.
+func TestRevocationMismatchedHintStillRevokes(t *testing.T) {
 	pipeline := newRevocationPipeline()
-	tokens := issueTokens(t, pipeline, clientA)
 
-	requireRevocationOk(t, revokeAs(t, pipeline, clientA, tokens.refresh, wicket.TokenTypeHintsAccessToken))
+	t.Run("refresh token with access_token hint", func(t *testing.T) {
+		tokens := issueTokens(t, pipeline, clientA)
 
-	requireRefreshUsable(t, pipeline, clientA, tokens.refresh)
+		requireRevocationOk(t, revokeAs(t, pipeline, clientA, tokens.refresh, wicket.TokenTypeHintsAccessToken))
+
+		requireRefreshRevoked(t, pipeline, clientA, tokens.refresh)
+		require.False(t, introspectActive(t, pipeline, tokens.reference), "reference token of the same subject and client must be revoked")
+	})
+
+	t.Run("reference token with refresh_token hint", func(t *testing.T) {
+		tokens := issueTokens(t, pipeline, clientA)
+
+		requireRevocationOk(t, revokeAs(t, pipeline, clientA, tokens.reference, wicket.TokenTypeHintsRefreshToken))
+
+		require.False(t, introspectActive(t, pipeline, tokens.reference))
+		requireRefreshUsable(t, pipeline, clientA, tokens.refresh)
+	})
 }
 
 func TestRevocationIgnoresQueryStringToken(t *testing.T) {

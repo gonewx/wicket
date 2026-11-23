@@ -48,10 +48,12 @@ type fakeRevocationResponseGenerator struct {
 	response *responses_models.TokenRevocationResponse
 	err      error
 	called   bool
+	received *validators_models.TokenRevocationRequestValidationResult
 }
 
 func (g *fakeRevocationResponseGenerator) Handle(ctx context.Context, result *validators_models.TokenRevocationRequestValidationResult) (*responses_models.TokenRevocationResponse, error) {
 	g.called = true
+	g.received = result
 	return g.response, g.err
 }
 
@@ -111,6 +113,7 @@ func runRevocation(
 		&fakeClientSecretValidator{result: clientResult},
 		validator,
 		generator,
+		nil,
 		config_options.NewWicketOptions(),
 		slog.New(slog.NewTextHandler(io.Discard, nil)),
 	)
@@ -136,6 +139,9 @@ type revocationSetup struct {
 	clientResult *validators_models.ClientSecretValidationResult
 	validator    *fakeRevocationRequestValidator
 	generator    *fakeRevocationResponseGenerator
+	// refreshTokens is the refresh token store handed to the handler; nil
+	// builds the handler without one.
+	refreshTokens storage.RefreshTokenStore
 }
 
 type revocationRun struct {
@@ -162,6 +168,7 @@ func runRevocationWith(req *http.Request, setup revocationSetup) revocationRun {
 		clientValidator,
 		setup.validator,
 		setup.generator,
+		setup.refreshTokens,
 		options,
 		slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
 	)
@@ -846,6 +853,7 @@ func TestTokenRevocationHandlerRequestLogCarriesNoCredentials(t *testing.T) {
 					&fakeClientSecretValidator{result: clientResult},
 					validators_impl.NewTokenRevocationRequestValidator(logger),
 					&fakeRevocationResponseGenerator{response: &responses_models.TokenRevocationResponse{Success: true}},
+					nil,
 					config_options.NewWicketOptions(),
 					logger,
 				)
