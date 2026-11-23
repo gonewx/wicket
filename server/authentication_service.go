@@ -4,6 +4,7 @@
 package server
 
 import (
+	"fmt"
 	"log/slog"
 	"net/http"
 
@@ -16,13 +17,20 @@ import (
 
 // WicketAuthenticationService delegates authentication operations through the decorated service.
 // input: request/response/scheme/properties -> behavior: forward to inner service -> output: auth result or error.
+// While server-side sessions are enabled, signing in with the default sign-in
+// scheme also establishes the user's server-side session (and writes the
+// session cookie) through UserSession.CreateSessionId once the inner sign-in
+// succeeded, so hosts that only call SignIn get a session id (the ID token
+// sid) and back-channel logout. Hosts that also call CreateSessionId
+// themselves keep a single session, since it is idempotent within a request.
 // Signing out of the default sign-out scheme also ends the user's server-side
 // session cookie, so a later request cannot pick the ended session up again.
 type WicketAuthenticationService struct {
-	inner   auth.Service
-	schemes auth.SchemeProvider
-	user    services.UserSession
-	logger  *slog.Logger
+	inner           auth.Service
+	schemes         auth.SchemeProvider
+	user            services.UserSession
+	logger          *slog.Logger
+	sessionsEnabled bool
 }
 
 func NewWicketAuthenticationService(
@@ -34,6 +42,9 @@ func NewWicketAuthenticationService(
 	options *config_options.WicketOptions,
 ) *WicketAuthenticationService {
 	service := &WicketAuthenticationService{schemes: schemes, user: user, logger: logger}
+	if options != nil && options.ServerSideSessions != nil {
+		service.sessionsEnabled = options.ServerSideSessions.Enabled
+	}
 	if decorator != nil {
 		service.inner = decorator.Instance
 	}
@@ -65,7 +76,18 @@ func (s *WicketAuthenticationService) SignIn(request *http.Request, response htt
 	if s.inner == nil {
 		return nil
 	}
-	return s.inner.SignIn(request, response, scheme, principal, properties)
+	if err := s.inner.SignIn(request, response, scheme, principal, properties); err != nil {
+		return err
+	}
+	if !s.sessionsEnabled || s.user == nil || !s.isDefaultSignInScheme(scheme) {
+		return nil
+	}
+	// The authentication cookie is already written; the host decides how to
+	// present a failure to establish the session.
+	if _, err := s.user.CreateSessionId(request.Context(), principal, properties); err != nil {
+		return fmt.Errorf("sign-in: create session: %w", err)
+	}
+	return nil
 }
 
 func (s *WicketAuthenticationService) SignOut(request *http.Request, response http.ResponseWriter, scheme string, properties *auth.Properties) error {
@@ -78,6 +100,20 @@ func (s *WicketAuthenticationService) SignOut(request *http.Request, response ht
 		}
 	}
 	return s.inner.SignOut(request, response, scheme, properties)
+}
+
+// isDefaultSignInScheme reports whether scheme names the default sign-in
+// scheme; signing in with any other scheme (such as a temporary external
+// sign-in scheme) establishes no session.
+func (s *WicketAuthenticationService) isDefaultSignInScheme(scheme string) bool {
+	if scheme == "" {
+		return true
+	}
+	if s.schemes == nil {
+		return false
+	}
+	def := s.schemes.GetDefaultSignInScheme()
+	return def != nil && def.Name == scheme
 }
 
 // isDefaultSignOutScheme reports whether scheme names the default sign-out

@@ -181,6 +181,11 @@ type UserSession struct {
 	// restore its session from the session cookie, or no longer may (after a
 	// session was created or removed in this request).
 	restoreDone bool
+	// signedInSubject is the subject whose session CreateSessionId created
+	// or continued in this request; a later sign-in of the same subject in
+	// the same request reuses that session, see CreateSessionId.
+	// RemoveSessionIdCookie clears it.
+	signedInSubject string
 
 	// revoker, when set, removes the grants of the session named by the
 	// session cookie once another subject signs in on it, see
@@ -389,6 +394,7 @@ func (s *UserSession) RemoveSessionIdCookie() error {
 	}
 	s.session = ""
 	s.clients = nil
+	s.signedInSubject = ""
 	s.restoreDone = true
 	return nil
 }
@@ -531,15 +537,34 @@ func (s *UserSession) revokeBeforeSignIn(ctx context.Context, principal *claims.
 // revocation or server-side sessions are off, a new session id is created.
 // While the revocation is on, the session cookie the request carries names a
 // session only when it holds that session's protected id.
+//
+// CreateSessionId is idempotent within a request: once this request-scoped
+// instance created or continued a session, a later call for a principal with
+// the same subject returns that session id without reading or writing the
+// session store and without writing the cookie again. This keeps a single
+// session when both the host's sign-in handler and the authentication service
+// establish it. A principal with another subject gets a new session as above;
+// RemoveSessionIdCookie ends the reuse.
 func (s *UserSession) CreateSessionId(ctx context.Context, principal *claims.ClaimsPrincipal, properties *auth.Properties) (string, error) {
+	subjectID := extensions.GetSubjectIdFromPrincipal(principal)
+	if s.signedInSubject != "" && s.session != "" && subjectID == s.signedInSubject {
+		s.user = principal
+		return s.session, nil
+	}
+	s.signedInSubject = ""
+
 	s.restoreDone = true
 	formerID, former := s.revokeBeforeSignIn(ctx, principal)
 	s.user = principal
 
 	if former != nil && s.clock != nil {
 		now := s.clock.Now()
-		if sessionContinues(former, extensions.GetSubjectIdFromPrincipal(principal), now) {
-			return s.renewSession(ctx, formerID, former, now)
+		if sessionContinues(former, subjectID, now) {
+			id, err := s.renewSession(ctx, formerID, former, now)
+			if err == nil {
+				s.signedInSubject = subjectID
+			}
+			return id, err
 		}
 	}
 
@@ -572,6 +597,7 @@ func (s *UserSession) CreateSessionId(ctx context.Context, principal *claims.Cla
 		s.writeSessionCookie(s.session)
 	}
 
+	s.signedInSubject = subjectID
 	return s.session, nil
 }
 

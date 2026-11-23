@@ -118,6 +118,13 @@ type WicketPipeline struct {
 	// store and replaces Clients; it must also implement
 	// storage.ClientOriginLookup.
 	ClientStore storage.ClientStore
+
+	// HostCreatesSessionInSignIn, when set before signing in, makes the host
+	// cookie handler also establish the server-side session itself through
+	// UserSession.CreateSessionId during SignIn, like hosts written before the
+	// authentication service did so. By default the host only signs in and
+	// the authentication service establishes the session.
+	HostCreatesSessionInSignIn bool
 }
 
 func NewWicketPipeline() *WicketPipeline {
@@ -436,7 +443,10 @@ func (p *WicketPipeline) configureServices() {
 	cfg.SetProfileProvider(func() services.ProfileService { return p.Profile })
 	cfg.SetBackChannelLogoutHttpClient(p.BackChannelClient)
 	cfg.SetAuthenticationHandlerProvider(wicket.DefaultCookieAuthenticationScheme, func(prov godi.Provider) auth.Handler {
-		return newTestCookieAuthenticationHandler(godi.GetRequired[services.UserSession](prov))
+		if p.HostCreatesSessionInSignIn {
+			return newTestCookieAuthenticationHandler(godi.GetRequired[services.UserSession](prov))
+		}
+		return newTestCookieAuthenticationHandler(nil)
 	})
 	// Host startup registers the default cookie scheme so the scheme registry
 	// can resolve it; the handler itself comes from the seam above.

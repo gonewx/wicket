@@ -665,6 +665,43 @@ func TestUserSessionSameSubjectSignInRenewsTheFormerSession(t *testing.T) {
 	require.Equal(t, []string{"client-a"}, clients, "the clients of the session carry over")
 }
 
+// updateCountingSessionStore counts the session record updates.
+type updateCountingSessionStore struct {
+	sessionpkg.Store
+	updates int
+}
+
+func (s *updateCountingSessionStore) UpdateSession(ctx context.Context, rec *sessionpkg.Record) error {
+	s.updates++
+	return s.Store.UpdateSession(ctx, rec)
+}
+
+func TestUserSessionSameSubjectSignInTwiceInARequestContinuesTheSessionOnce(t *testing.T) {
+	t.Parallel()
+	f := newRevocationFixture(t, revocationSetup{})
+	updates := &updateCountingSessionStore{Store: f.sessions.Store}
+	f.sessions.Store = updates
+	f.clock.now = f.clock.now.Add(30 * time.Minute)
+
+	first, err := f.session.CreateSessionId(context.Background(), principalWithSubject("alice"), nil)
+	require.NoError(t, err)
+	second, err := f.session.CreateSessionId(context.Background(), principalWithSubject("alice"), nil)
+	require.NoError(t, err)
+
+	require.Equal(t, formerSessionId, first, "the first sign-in continues the former session")
+	require.Equal(t, formerSessionId, second, "the second sign-in reuses it")
+	require.Equal(t, 1, f.sessions.reads, "the former session is read once")
+	require.Equal(t, 1, updates.updates, "the former session is renewed once")
+	written := 0
+	for _, c := range (&http.Response{Header: f.recorder.Header()}).Cookies() {
+		if c.Name == "wicket.session" {
+			written++
+		}
+	}
+	require.Equal(t, 1, written, "the session cookie is written once")
+	require.Empty(t, f.stores.calls)
+}
+
 func TestUserSessionSignInWithoutRevocationNeverContinuesTheSession(t *testing.T) {
 	t.Parallel()
 	for name, setup := range map[string]revocationSetup{
