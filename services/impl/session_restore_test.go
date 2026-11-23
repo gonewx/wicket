@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -102,6 +103,7 @@ func TestUserSessionRestoresTheSessionOfTheSignedInSubject(t *testing.T) {
 
 func TestUserSessionRestoresAtMostOncePerInstance(t *testing.T) {
 	f := newRestoreFixture(t, true)
+	f.session.user = principalWithSubject("mallory")
 
 	require.Empty(t, f.session.GetSessionId())
 	_, _ = f.session.GetClientList()
@@ -128,23 +130,39 @@ func TestUserSessionRestoresWhenAClientIsFirstRecorded(t *testing.T) {
 }
 
 func TestUserSessionDoesNotAdoptAnotherSubjectsSession(t *testing.T) {
-	for name, subject := range map[string]string{
-		"different subject":   "mallory",
-		"anonymous requester": "",
-	} {
-		t.Run(name, func(t *testing.T) {
-			f := newRestoreFixture(t, true)
-			if subject != "" {
-				f.session.user = principalWithSubject(subject)
-			}
+	f := newRestoreFixture(t, true)
+	f.session.user = principalWithSubject("mallory")
 
-			require.Empty(t, f.session.GetSessionId())
-			clients, err := f.session.GetClientList()
-			require.NoError(t, err)
-			require.Empty(t, clients)
-			require.True(t, f.sessionCookieCleared())
-		})
-	}
+	require.Empty(t, f.session.GetSessionId())
+	clients, err := f.session.GetClientList()
+	require.NoError(t, err)
+	require.Empty(t, clients)
+	require.True(t, f.sessionCookieCleared())
+	require.NotContains(t, f.logs.String(), "level=WARN", "a subject mismatch is not a lost session")
+}
+
+// An unauthenticated request, such as a cross-site subrequest that does not
+// carry the host's authentication cookie, has no session but must not clear
+// the browser's session cookie (DW-14).
+func TestUserSessionKeepsTheCookieOfAnUnauthenticatedRequest(t *testing.T) {
+	f := newRestoreFixture(t, true)
+
+	require.Empty(t, f.session.GetSessionId())
+	clients, err := f.session.GetClientList()
+	require.NoError(t, err)
+	require.Empty(t, clients)
+	require.False(t, f.sessionCookieCleared())
+	require.Zero(t, f.store.reads, "the store is not read without an authenticated subject")
+	require.Empty(t, f.logs.String())
+}
+
+// requireSingleLostSessionWarning asserts that the logs hold exactly one
+// warning, about the lost session, that does not name the session id (DW-15).
+func requireSingleLostSessionWarning(t *testing.T, logs string) {
+	t.Helper()
+	require.Equal(t, 1, strings.Count(logs, "level=WARN"), logs)
+	require.Contains(t, logs, "will not notify relying parties")
+	require.NotContains(t, logs, "seed-session")
 }
 
 func TestUserSessionDoesNotRestoreAfterCreateOrRemove(t *testing.T) {
@@ -205,6 +223,8 @@ func TestUserSessionDoesNotRestoreAnExpiredSession(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, clients)
 	require.True(t, f.sessionCookieCleared())
+	requireSingleLostSessionWarning(t, f.logs.String())
+	require.Contains(t, f.logs.String(), "reason=expired")
 }
 
 func TestUserSessionClearsTheCookieOfAnUnknownSession(t *testing.T) {
@@ -214,4 +234,26 @@ func TestUserSessionClearsTheCookieOfAnUnknownSession(t *testing.T) {
 
 	require.Empty(t, f.session.GetSessionId())
 	require.True(t, f.sessionCookieCleared())
+	requireSingleLostSessionWarning(t, f.logs.String())
+	require.Contains(t, f.logs.String(), "reason=not_found")
+}
+
+// nilRecordSessionStore reports no record without an error.
+type nilRecordSessionStore struct {
+	sessionpkg.Store
+}
+
+func (s *nilRecordSessionStore) GetSession(context.Context, string) (*sessionpkg.Record, error) {
+	return nil, nil
+}
+
+func TestUserSessionClearsTheCookieWhenTheStoreReturnsNoRecord(t *testing.T) {
+	f := newRestoreFixture(t, true)
+	f.session.user = principalWithSubject("alice")
+	f.session.store = &nilRecordSessionStore{Store: f.store}
+
+	require.Empty(t, f.session.GetSessionId())
+	require.True(t, f.sessionCookieCleared())
+	requireSingleLostSessionWarning(t, f.logs.String())
+	require.Contains(t, f.logs.String(), "reason=not_found")
 }
