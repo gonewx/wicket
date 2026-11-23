@@ -332,6 +332,7 @@ func (c *ServerConfig) AllowInMemoryFallback() {
 
 func (c *ServerConfig) Freeze() {
 	c.frozen = true
+	c.requireUserInteractionUrls()
 	// Data protection resolves before the seam checks: they accept the
 	// container binding only once its AEAD provider is published.
 	c.resolveDataProtection()

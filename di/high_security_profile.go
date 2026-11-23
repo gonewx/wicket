@@ -105,6 +105,8 @@ func highSecurityProfileAlgorithms(configured []string) []string {
 // bindHighSecurityProfileOptions records a materialized WicketOptions value
 // so that Freeze can apply the profile to it. The options are materialized
 // while the container is built, before the host can declare the profile.
+// Freeze's user interaction URL check (di/user_interaction_urls.go) also reads
+// every bound value, so the binding must stay unconditional.
 func (c *ServerConfig) bindHighSecurityProfileOptions(options *config_options.WicketOptions) {
 	if c == nil || options == nil {
 		return
