@@ -87,7 +87,7 @@ client.TokenEndpointAuthSigningAlgorithms = []string{"ES256"}
 
 ### introspection 端点
 
-introspection 认证的主体是 API 资源而不是 client。API 资源以其名称作断言的 `iss` 与 `sub`，公钥取自 `ApiSecrets` 中 `Type` 为 `JWK` 的条目（`Value` 是单个 JWK 或 JWK Set 的 JSON），没有 `jwks_uri`。条目的 `Expiration` 非零且当前时刻不早于它时该条目已过期、被忽略；零值表示永不过期。注意这与共享 secret 条目现行的过期判定方向不同。API 资源可以同时持有共享 secret 与 JWK 条目，出示哪一种都可以。
+introspection 认证的主体是 API 资源而不是 client。API 资源以其名称作断言的 `iss` 与 `sub`，公钥取自 `ApiSecrets` 中 `Type` 为 `JWK` 的条目（`Value` 是单个 JWK 或 JWK Set 的 JSON），没有 `jwks_uri`。条目的 `Expiration` 非零且当前时刻不早于它时该条目已过期、被忽略；零值表示永不过期。共享 secret 条目同样排除已过期条目（零值表示永不过期），两者只在 `Expiration` 恰等于当前时刻时不同：此时共享 secret 仍然有效。API 资源可以同时持有共享 secret 与 JWK 条目，出示哪一种都可以。
 
 ## 断言的要求
 

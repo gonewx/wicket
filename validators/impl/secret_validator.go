@@ -36,9 +36,13 @@ func NewSecretValidator(clock services.SystemClock, validators []validators.Secr
 // Validates a list of secrets
 // Tries to find the best secret on the context that can be used for authentication
 func (s *SecretValidator) Validate(secrets []*storage_models.Secret, parsedSecret *models.ParsedSecret) (*validators_models.SecretValidationResult, error) {
-	expiredSecrets := utils.Where(secrets, func(sec *storage_models.Secret) bool {
-		return s.clock.Now().Before(sec.Expiration)
-	})
+	now := s.clock.Now()
+	// a zero Expiration means the secret never expires; one equal to now is still valid
+	isExpired := func(sec *storage_models.Secret) bool {
+		return !sec.Expiration.IsZero() && sec.Expiration.Before(now)
+	}
+
+	expiredSecrets := utils.Where(secrets, isExpired)
 	if len(expiredSecrets) > 0 {
 		for _, secret := range expiredSecrets {
 			s.logger.Debug("Secret is expired", slog.String("desc", secret.Description))
@@ -46,7 +50,7 @@ func (s *SecretValidator) Validate(secrets []*storage_models.Secret, parsedSecre
 	}
 
 	currentSecrets := utils.Where(secrets, func(sec *storage_models.Secret) bool {
-		return !s.clock.Now().Before(sec.Expiration)
+		return !isExpired(sec)
 	})
 
 	// see if a registered validator can validate the secret
