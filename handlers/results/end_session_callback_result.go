@@ -80,12 +80,12 @@ func (escr *EndSessionCallbackResult) addCspHeaders(w http.ResponseWriter) {
 	}
 
 	// the hash matches the embedded style element being used below
-	AddStyleCspHeaders(w, escr.options.Csp, "sha256-e6FQZewefmod2S/5T11pTXjzE2vn3/8GRwWOs917YE4=", sb.String())
+	AddStyleCspHeaders(w, escr.options.Csp, "sha256-u+OupXgfekP+x/f6rMdoEAspPCYUtca912isERnoEjY=", sb.String())
 }
 
 func (escr *EndSessionCallbackResult) getHtml() string {
 	var sb bytes.Buffer
-	sb.WriteString("<!DOCTYPE html><html><style>iframe{{display:none;width:0;height:0;}}</style><body>")
+	sb.WriteString("<!DOCTYPE html><html><style>iframe{display:none;width:0;height:0;}</style><body>")
 
 	if escr.Result.FrontChannelLogoutUrls != nil {
 		for _, u := range escr.Result.FrontChannelLogoutUrls {
@@ -100,6 +100,7 @@ func (escr *EndSessionCallbackResult) Execute(w http.ResponseWriter, r *http.Req
 	escr.init(r.Context())
 
 	if escr.Result.Error != nil {
+		HttpRespSetNoCache(w)
 		w.WriteHeader(http.StatusBadRequest)
 		return nil
 	}

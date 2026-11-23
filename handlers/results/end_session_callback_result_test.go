@@ -104,7 +104,7 @@ func TestEndSessionCallbackResultsuccess_should_render_html_and_iframes(t *testi
 	for _, name := range []string{"Content-Security-Policy", "X-Content-Security-Policy"} {
 		csp := parseCsp(test.writer.Header().Get(name))
 		a.Equal([]string{"'none'"}, csp["default-src"], name)
-		a.Equal([]string{"'sha256-e6FQZewefmod2S/5T11pTXjzE2vn3/8GRwWOs917YE4='"}, csp["style-src"], name)
+		a.Equal([]string{"'sha256-u+OupXgfekP+x/f6rMdoEAspPCYUtca912isERnoEjY='"}, csp["style-src"], name)
 		a.Subset(csp["frame-src"], []string{"http://foo.com", "http://bar.com"}, name)
 	}
 
@@ -124,8 +124,8 @@ func TestEndSessionCallbackResultfsuccess_should_add_unsafe_inline_for_csp_level
 
 	_ = test.subject.Execute(test.writer, request)
 
-	a.Contains(test.writer.Header().Get("Content-Security-Policy"), "style-src 'unsafe-inline' 'sha256-e6FQZewefmod2S/5T11pTXjzE2vn3/8GRwWOs917YE4='")
-	a.Contains(test.writer.Header().Get("X-Content-Security-Policy"), "style-src 'unsafe-inline' 'sha256-e6FQZewefmod2S/5T11pTXjzE2vn3/8GRwWOs917YE4='")
+	a.Contains(test.writer.Header().Get("Content-Security-Policy"), "style-src 'unsafe-inline' 'sha256-u+OupXgfekP+x/f6rMdoEAspPCYUtca912isERnoEjY='")
+	a.Contains(test.writer.Header().Get("X-Content-Security-Policy"), "style-src 'unsafe-inline' 'sha256-u+OupXgfekP+x/f6rMdoEAspPCYUtca912isERnoEjY='")
 }
 
 func TestEndSessionCallbackResultfform_post_mode_should_not_add_deprecated_header_when_it_is_disabled(t *testing.T) {
@@ -139,6 +139,6 @@ func TestEndSessionCallbackResultfform_post_mode_should_not_add_deprecated_heade
 
 	_ = test.subject.Execute(test.writer, request)
 
-	a.Contains(test.writer.Header().Get("Content-Security-Policy"), "style-src 'sha256-e6FQZewefmod2S/5T11pTXjzE2vn3/8GRwWOs917YE4='")
+	a.Contains(test.writer.Header().Get("Content-Security-Policy"), "style-src 'sha256-u+OupXgfekP+x/f6rMdoEAspPCYUtca912isERnoEjY='")
 	a.Empty(test.writer.Header().Get("X-Content-Security-Policy"))
 }
