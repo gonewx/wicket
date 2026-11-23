@@ -4,7 +4,11 @@
 
 package options
 
-import optspkg "github.com/gonewx/wicket/di/options"
+import (
+	"time"
+
+	optspkg "github.com/gonewx/wicket/di/options"
+)
 
 var _ optspkg.Entity[*WicketOptions] = (*WicketOptions)(nil)
 
@@ -17,6 +21,11 @@ type WicketOptions struct {
 	EmitIssuerIdentificationResponseParameter bool
 	EmitStateHash                             bool
 	StrictJarValidation                       bool
+	// JwtRequestClockSkew is the clock skew tolerated when the exp, nbf and
+	// iat claims of a request object (JAR, at the authorize endpoint and the
+	// backchannel authentication endpoint) are checked. Defaults to 0; a value
+	// of 0 or less tolerates no skew.
+	JwtRequestClockSkew time.Duration
 	// UseSeeOtherRedirects makes the browser redirects produced by the authorize
 	// endpoint (and its callback) and the end session endpoint answer 303 See
 	// Other instead of 302 Found, whatever the request method. A 302 lets a

@@ -102,7 +102,7 @@ func (v *AuthorizeRequestValidator) Validate(ctx context.Context, values url.Val
 	if result.Error != nil {
 		return result
 	}
-	result, settle := v.pushed.Bind(ctx, request, phase)
+	result, pushedRoundTrip, settle := v.pushed.Bind(ctx, request, phase)
 	defer settle()
 	if result.Error != nil {
 		return result
@@ -111,7 +111,7 @@ func (v *AuthorizeRequestValidator) Validate(ctx context.Context, values url.Val
 	if result.Error != nil {
 		return result
 	}
-	result = v.validateRequestObject(request)
+	result = v.validateRequestObject(request, pushedRoundTrip)
 	if result.Error != nil {
 		return result
 	}
@@ -225,7 +225,13 @@ func (v *AuthorizeRequestValidator) loadRequestObject(request *validators_models
 	return valid(request)
 }
 
-func (v *AuthorizeRequestValidator) validateRequestObject(request *validators_models.ValidatedAuthorizeRequest) *validators_models.AuthorizeRequestValidationResult {
+// validateRequestObject validates the request object of request and merges its
+// values into the request parameters. pushedRoundTrip reports a request bound
+// to a pushed request_uri and presented again on a validated interaction round
+// trip: its request object was validated at push time and its lifetime is not
+// checked again, so a login that outlasts the request object's exp still
+// completes. Every other check applies on every path.
+func (v *AuthorizeRequestValidator) validateRequestObject(request *validators_models.ValidatedAuthorizeRequest, pushedRoundTrip bool) *validators_models.AuthorizeRequestValidationResult {
 	// validate request object
 	if request.RequestObject == "" {
 		return valid(request)
@@ -233,8 +239,9 @@ func (v *AuthorizeRequestValidator) validateRequestObject(request *validators_mo
 
 	// validate the request JWT for this client
 	jwtRequestValidationResult, err := v.jwtRequestValidator.Validate(&validators_contexts.JwtRequestValidationContext{
-		Client:         request.Client,
-		JwtTokenString: request.RequestObject,
+		Client:                 request.Client,
+		JwtTokenString:         request.RequestObject,
+		SkipLifetimeValidation: pushedRoundTrip,
 	})
 	if err != nil || jwtRequestValidationResult == nil || jwtRequestValidationResult.ValidationResult == nil || jwtRequestValidationResult.Error != nil {
 		errText := "no validation result"
@@ -247,22 +254,27 @@ func (v *AuthorizeRequestValidator) validateRequestObject(request *validators_mo
 		return invalid(request, wicket.AuthorizeErrorsInvalidRequestObject, "Invalid JWT request")
 	}
 
-	// validate response_type match
-	responseType := request.Raw.Get(wicket.AuthorizeRequestResponseType)
-	if strings.TrimSpace(responseType) != "" {
-		claim := utils.SingleOrDefaultPred(jwtRequestValidationResult.Payload, func(c *claimspkg.Claim) bool {
-			if c == nil {
-				return false
-			}
-			return c.Type == wicket.AuthorizeRequestResponseType
-		})
-
-		if claim != nil {
-			payloadResponseType := claim.Value.(string)
-			if strings.TrimSpace(payloadResponseType) != "" && payloadResponseType != responseType {
-				v.logger.Error("response_type in JWT payload does not match response_type in request", slog.String("clientId", request.ClientId))
-				return invalid(request, wicket.AuthorizeErrorsInvalidRequestObject, "Invalid JWT request")
-			}
+	// validate response_type: a single string, matching the request's
+	responseTypeClaims := utils.Where(jwtRequestValidationResult.Payload, func(c *claimspkg.Claim) bool {
+		return c != nil && c.Type == wicket.AuthorizeRequestResponseType
+	})
+	// More than one response_type claim comes from a JSON array of several
+	// values, which is not a string.
+	if len(responseTypeClaims) > 1 {
+		v.logger.Error("response_type in JWT payload is not a string", slog.String("clientId", request.ClientId))
+		return invalid(request, wicket.AuthorizeErrorsInvalidRequestObject, "Invalid JWT request")
+	}
+	if len(responseTypeClaims) == 1 {
+		payloadResponseType, ok := responseTypeClaims[0].Value.(string)
+		if !ok {
+			v.logger.Error("response_type in JWT payload is not a string", slog.String("clientId", request.ClientId))
+			return invalid(request, wicket.AuthorizeErrorsInvalidRequestObject, "Invalid JWT request")
+		}
+		responseType := request.Raw.Get(wicket.AuthorizeRequestResponseType)
+		if strings.TrimSpace(responseType) != "" &&
+			strings.TrimSpace(payloadResponseType) != "" && payloadResponseType != responseType {
+			v.logger.Error("response_type in JWT payload does not match response_type in request", slog.String("clientId", request.ClientId))
+			return invalid(request, wicket.AuthorizeErrorsInvalidRequestObject, "Invalid JWT request")
 		}
 	}
 
@@ -276,7 +288,12 @@ func (v *AuthorizeRequestValidator) validateRequestObject(request *validators_mo
 
 	var payloadClientId string
 	if claim != nil {
-		payloadClientId = claim.Value.(string)
+		var ok bool
+		payloadClientId, ok = claim.Value.(string)
+		if !ok {
+			v.logger.Error("client_id in JWT payload is not a string", slog.String("clientId", request.ClientId))
+			return invalid(request, wicket.AuthorizeErrorsInvalidRequestObject, "Invalid JWT request")
+		}
 	}
 
 	if strings.TrimSpace(payloadClientId) != "" {
@@ -292,7 +309,10 @@ func (v *AuthorizeRequestValidator) validateRequestObject(request *validators_mo
 	// merge jwt payload values into original request parameters
 	// 1. clear the keys in the raw collection for every key found in the request object
 
-	for _, claimType := range utils.Distinct(utils.Select(jwtRequestValidationResult.Payload, func(c *claimspkg.Claim) string {
+	payload := utils.Where(jwtRequestValidationResult.Payload, func(c *claimspkg.Claim) bool {
+		return c != nil
+	})
+	for _, claimType := range utils.Distinct(utils.Select(payload, func(c *claimspkg.Claim) string {
 		return c.Type
 	})) {
 		qsValue := request.Raw.Get(claimType)
@@ -302,7 +322,7 @@ func (v *AuthorizeRequestValidator) validateRequestObject(request *validators_mo
 	}
 
 	// 2. copy over the value
-	for _, claim := range jwtRequestValidationResult.Payload {
+	for _, claim := range payload {
 		request.Raw.Add(claim.Type, fmt.Sprint(claim.Value))
 	}
 
@@ -312,7 +332,7 @@ func (v *AuthorizeRequestValidator) validateRequestObject(request *validators_mo
 		request.Raw.Add(wicket.AuthorizeRequestRequest, request.RequestObject)
 	}
 
-	request.RequestObjectValues = jwtRequestValidationResult.Payload
+	request.RequestObjectValues = payload
 
 	return valid(request)
 }
