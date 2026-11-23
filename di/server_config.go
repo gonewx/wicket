@@ -130,6 +130,10 @@ type ServerConfig struct {
 	// sessionCookieDataProtectionProvider protects the session cookie
 	// while sessionGrantRevocation is set, see session_grant_revocation.go.
 	sessionCookieDataProtectionProvider dp.DataProtectionProvider
+	// onlineRefreshTokenRevocationOnLogout revokes the online refresh
+	// tokens of a browser session when it logs out, see
+	// online_refresh_token_revocation.go.
+	onlineRefreshTokenRevocationOnLogout bool
 
 	// accountCreationUrl is the host's account creation page, see
 	// account_creation.go. Empty means account creation is not offered.

@@ -5,6 +5,7 @@ package storagetest
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -196,6 +197,22 @@ func (s *fakeRefreshTokenStore) RemoveRefreshTokensBySession(ctx context.Context
 	count := 0
 	for handle, token := range s.items {
 		if token.SessionId == sessionId {
+			delete(s.items, handle)
+			count++
+		}
+	}
+	return count, nil
+}
+
+func (s *fakeRefreshTokenStore) RemoveOnlineRefreshTokensBySession(ctx context.Context, sessionId string) (int, error) {
+	if sessionId == "" {
+		return 0, nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	count := 0
+	for handle, token := range s.items {
+		if token.SessionId == sessionId && !slices.Contains(token.AuthorizedScopes, "offline_access") {
 			delete(s.items, handle)
 			count++
 		}

@@ -260,6 +260,10 @@ func (s *lazyRefreshTokenStore) RemoveRefreshTokensBySession(ctx context.Context
 	return s.store().RemoveRefreshTokensBySession(ctx, sessionId)
 }
 
+func (s *lazyRefreshTokenStore) RemoveOnlineRefreshTokensBySession(ctx context.Context, sessionId string) (int, error) {
+	return s.store().RemoveOnlineRefreshTokensBySession(ctx, sessionId)
+}
+
 func (s *lazyRefreshTokenStore) RemoveExpired(ctx context.Context, cutoff time.Time) (int, error) {
 	return s.store().RemoveExpired(ctx, cutoff)
 }

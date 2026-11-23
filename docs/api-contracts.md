@@ -493,6 +493,27 @@ cfg.Freeze()
 - 撤销或读取失败都不阻断新用户登录，不改变 `CreateSessionId` 的返回值。
 - 成功时记一条 Info 日志，含各 store 删除条数与原记录主体。日志不含会话标识全值（只记前 6 个字符）、任何句柄或令牌值。
 
+## 登出时撤销在线 refresh token
+
+浏览器会话经 end-session 登出后，该会话内签发的在线 refresh token（`AuthorizedScopes` 不含 `offline_access` 的 refresh token）默认仍可兑换。宿主可以声明：登出时撤销该会话的在线 refresh token。默认关闭，关闭时行为与此前完全一致。
+
+```go
+cfg := root.ServerConfig()
+cfg.SetRevokeOnlineRefreshTokensOnLogout(true)
+cfg.Freeze()
+```
+
+- `SetRevokeOnlineRefreshTokensOnLogout` 须在 `Freeze()` 之前调用，之后调用会 panic，消息点名该方法。`RevokeOnlineRefreshTokensOnLogout()` 报告生效值 = 声明值 ∨ `HighSecurityProfileEnabled()`（nil 的 `*ServerConfig` 报告 `false`）：开启高安全档位即开启本项，档位下显式声明 `false` 不能关闭它。宿主级开关，没有 client 级设置，没有 discovery 键与之对应。
+- 不新增任何 `Freeze()` 前置条件或注入缝，**不要求**会话 cookie 数据保护 provider（`SetSessionCookieDataProtectionProvider`）；已开启高安全档位的宿主升级后无须改装配。
+- **创建时绑定**：生效时，只有 `AuthorizedScopes` 不含精确元素 `offline_access` 的 refresh token 在创建时记下签发会话（`RefreshToken.SessionId`，取自同次签发的 access token 的 `sid`）；含 `offline_access` 的不记（`offline_access_extended` 这类只含该文本的 scope 不算离线）。同时声明了 `SetRevokeGrantsOnSessionSubjectChange` 时，含 `offline_access` 的 refresh token 照旧按该开关记下会话（绑定条件为「主体变化撤销 ∨（本开关 ∧ 不含 `offline_access`）」）。轮换的后继继承会话标识。开关生效前签发的 refresh token 不带会话标识，不会被撤销。与「会话主体变化时撤销原会话授权」相同，记下会话的 refresh token 换出的 access token 带 `sid`，在 wicket 自身的校验路径（userinfo、内省）中受 server-side session 协调约束；已开启高安全档位的宿主升级后，宿主写入的在线 refresh token 即按此绑定。
+- **撤销时机**：撤销在浏览器加载 end-session 回调 iframe（`/connect/endsession/callback`）时发生，与 back-channel logout 投递同一入口：回调只读一次登出上下文，上下文创建超过 300 秒时既不撤销也不投递；否则先撤销、再投递 back-channel logout。撤销与投递互不依赖：back-channel 服务缺失时照样撤销。
+- **需要 server-side sessions 且会话登记过 client**（`WicketOptions.ServerSideSessions.Enabled`）：否则登出页不提供回调 iframe，也就不撤销。以下情形同样什么都不撤销：浏览器没有加载回调（页面被关闭、iframe 被拦截）；会话不经 end-session 结束（过期、被宿主删除）；登出上下文创建已超过 300 秒。
+- **会话校验**：撤销前对登出上下文做与 back-channel logout 相同的会话校验——会话存在且未过期、上下文的 subject（如有）与会话一致、上下文中至少一个 client 登记在该会话上；不通过则不撤销，按 back-channel 同样的方式记 Warn。wicket 自建的登出上下文不带 subject（`messages.NewLogoutMessage` 不设 `SubjectId`），subject 比对在这种上下文上不起作用；实际防护在于上下文中的会话标识取自 `UserSession` 为本次请求已认证用户采纳的会话——会话 cookie 指向的记录主体与已认证用户不符时，该会话不被采纳，因此持有他人 `sid` 者把自己的会话 cookie 改成该 `sid` 再登出，登出上下文也带不上他人的会话标识。上述会话校验另外挡住伪造或过期的上下文。
+- **撤销什么**：调用 `RefreshTokenStore.RemoveOnlineRefreshTokensBySession(ctx, sid)` 一次，只删该会话中不含 `offline_access` 的 refresh token；离线 refresh token、其他会话、无会话标识的 refresh token、授权码、reference token、持久化授权与会话记录都不受影响。已签发的 JWT access token 不撤销，在到期前仍然有效。
+- **内置签发不受影响**：内置签发只在请求含 `offline_access` 时才发 refresh token，这些 token 都带 `offline_access`，不会被绑定、也不会被撤销。本开关只作用于宿主自定义服务、扩展授权（extension grant）或迁移数据写入的在线 refresh token。
+- **失败语义**：store 删除（`RemoveOnlineRefreshTokensBySession`）不随请求取消（`context.WithoutCancel`）；此前的登出上下文读取与会话查询仍用请求的 context，请求取消时可能不撤销。删除失败记恰好一条 Warn（只记错误类型与会话标识前 6 个字符），回调照常渲染（200 HTML），back-channel logout 照常投递；成功记一条 Info，含删除条数。
+- 构件路径：组合根在每次解析 `*handlers.EndSessionCallbackHandler` 时读取生效值，生效时调用 `SetOnlineRefreshTokenRevoker(services/impl.NewLogoutRefreshTokenRevoker(refresh, sessions, clock, logger))`；每次解析 `services.RefreshTokenService` 时调用 `(*services/impl.RefreshTokenService).SetOnlineSessionBinding(生效值)`。`(*services/impl.SessionGrantRevoker).RevokeOnlineRefreshTokens(ctx, sessionId)` 是不做会话校验的底层删除，refresh store 为 nil 或会话标识为空时什么都不做。
+
 ## 支持的授权类型（Grant Types）
 
 | Grant Type | 说明 |
@@ -805,6 +826,7 @@ cfg.Freeze()
 | 签名算法 | `PrivateKeyJwtOptions()`、`DPoPOptions()` 的 `SigningAlgorithms` = 配置值 ∩ {PS256, ES256}（保持配置顺序）；client 的 `TokenEndpointAuthSigningAlgorithms` 照旧须落在生效集内 |
 | 外呼地址过滤（仅 DCR 已启用时） | `ClientRegistrationOutboundFilteringEnabled()` 为 true：注册与更新拒绝 http 或字面非公网地址的 `jwks_uri`、`backchannel_logout_uri`、`client_uri`、`logo_uri`，自建外呼 client 拒绝非公网地址，同 `clientregistration.Options.RefusePrivateNetworkUris`（见「动态客户端注册」**外呼地址过滤**）。未启用 DCR 时档位不改变外呼行为 |
 | 数据保护（AEAD） | `DataProtectionEnabled()` 为 true：容器的 `dp.DataProtectionProvider` 绑定自 `Freeze` 起改用 AEAD，见「数据保护（AEAD，默认关闭）」 |
+| 登出时撤销在线 refresh token | `RevokeOnlineRefreshTokensOnLogout()` 为 true，见「登出时撤销在线 refresh token」；不新增 `Freeze` 前置 |
 
 `WicketOptions` 在构建根容器时就已物化，早于宿主调用开关；因此档位只在物化时登记该值，303 与 `iss` 两项在 `Freeze` 时置真。
 

@@ -44,6 +44,9 @@
 // number of records removed, return (0, nil) when nothing matches, leave
 // records outside the scope untouched, and treat an empty argument as
 // matching nothing rather than selecting records whose field is empty. The
+// removal of a session's online refresh tokens follows the same rules and
+// keeps every token whose AuthorizedScopes holds the exact element
+// offline_access; a scope that only contains that text is not offline. The
 // authorization code take is atomic: of concurrent takes of one handle,
 // exactly one obtains the record and the others miss with ErrNotFound; the
 // take does not judge expiry. The pushed authorization request take follows

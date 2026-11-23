@@ -1,6 +1,6 @@
 # 存储持久化接入指南
 
-> 状态：**目标形态已落地**。本文对应 wicket `v0.9.1`（契约套件与 `v0.8.0` 相同），契约套件 `storagetest` / `sessiontest` / `keymgmttest` 为 `3.0.0`（`replaytest` 单独计版本，为 `1.0.0`）；从 `2.0.0` 升级见「升级到契约套件 3.0.0（v0.8.0）」，更早的 `1.1.0` 升级见「升级到契约套件 2.0.0（v0.5.0）」。使用 Go 1.27 工具链时适配器仓即可直接 `require github.com/gonewx/wicket`。
+> 状态：**目标形态已落地**。本文对应 wicket 未发布版本（Unreleased，`v0.9.1` 之后），契约套件 `storagetest` / `sessiontest` / `keymgmttest` 为 `4.0.0`（`replaytest` 单独计版本，为 `1.0.0`；`v0.8.0` 至 `v0.9.1` 为 `3.0.0`）；从 `3.0.0` 升级见「升级到契约套件 4.0.0（Unreleased）」，从 `2.0.0` 升级见「升级到契约套件 3.0.0（v0.8.0）」，更早的 `1.1.0` 升级见「升级到契约套件 2.0.0（v0.5.0）」。使用 Go 1.27 工具链时适配器仓即可直接 `require github.com/gonewx/wicket`。
 > 权威约束见 ARCHITECTURE-SPINE（AD-2 至 AD-22；该文档位于开发工作区 `_bmad-output/` 下，不随发布产物分发，适配器作者如需查阅请自开发仓库获取）。
 
 ## 概述
@@ -410,7 +410,7 @@ PAR 存储的契约套件入口为 `storagetest.RunPushedAuthorizationRequestSto
 | 端口 | 按 `client_id` | 按会话标识 |
 |------|---------------|-----------|
 | `AuthorizationCodeStore` | `RemoveAuthorizationCodesByClient` | `RemoveAuthorizationCodesBySession`（`SessionId` 字段） |
-| `RefreshTokenStore` | `RemoveRefreshTokensByClient` | `RemoveRefreshTokensBySession`（`SessionId` 字段） |
+| `RefreshTokenStore` | `RemoveRefreshTokensByClient` | `RemoveRefreshTokensBySession`（`SessionId` 字段）；`RemoveOnlineRefreshTokensBySession`（`SessionId` 字段，且 `AuthorizedScopes` 不含精确元素 `offline_access`） |
 | `ReferenceTokenStore` | `RemoveReferenceTokensByClient` | `RemoveReferenceTokensBySession`（`Token.SessionId()`，即 `sid` claim） |
 | `UserConsentStore` | `RemoveUserConsentsByClient` | — |
 | `DeviceFlowStore` | — | `RemoveDeviceCodesBySession`（`DeviceCode.SessionId` 字段，批准时经 `UpdateByUserCode` 写入；按授权记录计数，设备码与用户码一并删除） |
@@ -419,7 +419,24 @@ PAR 存储的契约套件入口为 `storagetest.RunPushedAuthorizationRequestSto
 
 声明了会话主体变化时撤销原会话授权（`ServerConfig.SetRevokeGrantsOnSessionSubjectChange`，见 [API 契约 · 会话主体变化时撤销原会话授权](./api-contracts.md#会话主体变化时撤销原会话授权)）时，核心在登录请求里调用四个按会话删除与 `PersistedGrantStore.RemoveAll`（`SessionId` 过滤），这些方法因此处在登录路径上，宜走索引。
 
+声明了登出时撤销在线 refresh token（`ServerConfig.SetRevokeOnlineRefreshTokensOnLogout`，或开启高安全档位，见 [API 契约 · 登出时撤销在线 refresh token](./api-contracts.md#登出时撤销在线-refresh-token)）时，核心在浏览器加载 end-session 回调时调用 `RefreshTokenStore.RemoveOnlineRefreshTokensBySession`。它只删 `AuthorizedScopes` 不含精确元素 `offline_access` 的记录：含 `offline_access` 的保留，`offline_access_extended` 这类只含该文本的 scope 不算离线，须按数组元素精确比较，不得做子串匹配（如 SQL 的 `LIKE '%offline_access%'`）。
+
 删零条返回 `(0, nil)`，不算错误；参数为空串时不匹配任何记录、返回 `(0, nil)`，不得清掉"字段为空"的记录。不支持事务的介质可以部分完成，但必须返回错误。适配器须把 `client_id` 与会话标识存成可见、可索引的列，不得只藏在序列化载荷里——否则批量删除只能全表扫描并逐条反序列化。`PersistedGrantStore` 继续用 `RemoveAll` 的 `ClientId` / `SessionId` 过滤。
+
+## 升级到契约套件 4.0.0（Unreleased）
+
+本版本做端口契约的第三次统一升版：`storagetest`、`sessiontest`、`keymgmttest` 三套 lockstep 由 `3.0.0` 升至 `4.0.0`。判定依据是本批改了既有接口（`RefreshTokenStore` 新增方法），属大版本；`sessiontest` 与 `keymgmttest` 没有用例变化，只因 lockstep 同步，宿主仍只比一个数。wicket 本身不检查 `ConformsTo()`；按相等比较 `ConformsTo()` 与 `SuiteVersion` 的宿主，会在自己的装配校验中拒绝仍返回 `3.0.0` 的适配器。
+
+适配器逐项清单：
+
+1. **`RefreshTokenStore.RemoveOnlineRefreshTokensBySession`。** 删除 `SessionId` 等于参数、且 `AuthorizedScopes` 不含精确元素 `offline_access` 的全部 refresh token，返回删除条数；零匹配与空参数返回 `(0, nil)`，空参数不得删 `SessionId` 为空的记录；含 `offline_access` 的、其他会话的、无会话标识的记录不动；`offline_access_extended` 这类 scope 不算离线，须按元素精确比较；不支持事务的介质可以部分完成但须返回错误（见「按 client、按会话批量删除」）。MUST 用例 `RemoveOnlineBySessionIsolated` 检查以上语义，忽略 scope（删整个会话）或按子串匹配 `offline_access` 的实现都会被拒；`ScopedRemoveEmptyArgumentMatchesNothing` 与 `NoBackgroundGoroutinesScopedRemoval` 也调用该方法。`AuthorizedScopes` 为 nil 或空的记录不含 `offline_access`，算在线、须删除。scope 存为数组列（如 PostgreSQL `text[]`，以 `scopes IS NULL OR NOT ('offline_access' = ANY(scopes))` 判定——单写 `NOT ('offline_access' = ANY(scopes))` 对 NULL 列得 NULL，会漏删）或序列化载荷时都须保证元素级比较。
+2. **`ConformsTo()` 改返回 `4.0.0`。** 通过 4.0.0 套件后，每个 `storage` / `session` / `keymgmt` store 类型都改返回 `4.0.0`。
+3. **`replaytest` 不变。** 重放登记适配器继续返回 `replaytest.SuiteVersion`（`1.0.0`），宿主对它单独比较。
+
+宿主侧（不涉及适配器）：
+
+- 按相等比较 `ConformsTo()` 的宿主，比较值随 `storagetest.SuiteVersion` 变为 `4.0.0`；在适配器仓发布对应版本前，须暂留在与其凭证相符的 wicket 版本。**wicket-pg `v0.2.x` 的 `ConformsTo()` 仍报 `3.0.0`**，未实现新方法，不能与本版本组合，须等适配器仓发布面向 4.0.0 的版本。
+- 新开关 `ServerConfig.SetRevokeOnlineRefreshTokensOnLogout` 与高安全档位会在 end-session 回调时调用新方法（见 [API 契约 · 登出时撤销在线 refresh token](./api-contracts.md#登出时撤销在线-refresh-token)）；未声明开关、未开档位时核心不调用它。
 
 ## 升级到契约套件 3.0.0（v0.8.0）
 

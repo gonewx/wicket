@@ -12,6 +12,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -1023,6 +1024,10 @@ type RefreshTokenService struct {
 	// sessionBound records the issuing browser session on every refresh
 	// token created, see SetSessionBinding.
 	sessionBound bool
+	// onlineSessionBound records the issuing browser session on a refresh
+	// token whose scopes do not hold offline_access, see
+	// SetOnlineSessionBinding.
+	onlineSessionBound bool
 }
 
 // SetSessionBinding declares whether a refresh token created from now on
@@ -1030,6 +1035,15 @@ type RefreshTokenService struct {
 // token can be revoked with that session. Off by default.
 func (s *RefreshTokenService) SetSessionBinding(bound bool) {
 	s.sessionBound = bound
+}
+
+// SetOnlineSessionBinding declares whether a refresh token created from now
+// on whose authorized scopes do not hold offline_access records the browser
+// session its access token was issued in, so that the token can be revoked
+// when that session logs out. A token holding offline_access records its
+// session only under SetSessionBinding. Off by default.
+func (s *RefreshTokenService) SetOnlineSessionBinding(bound bool) {
+	s.onlineSessionBound = bound
 }
 
 func NewRefreshTokenService(store storage.RefreshTokenStore, handles services.HandleGenerationService) *RefreshTokenService {
@@ -1047,7 +1061,8 @@ func (s *RefreshTokenService) CreateRefreshToken(ctx context.Context, request *r
 	now := s.now()
 	token.CreationTime = now
 	token.Lifetime = refreshTokenLifetime(request.Client, now, now)
-	if s.sessionBound && request.AccessToken != nil {
+	online := !slices.Contains(request.AuthorizedScopes, wicket.StandardScopesOfflineAccess)
+	if (s.sessionBound || (s.onlineSessionBound && online)) && request.AccessToken != nil {
 		token.SessionId = request.AccessToken.SessionId()
 	}
 	// The refresh token of a public client is bound to the key of the DPoP

@@ -5,9 +5,11 @@ package impl
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"time"
 
+	"github.com/gonewx/wicket"
 	"github.com/gonewx/wicket/claims"
 	"github.com/gonewx/wicket/storage"
 	"github.com/gonewx/wicket/storage/models"
@@ -154,6 +156,17 @@ func (s *RefreshTokenStore) RemoveRefreshTokensByClient(ctx context.Context, cli
 
 func (s *RefreshTokenStore) RemoveRefreshTokensBySession(ctx context.Context, sessionId string) (int, error) {
 	return s.removeMatching(sessionId, func(token *models.RefreshToken) string { return token.SessionId })
+}
+
+func (s *RefreshTokenStore) RemoveOnlineRefreshTokensBySession(ctx context.Context, sessionId string) (int, error) {
+	if sessionId == "" {
+		return 0, nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return deleteWhere(s.items, func(token *models.RefreshToken) bool {
+		return token.SessionId == sessionId && !slices.Contains(token.AuthorizedScopes, wicket.StandardScopesOfflineAccess)
+	}), nil
 }
 
 func (s *RefreshTokenStore) removeMatching(value string, field func(*models.RefreshToken) string) (int, error) {

@@ -41,7 +41,9 @@ const highSecurityProfileRequestUriLifetimeLimit = validators_impl.HighSecurityP
 // response carries iss, and private_key_jwt assertions and DPoP proofs are
 // accepted only with PS256 or ES256 among the configured algorithms; it also
 // enables data protection (see EnableDataProtection), with a random key and a
-// warning when the host set none. Freeze fails unless pushed authorization, a sender constraint (DPoP or mutual
+// warning when the host set none, and it revokes the online refresh tokens
+// of a browser session at logout (see SetRevokeOnlineRefreshTokensOnLogout).
+// Freeze fails unless pushed authorization, a sender constraint (DPoP or mutual
 // TLS) and an asymmetric client authentication (private_key_jwt or mutual
 // TLS) are enabled, and fails for a client of the static list that conflicts
 // with the profile; a client of an injected store that conflicts is treated
