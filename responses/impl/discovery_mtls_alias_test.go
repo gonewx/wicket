@@ -38,3 +38,30 @@ func TestMtlsEndpointAliasesAreWellFormedUrls(t *testing.T) {
 		})
 	}
 }
+
+func TestMtlsSubDomainAliasSplitsBaseUrl(t *testing.T) {
+	cases := []struct {
+		name    string
+		baseUrl string
+		want    string
+	}{
+		{name: "with port", baseUrl: "https://wicket.test:8443", want: "https://mtls.wicket.test:8443/connect/token"},
+		{name: "with path prefix", baseUrl: "https://wicket.test/tenant/a", want: "https://mtls.wicket.test/tenant/a/connect/token"},
+		{name: "path prefix with trailing slash", baseUrl: "https://wicket.test/tenant/", want: "https://mtls.wicket.test/tenant/connect/token"},
+		{name: "userinfo and query dropped", baseUrl: "https://u@wicket.test/p?q=1", want: "https://mtls.wicket.test/p/connect/token"},
+		{name: "no scheme falls back to path form", baseUrl: "wicket.test", want: "wicket.test/connect/mtls/token"},
+		{name: "no scheme with port falls back to path form", baseUrl: "wicket.test:8443", want: "wicket.test:8443/connect/mtls/token"},
+		{name: "unparsable falls back to path form", baseUrl: "https://[::1", want: "https://[::1/connect/mtls/token"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			generator := &DiscoveryResponseGenerator{options: &config_options.WicketOptions{
+				MutualTls: &config_options.MutualTlsOptions{Enabled: true, DomainName: "mtls"},
+			}}
+			got := generator.constructMtlsEndpoint(tc.baseUrl, tc.baseUrl, wicket.ProtocolRoutePathsToken)
+			if got != tc.want {
+				t.Fatalf("baseUrl %q: got alias %q, want %q", tc.baseUrl, got, tc.want)
+			}
+		})
+	}
+}

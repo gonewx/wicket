@@ -8,6 +8,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"strings"
 
 	"github.com/gonewx/wicket"
@@ -77,8 +78,12 @@ func (g *DiscoveryResponseGenerator) constructMtlsEndpoint(baseUrl string, issue
 		return fmt.Sprintf("https://%s/%s", g.options.MutualTls.DomainName, endpoint)
 	} else {
 		// sub-domain based
-		parts := strings.Split(baseUrl, "://")
-		return fmt.Sprintf("https://%s.%s/%s", g.options.MutualTls.DomainName, parts[1], endpoint)
+		parsed, err := url.Parse(baseUrl)
+		if err != nil || parsed.Host == "" {
+			return baseUrl + "/" + strings.Replace(endpoint, wicket.ProtocolRoutePathsConnectPathPrefix, wicket.ProtocolRoutePathsMtlsPathPrefix, -1)
+		}
+		pathPrefix := strings.TrimRight(parsed.EscapedPath(), "/")
+		return fmt.Sprintf("https://%s.%s%s/%s", g.options.MutualTls.DomainName, parsed.Host, pathPrefix, endpoint)
 	}
 }
 
