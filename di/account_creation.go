@@ -99,7 +99,7 @@ func authorizeRequestValidatorFromProvider(p godi.Provider) validators.Authorize
 		godi.GetRequired[validators.CustomAuthorizeRequestValidator](p),
 	)
 	if godi.GetRequired[*ServerConfig](p).PushedAuthorizationRequestsEnabled() {
-		validator.SetPushedAuthorization(validators_impl.NewAuthorizeRequestPushedStage(pushedAuthorizationFromProvider(p)))
+		validator.SetPushedAuthorization(validators_impl.NewAuthorizeRequestPushedStage(pushedAuthorizationFromProvider(p), godi.GetRequired[*slog.Logger](p)))
 	}
 	if godi.GetRequired[*ServerConfig](p).DPoPEnabled() {
 		validator.SetDPoPKeyBinding()

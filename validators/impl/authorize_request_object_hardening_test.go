@@ -247,7 +247,7 @@ func TestAuthorizeRequestObjectLifetimeSkipGating(t *testing.T) {
 			t.Parallel()
 			validator, _ := newPushedTestValidator(t, nil)
 			validator.SetPushedAuthorization(NewAuthorizeRequestPushedStage(
-				&fixedReceiptResolver{parameters: pushed, receipt: "issued"}))
+				&fixedReceiptResolver{parameters: pushed, receipt: "issued"}, nil))
 			capturing := &lifetimeCapturingValidator{}
 			validator.jwtRequestValidator = capturing
 

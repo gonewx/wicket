@@ -6,6 +6,7 @@ package impl
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/url"
 	"slices"
 	"strings"
@@ -39,12 +40,17 @@ var _ PushedAuthorizationResolver = (*pushedauth.Service)(nil)
 // being enabled: a pushed request_uri is then rejected outright.
 type AuthorizeRequestPushedStage struct {
 	resolver PushedAuthorizationResolver
+	logger   *slog.Logger
 }
 
 // NewAuthorizeRequestPushedStage builds the stage of an assembly with pushed
-// authorization enabled.
-func NewAuthorizeRequestPushedStage(resolver PushedAuthorizationResolver) *AuthorizeRequestPushedStage {
-	return &AuthorizeRequestPushedStage{resolver: resolver}
+// authorization enabled. logger records store failures met while resolving a
+// pushed request_uri; a nil logger discards them.
+func NewAuthorizeRequestPushedStage(resolver PushedAuthorizationResolver, logger *slog.Logger) *AuthorizeRequestPushedStage {
+	if logger == nil {
+		logger = slog.New(slog.DiscardHandler)
+	}
+	return &AuthorizeRequestPushedStage{resolver: resolver, logger: logger}
 }
 
 // Bind applies the pushed authorization rules of phase to request, whose
@@ -95,6 +101,9 @@ func (s *AuthorizeRequestPushedStage) Bind(ctx context.Context, request *validat
 		if errors.Is(err, pushedauth.ErrRequestUriInvalid) {
 			return pushedInvalid(request, wicket.AuthorizeErrorsInvalidRequestUri, ""), false, noop
 		}
+		// A store failure is not an invalid request_uri: it is answered as a
+		// server error and its detail stays in the server log.
+		s.logger.Error("Pushed authorization request store failed while resolving request_uri", slog.String("clientId", request.ClientId), slog.String("error", err.Error()))
 		return pushedInvalid(request, wicket.AuthorizeErrorsServerError, ""), false, noop
 	}
 

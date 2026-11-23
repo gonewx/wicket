@@ -22,6 +22,10 @@ type ClientConfigurationValidator interface {
 
 // ResourceValidator validates requested scopes and resource gaps.
 // input: resource validation request -> behavior: resolve allowed resources -> output: validation result or error.
+// Rejections are reported in the result fields (InvalidScopes,
+// InvalidResourceGaps) or as the invalid_target/invalid_scope error
+// sentinels of package wicket; the authorize request validator treats any
+// other returned error as an infrastructure failure (server_error).
 type ResourceValidator interface {
 	ValidateRequestedResources(ctx context.Context, request *validators_models.ResourceValidationRequest) (*validators_models.ResourceValidationResult, error)
 }

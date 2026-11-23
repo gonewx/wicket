@@ -101,7 +101,7 @@ func newPushedTestValidator(t *testing.T, resolver PushedAuthorizationResolver) 
 		NewCustomAuthorizeRequestValidator(),
 	)
 	if resolver != nil {
-		validator.SetPushedAuthorization(NewAuthorizeRequestPushedStage(resolver))
+		validator.SetPushedAuthorization(NewAuthorizeRequestPushedStage(resolver, nil))
 	}
 	return validator, fetcher
 }
