@@ -188,6 +188,8 @@ opts.SetAppSecret("your-facebook-app-secret")
 | `SecurityTokenValidators` | `[]SecurityTokenValidator` | `[SecurityTokenHandler]` | 验证器链 |
 | `BackchannelHttpHandler` | `http.RoundTripper` | — | 自定义 HTTP 传输 |
 | `DPoP` | `*jwt.DPoPValidation` | nil | DPoP 校验（RFC 9449），须由 `jwt.NewDPoPValidation` 构造；nil 关闭，见下文"DPoP 校验" |
+| `DPoP` 的 `RequireDPoP`（`DPoPValidationConfig` 字段） | `bool` | false | 只接受 `DPoP` 方案：以 Bearer 出示的一切 token 在校验前以 `jwt.ErrDPoPRequired` 拒绝，无 token 质询只给 `DPoP algs="…"`；见下文"只接受 DPoP" |
+| `RejectDPoPBoundBearerTokens` | `bool` | false | 仅 `DPoP` 为 nil 时生效：带 `cnf.jkt`（或 `cnf` 畸形 / 读不到）的 token 以 Bearer 出示时拒绝，答 401 `Bearer realm="wicket", error="invalid_token"`；见下文"DPoP 关闭时拒绝绑定 token" |
 
 ### 集成示例
 
@@ -227,10 +229,20 @@ if err != nil {
 opts.DPoP = v
 ```
 
-- 唯一启用来源是构造函数 `jwt.NewDPoPValidation`；不读 `ServerConfig`、不经容器注册。`Options.DPoP` 为 nil 时 handler 与此前逐字节一致（不识别 `DPoP` 方案，质询仍是裸 401）。
-- `DPoPValidationConfig` 字段：`Options`（`dpop.Options`，零值字段取默认；`RequireNonce` 选择 nonce 模式）、`Registry`（`replay.Registry`，必填，无内存回退）、`NonceKeys`（`dpop.NonceKeySource`）与 `Resource`（nonce 签发面标识），二者仅 nonce 模式必填、其他模式忽略；`RequestUri`（可选，见下文 htu）。
+- 唯一启用来源是构造函数 `jwt.NewDPoPValidation`；不读 `ServerConfig`、不经容器注册。`Options.DPoP` 为 nil 时 handler 不识别 `DPoP` 方案；未开 `RejectDPoPBoundBearerTokens` 时与此前逐字节一致（质询仍是裸 401），开启后见下文"DPoP 关闭时拒绝绑定 token"。
+- `DPoPValidationConfig` 字段：`Options`（`dpop.Options`，零值字段取默认；`RequireNonce` 选择 nonce 模式）、`Registry`（`replay.Registry`，必填，无内存回退）、`NonceKeys`（`dpop.NonceKeySource`）与 `Resource`（nonce 签发面标识），二者仅 nonce 模式必填、其他模式忽略；`RequestUri`（可选，见下文 htu）；`RequireDPoP`（可选，默认 false，见下文"只接受 DPoP"）。
 - 构造期检查，任一失败返回包装 `jwt.ErrInvalidDPoPConfiguration` 的错误、不返回对象：`Options.Validate()` 不过；`Registry` 为 nil；nonce 模式下 `NonceKeys` 为 nil、读取出错、密钥不合法（同 `dpop.ValidateNonceKeys`），或 `Resource` 为空。
 - 不经构造函数得到的对象（如 `&jwt.DPoPValidation{}`）在请求期一律按不可用失败（500），不会按关闭态放行。
+
+#### 只接受 DPoP（`RequireDPoP`）
+
+默认（`RequireDPoP: false`）开启 DPoP 校验后，未绑定的 Bearer token 照常通过，资源服务器同时接受两种方案。设置 `RequireDPoP: true` 后只接受 `DPoP` 方案：
+
+- 以 `Bearer` 方案出示的一切 token（未绑定、绑定、无效均同）与 `OnMessageReceived` 事件提供的 token，都在 token 校验之前以 `jwt.ErrDPoPRequired` 拒绝，答 401 `DPoP error="invalid_token", algs="…"`，不并列 Bearer 质询；不调用 validator、不登记 proof，响应也不暴露 token 是否有效。
+- 未出示 token 时只回 `DPoP algs="…"`（一个头值）。
+- `DPoP` 方案的请求照常校验（未绑定 token 以 `DPoP` 出示仍以 `ErrDPoPTokenBinding` 拒绝）。
+
+资源服务器只服务 DPoP 客户端时建议开启：不带持有证明的 token（如签发给非 DPoP client 的未绑定 token）不再被接受，被窃取后无法在本资源上重放；无 token 质询也只引导客户端使用 DPoP。
 
 #### 新鲜度的两种模式
 
@@ -244,27 +256,41 @@ proof 的 `htm` 须等于请求方法，`htu` 须指向本次请求：默认取 
 #### 校验顺序与登记
 
 1. 识别方案：`DPoP` 方案名大小写不敏感，后跟一个或多个空格，token 非空且不含空白；`OnMessageReceived` 事件提供的 token 视为以 Bearer 出示。二者互斥：事件已提供 token 时，handler 不读取 `Authorization` 头，`DPoP` 方案头与 proof 都不被校验，DPoP 绑定的 token 经此途径出示按"绑定 token 以 Bearer 出示"拒绝；启用 `Options.DPoP` 的宿主不应在 `OnMessageReceived` 中提供 token。
-2. proof 无状态校验（`(*dpop.Verifier).VerifyForResource`：签名、`typ`、`alg`、`htm`/`htu`、`iat`、`ath`），nonce 模式下再判 nonce。
+2. proof 无状态校验（`(*dpop.Verifier).VerifyForResource`：签名、`typ`、`alg`、`htm`/`htu`、`iat`、`ath`），nonce 模式下再判 nonce；仅 `DPoP` 方案的请求经过此步。
+
+   开启 `RequireDPoP` 时，取出 token 之后、进入第 3 步之前另有一道检查：以 Bearer 出示或经事件提供的 token（它们不经过第 2 步）以 `jwt.ErrDPoPRequired` 拒绝，不进入后续步骤。
 3. 既有 validator 链校验 token、既有证书绑定检查（`CertificateBindingSource`）。
-4. 绑定判定：`DPoP` 方案要求 token 带 `cnf.jkt` 且等于 proof 公钥指纹；绑定 token（或 `cnf` 畸形）以 Bearer 出示一律拒绝；未绑定的 Bearer token 照常通过，所带 `DPoP` 头被忽略。开启时，自定义 `SecurityTokenValidator` 产出的非内置 token 读不到 claims，按绑定失败处理。
+4. 绑定判定：`DPoP` 方案要求 token 带 `cnf.jkt` 且等于 proof 公钥指纹；绑定 token（或 `cnf` 畸形）以 Bearer 出示一律拒绝；未开 `RequireDPoP` 时，未绑定的 Bearer token 照常通过，所带 `DPoP` 头被忽略。开启时，自定义 `SecurityTokenValidator` 产出的非内置 token 读不到 claims，按绑定失败处理。
 5. 经 `Registry` 登记 proof 的 `jti`（键由 `replay.Key` 派生，限定方为 proof 公钥指纹），过期时刻取 `iat` + `ProofLifetime`、nonce 期限（nonce 模式）与 now 中较晚者再加 `ClockSkew`。同一次认证至多登记一次。
 
 DPoP 校验与 token 校验（含证书绑定）的一切拒绝都先于登记，这些被拒请求不消耗 proof 的 `jti`；但 `OnTokenValidated` 事件在登记之后执行，被该事件拒绝（返回 error 或给出失败结果）的请求已消耗 proof 的 `jti`。核心不回收过期记录：宿主定期调用 `Registry.RemoveExpired(ctx, cutoff)`。
 
 #### 错误与质询
 
-认证失败以固定文本的哨兵承载（不包装底层错误文本）：`jwt.ErrDPoPProofRejected`、`jwt.ErrDPoPNonceRequired`、`jwt.ErrDPoPTokenBinding`、`jwt.ErrDPoPMalformedAuthorization`、`jwt.ErrDPoPUnavailable`。开启时 `(*jwt.Handler).HandleChallenge` 按本请求的认证结果写出质询，只有一个 `WWW-Authenticate` 头值，带 `Cache-Control: no-store`，无响应体：
+认证失败以固定文本的哨兵承载（不包装底层错误文本）：`jwt.ErrDPoPProofRejected`、`jwt.ErrDPoPNonceRequired`、`jwt.ErrDPoPTokenBinding`、`jwt.ErrDPoPRequired`、`jwt.ErrDPoPMalformedAuthorization`、`jwt.ErrDPoPUnavailable`。开启时 `(*jwt.Handler).HandleChallenge` 按本请求的认证结果写出质询，只有一个 `WWW-Authenticate` 头值，带 `Cache-Control: no-store`，无响应体；唯一的例外是未开 `RequireDPoP` 时的无 token 质询，其质询头值与缓存头与 userinfo 一致：两个 `WWW-Authenticate` 头值（先 Bearer 后 DPoP），缓存头取 Bearer 结果的 `Cache-Control: no-store, no-cache, max-age=0` 与 `Pragma: no-cache`；不同于 userinfo，nonce 模式下资源端另带新签发的 `DPoP-Nonce`（签发失败改写为 500）：
 
 | 认证结果 | 质询 |
 |---|---|
-| 未出示 token | 401 `DPoP algs="…"` |
+| 未出示 token（未开 `RequireDPoP`） | 401 `Bearer realm="wicket", error="invalid_token"` + `DPoP algs="…"`（两个头值） |
+| 未出示 token（开启 `RequireDPoP`） | 401 `DPoP algs="…"` |
+| `ErrDPoPRequired`（`RequireDPoP` 下以 Bearer 或事件出示 token） | 401 `DPoP error="invalid_token", algs="…"` |
 | `ErrDPoPProofRejected`（proof 缺失 / 无效 / 重放、`ath` 不符） | 401 `DPoP error="invalid_dpop_proof", algs="…"` |
 | `ErrDPoPNonceRequired`（nonce 缺失 / 无效 / 过期） | 401 `DPoP error="use_dpop_nonce", error_description="DPoP proof must carry the server nonce", algs="…"` + `DPoP-Nonce` |
 | `ErrDPoPMalformedAuthorization` | 400 `DPoP error="invalid_request", algs="…"` |
 | `ErrDPoPUnavailable`（登记端口故障、nonce 密钥源故障、非构造对象） | 500，无 `WWW-Authenticate` |
 | 其余失败（`ErrDPoPTokenBinding`、证书不符、token 无效 / 过期、无可用 validator、事件给出的失败） | 401 `DPoP error="invalid_token", algs="…"` |
 
-`algs` 为 `Options.SigningAlgorithms`（空则取默认算法列表）。nonce 模式下每个 401 质询都带新签发的 `DPoP-Nonce`，签发失败改写为 500。不可用时日志只记最内层错误的类型。质询在 handler 内调用本请求已记忆的认证结果，不会二次登记。浏览器端 JavaScript 读取 `DPoP-Nonce` 需宿主在 CORS 层暴露该头。
+`algs` 为 `Options.SigningAlgorithms`（空则取默认算法列表）。nonce 模式下每个 401 质询（含无 token 的并列质询）都带新签发的 `DPoP-Nonce`，签发失败改写为 500。不可用时日志只记最内层错误的类型。质询在 handler 内调用本请求已记忆的认证结果，不会二次登记。浏览器端 JavaScript 读取 `DPoP-Nonce` 需宿主在 CORS 层暴露该头。
+
+### DPoP 关闭时拒绝绑定 token（`RejectDPoPBoundBearerTokens`）
+
+`Options.DPoP` 为 nil 时 handler 不识别 `DPoP` 方案，默认会把带 `cnf.jkt` 的 DPoP 绑定 token 当作普通 Bearer token 放行，被窃取的绑定 token 在这类资源服务器上失去保护。设置 `RejectDPoPBoundBearerTokens = true` 后：
+
+- validator 校验通过（且证书绑定检查通过）后，token 带 `cnf.jkt`、`cnf` 畸形或读不到（含自定义 `SecurityTokenValidator` 产出的非内置 token，按 fail closed 处理）时，以 `jwt.ErrDPoPTokenBinding` 拒绝，答 401 `Bearer realm="wicket", error="invalid_token"`，带 `Cache-Control: no-store, no-cache, max-age=0` 与 `Pragma: no-cache`，与 userinfo 在 DPoP 关闭时的拒绝一致；日志只记固定原因文本，不记 token。
+- 未绑定或仅 `x5t#S256` 绑定的 token 照常通过（证书绑定检查照旧）；无 token 与其他失败仍是裸 401。
+- `Options.DPoP` 已设置时本开关不产生额外效果（DPoP 校验本已拒绝以 Bearer 出示的绑定 token）。
+
+安全前提：此开关只拒绝绑定 token，不提供 DPoP 的持有证明；资源服务器要接受 DPoP 客户端，应开启 `Options.DPoP`（并视情况开启 `RequireDPoP`）。授权服务器会签发 DPoP 绑定 token、而资源服务器暂不启用 DPoP 校验时，建议开启本开关。
 
 ---
 

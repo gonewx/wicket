@@ -276,7 +276,7 @@ WWW-Authenticate: DPoP algs="<配置的算法，空格分隔>"
 
 ### 资源端 JWT Bearer handler
 
-用 wicket 自带 JWT Bearer handler 保护 API 的资源服务器，经 `jwt.NewDPoPValidation(jwt.DPoPValidationConfig{...})` 构造校验对象并挂到 `jwt.Options.DPoP` 上开启；不读 `ServerConfig`、不经容器注册（资源服务器多半不是授权服务器进程）。开启后 handler 接受 `Authorization: DPoP <access token>`，校验 proof（含 `ath`、`htm`/`htu`、`iat`，nonce 模式下另判本资源签发的 nonce）、`cnf.jkt` 匹配与 `jti` 防重放；绑定 token 以 Bearer 出示被拒。错误码与质询头同 userinfo（`invalid_dpop_proof`、`invalid_token`、`invalid_request`），nonce 模式另有 `use_dpop_nonce` 与 `DPoP-Nonce`，未出示 token 时回 `DPoP algs="…"`。`htu` 默认按请求推导（`scheme://Host` + 转义路径），代理部署用 `RequestUri` 覆盖；授权服务器侧的 `SetDPoPExternalBaseUrl` 对它不起作用。详见 [外部提供者指南 · JWT Bearer 的 DPoP 校验](./external-providers-guide.md#dpop-校验rfc-9449)。`Options.DPoP` 为 nil 时 handler 行为与此前完全一致。
+用 wicket 自带 JWT Bearer handler 保护 API 的资源服务器，经 `jwt.NewDPoPValidation(jwt.DPoPValidationConfig{...})` 构造校验对象并挂到 `jwt.Options.DPoP` 上开启；不读 `ServerConfig`、不经容器注册（资源服务器多半不是授权服务器进程）。开启后 handler 接受 `Authorization: DPoP <access token>`，校验 proof（含 `ath`、`htm`/`htu`、`iat`，nonce 模式下另判本资源签发的 nonce）、`cnf.jkt` 匹配与 `jti` 防重放；绑定 token 以 Bearer 出示被拒。错误码与质询头同 userinfo（`invalid_dpop_proof`、`invalid_token`、`invalid_request`），nonce 模式另有 `use_dpop_nonce` 与 `DPoP-Nonce`；未出示 token 时回两个质询 `Bearer realm="wicket", error="invalid_token"` 与 `DPoP algs="…"`，质询头值与缓存头与 userinfo 一致；不同于 userinfo，nonce 模式下资源端另带新签发的 `DPoP-Nonce`（签发失败改写为 500）。`DPoPValidationConfig.RequireDPoP`（默认 false）开启后只接受 `DPoP` 方案：以 Bearer 出示（或经 `OnMessageReceived` 提供）的一切 token 在校验前以 `jwt.ErrDPoPRequired` 拒绝，答 401 `DPoP error="invalid_token", algs="…"`，未出示 token 时只回 `DPoP algs="…"`。`Options.DPoP` 为 nil 时可开启 `jwt.Options.RejectDPoPBoundBearerTokens`（默认 false），拒绝以 Bearer 出示的 DPoP 绑定 token（含 `cnf` 畸形 / 读不到），答 401 `Bearer realm="wicket", error="invalid_token"`，与 userinfo 在 DPoP 关闭时一致。`htu` 默认按请求推导（`scheme://Host` + 转义路径），代理部署用 `RequestUri` 覆盖；授权服务器侧的 `SetDPoPExternalBaseUrl` 对它不起作用。详见 [外部提供者指南 · JWT Bearer 的 DPoP 校验](./external-providers-guide.md#dpop-校验rfc-9449)。`Options.DPoP` 为 nil 且未开 `RejectDPoPBoundBearerTokens` 时 handler 行为与此前完全一致。
 
 ### Discovery
 
@@ -860,6 +860,8 @@ cfg.Freeze()
 | 登出时撤销在线 refresh token | `RevokeOnlineRefreshTokensOnLogout()` 为 true，见「登出时撤销在线 refresh token」；不新增 `Freeze` 前置 |
 
 `WicketOptions` 在构建根容器时就已物化，早于宿主调用开关；因此档位只在物化时登记该值，303 与 `iss` 两项在 `Freeze` 时置真。
+
+档位只作用于本进程的授权服务器，不配置资源端 JWT Bearer handler（`auth/jwt`），也不代开其开关。资源服务器应自行收紧：使用 DPoP 校验时设置 `DPoPValidationConfig.RequireDPoP`（只接受 DPoP 方案），不启用 DPoP 校验时设置 `jwt.Options.RejectDPoPBoundBearerTokens`（拒绝以 Bearer 出示的 DPoP 绑定 token），见 [资源端 JWT Bearer handler](#资源端-jwt-bearer-handler)。
 
 档位的「浏览器重定向 303」只覆盖协议端点，不覆盖 auth 包的外部登录重定向（回调成功、`access_denied`、外部登录失败、默认质询跳转），档位也不会代开该项；启用档位的宿主建议同时调用 `SetExternalLoginSeeOtherRedirects(true)`，详见 [外部提供者指南 · 外部登录重定向使用 303 See Other](./external-providers-guide.md#外部登录重定向使用-303-see-other)。
 

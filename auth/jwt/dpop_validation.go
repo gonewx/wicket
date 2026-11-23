@@ -41,6 +41,11 @@ var (
 	// as a bearer token, a malformed cnf, or a token whose claims cannot be
 	// read.
 	ErrDPoPTokenBinding = errors.New("jwt: access token does not fit its DPoP binding")
+	// ErrDPoPRequired fails a request that presents its access token as a
+	// bearer token, or supplies it through the MessageReceived event, while
+	// DPoPValidationConfig.RequireDPoP is set. It is reported before the
+	// token is validated.
+	ErrDPoPRequired = errors.New("jwt: access token must be presented with the DPoP scheme")
 	// ErrDPoPMalformedAuthorization fails a request whose DPoP scheme
 	// Authorization header lacks a token or holds whitespace in it.
 	ErrDPoPMalformedAuthorization = errors.New("jwt: malformed DPoP authorization header")
@@ -75,6 +80,14 @@ type DPoPValidationConfig struct {
 	// (scheme://host/path) the client addressed; an empty or relative value
 	// fails every proof as invalid_dpop_proof.
 	RequestUri func(*http.Request) string
+	// RequireDPoP makes the handler accept access tokens presented with the
+	// DPoP scheme only. Any token presented as a bearer token, or supplied
+	// by the MessageReceived event, fails with ErrDPoPRequired before it is
+	// validated and is answered 401 DPoP error="invalid_token"; a request
+	// presenting no token is answered with the DPoP challenge alone. By
+	// default unbound bearer tokens are accepted and a request presenting no
+	// token is answered with a bearer and a DPoP challenge.
+	RequireDPoP bool
 }
 
 // DPoPValidation makes the JWT bearer handler accept access tokens presented
@@ -92,6 +105,8 @@ type DPoPValidation struct {
 	sealer     *dpop.NonceSealer
 	surface    string
 	requestUri func(*http.Request) string
+	// requireDPoP refuses tokens not presented with the DPoP scheme.
+	requireDPoP bool
 }
 
 // NewDPoPValidation checks config and returns the DPoP validation it
@@ -118,6 +133,7 @@ func NewDPoPValidation(config DPoPValidationConfig) (*DPoPValidation, error) {
 		options:     options,
 		algorithms:  algorithms,
 		requestUri:  config.RequestUri,
+		requireDPoP: config.RequireDPoP,
 	}
 	if options.RequireNonce {
 		if config.NonceKeys == nil {
@@ -254,6 +270,35 @@ func (h *Handler) dpopBinding(r *http.Request, presentation *dpopPresentation, t
 		h.logDPoPUnavailable("DPoP proof could not be registered", err)
 		return auth.Fail(ErrDPoPUnavailable)
 	}
+}
+
+// dpopRequired refuses a token not presented with the DPoP scheme while
+// DPoPValidationConfig.RequireDPoP is set. It runs before the token is
+// validated, so the answer does not reveal whether the token is valid. It
+// returns nil when DPoP validation is off, the option is not set, no token
+// was presented or the token came with an accepted proof.
+func (h *Handler) dpopRequired(presentation *dpopPresentation, token string) *auth.Result {
+	if presentation == nil || !presentation.validation.requireDPoP || presentation.proof != nil || strings.TrimSpace(token) == "" {
+		return nil
+	}
+	h.logDPoPRejection("token not presented with the DPoP scheme")
+	return auth.Fail(ErrDPoPRequired)
+}
+
+// boundBearerRejection refuses, while Options.DPoP is unset and
+// Options.RejectDPoPBoundBearerTokens is set, a validated token bound to a
+// DPoP proof key, one whose cnf is malformed or unreadable, and any token
+// not produced by the built-in validator. It returns nil otherwise.
+func (h *Handler) boundBearerRejection(token SecurityToken) *auth.Result {
+	if h.Options.DPoP != nil || !h.Options.RejectDPoPBoundBearerTokens {
+		return nil
+	}
+	thumbprint, bound, err := tokenConfirmationThumbprint(token)
+	if err == nil && dpop.JudgeBinding(nil, thumbprint, bound) == dpop.BindingAccepted {
+		return nil
+	}
+	h.logDPoPRejection("bearer token bound to a proof key or with a malformed confirmation")
+	return auth.Fail(ErrDPoPTokenBinding)
 }
 
 // tokenConfirmationThumbprint reads the proof key thumbprint the cnf claim

@@ -114,6 +114,22 @@ type Options struct {
 	// that way is refused. Hosts using DPoP should not supply tokens from
 	// MessageReceived.
 	DPoP *DPoPValidation
+
+	// RejectDPoPBoundBearerTokens, while DPoP is nil, makes the handler fail
+	// with ErrDPoPTokenBinding a token bound to a DPoP proof key (cnf.jkt,
+	// RFC 9449 section 6) presented as a bearer token, a token whose cnf is
+	// malformed or cannot be read, and any token produced by a custom
+	// SecurityTokenValidator (any SecurityToken other than the built-in
+	// handler's). Such a failure is answered 401 Bearer realm="wicket",
+	// error="invalid_token" with Cache-Control: no-store, no-cache,
+	// max-age=0 and Pragma: no-cache, as the userinfo endpoint does; other
+	// failures keep the bare 401. While it is set, a challenge consults the
+	// authentication of the request, so a host that challenges without
+	// authenticating first raises MessageReceived and runs the validators. Unbound tokens and
+	// tokens bound to a client certificate only are unaffected. While DPoP is
+	// set this option has no effect, DPoP validation already refusing bound
+	// bearer tokens. The default is false.
+	RejectDPoPBoundBearerTokens bool
 }
 
 func NewOptions() *Options {

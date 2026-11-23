@@ -212,10 +212,24 @@ type dpopScene struct {
 	nonceKeys  *switchableNonceKeys
 	options    dpop.Options
 	proofCount atomic.Int64
+
+	failureMu sync.Mutex
+	// failure is the authentication failure of the last request.
+	failure error
+}
+
+// lastFailure is the authentication failure of the last request, nil when
+// it authenticated or presented no token.
+func (s *dpopScene) lastFailure() error {
+	s.failureMu.Lock()
+	defer s.failureMu.Unlock()
+	return s.failure
 }
 
 type sceneConfig struct {
 	requireNonce bool
+	// requireDPoP sets DPoPValidationConfig.RequireDPoP.
+	requireDPoP bool
 	// validation, when set, replaces the constructed DPoP validation.
 	validation func(*dpopScene) *jwt.DPoPValidation
 	// configure adjusts the handler options after DPoP is set.
@@ -247,10 +261,11 @@ func newDPoPScene(t *testing.T, config sceneConfig) *dpopScene {
 			opts.DPoP = config.validation(s)
 		} else {
 			validation, err := jwt.NewDPoPValidation(jwt.DPoPValidationConfig{
-				Options:   s.options,
-				Registry:  s.registry,
-				NonceKeys: s.nonceKeys,
-				Resource:  "https://api.example",
+				Options:     s.options,
+				Registry:    s.registry,
+				NonceKeys:   s.nonceKeys,
+				Resource:    "https://api.example",
+				RequireDPoP: config.requireDPoP,
 			})
 			require.NoError(t, err)
 			opts.DPoP = validation
@@ -269,6 +284,12 @@ func newDPoPScene(t *testing.T, config sceneConfig) *dpopScene {
 
 	endpoint := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		result := core.ResultFromContext(r.Context())
+		s.failureMu.Lock()
+		s.failure = nil
+		if result != nil {
+			s.failure = result.Failure
+		}
+		s.failureMu.Unlock()
 		if !config.alwaysChallenge && result != nil && result.Succeeded() && result.Principal.FindFirst(claims.NameIdentifier) != nil {
 			w.WriteHeader(http.StatusOK)
 			return
@@ -340,11 +361,13 @@ func (s *dpopScene) proof(t *testing.T, signer proofSigner, token string, mutate
 }
 
 type wireResponse struct {
-	status       int
-	challenge    []string
-	nonce        []string
-	cacheControl string
-	body         string
+	status        int
+	challenge     []string
+	nonce         []string
+	cacheControl  string
+	cacheControls []string
+	pragma        string
+	body          string
 }
 
 // get requests the resource with the given Authorization header (none when
@@ -365,11 +388,13 @@ func (s *dpopScene) get(t *testing.T, authorization string, proofs ...string) wi
 	body, err := io.ReadAll(response.Body)
 	require.NoError(t, err)
 	return wireResponse{
-		status:       response.StatusCode,
-		challenge:    response.Header.Values("WWW-Authenticate"),
-		nonce:        response.Header.Values("DPoP-Nonce"),
-		cacheControl: response.Header.Get("Cache-Control"),
-		body:         string(body),
+		status:        response.StatusCode,
+		challenge:     response.Header.Values("WWW-Authenticate"),
+		nonce:         response.Header.Values("DPoP-Nonce"),
+		cacheControl:  response.Header.Get("Cache-Control"),
+		cacheControls: response.Header.Values("Cache-Control"),
+		pragma:        response.Header.Get("Pragma"),
+		body:          string(body),
 	}
 }
 
@@ -377,7 +402,24 @@ func requireChallenge(t *testing.T, got wireResponse, status int, challenge stri
 	t.Helper()
 	require.Equal(t, status, got.status)
 	require.Equal(t, []string{challenge}, got.challenge)
-	require.Equal(t, "no-store", got.cacheControl)
+	require.Equal(t, []string{"no-store"}, got.cacheControls)
+	require.Empty(t, got.pragma)
+	require.Empty(t, got.body)
+}
+
+// requireBearerChallenge asserts the 401 bearer challenge with the bearer
+// cache headers, followed by the DPoP challenge when dpopChallenge is set:
+// the answer the userinfo endpoint gives to a request presenting no token.
+func requireBearerChallenge(t *testing.T, got wireResponse, dpopChallenge string) {
+	t.Helper()
+	want := []string{challengeBearerInvalidToken}
+	if dpopChallenge != "" {
+		want = append(want, dpopChallenge)
+	}
+	require.Equal(t, http.StatusUnauthorized, got.status)
+	require.Equal(t, want, got.challenge)
+	require.Equal(t, []string{"no-store", "no-cache", "max-age=0"}, got.cacheControls)
+	require.Equal(t, "no-cache", got.pragma)
 	require.Empty(t, got.body)
 }
 
@@ -395,6 +437,8 @@ const (
 	challengeInvalidRequest = `DPoP error="invalid_request", ` + dpopAlgs
 	challengeUseNonce       = `DPoP error="use_dpop_nonce", error_description="DPoP proof must carry the server nonce", ` + dpopAlgs
 	challengeNoToken        = `DPoP ` + dpopAlgs
+
+	challengeBearerInvalidToken = `Bearer realm="wicket", error="invalid_token"`
 )
 
 func TestDPoPValidationAcceptsBoundTokens(t *testing.T) {
@@ -603,12 +647,6 @@ func TestDPoPValidationRefusesRequests(t *testing.T) {
 			},
 			status: http.StatusBadRequest, challenge: challengeInvalidRequest,
 		},
-		"no authorization": {
-			build: func(t *testing.T, s *dpopScene) request {
-				return request{}
-			},
-			status: http.StatusUnauthorized, challenge: challengeNoToken,
-		},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -619,6 +657,28 @@ func TestDPoPValidationRefusesRequests(t *testing.T) {
 			requireChallenge(t, got, tc.status, tc.challenge)
 			require.Empty(t, got.nonce)
 			require.Zero(t, s.registry.count(), "a refused request must not register its proof")
+		})
+	}
+}
+
+// A request presenting no access token is answered as the userinfo endpoint
+// answers it: a bearer and a DPoP challenge (DW-75).
+func TestDPoPValidationNoTokenOffersBothSchemes(t *testing.T) {
+	t.Parallel()
+	cases := map[string]string{
+		"no authorization":            "",
+		"another scheme":              "Basic dXNlcjpwYXNz",
+		"bearer scheme without token": "Bearer",
+	}
+	for name, authorization := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := newDPoPScene(t, sceneConfig{})
+			got := s.get(t, authorization)
+			requireBearerChallenge(t, got, challengeNoToken)
+			require.Empty(t, got.nonce)
+			require.NoError(t, s.lastFailure())
+			require.Zero(t, s.registry.count())
 		})
 	}
 }
@@ -809,7 +869,22 @@ func TestDPoPValidationNonceModeRefusals(t *testing.T) {
 		t.Parallel()
 		s := newDPoPScene(t, sceneConfig{requireNonce: true})
 		got := s.get(t, "")
+		requireBearerChallenge(t, got, challengeNoToken)
+		require.Len(t, got.nonce, 1)
+		require.NotEmpty(t, got.nonce[0])
+	})
+	t.Run("no token while DPoP is required", func(t *testing.T) {
+		t.Parallel()
+		s := newDPoPScene(t, sceneConfig{requireNonce: true, requireDPoP: true})
+		got := s.get(t, "")
 		requireChallenge(t, got, http.StatusUnauthorized, challengeNoToken)
+		require.Len(t, got.nonce, 1)
+	})
+	t.Run("bearer token while DPoP is required", func(t *testing.T) {
+		t.Parallel()
+		s := newDPoPScene(t, sceneConfig{requireNonce: true, requireDPoP: true})
+		got := s.get(t, "Bearer "+s.token(t, nil))
+		requireChallenge(t, got, http.StatusUnauthorized, challengeInvalidToken)
 		require.Len(t, got.nonce, 1)
 	})
 	t.Run("malformed header carries no nonce", func(t *testing.T) {
@@ -840,6 +915,12 @@ func TestDPoPValidationNonceKeySourceFailure(t *testing.T) {
 		s.nonceKeys.failing.Store(true)
 		token := s.token(t, s.bound())
 		requireUnavailable(t, s.get(t, "DPoP "+token, s.proof(t, s.proofKey, token, nil)))
+	})
+	t.Run("issuing a nonce for the no token challenge", func(t *testing.T) {
+		t.Parallel()
+		s := newDPoPScene(t, sceneConfig{requireNonce: true})
+		s.nonceKeys.failing.Store(true)
+		requireUnavailable(t, s.get(t, ""))
 	})
 }
 
