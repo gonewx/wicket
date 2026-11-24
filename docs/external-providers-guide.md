@@ -121,7 +121,7 @@ cfg.SetAuthenticationHandlerProvider(wicket.GoogleAuthenticationScheme, func(p g
 
 | 字段 | 类型 | 说明 |
 |------|------|------|
-| `SendAppSecretProof` | `bool` | 是否发送 appsecret_proof（默认 `true`）；为 `true` 时，自定义 `UserInformationEndpoint` 自带的 `appsecret_proof` 会被按新 access token 计算的值替换，为 `false` 时则从请求中移除 |
+| `SendAppSecretProof` | `bool` | 是否发送 appsecret_proof（默认 `true`）；为 `true` 时，自定义 `UserInformationEndpoint` 自带的 `appsecret_proof` 会被按新 access token 计算的值替换，为 `false` 时则从请求中移除；两种情况下，端点自带的 `appsecret_time` 都会被移除 |
 | `Fields` | `[]string` | 从 Graph API 获取的用户字段 |
 
 Facebook 使用 `AppId` / `AppSecret` 术语（映射到 `ClientId` / `ClientSecret`）：
