@@ -54,7 +54,7 @@ func (g *IntrospectionResponseGenerator) Handle(ctx context.Context, validationR
 		return c.Type != wicket.JwtClaimTypesScope
 	}))
 
-	// return a cnf stored as the JSON text of an object as that object
+	// return cnf as a JSON object or leave it out
 	g.normalizeConfirmation(response)
 
 	// add active flag
