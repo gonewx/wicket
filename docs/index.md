@@ -40,10 +40,10 @@
 mise install
 
 # 2. 构建
-mise exec -- go build ./...
+GOWORK=off mise exec -- go build ./...
 
 # 3. 运行测试
-mise exec -- go test ./...
+GOWORK=off mise exec -- go test ./...
 
 # 4. 代码生成（修改 di/ 后）
 GOWORK=off mise exec -- go generate ./...
@@ -62,6 +62,9 @@ defer root.Close()
 cfg := godi.GetRequired[*di.ServerConfig](root)
 cfg.SetClients(...)
 cfg.SetSigningCredentialStores(...)
+
+cfg.AllowInMemoryFallback() // 仅开发环境：生产应注入全部必需 store 并去掉此调用
+cfg.Freeze()                // 执行启动期校验（store 注入、数据保护、高安全档位等），不满足即 panic；之后 ServerConfig 除 SetLogger 外的 setter 均 panic，SetLogger 也须在此前调用才能收到 Freeze 的告警
 
 srv, err := server.DefaultServer(root)
 if err != nil {

@@ -352,7 +352,9 @@ func (c *ServerConfig) mustBeMutable(name string) {
 // except SetLogger panics afterwards. Warnings about optional store seams the
 // host did not inject, and the warning that data protection runs on a random
 // key, go to the logger set by SetLogger, or to the default logger
-// (server.DefaultLogger()) when none is set.
+// (server.DefaultLogger()) when none is set. These warnings are logged only
+// while Freeze runs: a host that wants them in its own logger must call
+// SetLogger before Freeze.
 func (c *ServerConfig) Freeze() {
 	c.frozen = true
 	c.requireUserInteractionUrls()
@@ -383,7 +385,8 @@ func (c *ServerConfig) Frozen() bool {
 // SetLogger sets the logger behind the core *slog.Logger singleton. Unlike the
 // other setters, which panic after Freeze, it may be called after NewRoot() or
 // Freeze() and concurrently with request handling: the core logger resolves
-// it on every log call.
+// it on every log call. Setting a logger after Freeze does not replay the
+// warnings Freeze has already logged; to receive them, set it before Freeze.
 // SetLogger(nil) reverts to the default logger (server.DefaultLogger()).
 func (c *ServerConfig) SetLogger(logger *slog.Logger) {
 	c.logger.Store(logger)
