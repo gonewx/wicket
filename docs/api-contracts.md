@@ -516,6 +516,7 @@ cfg.Freeze()
 - 新句柄的记录继承旧记录的全部授权内容：subject、scope、resource、`SessionId`、`CreationTime`、`Lifetime`、DPoP 绑定（`DPoPKeyThumbprint`）以及本次换发的 access token。绝对方式下寿命不因轮换延长；滑动方式下本次兑换先按滑动规则延长寿命，新记录与被标记为已消费的旧记录都带延长后的 `Lifetime`（见 [refresh token 寿命](#refresh-token-寿命)）。绑定到 DPoP 密钥的 refresh token 轮换后仍绑定同一密钥。
 - 写入顺序：先存新记录，再以兑换时读到的版本号更新旧记录（`UpdateRefreshToken` 的 `expectedVersion`）。存新记录失败时旧 token 原封不动，响应 5xx，client 可重试。更新旧记录时 store 报告了冲突与缺失之外的错误：标记模式下先重读旧记录，若它已以本次的新句柄标记为已消费（写入实际已生效），照常返回新句柄；否则移除新记录并响应 5xx。删除模式下无法分辨写入是否生效，一律移除新记录并响应 5xx；若写入其实已生效，旧句柄已被消费，client 须重新授权。ID token 在写回之前签发：签发失败（签名密钥不可用等）时响应 5xx，不存新记录，旧记录原样保留，client 可用同一句柄重试。
 - 并发兑换同一句柄恰一个成功；其余得 `invalid_grant`，并移除各自预写的新记录（移除失败只记日志）。
+- 错误契约：`services.RefreshTokenService.UpdateRefreshToken` 在记录已被兑换、已被并发更新或自校验后已被删除（撤销或移除）时，返回包裹 `storage.ErrVersionConflict` 的错误（原地更新与轮换两条路径相同）；令牌端点以 `errors.Is(err, storage.ErrVersionConflict)` 判定并答 `invalid_grant`。宿主自定义 `RefreshTokenService` 须遵守此契约，否则此类兑换会被答成 5xx 而非 `invalid_grant`。
 - 删除模式下，旧记录先被标记为已消费、再删除；删除失败只记日志，留下的已消费记录出示时同样被拒。
 - 标记模式下已消费的记录不会随兑换删除：同一授权每兑换一次多留一条，各条继承链首的 `CreationTime`，`Lifetime` 为被兑换时的值（绝对方式下即链首的寿命，滑动方式下为该次兑换延长后的寿命）。记录到期后与其他过期 refresh token 一样，须由宿主调用该 store 的 `RemoveExpired` 回收（wicket 不自动回收），也随按会话、按 client 删除等既有路径移除。存储容量按"每个授权在寿命内的兑换次数"估算。
 - 已知限制：已消费记录过期后，只要仍在存储中，原 client 出示时照常按重放处置；一旦被宿主回收，再出示只得 `invalid_grant`，不再沿链撤销。滑动方式下已消费记录与它当时的后继同时到期，此后链上更晚签发的 token 可能仍有效。
@@ -1144,6 +1145,7 @@ client_id=<client_id>
 
   `expires_in` 取客户端的 `DeviceCodeLifetime`。`interval` 取客户端的 `PollingInterval`（设置即原样采用，含 0），未设时取 `DeviceFlow.Interval`（默认 5），与令牌端点节流判定所用的间隔一致。`verification_uri` 取 `UserInteraction.DeviceVerificationUrl`（相对路径时拼上服务器 base URL）；`verification_uri_complete` 为 `verification_uri?<参数名>=<user_code>`，参数名（`DeviceVerificationUserCodeParameter`）与 user code 各自经 URL 查询编码（`url.QueryEscape`），参数名为空时不输出 `verification_uri_complete`。
 - user code 默认为 9 位数字（`[100000000, 999999999]`），由 `crypto/rand` 生成。生成后按 user code 查询 store 判断是否已被占用：store 返回 `storage.ErrNotFound` 或空记录时采用；已被占用则重新生成，达到生成器的重试上限仍未得到可用 user code 时请求失败；查询时的其他存储错误按基础设施错误（包装后）上抛，不再重试，也不写入 device code。
+- 宿主自定义 `services.UserCodeGenerator` 时，`Generate` 须使用密码学安全随机源（CSPRNG，如 `crypto/rand`），且码空间的熵须足以使 user code 在其有效期内无法被实际猜中（RFC 8628 §5.1、§6.1）；必要时同时配合较短的 `DeviceCodeLifetime`，并由宿主在验证页自行限制尝试次数（wicket 不提供）。
 - 设备随后在令牌端点轮询：
 
 ```
