@@ -20,8 +20,10 @@ func NewChallengeProperties() *ChallengeProperties {
 	}
 }
 
+// Scope returns the scopes stored under ScopeKey, or nil when the key is unset or holds a value that is not a []string.
 func (cp *ChallengeProperties) Scope() []string {
-	return cp.GetParameter(ScopeKey).([]string)
+	v, _ := cp.GetParameter(ScopeKey).([]string)
+	return v
 }
 
 func (cp *ChallengeProperties) SetScope(scopes []string) {

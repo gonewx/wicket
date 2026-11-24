@@ -72,30 +72,32 @@ func (o *Options) SetEvents(value any) {
 	o.RemoteOptions.SetEvents(value)
 }
 
-// Validate Check that the options are valid. Should throw an exception if things are not ok.
+// Validate first delegates to RemoteOptions.Validate, whose errors are returned unchanged, then
+// returns an "oauth: <Field> must be provided" error wrapping wicket.ArgumentNullException when
+// ClientId, ClientSecret, AuthorizationEndpoint, TokenEndpoint or CallbackPath is blank.
 func (o *Options) Validate() error {
 	if err := o.RemoteOptions.Validate(); err != nil {
 		return err
 	}
 
 	if strings.TrimSpace(o.clientId) == "" {
-		return fmt.Errorf("Exception_OptionMustBeProvided (clientId): %w", wicket.ArgumentNullException)
+		return fmt.Errorf("oauth: ClientId must be provided: %w", wicket.ArgumentNullException)
 	}
 
 	if strings.TrimSpace(o.clientSecret) == "" {
-		return fmt.Errorf("Exception_OptionMustBeProvided (clientSecret): %w", wicket.ArgumentNullException)
+		return fmt.Errorf("oauth: ClientSecret must be provided: %w", wicket.ArgumentNullException)
 	}
 
 	if strings.TrimSpace(o.authorizationEndpoint) == "" {
-		return fmt.Errorf("Exception_OptionMustBeProvided (authorizationEndpoint): %w", wicket.ArgumentNullException)
+		return fmt.Errorf("oauth: AuthorizationEndpoint must be provided: %w", wicket.ArgumentNullException)
 	}
 
 	if strings.TrimSpace(o.tokenEndpoint) == "" {
-		return fmt.Errorf("Exception_OptionMustBeProvided (tokenEndpoint): %w", wicket.ArgumentNullException)
+		return fmt.Errorf("oauth: TokenEndpoint must be provided: %w", wicket.ArgumentNullException)
 	}
 
 	if strings.TrimSpace(o.CallbackPath()) == "" {
-		return fmt.Errorf("Exception_OptionMustBeProvided (CallbackPath): %w", wicket.ArgumentNullException)
+		return fmt.Errorf("oauth: CallbackPath must be provided: %w", wicket.ArgumentNullException)
 	}
 
 	return nil

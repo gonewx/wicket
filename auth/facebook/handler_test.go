@@ -229,6 +229,23 @@ func TestFacebookOptionsValidate(t *testing.T) {
 	}
 }
 
+// TestFacebookOptionsValidateDelegatesCoreMessage observes the oauth core-layer
+// message through the facebook Validate delegation (DW-388).
+func TestFacebookOptionsValidateDelegatesCoreMessage(t *testing.T) {
+	t.Parallel()
+
+	opts := facebook.NewOptions()
+	opts.SetAppId("id")
+	opts.SetAppSecret("secret")
+	opts.SetTokenEndpoint("")
+
+	err := opts.Validate()
+	require.Error(t, err)
+	assert.ErrorIs(t, err, wicket.ArgumentNullException)
+	assert.True(t, strings.HasPrefix(err.Error(), "oauth: TokenEndpoint must be provided: "), "unexpected error %q", err.Error())
+	assert.NotContains(t, err.Error(), "Exception_")
+}
+
 func TestFacebookAppIdAliasing(t *testing.T) {
 	t.Parallel()
 
