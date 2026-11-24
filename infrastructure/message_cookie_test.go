@@ -405,3 +405,83 @@ func TestMessageCookie_WriteAfterPurgeOfSameName(t *testing.T) {
 		})
 	}
 }
+
+// A name the request repeats counts once, and the overflow purge clears it once
+// (DW-539). The values here are readable: ranking an unreadable one clears it too.
+func TestMessageCookie_WritePurgeCountsRepeatedNameOnce(t *testing.T) {
+	cases := []struct {
+		name      string
+		threshold int
+		created   map[string]int64
+		// repeated ids are sent once more, after the cookies of created.
+		repeated  []string
+		purged    []string
+		surviving []string
+	}{
+		{
+			name:      "repeated other",
+			threshold: 2,
+			created:   map[string]int64{"a": 100},
+			repeated:  []string{"a"},
+			purged:    nil,
+			surviving: []string{"a", "fresh"},
+		},
+		{
+			name:      "repeated newest with distinct",
+			threshold: 2,
+			created:   map[string]int64{"a": 200, "b": 100},
+			repeated:  []string{"a"},
+			purged:    []string{"b"},
+			surviving: []string{"a", "fresh"},
+		},
+		{
+			name:      "repeated oldest",
+			threshold: 2,
+			created:   map[string]int64{"a": 100, "b": 200},
+			repeated:  []string{"a"},
+			purged:    []string{"a"},
+			surviving: []string{"b", "fresh"},
+		},
+		{
+			name:      "distinct overflow",
+			threshold: 3,
+			created:   map[string]int64{"a": 100, "b": 200, "c": 300},
+			repeated:  []string{"c"},
+			purged:    []string{"a"},
+			surviving: []string{"b", "c", "fresh"},
+		},
+		{
+			name:      "repeated threshold one",
+			threshold: 1,
+			created:   map[string]int64{"a": 100},
+			repeated:  []string{"a"},
+			purged:    []string{"a"},
+			surviving: []string{"fresh"},
+		},
+		{
+			name:      "repeated other and written",
+			threshold: 2,
+			created:   map[string]int64{"a": 100, "fresh": 50},
+			repeated:  []string{"a", "fresh", "a"},
+			purged:    nil,
+			surviving: []string{"a", "fresh"},
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			m, recorder := newTestMessageCookie(t, c.threshold, c.created)
+			for _, id := range c.repeated {
+				cookie, err := m.request.Cookie(m.cookieFullName(id))
+				require.NoError(t, err)
+				m.request.AddCookie(&http.Cookie{Name: cookie.Name, Value: cookie.Value})
+			}
+			requestNames := m.cookieNames()
+			require.Len(t, requestNames, len(c.created)+len(c.repeated))
+
+			require.NoError(t, m.Write("fresh", models_messages.NewMessageWithCreated("payload-fresh", 400)))
+
+			require.Equal(t, fullNames(m, c.purged...), expiredCookieNames(recorder))
+			require.Equal(t, fullNames(m, c.surviving...), survivingCookieNames(requestNames, recorder))
+		})
+	}
+}
