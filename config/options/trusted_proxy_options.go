@@ -32,7 +32,10 @@ const (
 // the message cookies, and of the cookies built with the SameAsRequest secure
 // policy on requests passed through hosting.ScopeMiddleware: a request is
 // secure when its derived scheme is https, so a TLS request whose trusted
-// peer forwards http is not.
+// peer forwards http is not. On requests passed through
+// hosting.ScopeMiddleware the derived origin also builds the callback
+// (redirect) URI of the remote authentication schemes: the redirect_uri sent
+// to the identity provider and the absolute AccessDenied redirect.
 //
 // It is off by default. Forwarding headers are read only when Headers is not
 // empty, at least one entry of Networks is valid, and the immediate peer of
