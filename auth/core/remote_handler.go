@@ -244,6 +244,10 @@ func (h *RemoteHandler[T]) HandleRequest() (bool, error) {
 			if ticketContext.Result.Skipped {
 				h.Logger.Debug("The SigningIn event returned Skipped.")
 				return false, nil
+			} else {
+				if ticketContext.Result.Failure != nil {
+					return false, fmt.Errorf("An error was returned from the TicketReceived event. %w", ticketContext.Result.Failure)
+				}
 			}
 		}
 	}
