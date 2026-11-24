@@ -5,11 +5,17 @@
 package events
 
 import (
+	"fmt"
 	"net/http"
 
+	"github.com/gonewx/wicket"
 	"github.com/gonewx/wicket/auth"
 	"github.com/gonewx/wicket/claims"
 )
+
+// ErrFailWithoutError is the failure recorded when RemoteContext.Fail is called
+// with a nil error. It wraps wicket.InvalidOperationException.
+var ErrFailWithoutError = fmt.Errorf("RemoteContext.Fail was called without an error. %w", wicket.InvalidOperationException)
 
 // RemoteContext Base context for remote authentication.
 type RemoteContext[T auth.SchemeOptions[T]] struct {
@@ -40,7 +46,11 @@ func (c *RemoteContext[T]) Success() {
 	c.Result = auth.HandleRequestSuccess(auth.NewTicket(c.Principal, c.Scheme.Name, c.Properties))
 }
 
-// Fail Indicates that authentication failed
+// Fail Indicates that authentication failed. A nil err is still a rejection:
+// the failure recorded is then ErrFailWithoutError.
 func (c *RemoteContext[T]) Fail(err error) {
+	if err == nil {
+		err = ErrFailWithoutError
+	}
 	c.Result = auth.HandleRequestFail(err, nil)
 }
