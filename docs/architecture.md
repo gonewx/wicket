@@ -164,5 +164,5 @@ HTTP Response
 - **契约测试：** `storage/storagetest`、`session/sessiontest`、`keymgmt/keymgmttest` — 供适配器作者校验端口合规（含 `SuiteVersion` / `ConformsTo()` 版本凭证）
 - **集成测试：** `test/integration/`，通过 `di.NewRoot()` 组装完整容器
 - **协议回归：** `tests/protocol/`，协议/契约回归（HTTP 管道、一致性套件子进程、工具链守卫；不读证据仓，CI 执行）
-- **端到端测试：** `tests/e2e/`，溯源与命名卫生门禁（依赖私有证据仓，本地发布窗口执行，不参与 CI）
+- **端到端测试：** `tests/e2e/`，溯源与命名卫生门禁（溯源类测试依赖私有证据仓，整包在本地发布窗口执行；CI 不运行整包，只按名执行其中部分（三个）无证据仓依赖的测试）
 - **测试辅助：** `test/common/`（mock/stub）、`test/integration/clients/setup/`（测试客户端配置）

@@ -42,11 +42,17 @@ mise install
 # 2. 构建
 GOWORK=off mise exec -- go build ./...
 
-# 3. 运行测试
+# 3. 运行测试（./... 包含 tests/e2e，需要证据仓，见下）
 GOWORK=off mise exec -- go test ./...
 
 # 4. 代码生成（修改 di/ 后）
 GOWORK=off mise exec -- go generate ./...
+```
+
+第 3 步的 `./...` 包含 `tests/e2e`，其溯源类测试需要私有证据仓，在兄弟位置找不到即失败。证据仓不在兄弟位置时，设 `WICKET_EVIDENCE_ROOT` 为其绝对路径；没有证据仓时，排除该包运行（详见[开发指南的「构建命令」](./development-guide.md#构建命令)）：
+
+```bash
+pkgs="$(GOWORK=off mise exec -- go list ./... | grep -vE '/tests/e2e(/|$)')" && GOWORK=off mise exec -- go test $pkgs
 ```
 
 ## 宿主集成示例
