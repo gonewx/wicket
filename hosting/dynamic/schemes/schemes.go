@@ -60,7 +60,7 @@ func (p AuthSchemeProvider) GetAllSchemes() []*auth.Scheme {
 		p.logDynamicError("list dynamic schemes", err)
 		return static
 	}
-	return mergeDynamic(static, providers)
+	return mergeDynamic(static, nil, providers)
 }
 
 func (p AuthSchemeProvider) GetScheme(name string) *auth.Scheme {
@@ -132,7 +132,11 @@ func (p AuthSchemeProvider) GetRequestHandlerSchemes() ([]*auth.Scheme, error) {
 		p.logDynamicError("list dynamic request handler schemes", resolveErr)
 		return static, nil
 	}
-	return mergeDynamic(static, providers), nil
+	// Dedupe against every static scheme, not just the static handlers: a
+	// dynamic provider sharing a name with a static non-handler scheme resolves
+	// to the static entry through GetScheme, so it must not enter the handler
+	// list where the authentication middleware would dispatch by that name.
+	return mergeDynamic(static, p.inner.GetAllSchemes(), providers), nil
 }
 
 // innerDefault delegates a default-scheme lookup to the static registry.
@@ -157,13 +161,21 @@ func (p AuthSchemeProvider) logDynamicError(action string, err error) {
 
 // mergeDynamic folds dynamic providers into the static scheme view. Static
 // entries are kept verbatim and in order (including any nil entry) and win on a
-// name conflict; dynamic providers follow in resolver order. Only a nil
-// provider is guarded here, skipped silently by the same rule buildSnapshot
-// applies to nil, as defence in depth should the resolver ever hand a nil
-// through. GetAllSchemes and GetRequestHandlerSchemes share this helper so both
-// views stay symmetric.
-func mergeDynamic(static []*auth.Scheme, providers []*dynamicscheme.Provider) []*auth.Scheme {
-	seen := make(map[string]struct{}, len(static))
+// name conflict; dynamic providers follow in resolver order. reserved lists
+// further static schemes that are not part of the result but whose names still
+// shadow a dynamic provider (nil entries skipped), so a view that is a subset
+// of the static registry dedupes the same way GetScheme resolves names. Only a
+// nil provider is guarded here, skipped silently by the same rule
+// buildSnapshot applies to nil, as defence in depth should the resolver ever
+// hand a nil through. GetAllSchemes and GetRequestHandlerSchemes share this
+// helper so both views stay symmetric.
+func mergeDynamic(static, reserved []*auth.Scheme, providers []*dynamicscheme.Provider) []*auth.Scheme {
+	seen := make(map[string]struct{}, len(static)+len(reserved))
+	for _, scheme := range reserved {
+		if scheme != nil {
+			seen[scheme.Name] = struct{}{}
+		}
+	}
 	merged := make([]*auth.Scheme, 0, len(static)+len(providers))
 	for _, scheme := range static {
 		if scheme != nil {
