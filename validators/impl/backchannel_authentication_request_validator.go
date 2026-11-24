@@ -30,6 +30,27 @@ import (
 	validators_models "github.com/gonewx/wicket/validators/models"
 )
 
+const (
+	// backchannelAuthenticationRequestStoreFailureMessage is the message of
+	// the Error record written when the backchannel authentication request
+	// store fails to store a new request.
+	backchannelAuthenticationRequestStoreFailureMessage = "Backchannel authentication request store failed"
+	// backchannelAuthenticationRequestIDFailureMessage is the message of the
+	// Error record written when no request id can be generated.
+	backchannelAuthenticationRequestIDFailureMessage = "Backchannel authentication request id generation failed"
+)
+
+// logBackchannelAuthenticationRequestFailure records a server-side failure
+// while creating a backchannel authentication request with the client id and
+// the error text only; nothing of the request is logged. A nil logger records
+// nothing.
+func logBackchannelAuthenticationRequestFailure(logger *slog.Logger, message, clientId string, err error) {
+	if logger == nil {
+		return
+	}
+	logger.Error(message, slog.String("clientId", clientId), slog.String("error", err.Error()))
+}
+
 type BackchannelAuthenticationRequestValidator struct {
 	options       *config_options.WicketOptions
 	store         storage.BackchannelAuthenticationRequestStore
@@ -144,7 +165,8 @@ func (v *BackchannelAuthenticationRequestValidator) Validate(ctx context.Context
 	}
 	requestID, err := newAuthenticationRequestID()
 	if err != nil {
-		return validators_models.NewBackchannelAuthenticationRequestValidationError(err, "")
+		logBackchannelAuthenticationRequestFailure(v.logger, backchannelAuthenticationRequestIDFailureMessage, client.ClientId, err)
+		return validators_models.NewBackchannelAuthenticationRequestValidationError(wicket.AuthorizeErrorsServerError, "")
 	}
 	now := v.clock.Now()
 	request := &storage_models.BackchannelAuthenticationRequest{
@@ -166,7 +188,8 @@ func (v *BackchannelAuthenticationRequestValidator) Validate(ctx context.Context
 		ClientNotificationEndpoint: client.ClientNotificationEndpoint,
 	}
 	if err := v.store.StoreBackchannelAuthenticationRequest(ctx, requestID, request); err != nil {
-		return validators_models.NewBackchannelAuthenticationRequestValidationError(err, "")
+		logBackchannelAuthenticationRequestFailure(v.logger, backchannelAuthenticationRequestStoreFailureMessage, client.ClientId, err)
+		return validators_models.NewBackchannelAuthenticationRequestValidationError(wicket.AuthorizeErrorsServerError, "")
 	}
 	if mode == wicket.BackchannelTokenDeliveryModesPing {
 		if err := v.notifications.Notify(request); err != nil {
