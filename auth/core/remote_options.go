@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/gonewx/wicket"
 	cookiespkg "github.com/gonewx/wicket/cookies"
@@ -110,9 +111,10 @@ func (ro *RemoteOptions) ValidateByScheme(scheme string) error {
 
 // Validate Check that the options are valid.  Should throw an exception if things are not ok.
 // An empty or whitespace-only CallbackPath is rejected with an error wrapping wicket.ArgumentNullException.
-// A CallbackPath with leading or trailing white space (as defined by strings.TrimSpace), or one that does not
-// start with "/", is rejected with an error wrapping wicket.ArgumentException: the value is compared as is with
-// the decoded request path, so it would not match an ordinary callback request. The stored value is not changed.
+// A CallbackPath with leading or trailing white space (as defined by strings.TrimSpace), one that does not
+// start with "/", or one that contains '?', '#', '%' or a control character (as defined by unicode.IsControl), is
+// rejected with an error wrapping wicket.ArgumentException: the value is compared as is with the decoded request
+// path, so it would not match an ordinary callback request. The stored value is not changed.
 func (ro *RemoteOptions) Validate() error {
 	if err := ro.SchemeOptions.Validate(); err != nil {
 		return err
@@ -129,6 +131,10 @@ func (ro *RemoteOptions) Validate() error {
 
 	if !strings.HasPrefix(ro.callbackPath, "/") {
 		return fmt.Errorf("The CallbackPath option must start with '/'. %w", wicket.ArgumentException)
+	}
+
+	if strings.ContainsAny(ro.callbackPath, "?#%") || strings.ContainsFunc(ro.callbackPath, unicode.IsControl) {
+		return fmt.Errorf("The CallbackPath option must not contain '?', '#', '%%' or control characters. %w", wicket.ArgumentException)
 	}
 
 	return nil

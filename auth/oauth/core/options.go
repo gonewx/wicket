@@ -73,10 +73,10 @@ func (o *Options) SetEvents(value any) {
 }
 
 // Validate first delegates to RemoteOptions.Validate, whose errors are returned unchanged (including
-// an empty or whitespace-only CallbackPath, and a CallbackPath that has leading or trailing white space or
-// does not start with "/", which wraps wicket.ArgumentException), then returns an "oauth: <Field> must be
-// provided" error wrapping wicket.ArgumentNullException when ClientId, ClientSecret,
-// AuthorizationEndpoint or TokenEndpoint is blank.
+// an empty or whitespace-only CallbackPath, and a CallbackPath that has leading or trailing white space, does
+// not start with "/", or contains '?', '#', '%' or a control character, which wraps wicket.ArgumentException),
+// then returns an "oauth: <Field> must be provided" error wrapping wicket.ArgumentNullException when ClientId,
+// ClientSecret, AuthorizationEndpoint or TokenEndpoint is blank.
 func (o *Options) Validate() error {
 	if err := o.RemoteOptions.Validate(); err != nil {
 		return err

@@ -58,25 +58,43 @@ func TestRemoteOptionsValidateAcceptsCallbackPath(t *testing.T) {
 }
 
 // TestRemoteOptionsValidateCallbackPathShape checks that a CallbackPath with
-// surrounding white space or without a leading "/" is rejected with an error
-// wrapping wicket.ArgumentException, and that Validate leaves the stored value
-// unchanged (DW-528).
+// surrounding white space, without a leading "/" (DW-528), or containing '?',
+// '#', '%' or a control character (DW-541) is rejected with an error wrapping
+// wicket.ArgumentException, and that Validate leaves the stored value unchanged.
 func TestRemoteOptionsValidateCallbackPathShape(t *testing.T) {
 	t.Parallel()
 
 	const (
 		whitespaceErr = "The CallbackPath option must not have leading or trailing white space. argument_exception"
 		prefixErr     = "The CallbackPath option must start with '/'. argument_exception"
+		reservedErr   = "The CallbackPath option must not contain '?', '#', '%' or control characters. argument_exception"
 	)
 
 	tests := map[string]struct {
 		callbackPath string
 		wantErr      string
 	}{
-		"accepts valid path":            {callbackPath: "/cb"},
-		"rejects leading white space":   {callbackPath: " /cb", wantErr: whitespaceErr},
-		"rejects trailing white space":  {callbackPath: "/cb\n", wantErr: whitespaceErr},
-		"rejects missing leading slash": {callbackPath: "cb", wantErr: prefixErr},
+		"accepts valid path":                  {callbackPath: "/cb"},
+		"rejects leading white space":         {callbackPath: " /cb", wantErr: whitespaceErr},
+		"rejects trailing white space":        {callbackPath: "/cb\n", wantErr: whitespaceErr},
+		"rejects missing leading slash":       {callbackPath: "cb", wantErr: prefixErr},
+		"accepts root path":                   {callbackPath: "/"},
+		"accepts double leading slash":        {callbackPath: "//cb"},
+		"accepts inner space":                 {callbackPath: "/a b"},
+		"accepts non-ASCII path":              {callbackPath: "/回调"},
+		"rejects query":                       {callbackPath: "/cb?x=1", wantErr: reservedErr},
+		"rejects empty query":                 {callbackPath: "/cb?", wantErr: reservedErr},
+		"rejects fragment":                    {callbackPath: "/cb#f", wantErr: reservedErr},
+		"rejects percent-encoding":            {callbackPath: "/a%20b", wantErr: reservedErr},
+		"rejects trailing percent":            {callbackPath: "/cb%", wantErr: reservedErr},
+		"rejects tab":                         {callbackPath: "/a\tb", wantErr: reservedErr},
+		"rejects line feed":                   {callbackPath: "/a\nb", wantErr: reservedErr},
+		"rejects NUL":                         {callbackPath: "/a\x00b", wantErr: reservedErr},
+		"rejects trailing NUL":                {callbackPath: "/cb\x00", wantErr: reservedErr},
+		"rejects DEL":                         {callbackPath: "/a\x7fb", wantErr: reservedErr},
+		"rejects C1 control":                  {callbackPath: "/a\u0085b", wantErr: reservedErr},
+		"missing slash precedes query":        {callbackPath: "cb?x=1", wantErr: prefixErr},
+		"trailing white space precedes query": {callbackPath: "/cb?x=1 ", wantErr: whitespaceErr},
 	}
 
 	for name, tc := range tests {
