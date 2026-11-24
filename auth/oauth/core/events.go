@@ -17,7 +17,13 @@ type Events[T oauth.Options[T]] struct {
 
 	// OnCreatingTicket runs before the ticket is issued. Returning a non-nil error vetoes
 	// sign-in: CreateTicket fails with no ticket and the callback goes through the
-	// RemoteFailure path. The default returns nil.
+	// RemoteFailure path, whose context carries that error as Failure (errors.Is
+	// matches it) and the properties of the callback state as Properties. The
+	// default returns nil.
+	//
+	// A returned error is the only way to veto: the Result methods the context
+	// inherits from ResultContext (Fail, NoResult and Success) and any Result set
+	// on it have no effect in this event, since ctx.Result is never read.
 	OnCreatingTicket                  func(ctx *CreatingTicketContext[T]) error
 	OnRedirectToAuthorizationEndpoint func(ctx *authevents.RedirectContext[T]) error
 }

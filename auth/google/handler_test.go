@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gonewx/wicket"
 	"github.com/gonewx/wicket/auth"
 	authcore "github.com/gonewx/wicket/auth/core"
 	authevents "github.com/gonewx/wicket/auth/core/events"
@@ -1018,62 +1019,112 @@ func TestGoogleCreateTicketCreatingTicketEvent(t *testing.T) {
 	}
 }
 
-func TestGoogleCallbackCreatingTicketVetoRoutesToRemoteFailure(t *testing.T) {
+func TestGoogleCallbackCreateTicketFailureRoutesToRemoteFailure(t *testing.T) {
 	t.Parallel()
 
 	errVeto := errors.New("email domain rejected")
 
-	mockGoogle := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		if r.Method == http.MethodPost {
-			_, _ = w.Write([]byte(`{"access_token":"at","token_type":"Bearer","expires_in":3600}`))
-			return
-		}
-		_, _ = w.Write([]byte(`{"id":"u1","email":"u1@blocked.example"}`))
-	}))
-	defer mockGoogle.Close()
+	cases := []struct {
+		name                    string
+		userInfoStatus          int
+		veto                    bool
+		wantCreatingTicketCalls int
+		check                   func(t *testing.T, failure, err error)
+	}{
+		{
+			name:                    "creating ticket veto",
+			userInfoStatus:          http.StatusOK,
+			veto:                    true,
+			wantCreatingTicketCalls: 1,
+			check: func(t *testing.T, failure, err error) {
+				assert.ErrorIs(t, failure, errVeto)
+				assert.ErrorIs(t, err, errVeto)
+			},
+		},
+		{
+			name:                    "user information failure",
+			userInfoStatus:          http.StatusInternalServerError,
+			wantCreatingTicketCalls: 0,
+			check: func(t *testing.T, failure, err error) {
+				assert.EqualError(t, failure, "google: retrieving user information failed with status 500")
+				assert.Contains(t, err.Error(), "google: retrieving user information failed with status 500")
+			},
+		},
+	}
 
-	var creatingTicketCalls, ticketReceivedCalls int
-	var remoteFailure error
-	opts := newTestOptions(func(o *google.Options) {
-		o.SetBackchannelHttpHandler(mockTransport(mockGoogle.URL))
-		evts := oauthcore.NewEvents[*google.Options]()
-		evts.OnCreatingTicket = func(*oauthcore.CreatingTicketContext[*google.Options]) error {
-			creatingTicketCalls++
-			return errVeto
-		}
-		evts.OnTicketReceived = func(*authevents.TicketReceivedContext[*google.Options]) error {
-			ticketReceivedCalls++
-			return nil
-		}
-		evts.OnRemoteFailure = func(ctx *authevents.RemoteFailureContext[*google.Options]) error {
-			remoteFailure = ctx.Failure
-			return nil
-		}
-		o.SetEvents(evts)
-	})
-	h := newTestHandler(opts)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 
-	const correlationId = "corr-id"
-	props := auth.NewProperties()
-	props.Items[authcore.CorrelationProperty] = correlationId
-	state := opts.StateDataFormat().Protect(props)
+			mockGoogle := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				if r.Method == http.MethodPost {
+					_, _ = w.Write([]byte(`{"access_token":"at","token_type":"Bearer","expires_in":3600}`))
+					return
+				}
+				w.WriteHeader(tc.userInfoStatus)
+				_, _ = w.Write([]byte(`{"id":"u1","email":"u1@blocked.example"}`))
+			}))
+			defer mockGoogle.Close()
 
-	query := url.Values{}
-	query.Set("state", state)
-	query.Set("code", "auth-code")
-	req := httptest.NewRequest(http.MethodGet, "http://testhost"+opts.CallbackPath()+"?"+query.Encode(), nil)
-	req.AddCookie(&http.Cookie{Name: opts.CorrelationCookie().Name() + correlationId, Value: authcore.CorrelationMarker})
-	w := httptest.NewRecorder()
-	require.NoError(t, h.Initialize(req, w, &auth.Scheme{Name: "Google", HandlerType: "GoogleHandler"}))
+			var creatingTicketCalls, ticketReceivedCalls, remoteFailureCalls int
+			var remoteFailure error
+			var remoteProperties *auth.Properties
+			opts := newTestOptions(func(o *google.Options) {
+				o.SetBackchannelHttpHandler(mockTransport(mockGoogle.URL))
+				evts := oauthcore.NewEvents[*google.Options]()
+				evts.OnCreatingTicket = func(*oauthcore.CreatingTicketContext[*google.Options]) error {
+					creatingTicketCalls++
+					if tc.veto {
+						return errVeto
+					}
+					return nil
+				}
+				evts.OnTicketReceived = func(*authevents.TicketReceivedContext[*google.Options]) error {
+					ticketReceivedCalls++
+					return nil
+				}
+				evts.OnRemoteFailure = func(ctx *authevents.RemoteFailureContext[*google.Options]) error {
+					remoteFailureCalls++
+					remoteFailure = ctx.Failure
+					remoteProperties = ctx.Properties
+					return nil
+				}
+				o.SetEvents(evts)
+			})
+			h := newTestHandler(opts)
 
-	handled, err := h.HandleRequest()
-	require.Error(t, err)
-	assert.False(t, handled)
-	assert.ErrorIs(t, err, errVeto)
+			const correlationId = "corr-id"
+			props := auth.NewProperties()
+			props.Items[authcore.CorrelationProperty] = correlationId
+			props.Items["custom-item"] = "custom-value"
+			state := opts.StateDataFormat().Protect(props)
 
-	assert.Equal(t, 1, creatingTicketCalls)
-	require.Error(t, remoteFailure, "OnRemoteFailure must be invoked")
-	assert.ErrorIs(t, remoteFailure, errVeto)
-	assert.Zero(t, ticketReceivedCalls, "OnTicketReceived must not fire when CreatingTicket vetoes")
+			query := url.Values{}
+			query.Set("state", state)
+			query.Set("code", "auth-code")
+			req := httptest.NewRequest(http.MethodGet, "http://testhost"+opts.CallbackPath()+"?"+query.Encode(), nil)
+			req.AddCookie(&http.Cookie{Name: opts.CorrelationCookie().Name() + correlationId, Value: authcore.CorrelationMarker})
+			w := httptest.NewRecorder()
+			require.NoError(t, h.Initialize(req, w, &auth.Scheme{Name: "Google", HandlerType: "GoogleHandler"}))
+
+			handled, err := h.HandleRequest()
+			require.Error(t, err)
+			assert.False(t, handled)
+			assert.True(t, strings.HasPrefix(err.Error(), "An error was encountered while handling the remote login."), "unexpected error %q", err)
+			assert.NotContains(t, err.Error(), "Invalid return state")
+			assert.False(t, errors.Is(err, wicket.InvalidOperationException), "error %q must not match InvalidOperationException", err)
+
+			assert.Equal(t, tc.wantCreatingTicketCalls, creatingTicketCalls)
+			assert.Zero(t, ticketReceivedCalls, "OnTicketReceived must not fire when CreateTicket fails")
+			require.Equal(t, 1, remoteFailureCalls, "OnRemoteFailure must be invoked once")
+			require.Error(t, remoteFailure)
+			assert.NotContains(t, remoteFailure.Error(), "Invalid return state")
+			assert.False(t, errors.Is(remoteFailure, wicket.InvalidOperationException))
+			tc.check(t, remoteFailure, err)
+
+			require.NotNil(t, remoteProperties, "RemoteFailureContext.Properties must carry the callback properties")
+			assert.Equal(t, "custom-value", remoteProperties.Items["custom-item"])
+		})
+	}
 }
