@@ -52,6 +52,18 @@ func (escr *EndSessionCallbackResult) init(ctx context.Context) {
 		// AD-10: EndSessionCallbackResult resolves options from RequestServices.
 		escr.options = godi.GetRequired[*config_options.WicketOptions](hosting.ScopeFrom(ctx))
 	}
+
+	if escr.logger == nil {
+		// DW-472: resolve the logger so a write failure does not dereference nil.
+		if scope := hosting.ScopeFrom(ctx); scope != nil {
+			if logger, ok := godi.Get[*slog.Logger](scope); ok && logger != nil {
+				escr.logger = logger
+			}
+		}
+		if escr.logger == nil {
+			escr.logger = slog.Default()
+		}
+	}
 }
 
 func (escr *EndSessionCallbackResult) addCspHeaders(w http.ResponseWriter) {
