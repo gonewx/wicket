@@ -55,6 +55,9 @@ func (h *Handler) CreateTicket(identity *claimspkg.ClaimsIdentity, properties *a
 
 	query := endpoint.Query()
 	query.Set("access_token", tokens.AccessToken)
+	// An appsecret_time carried by a custom endpoint belongs to its stale proof;
+	// the proof computed here covers the access token only.
+	query.Del("appsecret_time")
 
 	if h.Options.SendAppSecretProof {
 		query.Set("appsecret_proof", h.generateAppSecretProof(tokens.AccessToken))

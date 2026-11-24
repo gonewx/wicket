@@ -1202,3 +1202,57 @@ func TestFacebookCustomUserInfoEndpointDropsStaleProofWhenDisabled(t *testing.T)
 	assert.Equal(t, []string{"fresh-token"}, query["access_token"])
 	assert.Equal(t, []string{"email"}, query["fields"])
 }
+
+func TestFacebookCustomUserInfoEndpointDropsAppSecretTime(t *testing.T) {
+	t.Parallel()
+
+	mac := hmac.New(sha256.New, []byte("test-app-secret"))
+	mac.Write([]byte("fresh-token"))
+	wantProof := hex.EncodeToString(mac.Sum(nil))
+
+	tests := []struct {
+		name       string
+		sendProof  bool
+		wantProofs []string
+	}{
+		{name: "proof enabled", sendProof: true, wantProofs: []string{wantProof}},
+		{name: "proof disabled", sendProof: false},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			var gotURL *url.URL
+			mockFacebook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				gotURL = r.URL
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"id":"u1"}`))
+			}))
+			defer mockFacebook.Close()
+
+			opts := newTestOptions(func(o *facebook.Options) {
+				// The enabled case relies on the default, so only turn the option off.
+				if !tc.sendProof {
+					o.SendAppSecretProof = false
+				}
+				o.SetUserInformationEndpoint("https://graph.facebook.com/me?access_token=stale&appsecret_proof=stale&appsecret_time=1700000000&fields=email")
+				o.SetBackchannelHttpHandler(mockTransport(mockFacebook.URL))
+			})
+			h := newTestHandler(opts)
+			initHandler(t, h)
+
+			identity := claimspkg.NewClaimsIdentity(claimspkg.WithAuthenticationType("Facebook"))
+			tokens := &oauth.TokenResponse{AccessToken: "fresh-token", TokenType: "Bearer"}
+			_, err := h.CreateTicket(identity, auth.NewProperties(), tokens)
+			require.NoError(t, err)
+
+			require.NotNil(t, gotURL)
+			query := gotURL.Query()
+			assert.False(t, query.Has("appsecret_time"), "stale appsecret_time must not be sent")
+			assert.Equal(t, tc.wantProofs, query["appsecret_proof"])
+			assert.Equal(t, []string{"fresh-token"}, query["access_token"])
+			assert.Equal(t, []string{"email"}, query["fields"])
+		})
+	}
+}
