@@ -88,11 +88,20 @@ func TestGoSourcesAvoidExternalContactMarkersE2E(t *testing.T) {
 // commitMessageGateBaseRevision is the exclusive lower bound of the commit
 // message gate: only commits in <base>..HEAD are checked. Historical commits
 // reachable from the base are exempt because main history is never rewritten.
-// The base was chosen after merge 26fa0ff so that 70a3609 and 26fa0ff, whose
-// messages carry the class b file slug, and older commits with story-number
-// wording (for example 03ce9bb and b08205a) stay exempt. The base must be
-// reachable, so shallow clones fail the gate instead of skipping.
-const commitMessageGateBaseRevision = "636cde3bf2df35846c52f725731f28cde08a58b0"
+// The base was first chosen after merge 26fa0ff so that 70a3609 and 26fa0ff,
+// whose messages carry the class b file slug, and older commits with
+// story-number wording (for example 03ce9bb and b08205a) stay exempt.
+// Per the owner ruling of 2026-11-23 (DW-501; DW-507 is the same failure),
+// the base was then raised to e21464b, the main tip at the time the ruling
+// was applied, so that sweep afd09fe and its merge a3bb113 are exempt as
+// well: their bmad-loop generated messages carry the hyphenated "clean" plus
+// "room" isolation term from a bundle name. A scan of 636cde3..e21464b found
+// only those two commits matching, and the ruling asked for the latest main
+// commit containing them, so e21464b was used rather than the ruling's example
+// b92c0ab (b92c0ab..e21464b was clean). Every commit after this base is still
+// checked. The base must be reachable, so shallow clones fail the gate
+// instead of skipping.
+const commitMessageGateBaseRevision = "e21464bc32a6e0b3553e9fb057bd3505465f795e"
 
 var forbiddenCommitMessageTexts = []forbiddenRepositoryText{
 	{name: "class a file slug", value: "buc" + "ket-a"},
@@ -136,6 +145,7 @@ func TestForbiddenCommitMessageTermE2E(t *testing.T) {
 		{name: "lowercase hyphen number", line: "sweep " + "story" + "-9 leftovers", wantName: "story" + " number", wantHit: true},
 		{name: "capitalized adjacent number", line: "Sto" + "ry12 cleanup", wantName: "story" + " number", wantHit: true},
 		{name: "class b file slug", line: "Merge dw-apache-" + "buc" + "ket-b-header-gate", wantName: "class b file slug", wantHit: true},
+		{name: "isolation term in bmad-loop merge", line: "Merge bmad-loop/20261123-143229-a345/dw-" + "clean" + "-room" + "-11-2-salvage into main (bmad-loop)", wantName: "clean" + "-room", wantHit: true},
 		{name: "hyphen prefixed term", line: "sweep dw-" + "story" + "-3", wantName: "story" + " number", wantHit: true},
 		{name: "underscore joined term", line: "fix_" + "story" + "1", wantHit: false},
 		{name: "word ending in the term before a number", line: "rewrite hi" + "story" + " 2", wantHit: false},
