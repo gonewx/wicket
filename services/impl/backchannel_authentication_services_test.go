@@ -4,10 +4,16 @@
 package impl
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/gonewx/wicket/storage/models"
 )
@@ -104,4 +110,87 @@ func TestBackchannelAuthenticationNotificationServiceTable(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestBackchannelAuthenticationNotificationServiceDefaultClient(t *testing.T) {
+	t.Parallel()
+
+	client := NewBackchannelAuthenticationNotificationService(nil).client
+	if client == http.DefaultClient {
+		t.Fatal("client = http.DefaultClient, want a new client")
+	}
+	if BackchannelAuthenticationNotificationTimeout != 5*time.Second {
+		t.Fatalf("timeout constant = %v, want 5s", BackchannelAuthenticationNotificationTimeout)
+	}
+	if client.Timeout != BackchannelAuthenticationNotificationTimeout {
+		t.Fatalf("timeout = %v, want %v", client.Timeout, BackchannelAuthenticationNotificationTimeout)
+	}
+	// A nil transport is http.DefaultTransport; a nil CheckRedirect is the
+	// default redirect policy.
+	if client.Transport != nil {
+		t.Fatalf("transport = %T, want nil", client.Transport)
+	}
+	if client.CheckRedirect != nil {
+		t.Fatal("CheckRedirect is set, want nil")
+	}
+}
+
+func TestBackchannelAuthenticationNotificationServiceKeepsInjectedClient(t *testing.T) {
+	t.Parallel()
+
+	for _, timeout := range []time.Duration{0, time.Minute} {
+		injected := &http.Client{Timeout: timeout}
+		service := NewBackchannelAuthenticationNotificationService(injected)
+		if service.client != injected {
+			t.Fatalf("timeout %v: client was replaced", timeout)
+		}
+		if injected.Timeout != timeout || injected.Transport != nil || injected.CheckRedirect != nil || injected.Jar != nil {
+			t.Fatalf("timeout %v: injected client was modified: %+v", timeout, injected)
+		}
+	}
+}
+
+func TestBackchannelAuthenticationNotificationServiceDefaultClientTimesOut(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		service := NewBackchannelAuthenticationNotificationService(nil)
+		// The bubble's clock only advances when every goroutine is durably
+		// blocked, which real network I/O is not, so the default client's
+		// transport is replaced with one that dials an in-memory endpoint, which
+		// reads the request and never answers.
+		received := make(chan int64, 1)
+		transport := &http.Transport{
+			DialContext: func(context.Context, string, string) (net.Conn, error) {
+				clientConn, serverConn := net.Pipe()
+				go func() {
+					defer serverConn.Close()
+					n, _ := io.Copy(io.Discard, serverConn)
+					received <- n
+				}()
+				return clientConn, nil
+			},
+		}
+		service.client.Transport = transport
+		defer transport.CloseIdleConnections()
+
+		start := time.Now()
+		err := service.Notify(&models.BackchannelAuthenticationRequest{
+			RequestId:                  "auth-request-id",
+			ClientNotificationEndpoint: "http://client.example/notify",
+			ClientNotificationToken:    "notification-token",
+		})
+		elapsed := time.Since(start)
+
+		var netErr net.Error
+		if !errors.As(err, &netErr) || !netErr.Timeout() {
+			t.Fatalf("error = %v, want a timeout", err)
+		}
+		if elapsed != BackchannelAuthenticationNotificationTimeout {
+			t.Fatalf("elapsed = %v, want %v", elapsed, BackchannelAuthenticationNotificationTimeout)
+		}
+		if n := <-received; n == 0 {
+			t.Fatal("endpoint received no request")
+		}
+	})
 }
