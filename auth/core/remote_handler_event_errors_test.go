@@ -81,6 +81,7 @@ func (h *eventErrorsHandler) Initialize(r *http.Request, w http.ResponseWriter, 
 type eventErrorsCase struct {
 	accessDenied     bool // drive the access_denied branch instead of a successful ticket
 	accessDeniedPath string
+	failurePath      string // the middleware's external failure path
 	onRemoteFailure  func(*authevents.RemoteFailureContext[*RemoteOptions]) error
 	onTicketReceived func(*authevents.TicketReceivedContext[*RemoteOptions]) error
 	onAccessDenied   func(*authevents.AccessDeniedContext[*RemoteOptions]) error
@@ -90,10 +91,13 @@ type eventErrorsCase struct {
 	wantOriginalErr  bool   // the error also carries the original remote failure ("access was denied")
 	wantErrText      string // substring of the returned error
 	wantStatus       int
-	wantLocation     string
+	wantLocation     string // empty => no Location header
+	wantBody         string // exact client body; empty => not checked
+	wantNext         bool   // the downstream handler runs (and answers 202)
 	wantSignIns      int32
 	wantFailureCalls int32
 	wantWarn         string // substring of a handler WARN line; empty => none from the handler
+	wantWarnFailure  error  // error carried by that line's failure attribute; nil => no attribute
 }
 
 // buildEventErrorsHandler assembles the handler of a case, counting
@@ -145,8 +149,8 @@ func customRedirect(w http.ResponseWriter, r *http.Request) {
 // TestRemoteEventErrors covers the remote event error matrix. Each row is
 // driven twice: through a real server and the authentication middleware, to
 // assert what the client receives (status, Location, a single WriteHeader,
-// downstream never reached), and by calling HandleRequest directly, to assert
-// the (handled, error) contract.
+// downstream reached only when expected), and by calling HandleRequest
+// directly, to assert the (handled, error) contract.
 func TestRemoteEventErrors(t *testing.T) {
 	t.Parallel()
 
@@ -212,6 +216,59 @@ func TestRemoteEventErrors(t *testing.T) {
 			wantHandled: true, wantStatus: http.StatusFound, wantLocation: "/custom",
 			wantWarn: "The TicketReceived event wrote a response without marking the result Handled",
 		},
+		"TicketReceived failure without a response": {
+			onTicketReceived: func(ctx *authevents.TicketReceivedContext[*RemoteOptions]) error {
+				ctx.Fail(errEvent)
+				return nil
+			},
+			wantHandled: false, wantErrIs: errEvent, wantErrText: "An error was returned from the TicketReceived event.",
+			wantStatus: http.StatusInternalServerError, wantBody: "External login failed.\n",
+		},
+		"TicketReceived failure without a response and an ExternalFailurePath": {
+			failurePath: "/account/external-failure",
+			onTicketReceived: func(ctx *authevents.TicketReceivedContext[*RemoteOptions]) error {
+				ctx.Fail(errEvent)
+				return nil
+			},
+			wantHandled: false, wantErrIs: errEvent, wantErrText: "An error was returned from the TicketReceived event.",
+			wantStatus: http.StatusFound, wantLocation: "/account/external-failure?error=" + auth.ExternalLoginFailedError,
+		},
+		"TicketReceived response with Handled": {
+			onTicketReceived: func(ctx *authevents.TicketReceivedContext[*RemoteOptions]) error {
+				http.Error(ctx.Response, "account is disabled", http.StatusForbidden)
+				ctx.HandleResponse()
+				return nil
+			},
+			wantHandled: true, wantStatus: http.StatusForbidden, wantBody: "account is disabled\n",
+		},
+		"TicketReceived skipped without a response": {
+			onTicketReceived: func(ctx *authevents.TicketReceivedContext[*RemoteOptions]) error {
+				ctx.SkipHandler()
+				return nil
+			},
+			wantHandled: false, wantStatus: http.StatusAccepted, wantNext: true,
+		},
+		"TicketReceived without a result signs in and redirects": {
+			onTicketReceived: func(*authevents.TicketReceivedContext[*RemoteOptions]) error { return nil },
+			wantHandled:      true, wantStatus: http.StatusFound, wantLocation: "/home", wantSignIns: 1,
+		},
+		"TicketReceived success result signs in and redirects": {
+			onTicketReceived: func(ctx *authevents.TicketReceivedContext[*RemoteOptions]) error {
+				ctx.Success()
+				return nil
+			},
+			wantHandled: true, wantStatus: http.StatusFound, wantLocation: "/home", wantSignIns: 1,
+		},
+		"TicketReceived response with Fail": {
+			onTicketReceived: func(ctx *authevents.TicketReceivedContext[*RemoteOptions]) error {
+				http.Error(ctx.Response, "account is disabled", http.StatusForbidden)
+				ctx.Fail(errEvent)
+				return nil
+			},
+			wantHandled: true, wantStatus: http.StatusForbidden, wantBody: "account is disabled\n",
+			wantWarn:        "The TicketReceived event wrote a response without marking the result Handled",
+			wantWarnFailure: errEvent,
+		},
 		"AccessDenied error bypasses a skipping RemoteFailure": {
 			accessDenied: true,
 			onAccessDenied: func(*authevents.AccessDeniedContext[*RemoteOptions]) error {
@@ -275,8 +332,11 @@ func TestRemoteEventErrors(t *testing.T) {
 				provider.services[reflect.TypeFor[auth.HandlerProvider]()] = auth.HandlerProvider(NewHandlerProvider(schemes, provider))
 
 				var nextCalled atomic.Bool
-				downstream := http.HandlerFunc(func(http.ResponseWriter, *http.Request) { nextCalled.Store(true) })
-				pipeline := Middleware(schemes, logger, "")(downstream)
+				downstream := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					nextCalled.Store(true)
+					w.WriteHeader(http.StatusAccepted)
+				})
+				pipeline := Middleware(schemes, logger, tc.failurePath)(downstream)
 
 				var writeHeaders atomic.Int32
 				srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -291,21 +351,23 @@ func TestRemoteEventErrors(t *testing.T) {
 				client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 				resp, err := client.Get(srv.URL + "/signin-ext")
 				require.NoError(t, err)
-				_, _ = io.Copy(io.Discard, resp.Body)
+				body, err := io.ReadAll(resp.Body)
+				require.NoError(t, err)
 				_ = resp.Body.Close()
 				srv.Close()
 
 				require.Equal(t, tc.wantStatus, resp.StatusCode, "client status")
-				if tc.wantLocation != "" {
-					location := resp.Header.Get("Location")
-					if strings.HasPrefix(tc.wantLocation, "http://example.com") {
-						location = strings.Replace(location, srv.URL, "http://example.com", 1)
-					}
-					require.Equal(t, tc.wantLocation, location, "client Location")
+				location := resp.Header.Get("Location")
+				if strings.HasPrefix(tc.wantLocation, "http://example.com") {
+					location = strings.Replace(location, srv.URL, "http://example.com", 1)
+				}
+				require.Equal(t, tc.wantLocation, location, "client Location")
+				if tc.wantBody != "" {
+					require.Equal(t, tc.wantBody, string(body), "client body")
 				}
 				require.Equal(t, int32(1), writeHeaders.Load(), "WriteHeader calls")
 				require.NotContains(t, errorLog.String(), "superfluous", "server ErrorLog")
-				require.False(t, nextCalled.Load(), "downstream must not run")
+				require.Equal(t, tc.wantNext, nextCalled.Load(), "downstream runs")
 				require.Equal(t, tc.wantSignIns, signIns.Load(), "SignIn calls")
 				require.Equal(t, tc.wantFailureCalls, failureCalls.Load(), "RemoteFailure calls")
 
@@ -313,6 +375,13 @@ func TestRemoteEventErrors(t *testing.T) {
 				if tc.wantWarn != "" {
 					require.Contains(t, out, tc.wantWarn, "handler warning")
 					require.Contains(t, out, "scheme=ext", "warning names the scheme")
+				} else if tc.wantErrIs == nil {
+					require.Empty(t, out, "no warning")
+				}
+				if tc.wantWarnFailure != nil {
+					require.Contains(t, out, `failure="`+tc.wantWarnFailure.Error()+`"`, "warning carries the failure")
+				} else {
+					require.NotContains(t, out, "failure=")
 				}
 				if tc.wantErrIs != nil {
 					require.Contains(t, out, `msg="request-handler processing failed"`, "middleware logs the leg failure")
@@ -333,6 +402,8 @@ func TestRemoteEventErrors(t *testing.T) {
 				handled, err := h.HandleRequest()
 
 				require.Equal(t, tc.wantHandled, handled, "handled")
+				require.Equal(t, tc.wantSignIns, signIns.Load(), "SignIn calls")
+				require.Equal(t, tc.wantFailureCalls, failureCalls.Load(), "RemoteFailure calls")
 				if tc.wantErrIs == nil {
 					require.NoError(t, err)
 					return
