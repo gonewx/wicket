@@ -5,25 +5,37 @@ package impl
 
 import "github.com/gonewx/wicket/internal/refreshstore"
 
-// Fixed texts of the errors the revocation of a refresh token reports for a
-// failed refresh token store call. A handle is a credential and a store may
-// echo the key it was given, or its connection details, in its own error, so
-// none of these texts varies with what the store returned.
+// Fixed texts of the errors a revocation reports for a failed refresh token
+// store or reference token store call. A handle is a credential (and the
+// submitted value may be a refresh token handle even when it is first looked
+// up in the reference token store), and a store may echo the key it was
+// given, or its connection details, in its own error, so none of these texts
+// varies with what the store returned.
 const (
 	refreshTokenRevocationReadFailureMessage   = "revoke refresh token: refresh token store read failed"
 	refreshTokenRevocationRemoveFailureMessage = "revoke refresh token: refresh token store failed to remove the token"
+
+	referenceTokenRevocationReadFailureMessage      = "revoke access token: reference token store read failed"
+	referenceTokenRevocationRemoveFailureMessage    = "revoke access token: reference token store failed to remove the token"
+	referenceTokenRevocationRemoveAllFailureMessage = "revoke refresh token: reference token store failed to remove the reference tokens of the subject and client"
 )
 
-// Categories of the server side record of a failed refresh token store call
-// during a revocation.
+// Categories of the server side record of a failed store call during a
+// revocation. The record of a reference token store failure keeps the
+// message of the shared redaction (Refresh token store failed); its
+// revoke_reference_* category tells the store and the call apart.
 const (
 	refreshTokenRevocationCategoryRead   = "revoke_read"
 	refreshTokenRevocationCategoryRemove = "revoke_remove"
+
+	referenceTokenRevocationCategoryRead      = "revoke_reference_read"
+	referenceTokenRevocationCategoryRemove    = "revoke_reference_remove"
+	referenceTokenRevocationCategoryRemoveAll = "revoke_reference_remove_all"
 )
 
-// refreshStoreFailure records the failed refresh token store call err for
-// the client clientId and returns it behind the fixed message, see
-// refreshstore.Failure.
+// refreshStoreFailure records the failed refresh token store or reference
+// token store call err for the client clientId and returns it behind the
+// fixed message, see refreshstore.Failure.
 func (g *TokenRevocationResponseGenerator) refreshStoreFailure(err error, message string, category string, clientId string) error {
 	return refreshstore.Failure(g.logger, err, message, category, clientId)
 }

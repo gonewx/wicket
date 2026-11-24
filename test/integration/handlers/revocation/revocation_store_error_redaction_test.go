@@ -6,6 +6,7 @@ package revocation
 import (
 	"bytes"
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -36,14 +37,18 @@ func (e *echoingRevocationStoreError) Error() string {
 }
 
 // faultyRefreshTokens is the in-memory refresh token store whose reads and
-// removals fail on demand with an echoing error, or whose reads miss.
+// removals fail on demand with an echoing error, or whose reads miss. With
+// missGetAfterFirst only the first read is served, as if a concurrent
+// revocation removed the token right after it.
 type faultyRefreshTokens struct {
 	*storage_impl.RefreshTokenStore
 
-	mu         sync.Mutex
-	failGet    bool
-	failRemove bool
-	missGet    bool
+	mu                sync.Mutex
+	failGet           bool
+	failRemove        bool
+	missGet           bool
+	missGetAfterFirst bool
+	gets              int
 }
 
 func (s *faultyRefreshTokens) set(change func(*faultyRefreshTokens)) {
@@ -54,7 +59,8 @@ func (s *faultyRefreshTokens) set(change func(*faultyRefreshTokens)) {
 
 func (s *faultyRefreshTokens) GetRefreshToken(ctx context.Context, handle string) (*storage_models.RefreshToken, error) {
 	s.mu.Lock()
-	fail, miss := s.failGet, s.missGet
+	s.gets++
+	fail, miss := s.failGet, s.missGet || (s.missGetAfterFirst && s.gets > 1)
 	s.mu.Unlock()
 	if fail {
 		return nil, &echoingRevocationStoreError{handle: handle}
@@ -73,6 +79,58 @@ func (s *faultyRefreshTokens) RemoveRefreshToken(ctx context.Context, handle str
 		return &echoingRevocationStoreError{handle: handle}
 	}
 	return s.RefreshTokenStore.RemoveRefreshToken(ctx, handle)
+}
+
+// faultyReferenceTokens is the in-memory reference token store whose reads,
+// removals and subject/client batch removals fail on demand with an echoing
+// error, or whose reads miss.
+type faultyReferenceTokens struct {
+	*storage_impl.ReferenceTokenStore
+
+	mu            sync.Mutex
+	failGet       bool
+	failRemove    bool
+	failRemoveAll bool
+	missGet       bool
+}
+
+func (s *faultyReferenceTokens) set(change func(*faultyReferenceTokens)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	change(s)
+}
+
+func (s *faultyReferenceTokens) GetReferenceToken(ctx context.Context, handle string) (*storage_models.Token, error) {
+	s.mu.Lock()
+	fail, miss := s.failGet, s.missGet
+	s.mu.Unlock()
+	if fail {
+		return nil, &echoingRevocationStoreError{handle: handle}
+	}
+	if miss {
+		return nil, storage.ErrNotFound
+	}
+	return s.ReferenceTokenStore.GetReferenceToken(ctx, handle)
+}
+
+func (s *faultyReferenceTokens) RemoveReferenceToken(ctx context.Context, handle string) error {
+	s.mu.Lock()
+	fail := s.failRemove
+	s.mu.Unlock()
+	if fail {
+		return &echoingRevocationStoreError{handle: handle}
+	}
+	return s.ReferenceTokenStore.RemoveReferenceToken(ctx, handle)
+}
+
+func (s *faultyReferenceTokens) RemoveReferenceTokens(ctx context.Context, subjectId, clientId string) error {
+	s.mu.Lock()
+	fail := s.failRemoveAll
+	s.mu.Unlock()
+	if fail {
+		return &echoingRevocationStoreError{handle: subjectId + "/" + clientId}
+	}
+	return s.ReferenceTokenStore.RemoveReferenceTokens(ctx, subjectId, clientId)
 }
 
 // revocationLogBuffer is a bytes.Buffer safe for the server's concurrent
@@ -94,15 +152,16 @@ func (b *revocationLogBuffer) String() string {
 	return b.buf.String()
 }
 
-// newFaultyRevocationPipeline is newRevocationPipeline over a refresh token
-// store that fails on demand, logging every record as text into logs. The
-// fixture's refreshTokens is the healthy store underneath; the reference
-// token store stays healthy.
-func newFaultyRevocationPipeline(t *testing.T, logs *revocationLogBuffer) (*revocationFixture, *faultyRefreshTokens) {
+// newFaultyRevocationPipeline is newRevocationPipeline over refresh token
+// and reference token stores that fail on demand, logging every record as
+// text into logs. The fixture's refreshTokens and referenceTokens are the
+// healthy stores underneath.
+func newFaultyRevocationPipeline(t *testing.T, logs *revocationLogBuffer) (*revocationFixture, *faultyRefreshTokens, *faultyReferenceTokens) {
 	t.Helper()
 	pipeline := integration_common.NewWicketPipeline()
 	referenceTokens := storage_impl.NewReferenceTokenStore()
-	pipeline.Root.ServerConfig().SetReferenceTokenStore(referenceTokens)
+	faultyReferences := &faultyReferenceTokens{ReferenceTokenStore: referenceTokens}
+	pipeline.Root.ServerConfig().SetReferenceTokenStore(faultyReferences)
 	refreshTokens := storage_impl.NewRefreshTokenStore()
 	faulty := &faultyRefreshTokens{RefreshTokenStore: refreshTokens}
 	pipeline.Root.ServerConfig().SetRefreshTokenStore(faulty)
@@ -129,7 +188,33 @@ func newFaultyRevocationPipeline(t *testing.T, logs *revocationLogBuffer) (*revo
 
 	pipeline.Initialize()
 	t.Cleanup(pipeline.TestServer.Close)
-	return &revocationFixture{WicketPipeline: pipeline, referenceTokens: referenceTokens, refreshTokens: refreshTokens}, faulty
+	return &revocationFixture{WicketPipeline: pipeline, referenceTokens: referenceTokens, refreshTokens: refreshTokens}, faulty, faultyReferences
+}
+
+// requireRevocationStoreFailure checks that a revocation answer and the logs
+// of a failed store call are redacted: the fixed 500, no store error text,
+// submitted value or any of leaked, and exactly one store failure record of
+// the given category for clientA.
+func requireRevocationStoreFailure(t *testing.T, answer revocationAnswer, logs *revocationLogBuffer, submitted string, category string, leaked ...string) {
+	t.Helper()
+	require.Equal(t, http.StatusInternalServerError, answer.status, "revocation: %s", answer.body)
+	require.Equal(t, "Internal Server Error\n", answer.body)
+	record := logs.String()
+	for _, leaked := range append([]string{revocationStoreSecret, "hunter2", submitted}, leaked...) {
+		require.NotContains(t, record, leaked, "the log carries a store error text or a submitted value")
+		require.NotContains(t, answer.body, leaked)
+	}
+	require.Contains(t, record, "hosting: endpoint handler failed")
+	var storeRecord string
+	for _, line := range strings.Split(record, "\n") {
+		if strings.Contains(line, "Refresh token store failed") {
+			require.Empty(t, storeRecord, "more than one store failure record:\n%s", record)
+			storeRecord = line
+		}
+	}
+	for _, want := range []string{"level=ERROR", "category=" + category, "clientId=" + clientA, "errorType=*revocation.echoingRevocationStoreError"} {
+		require.Contains(t, storeRecord, want, "store failure record:\n%s", record)
+	}
 }
 
 // A refresh token store failure at the revocation endpoint is answered with
@@ -176,7 +261,7 @@ func TestRevocationRefreshStoreErrorsAreRedacted(t *testing.T) {
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			logs := &revocationLogBuffer{}
-			pipeline, store := newFaultyRevocationPipeline(t, logs)
+			pipeline, store, _ := newFaultyRevocationPipeline(t, logs)
 			tokens := issueTokens(t, pipeline, clientA)
 			handle := pipeline.storeRefreshTokenUnder(t, tokens.refresh, tc.handle)
 
@@ -184,24 +269,7 @@ func TestRevocationRefreshStoreErrorsAreRedacted(t *testing.T) {
 			answer := revokeAs(t, pipeline, clientA, handle, tc.hint)
 			store.set(func(s *faultyRefreshTokens) { s.failGet, s.failRemove = false, false })
 
-			require.Equal(t, http.StatusInternalServerError, answer.status, "revocation: %s", answer.body)
-			require.Equal(t, "Internal Server Error\n", answer.body)
-			record := logs.String()
-			for _, leaked := range []string{revocationStoreSecret, "hunter2", handle} {
-				require.NotContains(t, record, leaked, "the log carries a store error text or a handle")
-				require.NotContains(t, answer.body, leaked)
-			}
-			require.Contains(t, record, "hosting: endpoint handler failed")
-			var storeRecord string
-			for _, line := range strings.Split(record, "\n") {
-				if strings.Contains(line, "Refresh token store failed") {
-					require.Empty(t, storeRecord, "more than one store failure record:\n%s", record)
-					storeRecord = line
-				}
-			}
-			for _, want := range []string{"level=ERROR", "category=" + tc.category, "clientId=" + clientA, "errorType=*revocation.echoingRevocationStoreError"} {
-				require.Contains(t, storeRecord, want, "store failure record:\n%s", record)
-			}
+			requireRevocationStoreFailure(t, answer, logs, handle, tc.category)
 			require.True(t, pipeline.refreshTokenStored(t, handle), "the refresh token must stay stored after a failed revocation")
 		})
 	}
@@ -231,7 +299,7 @@ func TestRevocationRefreshStoreMissIsNotAFailure(t *testing.T) {
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			logs := &revocationLogBuffer{}
-			pipeline, store := newFaultyRevocationPipeline(t, logs)
+			pipeline, store, _ := newFaultyRevocationPipeline(t, logs)
 			tokens := issueTokens(t, pipeline, clientA)
 			handle := pipeline.storeRefreshTokenUnder(t, tokens.refresh, tc.handle)
 
@@ -241,6 +309,147 @@ func TestRevocationRefreshStoreMissIsNotAFailure(t *testing.T) {
 
 			require.NotContains(t, logs.String(), "Refresh token store failed")
 			require.True(t, pipeline.refreshTokenStored(t, handle))
+		})
+	}
+}
+
+// A reference token store failure at the revocation endpoint is answered
+// with the fixed 500 as well, and neither the response nor the log carries
+// the store's error text, the submitted value (which may be a refresh token
+// handle looked up in the reference token store first) or the subject/client
+// key a batch removal echoes (the bare subject id is not checked: it is "1");
+// the generator logs the failure once with its revoke_reference_* category
+// and the requesting client, and the token whose revocation failed stays
+// stored.
+func TestRevocationReferenceStoreErrorsAreRedacted(t *testing.T) {
+	type stores struct {
+		refresh   *faultyRefreshTokens
+		reference *faultyReferenceTokens
+	}
+	refreshHandle := func(handle string) func(*testing.T, *revocationFixture, tokenPair) string {
+		return func(t *testing.T, pipeline *revocationFixture, tokens tokenPair) string {
+			return pipeline.storeRefreshTokenUnder(t, tokens.refresh, handle)
+		}
+	}
+	referenceHandle := func(_ *testing.T, _ *revocationFixture, tokens tokenPair) string { return tokens.reference }
+	refreshStored := func(t *testing.T, pipeline *revocationFixture, handle string) bool {
+		return pipeline.refreshTokenStored(t, handle)
+	}
+	referenceStored := func(t *testing.T, pipeline *revocationFixture, handle string) bool {
+		_, err := pipeline.referenceTokens.GetReferenceToken(context.Background(), handle)
+		if errors.Is(err, storage.ErrNotFound) {
+			return false
+		}
+		require.NoError(t, err)
+		return true
+	}
+	cases := map[string]struct {
+		handle   func(*testing.T, *revocationFixture, tokenPair) string
+		hint     string
+		category string
+		fail     func(stores)
+		stored   func(*testing.T, *revocationFixture, string) bool
+		leaked   []string
+	}{
+		"read of a refresh handle without hint": {
+			handle:   refreshHandle("host-written-refresh-reference-read"),
+			category: "revoke_reference_read",
+			fail:     func(s stores) { s.reference.set(func(r *faultyReferenceTokens) { r.failGet = true }) },
+			stored:   refreshStored,
+		},
+		"read of a refresh handle with access_token hint": {
+			handle:   refreshHandle("host-written-refresh-reference-read-hinted"),
+			hint:     wicket.TokenTypeHintsAccessToken,
+			category: "revoke_reference_read",
+			fail:     func(s stores) { s.reference.set(func(r *faultyReferenceTokens) { r.failGet = true }) },
+			stored:   refreshStored,
+		},
+		// The handler's lookup of a dotted handle finds the refresh token,
+		// which is then gone when the generator reads it (a concurrent
+		// revocation), so the generator falls back to the reference token
+		// store with the dotted handle.
+		"read of a dotted refresh handle without hint": {
+			handle:   refreshHandle("host.written.refresh.reference-read"),
+			category: "revoke_reference_read",
+			fail: func(s stores) {
+				s.refresh.set(func(r *faultyRefreshTokens) { r.missGetAfterFirst, r.gets = true, 0 })
+				s.reference.set(func(r *faultyReferenceTokens) { r.failGet = true })
+			},
+			stored: refreshStored,
+		},
+		"read with access_token hint": {
+			handle:   referenceHandle,
+			hint:     wicket.TokenTypeHintsAccessToken,
+			category: "revoke_reference_read",
+			fail:     func(s stores) { s.reference.set(func(r *faultyReferenceTokens) { r.failGet = true }) },
+			stored:   referenceStored,
+		},
+		"read after a refresh_token hint miss": {
+			handle:   referenceHandle,
+			hint:     wicket.TokenTypeHintsRefreshToken,
+			category: "revoke_reference_read",
+			fail: func(s stores) {
+				s.refresh.set(func(r *faultyRefreshTokens) { r.missGet = true })
+				s.reference.set(func(r *faultyReferenceTokens) { r.failGet = true })
+			},
+			stored: referenceStored,
+		},
+		"remove": {
+			handle:   referenceHandle,
+			hint:     wicket.TokenTypeHintsAccessToken,
+			category: "revoke_reference_remove",
+			fail:     func(s stores) { s.reference.set(func(r *faultyReferenceTokens) { r.failRemove = true }) },
+			stored:   referenceStored,
+		},
+		"remove all": {
+			handle:   refreshHandle("host-written-refresh-remove-all"),
+			hint:     wicket.TokenTypeHintsRefreshToken,
+			category: "revoke_reference_remove_all",
+			fail:     func(s stores) { s.reference.set(func(r *faultyReferenceTokens) { r.failRemoveAll = true }) },
+			stored:   refreshStored,
+			leaked:   []string{"1/" + clientA},
+		},
+		"dotted remove all": {
+			handle:   refreshHandle("host.written.refresh.remove-all"),
+			category: "revoke_reference_remove_all",
+			fail:     func(s stores) { s.reference.set(func(r *faultyReferenceTokens) { r.failRemoveAll = true }) },
+			stored:   refreshStored,
+			leaked:   []string{"1/" + clientA},
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			logs := &revocationLogBuffer{}
+			pipeline, refresh, reference := newFaultyRevocationPipeline(t, logs)
+			tokens := issueTokens(t, pipeline, clientA)
+			handle := tc.handle(t, pipeline, tokens)
+
+			tc.fail(stores{refresh: refresh, reference: reference})
+			answer := revokeAs(t, pipeline, clientA, handle, tc.hint)
+			refresh.set(func(s *faultyRefreshTokens) { s.missGet, s.missGetAfterFirst = false, false })
+			reference.set(func(s *faultyReferenceTokens) { s.failGet, s.failRemove, s.failRemoveAll = false, false, false })
+
+			requireRevocationStoreFailure(t, answer, logs, handle, tc.category, tc.leaked...)
+			require.True(t, tc.stored(t, pipeline, handle), "the token must stay stored after a failed revocation")
+		})
+	}
+}
+
+// A miss of the reference token store is answered as before, and is not
+// recorded as a store failure.
+func TestRevocationReferenceStoreMissIsNotAFailure(t *testing.T) {
+	for name, hint := range map[string]string{"without hint": "", "with access_token hint": wicket.TokenTypeHintsAccessToken} {
+		t.Run(name, func(t *testing.T) {
+			logs := &revocationLogBuffer{}
+			pipeline, _, reference := newFaultyRevocationPipeline(t, logs)
+			tokens := issueTokens(t, pipeline, clientA)
+
+			reference.set(func(s *faultyReferenceTokens) { s.missGet = true })
+			requireRevocationOk(t, revokeAs(t, pipeline, clientA, tokens.reference, hint))
+			reference.set(func(s *faultyReferenceTokens) { s.missGet = false })
+
+			require.NotContains(t, logs.String(), "Refresh token store failed")
+			require.True(t, introspectActive(t, pipeline, tokens.reference), "a missed reference token must stay active")
 		})
 	}
 }
