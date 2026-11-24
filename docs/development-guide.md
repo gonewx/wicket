@@ -23,21 +23,22 @@ mise exec -- go version
 
 ## 构建命令
 
-所有 Go 命令必须通过 mise 调用，确保使用正确版本：
+所有 Go 命令必须通过 mise 调用，确保使用正确版本。主检出可能存在 `go.work`，位于主检出目录内的 worktree 也会向上找到它（该工作区不含 worktree 的模块，`./...` 会直接报错），因此本地的 go generate/build/test/vet 等会解析依赖的命令一律加 `GOWORK=off`，原因见「[打 tag 前核对清单](#打-tag-前核对清单)」：
 
 ```bash
 # 代码生成（修改 di/ 装配后必须执行）
-# 生成指令自带 GOWORK=off：在 go.work 下生成器会把版本戳写成 (devel)，与 go.mod 漂移
-mise exec -- go generate ./...
+# 外层 GOWORK=off 作用于 go generate 加载包；di/root.go 的生成指令另自带 GOWORK=off，
+# 只作用于生成器本身：在 go.work 下生成器会把版本戳写成 (devel)，与 go.mod 漂移
+GOWORK=off mise exec -- go generate ./...
 
 # 构建
-mise exec -- go build ./...
+GOWORK=off mise exec -- go build ./...
 
 # 运行全部测试
-mise exec -- go test ./...
+GOWORK=off mise exec -- go test ./...
 
 # 运行集成测试
-mise exec -- go test -tags=integration ./...
+GOWORK=off mise exec -- go test -tags=integration ./...
 ```
 
 ## 提交前门禁
@@ -45,9 +46,9 @@ mise exec -- go test -tags=integration ./...
 每次提交前必须运行以下三命令，全部通过方可提交：
 
 ```bash
-mise exec -- go generate ./...
-mise exec -- go build ./...
-mise exec -- go test ./...
+GOWORK=off mise exec -- go generate ./...
+GOWORK=off mise exec -- go build ./...
+GOWORK=off mise exec -- go test ./...
 ```
 
 **漂移门禁：** `go generate` 后 `git status --porcelain` 必须为空。如果 `di/container_gen.go` 出现未提交修改，说明装配漂移，构建视为失败。
@@ -67,11 +68,13 @@ GitHub Actions（`.github/workflows/ci.yml`）在每次 push 与 pull request �
 | 构建 | `go build ./...` |
 | 全量测试 | `go test ./...`（排除 `tests/e2e` 包，见下） |
 | 协议回归 | `tests/protocol`（协议/契约回归：CIBA、resource indicator、OIDC 外部令牌校验、存储/会话/密钥一致性套件、写语义、运维契约、日志契约、工具链守卫等）——不读证据仓，随全量测试在 CI 执行 |
-| 血缘门禁 | `go test ./tests/e2e/...`（整包，含溯源与命名卫生）——**本地发布窗口执行，不参与 CI** |
+| 血缘门禁 | `GOWORK=off mise exec -- go test ./tests/e2e/...`（整包，含溯源与命名卫生）——**本地发布窗口执行，不参与 CI** |
 
-**证据仓兄弟布局：** `tests/e2e` 的溯源类测试要求私有证据仓检出为本仓的兄弟目录（名称约定见 `tests/e2e/source_provenance_ledger_test.go` 的 `evidenceRepositoryRoot`；需要完整 git 历史，非 shallow），找不到即失败、无降级。不在兄弟位置时（如 bmad-loop 的 worktree 内），设环境变量 `WICKET_EVIDENCE_ROOT` 指向证据仓检出（必须是绝对路径，且目录内含溯源台账），例如 `WICKET_EVIDENCE_ROOT=/abs/path/to/evidence mise exec -- go test ./tests/e2e/...`；变量已设但为相对路径或目录内无台账时直接失败，不回退兄弟路径。**该证据仓凭据与历史均不进入 CI**：CI 不检出证据仓、也不运行 `tests/e2e` 包（`go test` 命令显式排除整包）；血缘门禁在本地发布窗口（如发版前）执行，CI 侧仅保留编译级覆盖（`go vet ./tests/e2e/...`）以捕获包内 API 漂移导致的编译断裂。
+表中由 CI 执行的命令不带 `GOWORK=off`：CI 的干净检出没有 `go.work`。本地复现这些命令时须加 `GOWORK=off`，并经 `mise exec --` 调用（见「构建命令」）。
 
-**CI 与本地门禁的关系：** CI 为干净检出，不受本地工具态目录影响；本地主工作树可能含工具态伪影（例如 `.rnix/` 下的缓存文件），个别命名规范类测试的跳过目录集较窄，可能据此误伤。本地需要全量验证时，用 `git worktree add` 建干净 worktree、在兄弟位置放置证据仓（或设 `WICKET_EVIDENCE_ROOT`）后复跑上述命令（含 `go test ./tests/e2e/...` 血缘门禁）。
+**证据仓兄弟布局：** `tests/e2e` 的溯源类测试要求私有证据仓检出为本仓的兄弟目录（名称约定见 `tests/e2e/source_provenance_ledger_test.go` 的 `evidenceRepositoryRoot`；需要完整 git 历史，非 shallow），找不到即失败、无降级。不在兄弟位置时（如 bmad-loop 的 worktree 内），设环境变量 `WICKET_EVIDENCE_ROOT` 指向证据仓检出（必须是绝对路径，且目录内含溯源台账），例如 `WICKET_EVIDENCE_ROOT=/abs/path/to/evidence GOWORK=off mise exec -- go test ./tests/e2e/...`；变量已设但为相对路径或目录内无台账时直接失败，不回退兄弟路径。**该证据仓凭据与历史均不进入 CI**：CI 不检出证据仓、也不运行 `tests/e2e` 包（`go test` 命令显式排除整包）；血缘门禁在本地发布窗口（如发版前）执行，CI 侧仅保留编译级覆盖（`go vet ./tests/e2e/...`）以捕获包内 API 漂移导致的编译断裂。
+
+**CI 与本地门禁的关系：** CI 为干净检出，不受本地工具态目录影响；本地主工作树可能含工具态伪影（例如 `.rnix/` 下的缓存文件），个别命名规范类测试的跳过目录集较窄，可能据此误伤。本地需要全量验证时，用 `git worktree add` 建干净 worktree、在兄弟位置放置证据仓（或设 `WICKET_EVIDENCE_ROOT`）后复跑上述命令（含 `GOWORK=off mise exec -- go test ./tests/e2e/...` 血缘门禁）。
 
 ## Go 工具链抬版清单
 
@@ -183,7 +186,7 @@ type(scope): description
 ### DI 装配修改流程
 
 1. 修改 `di/` 中的注册代码
-2. 运行 `mise exec -- go generate ./...`
+2. 运行 `GOWORK=off mise exec -- go generate ./...`
 3. 确认 `di/container_gen.go` 已更新
 4. 运行构建和测试
 5. 一起提交注册代码和生成物
@@ -219,7 +222,7 @@ type(scope): description
 
 1. 在 `handlers/` 创建 Handler struct
 2. 在 `di/dsl_core.go` 注册 Endpoint 元数据 + Handler 工厂
-3. 运行 `go generate ./...`
+3. 运行 `GOWORK=off mise exec -- go generate ./...`
 4. 添加集成测试到 `test/integration/handlers/`
 
 ### 添加新服务
@@ -227,7 +230,7 @@ type(scope): description
 1. 在 `services/interfaces.go` 定义接口
 2. 在 `services/impl/` 实现
 3. 在 `di/` 注册（选择正确生命周期）
-4. 运行 `go generate ./...`
+4. 运行 `GOWORK=off mise exec -- go generate ./...`
 
 ### 添加新存储
 
