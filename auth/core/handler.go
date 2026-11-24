@@ -12,6 +12,7 @@ import (
 	"github.com/gonewx/wicket/auth"
 	optspkg "github.com/gonewx/wicket/di/options"
 	"github.com/gonewx/wicket/services"
+	"github.com/gonewx/wicket/trustedproxy"
 )
 
 type Handler[T auth.SchemeOptions[T]] struct {
@@ -191,13 +192,12 @@ func (h *Handler[T]) Forbid(properties *auth.Properties) error {
 	return nil
 }
 
+// BuildRedirectUri takes scheme and host from trustedproxy.Origin with the trusted proxy options
+// hosting.ScopeMiddleware stores in the request context, else from the request (DW-474).
 func (h *Handler[T]) BuildRedirectUri(targetPath string) string {
-	scheme := "http"
-	if h.Request().TLS != nil {
-		scheme = "https"
-	}
+	scheme, host := trustedproxy.Origin(h.Request(), trustedproxy.FromContext(h.Request().Context()))
 
-	return scheme + "://" + h.Request().Host + h.OriginalPathBase() + targetPath
+	return scheme + "://" + host + h.OriginalPathBase() + targetPath
 }
 
 // ResolveTarget Resolves the scheme that this authentication operation is forwarded to.
