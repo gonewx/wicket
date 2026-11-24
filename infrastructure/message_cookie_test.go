@@ -308,14 +308,100 @@ func TestMessageCookie_WriteFailureClearsNothing(t *testing.T) {
 	})
 }
 
-// When the purged oldest cookie has the written id, the write lands after the
-// purge, so the cookie survives.
+// Rewriting an existing id leaves its cookie out of the overflow: it is not
+// counted, ranked, read or cleared (DW-509).
 func TestMessageCookie_WriteAfterPurgeOfSameName(t *testing.T) {
-	m, recorder := newTestMessageCookie(t, 2, map[string]int64{"fresh": 100, "middle": 200, "newest": 300})
-	requestNames := m.cookieNames()
+	cases := []struct {
+		name      string
+		threshold int
+		created   map[string]int64
+		// rawFresh values are sent as cookies with the written name, after
+		// those of created.
+		rawFresh  []string
+		purged    []string
+		surviving []string
+	}{
+		{
+			name:      "rewrite newest",
+			threshold: 2,
+			created:   map[string]int64{"fresh": 300, "a": 100},
+			purged:    nil,
+			surviving: []string{"a", "fresh"},
+		},
+		{
+			name:      "rewrite oldest",
+			threshold: 2,
+			created:   map[string]int64{"fresh": 100, "middle": 200, "newest": 300},
+			purged:    []string{"middle"},
+			surviving: []string{"newest", "fresh"},
+		},
+		{
+			name:      "rewrite corrupt",
+			threshold: 2,
+			created:   map[string]int64{"a": 100, "b": 200},
+			rawFresh:  []string{"!"},
+			purged:    []string{"a"},
+			surviving: []string{"b", "fresh"},
+		},
+		{
+			name:      "rewrite duplicated",
+			threshold: 2,
+			created:   map[string]int64{"fresh": 300, "a": 100},
+			rawFresh:  []string{"!", "!"},
+			purged:    nil,
+			surviving: []string{"a", "fresh"},
+		},
+		{
+			name:      "rewrite threshold one",
+			threshold: 1,
+			created:   map[string]int64{"fresh": 100},
+			purged:    nil,
+			surviving: []string{"fresh"},
+		},
+		{
+			name:      "rewrite threshold one with another",
+			threshold: 1,
+			created:   map[string]int64{"fresh": 100, "a": 200},
+			purged:    []string{"a"},
+			surviving: []string{"fresh"},
+		},
+		{
+			name:      "name extending the written name",
+			threshold: 2,
+			created:   map[string]int64{"fresh": 300, "fresh2": 100, "a": 200},
+			purged:    []string{"fresh2"},
+			surviving: []string{"a", "fresh"},
+		},
+		{
+			name:      "rewrite threshold zero",
+			threshold: 0,
+			created:   map[string]int64{"fresh": 100},
+			purged:    nil,
+			surviving: []string{"fresh"},
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			m, recorder := newTestMessageCookie(t, c.threshold, c.created)
+			for _, value := range c.rawFresh {
+				m.request.AddCookie(&http.Cookie{Name: m.cookieFullName("fresh"), Value: value})
+			}
+			requestNames := m.cookieNames()
 
-	require.NoError(t, m.Write("fresh", models_messages.NewMessageWithCreated("payload-fresh", 400)))
+			message := models_messages.NewMessageWithCreated("payload-fresh", 400)
+			require.NoError(t, m.Write("fresh", message))
 
-	require.Equal(t, fullNames(m, "middle", "fresh"), expiredCookieNames(recorder))
-	require.Equal(t, fullNames(m, "newest", "fresh"), survivingCookieNames(requestNames, recorder))
+			require.Equal(t, fullNames(m, c.purged...), expiredCookieNames(recorder))
+			require.Equal(t, fullNames(m, c.surviving...), survivingCookieNames(requestNames, recorder))
+			want, err := m.protect(message)
+			require.NoError(t, err)
+			var written []string
+			for _, cookie := range recorder.Result().Cookies() {
+				if cookie.Name == m.cookieFullName("fresh") {
+					written = append(written, cookie.Value)
+				}
+			}
+			require.Equal(t, []string{string(want)}, written)
+		})
+	}
 }

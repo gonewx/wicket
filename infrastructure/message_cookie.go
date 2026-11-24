@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -166,8 +167,11 @@ func (m *MessageCookie[T]) cookieRank(name string) (rank int64) {
 	return message.Created
 }
 
-func (m *MessageCookie[T]) clearOverflow() {
-	names := m.cookieNames()
+func (m *MessageCookie[T]) clearOverflow(writing string) {
+	// the cookie being written is replaced, so it is neither counted nor read:
+	names := slices.DeleteFunc(m.cookieNames(), func(n string) bool {
+		return n == writing
+	})
 	toKeep := m.options.UserInteraction.CookieMessageThreshold
 
 	if len(names) < toKeep {
@@ -196,7 +200,7 @@ func (m *MessageCookie[T]) Write(id string, message *models_messages.Message[T])
 		return err
 	}
 
-	m.clearOverflow()
+	m.clearOverflow(name)
 
 	c := http.Cookie{
 		Name:     name,
