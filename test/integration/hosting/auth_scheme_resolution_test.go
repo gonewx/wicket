@@ -6,10 +6,12 @@
 package hosting_test
 
 import (
+	"bytes"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/gonewx/godi"
@@ -154,4 +156,52 @@ func TestMiddlewareAnonymousRequestPassesThrough(t *testing.T) {
 
 	require.True(t, nextCalled, "the middleware must always invoke the next handler")
 	require.Equal(t, http.StatusNoContent, response.Code)
+}
+
+// TestMiddlewareUnregisteredDefaultWarnsThroughRoot verifies that the scheme
+// provider assembled by the container reports an unregistered default scheme to
+// the middleware: the preset default warns once when it is not registered and
+// not at all when it is, and every request reaches the next handler.
+func TestMiddlewareUnregisteredDefaultWarnsThroughRoot(t *testing.T) {
+	t.Parallel()
+
+	cases := map[string]struct {
+		register bool
+		want     int
+	}{
+		"not registered": {register: false, want: 1},
+		"registered":     {register: true, want: 0},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			root := newAuthRoot(t)
+			provider := godi.GetRequired[auth.SchemeProvider](root)
+			if tc.register {
+				require.NoError(t, provider.AddScheme(auth.NewScheme(wicket.DefaultCookieAuthenticationScheme, "cookie")))
+			}
+			scope := root.CreateScope()
+			defer scope.Close()
+
+			var logBuf bytes.Buffer
+			logger := slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelWarn}))
+			nextCalls := 0
+			pipeline := authcore.Middleware(provider, logger, "")(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { nextCalls++ }))
+
+			const requests = 3
+			for range requests {
+				request := httptest.NewRequest(http.MethodGet, "/", nil)
+				request = request.WithContext(hosting.ContextWithScope(request.Context(), scope))
+				pipeline.ServeHTTP(httptest.NewRecorder(), request)
+			}
+
+			require.Equal(t, requests, nextCalls, "every request must reach the next handler")
+			logs := logBuf.String()
+			warning := `msg="default authentication skipped" scheme=` + wicket.DefaultCookieAuthenticationScheme +
+				` error="configured default authentication scheme is not registered"`
+			require.Equal(t, tc.want, strings.Count(logs, warning), "log: %s", logs)
+			require.Equal(t, tc.want, strings.Count(logs, "configured default authentication scheme is not registered"), "log: %s", logs)
+		})
+	}
 }

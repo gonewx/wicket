@@ -4,14 +4,18 @@
 package schemes
 
 import (
+	"bytes"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/gonewx/wicket"
 	"github.com/gonewx/wicket/auth"
+	authcore "github.com/gonewx/wicket/auth/core"
 	config_options "github.com/gonewx/wicket/config/options"
 	"github.com/gonewx/wicket/dynamicscheme"
 )
@@ -580,5 +584,139 @@ func TestAuthSchemeProviderRequestHandlerNamesMatchAllSchemes(t *testing.T) {
 		if !got[name] {
 			t.Fatalf("handler names = %v, missing %s from GetAllSchemes", got, name)
 		}
+	}
+}
+
+// flakyStore is a dynamic store whose listing fails while err is set.
+type flakyStore struct {
+	dynamicscheme.ProviderStore
+	err error
+}
+
+func (s *flakyStore) AllProviders() ([]*dynamicscheme.Provider, error) {
+	if s.err != nil {
+		return nil, s.err
+	}
+	return s.ProviderStore.AllProviders()
+}
+
+// unregisteredDefaultPipeline drives authcore.Middleware over provider and
+// returns a function that serves n requests, fails unless each reaches
+// downstream anonymously, and returns the whole log so far.
+func unregisteredDefaultPipeline(t *testing.T, provider auth.SchemeProvider) func(n int) string {
+	t.Helper()
+	var logBuf bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelWarn}))
+	calls := 0
+	pipeline := authcore.Middleware(provider, logger, "")(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		if authcore.ResultFromContext(r.Context()) != nil {
+			t.Error("request must proceed anonymously")
+		}
+		calls++
+	}))
+	return func(n int) string {
+		t.Helper()
+		before := calls
+		for range n {
+			pipeline.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
+		}
+		if got := calls - before; got != n {
+			t.Fatalf("downstream calls = %d, want %d", got, n)
+		}
+		return logBuf.String()
+	}
+}
+
+// staticRegistry is the real static registry with "cookie" registered.
+func staticRegistry(t *testing.T, defaultName string) auth.SchemeProvider {
+	t.Helper()
+	options := auth.NewOptions()
+	options.DefaultAuthenticateScheme = defaultName
+	registry := authcore.NewSchemeProvider(options)
+	if err := registry.AddScheme(auth.NewScheme("cookie", "handler")); err != nil {
+		t.Fatalf("AddScheme: %v", err)
+	}
+	return registry
+}
+
+const unregisteredDefaultWarning = `msg="default authentication skipped" scheme=ext error="configured default authentication scheme is not registered"`
+
+// TestAuthSchemeProviderUnregisteredDefaultWarning verifies the middleware's
+// unregistered-default warning through the dynamic wrapper.
+func TestAuthSchemeProviderUnregisteredDefaultWarning(t *testing.T) {
+	t.Parallel()
+
+	registered := staticRegistry(t, "ext")
+	if err := registered.AddScheme(auth.NewScheme("ext", "handler")); err != nil {
+		t.Fatalf("AddScheme: %v", err)
+	}
+	disabled := dynamicscheme.NewResolver(nil, nil, false, 0)
+	cases := map[string]struct {
+		inner    *wicket.Decorator[auth.SchemeProvider]
+		resolver *dynamicscheme.Resolver
+		want     int
+	}{
+		"unresolved":                 {decorate(staticRegistry(t, "ext")), enabledResolver(t), 1},
+		"dynamic row disabled":       {decorate(staticRegistry(t, "ext")), enabledResolver(t, dynProvider("ext", false)), 1},
+		"dynamic subsystem disabled": {decorate(staticRegistry(t, "ext")), disabled, 1},
+		"nil resolver":               {decorate(staticRegistry(t, "ext")), nil, 1},
+		"resolved dynamically":       {decorate(staticRegistry(t, "ext")), enabledResolver(t, dynProvider("ext", true)), 0},
+		"registered statically":      {decorate(registered), enabledResolver(t), 0},
+		"not configured":             {decorate(staticRegistry(t, "")), enabledResolver(t), 0},
+		"inner without reporting":    {decorate(newFakeInner()), enabledResolver(t), 0},
+		"nil inner":                  {nil, enabledResolver(t), 0},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			p := NewAuthSchemeProvider(tc.inner, &config_options.DynamicProviderOptions{Enabled: true}, tc.resolver, nil)
+			logs := unregisteredDefaultPipeline(t, p)(3)
+			if got := strings.Count(logs, unregisteredDefaultWarning); got != tc.want {
+				t.Fatalf("warnings = %d, want %d; log: %s", got, tc.want, logs)
+			}
+			if tc.want == 0 && strings.Contains(logs, "not registered") {
+				t.Fatalf("unexpected warning; log: %s", logs)
+			}
+		})
+	}
+}
+
+// TestAuthSchemeProviderUnregisteredDefaultStoreFailure verifies that a dynamic
+// store failure neither warns nor consumes the dedupe, and that the outcome
+// after recovery depends on whether the dynamic store has the name.
+func TestAuthSchemeProviderUnregisteredDefaultStoreFailure(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		providers []*dynamicscheme.Provider
+		want      int
+	}{
+		"still unregistered after recovery": {nil, 1},
+		"resolved after recovery":           {[]*dynamicscheme.Provider{dynProvider("ext", true)}, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			store := &flakyStore{ProviderStore: dynamicscheme.NewMemoryStore(), err: errors.New("boom")}
+			for _, provider := range tc.providers {
+				if err := store.PutProvider(provider); err != nil {
+					t.Fatalf("seed store: %v", err)
+				}
+			}
+			resolver := dynamicscheme.NewResolver(store, nil, true, 0)
+			p := NewAuthSchemeProvider(decorate(staticRegistry(t, "ext")), &config_options.DynamicProviderOptions{Enabled: true}, resolver, nil)
+			serve := unregisteredDefaultPipeline(t, p)
+
+			if logs := serve(2); strings.Contains(logs, "not registered") {
+				t.Fatalf("store failure must not warn; log: %s", logs)
+			}
+			store.err = nil
+			logs := serve(3)
+			if got := strings.Count(logs, unregisteredDefaultWarning); got != tc.want {
+				t.Fatalf("warnings after recovery = %d, want %d; log: %s", got, tc.want, logs)
+			}
+			if p.GetDefaultAuthenticateScheme() != nil {
+				t.Fatal("a dynamic scheme must not become the default")
+			}
+		})
 	}
 }
