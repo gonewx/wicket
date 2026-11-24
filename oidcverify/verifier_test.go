@@ -11,8 +11,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -1447,6 +1449,9 @@ func TestVerifyColdStartFetchSurvivesCallerCancel(t *testing.T) {
 	if !errors.Is(err, ErrKeyNotFound) {
 		t.Fatalf("Verify with cancelled caller: expected ErrKeyNotFound, got: %v", err)
 	}
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("error = %v, want errors.Is(err, context.DeadlineExceeded)", err)
+	}
 	if elapsed := time.Since(started); elapsed > 2*time.Second {
 		t.Fatalf("Verify returned %v after its context ended, want prompt return", elapsed)
 	}
@@ -1528,8 +1533,8 @@ func TestVerifyColdStartPreCancelledContextDoesNotFetch(t *testing.T) {
 	if !errors.Is(err, ErrKeyNotFound) {
 		t.Fatalf("Verify with pre-cancelled ctx: expected ErrKeyNotFound, got: %v", err)
 	}
-	if !strings.Contains(err.Error(), context.Canceled.Error()) {
-		t.Errorf("error = %q, want it to carry %q", err.Error(), context.Canceled.Error())
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("error = %v, want errors.Is(err, context.Canceled)", err)
 	}
 	if got := jwks.settle(t) - base; got != 0 {
 		t.Fatalf("JWKS fetches for pre-cancelled ctx = %d, want 0", got)
@@ -1541,5 +1546,216 @@ func TestVerifyColdStartPreCancelledContextDoesNotFetch(t *testing.T) {
 	}
 	if got := jwks.requests() - base; got != 1 {
 		t.Fatalf("JWKS fetches after pre-cancelled ctx = %d, want 1", got)
+	}
+}
+
+// testJWKSHTTPTimeout is the short JWKS HTTP timeout used by the hanging-IdP
+// tests in place of jwksHTTPTimeout.
+const testJWKSHTTPTimeout = time.Second
+
+// hangingJWKS is a JWKS endpoint that can be switched to accept requests and
+// never answer them, like an IdP that accepts the connection but hangs.
+type hangingJWKS struct {
+	srv   *httptest.Server
+	mu    sync.Mutex
+	set   jwk.Set
+	hang  bool
+	count int
+	stop  chan struct{}
+}
+
+func newHangingJWKS(t *testing.T, set jwk.Set, hang bool) *hangingJWKS {
+	t.Helper()
+	h := &hangingJWKS{set: set, hang: hang, stop: make(chan struct{})}
+	h.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h.mu.Lock()
+		h.count++
+		s, hang := h.set, h.hang
+		h.mu.Unlock()
+		if hang {
+			select {
+			case <-r.Context().Done():
+			case <-h.stop:
+			}
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		buf, _ := json.Marshal(s)
+		w.Write(buf)
+	}))
+	t.Cleanup(h.srv.Close)
+	t.Cleanup(func() { close(h.stop) }) // runs before srv.Close
+	return h
+}
+
+func (h *hangingJWKS) setHanging(hang bool) {
+	h.mu.Lock()
+	h.hang = hang
+	h.mu.Unlock()
+}
+
+func (h *hangingJWKS) publish(set jwk.Set) {
+	h.mu.Lock()
+	h.set = set
+	h.mu.Unlock()
+}
+
+func (h *hangingJWKS) requests() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.count
+}
+
+// newShortTimeoutVerifier builds a verifier against uri whose JWKS HTTP
+// requests time out after testJWKSHTTPTimeout.
+func (e *testEnv) newShortTimeoutVerifier(t *testing.T, uri string) Verifier {
+	t.Helper()
+	cfg := ProviderConfig{Issuer: testIssuer, Audience: testAudience, JWKSURI: uri}
+	v, err := newVerifier(context.Background(), cfg, e.clock, testJWKSHTTPTimeout)
+	if err != nil {
+		t.Fatalf("newVerifier: %v", err)
+	}
+	return v
+}
+
+// expectHTTPTimeout checks that a Verify against a hanging IdP returned
+// promptly with ErrKeyNotFound wrapping the HTTP client's timeout error.
+func expectHTTPTimeout(t *testing.T, err error, elapsed time.Duration) {
+	t.Helper()
+	if !errors.Is(err, ErrKeyNotFound) {
+		t.Fatalf("expected ErrKeyNotFound, got: %v", err)
+	}
+	// A *url.Error proves the timeout came from the HTTP client, not from the
+	// verifier's own wait (context.DeadlineExceeded is a net.Error as well).
+	var urlErr *url.Error
+	if !errors.As(err, &urlErr) {
+		t.Fatalf("error = %v, want it to wrap the HTTP client's *url.Error", err)
+	}
+	var netErr net.Error
+	if !errors.As(err, &netErr) || !netErr.Timeout() {
+		t.Fatalf("error = %v, want it to wrap a timed-out net.Error", err)
+	}
+	if elapsed >= forcedRefreshTimeout/2 {
+		t.Fatalf("Verify against hanging IdP took %v, want well under forcedRefreshTimeout (%v)", elapsed, forcedRefreshTimeout)
+	}
+}
+
+func TestVerifyColdStartHangingIdPTimesOut(t *testing.T) {
+	t.Parallel()
+
+	env := newTestEnv(t)
+	jwks := newHangingJWKS(t, publicSetFor(t, env.privKey, env.kid), true)
+	v := env.newShortTimeoutVerifier(t, jwks.srv.URL)
+	token := env.signToken(t, nil)
+
+	started := time.Now()
+	_, err := v.Verify(context.Background(), token)
+	expectHTTPTimeout(t, err, time.Since(started))
+
+	// Once the IdP recovers and the cold-start cooldown has passed, the next
+	// Verify fetches and succeeds: no worker was left stuck on the hang.
+	jwks.setHanging(false)
+	env.clock.SetNow(env.fixedNow.Add(forcedRefreshCooldown + time.Second))
+	result, err := v.Verify(context.Background(), token)
+	if err != nil {
+		t.Fatalf("Verify after IdP recovered: %v", err)
+	}
+	if result.Subject != testSubject {
+		t.Errorf("Subject = %q, want %q", result.Subject, testSubject)
+	}
+}
+
+func TestVerifyForcedRefreshHangingIdPTimesOut(t *testing.T) {
+	t.Parallel()
+
+	env := newTestEnv(t)
+	jwks := newHangingJWKS(t, publicSetFor(t, env.privKey, env.kid), false)
+	v := env.newShortTimeoutVerifier(t, jwks.srv.URL)
+	if _, err := v.Verify(context.Background(), env.signToken(t, nil)); err != nil {
+		t.Fatalf("warm-up Verify: %v", err)
+	}
+
+	jwks.setHanging(true)
+	before := jwks.requests()
+	started := time.Now()
+	_, err := v.Verify(context.Background(), env.signTokenWithKid(t, "unknown-kid", nil))
+	expectHTTPTimeout(t, err, time.Since(started))
+	if jwks.requests() == before {
+		t.Fatal("forced refresh made no JWKS request")
+	}
+
+	// The IdP recovers and rotates to a new kid; past the cooldown a token
+	// signed with it forces a refresh that succeeds, so the worker is free.
+	const rotatedKid = "rotated-kid"
+	jwks.publish(publicSetFor(t, env.privKey, rotatedKid))
+	jwks.setHanging(false)
+	env.clock.SetNow(env.fixedNow.Add(forcedRefreshCooldown + time.Second))
+	result, err := v.Verify(context.Background(), env.signTokenWithKid(t, rotatedKid, nil))
+	if err != nil {
+		t.Fatalf("Verify after IdP recovered: %v", err)
+	}
+	if result.Subject != testSubject {
+		t.Errorf("Subject = %q, want %q", result.Subject, testSubject)
+	}
+}
+
+func TestJWKSHTTPTimeoutBounds(t *testing.T) {
+	t.Parallel()
+
+	// Zero would let jwx fall back to its 30s default; anything above
+	// forcedRefreshTimeout would hold a worker past one wait window.
+	if jwksHTTPTimeout <= 0 || jwksHTTPTimeout > forcedRefreshTimeout {
+		t.Fatalf("jwksHTTPTimeout = %v, want 0 < jwksHTTPTimeout <= forcedRefreshTimeout (%v)", jwksHTTPTimeout, forcedRefreshTimeout)
+	}
+}
+
+func TestVerifyJWKSRedirectLimitKept(t *testing.T) {
+	t.Parallel()
+
+	// A plain-HTTP chain of 6 redirects ending at a valid JWKS: jwx's
+	// redirect policy stops after 5, while Go's default would allow 10.
+	env := newTestEnv(t)
+	set := publicSetFor(t, env.privKey, env.kid)
+	const hops = 6
+	var mu sync.Mutex
+	finalHits, maxHop := 0, -1
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var n int
+		if _, err := fmt.Sscanf(r.URL.Path, "/hop/%d", &n); err == nil && n < hops {
+			mu.Lock()
+			maxHop = max(maxHop, n)
+			mu.Unlock()
+			http.Redirect(w, r, fmt.Sprintf("/hop/%d", n+1), http.StatusFound)
+			return
+		}
+		if r.URL.Path != fmt.Sprintf("/hop/%d", hops) {
+			http.NotFound(w, r)
+			return
+		}
+		mu.Lock()
+		finalHits++
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		buf, _ := json.Marshal(set)
+		w.Write(buf)
+	}))
+	t.Cleanup(srv.Close)
+
+	v := env.newShortTimeoutVerifier(t, srv.URL+"/hop/0")
+	_, err := v.Verify(context.Background(), env.signToken(t, nil))
+	if !errors.Is(err, ErrKeyNotFound) {
+		t.Fatalf("Verify through %d redirects: expected ErrKeyNotFound, got: %v", hops, err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if finalHits != 0 {
+		t.Fatalf("final JWKS path received %d requests, want 0", finalHits)
+	}
+	// The chain was followed up to jwx's cap (it refuses a redirect once 5
+	// requests were made, so /hop/4 is the last one reached), proving the
+	// failure is the redirect limit and not an earlier error.
+	const wantLastHop = 4
+	if maxHop != wantLastHop {
+		t.Fatalf("last redirect hop reached = %d, want %d", maxHop, wantLastHop)
 	}
 }

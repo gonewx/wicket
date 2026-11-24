@@ -6,6 +6,7 @@ package oidcverify
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"strings"
 	"sync"
 	"time"
@@ -88,13 +89,21 @@ const (
 	// long unless the cache's own periodic refresh picks it up first.
 	missingKidTTL = 2 * time.Minute
 	// forcedRefreshTimeout bounds how long a forced refresh or a cold-start
-	// fetch waits for the cache's Refresh to return. It does not bound the
-	// underlying HTTP request, which httprc runs on its own worker context.
-	// The wait is detached from the caller's cancellation so that a claimed
-	// cooldown slot always issues a real fetch, even if the triggering request
-	// was already cancelled, and so that a cancelled caller cannot fail a
-	// cold-start fetch other callers are waiting on.
+	// fetch waits for the cache's Refresh to return. It does not by itself
+	// bound the underlying HTTP request, which httprc runs on its own worker
+	// context; jwksHTTPTimeout does that (DW-485). The wait is detached from
+	// the caller's cancellation so that a claimed cooldown slot always issues
+	// a real fetch, even if the triggering request was already cancelled, and
+	// so that a cancelled caller cannot fail a cold-start fetch other callers
+	// are waiting on.
 	forcedRefreshTimeout = 10 * time.Second
+	// jwksHTTPTimeout bounds each JWKS HTTP request the cache makes, including
+	// periodic background refreshes. Without it jwx's default fetch timeout
+	// (30s) applies, so an IdP that accepts the connection but never responds
+	// holds an httprc worker well past forcedRefreshTimeout (DW-485). It must not
+	// exceed forcedRefreshTimeout, so a worker is held for at most one wait
+	// window; equal values only race harmlessly between waiter and request.
+	jwksHTTPTimeout = forcedRefreshTimeout
 	// missingKidCapacity bounds the negative cache. When it is full (after
 	// pruning expired entries) new misses are simply not cached; the cooldown
 	// still bounds the fetch rate.
@@ -138,6 +147,12 @@ type inflight struct {
 // as AppleConfig(""), AppleConfig(" web ") and GoogleConfig() are therefore
 // rejected here rather than on every Verify.
 func NewVerifier(ctx context.Context, cfg ProviderConfig, clock services.SystemClock) (Verifier, error) {
+	return newVerifier(ctx, cfg, clock, jwksHTTPTimeout)
+}
+
+// newVerifier is NewVerifier with the JWKS HTTP request timeout injected, so
+// tests can use a short one without mutating package state.
+func newVerifier(ctx context.Context, cfg ProviderConfig, clock services.SystemClock, httpTimeout time.Duration) (Verifier, error) {
 	issuers := cfg.effectiveIssuers()
 	audiences := cfg.effectiveAudiences()
 	if len(issuers) == 0 {
@@ -182,7 +197,16 @@ func NewVerifier(ctx context.Context, cfg ProviderConfig, clock services.SystemC
 	// (true) blocks until the first JWKS fetch succeeds, so with a deadline-less
 	// context an unreachable network would hang the caller's construction
 	// indefinitely. The initial fetch is deferred to the first Verify call.
-	if err := cache.Register(ctx, cfg.JWKSURI, jwk.WithMinInterval(15*time.Minute), jwk.WithWaitReady(false)); err != nil {
+	//
+	// The HTTP client is set per resource because jwk.Cache.Register always
+	// attaches one, overriding any client given to httprc.NewClient. It keeps
+	// jwx's default redirect policy and only lowers the timeout (DW-485).
+	httpClient := jwk.WrapHTTPClientDefaults(&http.Client{Timeout: httpTimeout})
+	if err := cache.Register(ctx, cfg.JWKSURI,
+		jwk.WithMinInterval(15*time.Minute),
+		jwk.WithWaitReady(false),
+		jwk.WithHTTPClient(httpClient),
+	); err != nil {
 		return nil, err
 	}
 

@@ -87,7 +87,7 @@ func (v *verifier) verify(ctx context.Context, idToken, nonce string) (*Verified
 func (v *verifier) resolveKeySet(ctx context.Context, kid string) (jwk.Set, error) {
 	set, refreshed, err := v.loadKeySet(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrKeyNotFound, err)
+		return nil, fmt.Errorf("%w: %w", ErrKeyNotFound, err)
 	}
 
 	if kid != "" {
@@ -139,7 +139,7 @@ func (v *verifier) refreshForMissingKid(ctx context.Context, kid string, justRef
 	defer cancel()
 	set, err := v.cache.Refresh(refreshCtx, v.config.JWKSURI)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrKeyNotFound, err)
+		return nil, fmt.Errorf("%w: %w", ErrKeyNotFound, err)
 	}
 	if _, found := set.LookupKeyID(kid); !found {
 		v.refreshMu.Lock()
