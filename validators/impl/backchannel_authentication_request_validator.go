@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"math"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -38,7 +39,19 @@ const (
 	// backchannelAuthenticationRequestIDFailureMessage is the message of the
 	// Error record written when no request id can be generated.
 	backchannelAuthenticationRequestIDFailureMessage = "Backchannel authentication request id generation failed"
+	// backchannelAuthenticationRequestNotificationFailureMessage is the
+	// message of the Error record written when the ping notification of a
+	// stored request fails.
+	backchannelAuthenticationRequestNotificationFailureMessage = "Backchannel authentication request notification failed"
+	// backchannelAuthenticationRequestRemovalFailureMessage is the message of
+	// the Error record written when a stored request whose ping notification
+	// failed cannot be removed.
+	backchannelAuthenticationRequestRemovalFailureMessage = "Backchannel authentication request removal failed"
 )
+
+// backchannelAuthenticationRequestRemovalTimeout is the deadline given
+// to the removal of a stored request whose ping notification failed.
+const backchannelAuthenticationRequestRemovalTimeout = 5 * time.Second
 
 // logBackchannelAuthenticationRequestFailure records a server-side failure
 // while creating a backchannel authentication request with the client id and
@@ -49,6 +62,28 @@ func logBackchannelAuthenticationRequestFailure(logger *slog.Logger, message, cl
 		return
 	}
 	logger.Error(message, slog.String("clientId", clientId), slog.String("error", err.Error()))
+}
+
+// redactBackchannelAuthenticationRequestError returns err reduced to a text
+// without the request id, notification token and notification endpoint of
+// request. A *url.Error anywhere in the chain is replaced by the error it
+// wraps, since its own text carries the URL.
+func redactBackchannelAuthenticationRequestError(err error, request *storage_models.BackchannelAuthenticationRequest) error {
+	var urlErr *url.Error
+	for errors.As(err, &urlErr) && urlErr.Err != nil {
+		err = urlErr.Err
+	}
+	secrets := []string{request.RequestId, request.ClientNotificationToken, request.ClientNotificationEndpoint}
+	// Longest first: a value that is a prefix of another must not leave the
+	// rest of the longer one behind.
+	sort.Slice(secrets, func(i, j int) bool { return len(secrets[i]) > len(secrets[j]) })
+	var pairs []string
+	for _, secret := range secrets {
+		if secret != "" {
+			pairs = append(pairs, secret, "[redacted]")
+		}
+	}
+	return errors.New(strings.NewReplacer(pairs...).Replace(err.Error()))
 }
 
 type BackchannelAuthenticationRequestValidator struct {
@@ -193,7 +228,9 @@ func (v *BackchannelAuthenticationRequestValidator) Validate(ctx context.Context
 	}
 	if mode == wicket.BackchannelTokenDeliveryModesPing {
 		if err := v.notifications.Notify(request); err != nil {
-			return validators_models.NewBackchannelAuthenticationRequestValidationError(wicket.TokenErrorsInvalidRequest, "")
+			logBackchannelAuthenticationRequestFailure(v.logger, backchannelAuthenticationRequestNotificationFailureMessage, client.ClientId, redactBackchannelAuthenticationRequestError(err, request))
+			v.removeUnnotifiedRequest(ctx, request)
+			return validators_models.NewBackchannelAuthenticationRequestValidationError(wicket.AuthorizeErrorsServerError, "")
 		}
 	}
 	result := validators_models.NewBackchannelAuthenticationRequestValidationResult()
@@ -201,6 +238,19 @@ func (v *BackchannelAuthenticationRequestValidator) Validate(ctx context.Context
 	result.ExpiresIn = lifetime
 	result.Interval = interval
 	return result
+}
+
+// removeUnnotifiedRequest removes a stored request whose ping notification
+// failed: the response of the endpoint carries no auth_req_id, and a client
+// that did receive it in the failed notification finds the request gone. A
+// failure is only logged. The removal survives the cancellation of ctx, which
+// a client that goes away causes, but its context has a deadline.
+func (v *BackchannelAuthenticationRequestValidator) removeUnnotifiedRequest(ctx context.Context, request *storage_models.BackchannelAuthenticationRequest) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), backchannelAuthenticationRequestRemovalTimeout)
+	defer cancel()
+	if err := v.store.RemoveBackchannelAuthenticationRequest(ctx, request.RequestId); err != nil {
+		logBackchannelAuthenticationRequestFailure(v.logger, backchannelAuthenticationRequestRemovalFailureMessage, request.ClientId, redactBackchannelAuthenticationRequestError(err, request))
+	}
 }
 
 // BackchannelAuthenticationRequestObjectValidator decorates a backchannel
