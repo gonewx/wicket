@@ -204,6 +204,8 @@ type DeviceFlowThrottlingService interface {
 
 // BackchannelAuthenticationNotificationService sends CIBA ping/push notifications.
 // input: request state -> behavior: notify client endpoint when configured -> output: error.
+// An error fails the backchannel authentication request with a server error
+// and removes the stored request.
 type BackchannelAuthenticationNotificationService interface {
 	Notify(*models.BackchannelAuthenticationRequest) error
 }

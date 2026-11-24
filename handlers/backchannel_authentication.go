@@ -96,9 +96,10 @@ func (h *BackchannelAuthenticationHandler) Process(w http.ResponseWriter, r *htt
 		return nil
 	}
 	// A server-side failure (a resource store failure, a failure to store
-	// the backchannel authentication request or to generate its request id)
-	// is not the client's fault: it reaches the hosting middleware, which
-	// answers its fixed 500 response; the detail was logged by the validator.
+	// the backchannel authentication request, to generate its request id or
+	// to send its ping notification) is not the client's fault: it reaches
+	// the hosting middleware, which answers its fixed 500 response; the
+	// detail was logged by the validator.
 	if errors.Is(result.Error, wicket.AuthorizeErrorsServerError) {
 		return fmt.Errorf("validate backchannel authentication request: %w", wicket.AuthorizeErrorsServerError)
 	}
