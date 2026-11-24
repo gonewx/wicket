@@ -95,7 +95,11 @@ func (v *BackchannelAuthenticationRequestValidator) Validate(ctx context.Context
 		ResourceGaps: resources,
 	})
 	if err != nil {
-		return validators_models.NewBackchannelAuthenticationRequestValidationError(err, "")
+		if protocolErr := resourceValidationProtocolError(err, wicket.TokenErrorsInvalidTarget, wicket.TokenErrorsInvalidScope); protocolErr != nil {
+			return validators_models.NewBackchannelAuthenticationRequestValidationError(protocolErr, "")
+		}
+		logResourceStoreFailure(v.logger, client.ClientId, err)
+		return validators_models.NewBackchannelAuthenticationRequestValidationError(wicket.AuthorizeErrorsServerError, "")
 	}
 	if !validation.Succeeded() {
 		if len(validation.InvalidResourceGaps) > 0 {

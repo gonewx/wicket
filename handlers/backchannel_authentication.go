@@ -5,6 +5,7 @@ package handlers
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 
 	"github.com/gonewx/wicket"
@@ -93,6 +94,12 @@ func (h *BackchannelAuthenticationHandler) Process(w http.ResponseWriter, r *htt
 	if errors.Is(result.Error, validators.ErrRequestObjectReplayUnavailable) {
 		writeClientAuthenticationUnavailable(w)
 		return nil
+	}
+	// A resource store failure is not the client's fault: it reaches the
+	// hosting middleware, which answers its fixed 500 response; the detail
+	// was logged by the validator.
+	if errors.Is(result.Error, wicket.AuthorizeErrorsServerError) {
+		return fmt.Errorf("validate backchannel authentication request: %w", wicket.AuthorizeErrorsServerError)
 	}
 	if result.Error != nil {
 		return results.NewBadRequestResult(result.Error, result.Description).Execute(w, r)
