@@ -158,7 +158,9 @@ func TestOAuthCallbackExchangeCodeErrorRoutesToRemoteFailure(t *testing.T) {
 // expires_at; any other value only leaves expires_at out with one Warn that
 // does not carry the value, and the login continues. expiresIn is the raw JSON
 // of the member; the string forms reach the handler verbatim, whereas gjson
-// reformats JSON numbers that are not plain integers.
+// reformats JSON numbers that are not plain integers. It also covers DW-538:
+// in the same callback, CreatingTicketContext.ExpiresIn is non-nil exactly when
+// expires_at is saved, and equals expires_at minus the handler's clock.
 func TestOAuthCallbackExpiresIn(t *testing.T) {
 	t.Parallel()
 
@@ -167,7 +169,8 @@ func TestOAuthCallbackExpiresIn(t *testing.T) {
 		hourLater   = "2026-11-23T13:00:00Z"
 		warnMessage = "The expires_in value of the token response is not usable; expires_at is not saved."
 	)
-	maxExpiresAt := time.Date(2026, 11, 23, 12, 0, 0, 0, time.UTC).Add(9223372036 * time.Second).Format(time.RFC3339)
+	clock := time.Date(2026, 11, 23, 12, 0, 0, 0, time.UTC)
+	maxExpiresAt := clock.Add(9223372036 * time.Second).Format(time.RFC3339)
 
 	tests := []struct {
 		name          string
@@ -236,12 +239,23 @@ func TestOAuthCallbackExpiresIn(t *testing.T) {
 			var logs bytes.Buffer
 			logger := slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn}))
 
-			handled, err, obs := driveRemoteAuthFailureCallbackWithLogger(t, logger, tokenEndpointTransport(body), true)
+			var creatingTicketCalls int
+			var lifetime *time.Duration
+			observeExpiresIn := func(events *oauthcore.Events[*oauthcore.Options]) {
+				events.OnCreatingTicket = func(ctx *oauthcore.CreatingTicketContext[*oauthcore.Options]) error {
+					creatingTicketCalls++
+					lifetime = ctx.ExpiresIn()
+					return nil
+				}
+			}
+
+			handled, err, obs := driveRemoteAuthFailureCallbackWithLogger(t, logger, tokenEndpointTransport(body), true, observeExpiresIn)
 
 			require.NoError(t, err)
 			assert.True(t, handled)
 			assert.Zero(t, obs.remoteFailureCalls, "OnRemoteFailure must not fire")
 			require.Equal(t, 1, obs.ticketReceivedCalls, "OnTicketReceived must be invoked once")
+			require.Equal(t, 1, creatingTicketCalls, "OnCreatingTicket must be invoked once")
 			require.NotNil(t, obs.ticketProperties)
 			items := obs.ticketProperties.Items
 			assert.Equal(t, "at", items[auth.TokenKeyPrefix+"access_token"])
@@ -256,6 +270,14 @@ func TestOAuthCallbackExpiresIn(t *testing.T) {
 				assert.NotContains(t, items, auth.TokenKeyPrefix+"expires_at")
 			}
 			assert.Equal(t, wantNames, items[auth.TokenNamesKey])
+
+			if expiresAt, saved := items[auth.TokenKeyPrefix+"expires_at"]; saved {
+				if assert.NotNil(t, lifetime, "ExpiresIn must be non-nil when expires_at is saved") {
+					assert.Equal(t, expiresAt, clock.Add(*lifetime).Format(time.RFC3339))
+				}
+			} else {
+				assert.Nil(t, lifetime, "ExpiresIn must be nil when expires_at is not saved")
+			}
 
 			if !tc.wantWarn {
 				assert.Empty(t, logs.String(), "nothing must be logged at Warn or above")
