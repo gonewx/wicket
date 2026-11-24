@@ -186,8 +186,6 @@ func (m *MessageCookie[T]) clearOverflow() {
 }
 
 func (m *MessageCookie[T]) Write(id string, message *models_messages.Message[T]) error {
-	m.clearOverflow()
-
 	if message == nil {
 		return wicket.ArgumentNullException
 	}
@@ -197,6 +195,8 @@ func (m *MessageCookie[T]) Write(id string, message *models_messages.Message[T])
 	if err != nil {
 		return err
 	}
+
+	m.clearOverflow()
 
 	c := http.Cookie{
 		Name:     name,
