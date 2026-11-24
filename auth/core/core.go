@@ -330,48 +330,59 @@ func ResultFromContext(ctx context.Context) *auth.Result {
 // rather than falling through to a bare 404.
 func Middleware(provider auth.SchemeProvider, logger *slog.Logger, failurePath string) func(http.Handler) http.Handler {
 	// Wiring diagnostics are deduplicated per middleware instance, each cause
-	// tracked on its own. In the default authenticate pass, a default scheme
-	// registered with no keyed handler (ErrHandlerNotRegistered) warns once
-	// per scheme. In the request-handler dispatch, a missing scope and a
-	// missing HandlerProvider warn once each, a handler missing the
-	// auth.RequestHandler contract once per scheme, and a registered scheme
-	// with no keyed handler (ErrHandlerNotRegistered) once per scheme; the
-	// default pass and the dispatch track ErrHandlerNotRegistered separately,
-	// so neither suppresses the other's warning. They are constant wiring
-	// errors, so warning on every request would only flood the log. Other
-	// resolution failures, such as a failing Initialize, may depend on the
-	// request and still warn on every request.
+	// tracked on its own. In the default authenticate pass, a missing scope, a
+	// missing HandlerProvider, and a default scheme registered with no keyed
+	// handler (ErrHandlerNotRegistered) each warn once per scheme. In the
+	// request-handler dispatch, a missing scope and a missing HandlerProvider
+	// warn once each, a handler missing the auth.RequestHandler contract once
+	// per scheme, and a registered scheme with no keyed handler
+	// (ErrHandlerNotRegistered) once per scheme. The default pass and the
+	// dispatch track their causes separately, so neither suppresses the
+	// other's warning. They are constant wiring errors, so warning on every
+	// request would only flood the log. Other resolution failures, such as a
+	// failing Initialize, may depend on the request and still warn on every
+	// request.
 	var missingScopeOnce, missingHandlersOnce sync.Once
-	var defaultNotRegisteredWarned sync.Map // scheme name -> struct{}
-	var contractWarned sync.Map             // scheme name -> struct{}
-	var notRegisteredWarned sync.Map        // scheme name -> struct{}
+	var defaultMissingScopeWarned sync.Map    // scheme name -> struct{}
+	var defaultMissingHandlersWarned sync.Map // scheme name -> struct{}
+	var defaultNotRegisteredWarned sync.Map   // scheme name -> struct{}
+	var contractWarned sync.Map               // scheme name -> struct{}
+	var notRegisteredWarned sync.Map          // scheme name -> struct{}
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if scheme := provider.GetDefaultAuthenticateScheme(); scheme != nil {
-				if scope := hosting.ScopeFrom(r.Context()); scope != nil {
-					if handlers, ok := godi.Get[auth.HandlerProvider](scope); ok && handlers != nil {
-						handler, err := handlers.GetHandler(r, w, scheme.Name)
+				if scope := hosting.ScopeFrom(r.Context()); scope == nil {
+					if _, warned := defaultMissingScopeWarned.LoadOrStore(scheme.Name, struct{}{}); !warned {
+						logWarn(logger, "default authentication skipped", scheme.Name,
+							errors.New("request has no service scope"))
+					}
+				} else if handlers, ok := godi.Get[auth.HandlerProvider](scope); !ok || handlers == nil {
+					if _, warned := defaultMissingHandlersWarned.LoadOrStore(scheme.Name, struct{}{}); !warned {
+						logWarn(logger, "default authentication skipped", scheme.Name,
+							errors.New("request scope has no auth.HandlerProvider"))
+					}
+				} else {
+					handler, err := handlers.GetHandler(r, w, scheme.Name)
+					switch {
+					case err != nil:
+						if errors.Is(err, ErrHandlerNotRegistered) {
+							if _, warned := defaultNotRegisteredWarned.LoadOrStore(scheme.Name, struct{}{}); warned {
+								break
+							}
+						}
+						logWarn(logger, "authentication handler resolution failed", scheme.Name, err)
+					case handler != nil:
+						result, err := handler.Authenticate()
 						switch {
 						case err != nil:
-							if errors.Is(err, ErrHandlerNotRegistered) {
-								if _, warned := defaultNotRegisteredWarned.LoadOrStore(scheme.Name, struct{}{}); warned {
-									break
-								}
-							}
-							logWarn(logger, "authentication handler resolution failed", scheme.Name, err)
-						case handler != nil:
-							result, err := handler.Authenticate()
-							switch {
-							case err != nil:
-								logWarn(logger, "authentication failed for the default scheme", scheme.Name, err)
-							case result != nil && !result.None:
-								r = r.WithContext(ContextWithResult(r.Context(), result))
-								// Scoped services read the request through the
-								// accessor, so publish the authenticated request
-								// there too.
-								if httpAccessor, ok := godi.Get[accessor.HttpContextAccessor](scope); ok && httpAccessor != nil {
-									httpAccessor.SetRequest(r)
-								}
+							logWarn(logger, "authentication failed for the default scheme", scheme.Name, err)
+						case result != nil && !result.None:
+							r = r.WithContext(ContextWithResult(r.Context(), result))
+							// Scoped services read the request through the
+							// accessor, so publish the authenticated request
+							// there too.
+							if httpAccessor, ok := godi.Get[accessor.HttpContextAccessor](scope); ok && httpAccessor != nil {
+								httpAccessor.SetRequest(r)
 							}
 						}
 					}

@@ -491,6 +491,146 @@ func TestMiddlewareHandlerNotRegisteredWarnsOnce(t *testing.T) {
 	})
 }
 
+// TestMiddlewareDefaultAuthenticateSkippedWarnsOnce locks the diagnostics of a
+// default authenticate pass skipped for a missing service scope or a missing
+// auth.HandlerProvider: once per cause and scheme, separately from the
+// request-handler dispatch, with every request still reaching downstream.
+func TestMiddlewareDefaultAuthenticateSkippedWarnsOnce(t *testing.T) {
+	t.Parallel()
+
+	const (
+		noScope    = "no scope"    // request without a service scope
+		noHandlers = "no handlers" // scope without auth.HandlerProvider
+
+		scopeWarning    = `msg="default authentication skipped" scheme=authn error="request has no service scope"`
+		handlersWarning = `msg="default authentication skipped" scheme=authn error="request scope has no auth.HandlerProvider"`
+	)
+	cases := map[string]struct {
+		noDefault      bool     // leave the default authenticate scheme unset
+		requestHandler bool     // register authn as a request-handler scheme
+		nilLogger      bool     // run without a logger
+		requests       []string // request kinds, served in order by one middleware instance
+		want           map[string]int
+	}{
+		"missing scope warns once": {
+			requests: []string{noScope, noScope},
+			want:     map[string]int{scopeWarning: 1},
+		},
+		"missing handler provider warns once": {
+			requests: []string{noHandlers, noHandlers},
+			want:     map[string]int{handlersWarning: 1},
+		},
+		"both causes warn once each": {
+			requests: []string{noScope, noHandlers, noScope, noHandlers},
+			want:     map[string]int{scopeWarning: 1, handlersWarning: 1},
+		},
+		"default pass and dispatch dedupe separately": {
+			requestHandler: true,
+			requests:       []string{noScope, noHandlers, noScope, noHandlers},
+			want: map[string]int{
+				scopeWarning:    1,
+				handlersWarning: 1,
+				`msg="request-handler dispatch skipped" scheme="" error="request has no service scope"`:              1,
+				`msg="request-handler dispatch skipped" scheme="" error="request scope has no auth.HandlerProvider"`: 1,
+			},
+		},
+		"no default scheme is silent": {
+			noDefault: true,
+			requests:  []string{noScope, noScope},
+		},
+		"nil logger does not panic": {
+			nilLogger: true,
+			requests:  []string{noScope, noHandlers},
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			options := auth.NewOptions()
+			if !tc.noDefault {
+				options.DefaultAuthenticateScheme = "authn"
+			}
+			schemes := NewSchemeProvider(options)
+			scheme := auth.NewScheme("authn", "handler")
+			if tc.requestHandler {
+				scheme = auth.NewRequestHandlerScheme("authn", "handler")
+			}
+			require.NoError(t, schemes.AddScheme(scheme))
+			require.Equal(t, tc.noDefault, schemes.GetDefaultAuthenticateScheme() == nil)
+			withoutHandlers := newKeyedProvider()
+
+			var logBuf bytes.Buffer
+			var logger *slog.Logger
+			if !tc.nilLogger {
+				logger = slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelWarn}))
+			}
+			nextCalls := 0
+			downstream := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+				require.Nil(t, ResultFromContext(r.Context()), "request must proceed anonymously")
+				nextCalls++
+			})
+			pipeline := Middleware(schemes, logger, "")(downstream)
+
+			for _, kind := range tc.requests {
+				request := httptest.NewRequest(http.MethodGet, "/", nil)
+				if kind == noHandlers {
+					request = request.WithContext(hosting.ContextWithScope(request.Context(), withoutHandlers))
+				}
+				pipeline.ServeHTTP(httptest.NewRecorder(), request)
+			}
+
+			require.Equal(t, len(tc.requests), nextCalls, "every request must reach downstream")
+			logs := logBuf.String()
+			total := 0
+			for text, want := range tc.want {
+				require.Equal(t, want, strings.Count(logs, text), "occurrences of %q in log: %s", text, logs)
+				total += want
+			}
+			require.Equal(t, total, strings.Count(logs, "level=WARN"), "unexpected extra warnings: %s", logs)
+		})
+	}
+
+	// The dedupe is per scheme: when the default scheme changes between
+	// requests, one middleware instance warns once per cause for each scheme.
+	t.Run("dedupe is per scheme", func(t *testing.T) {
+		t.Parallel()
+
+		options := auth.NewOptions()
+		schemes := NewSchemeProvider(options)
+		names := []string{"authn", "authn2"}
+		for _, name := range names {
+			require.NoError(t, schemes.AddScheme(auth.NewScheme(name, "handler")))
+		}
+		withoutHandlers := newKeyedProvider()
+
+		var logBuf bytes.Buffer
+		logger := slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelWarn}))
+		nextCalls := 0
+		downstream := http.HandlerFunc(func(http.ResponseWriter, *http.Request) { nextCalls++ })
+		pipeline := Middleware(schemes, logger, "")(downstream)
+		for range 2 {
+			for _, name := range names {
+				options.DefaultAuthenticateScheme = name
+				request := httptest.NewRequest(http.MethodGet, "/", nil)
+				pipeline.ServeHTTP(httptest.NewRecorder(), request)
+				request = request.WithContext(hosting.ContextWithScope(request.Context(), withoutHandlers))
+				pipeline.ServeHTTP(httptest.NewRecorder(), request)
+			}
+		}
+
+		require.Equal(t, 8, nextCalls, "every request must reach downstream")
+		logs := logBuf.String()
+		for _, name := range names {
+			for _, cause := range []string{"request has no service scope", "request scope has no auth.HandlerProvider"} {
+				text := `msg="default authentication skipped" scheme=` + name + ` error="` + cause + `"`
+				require.Equal(t, 1, strings.Count(logs, text), "occurrences of %q in log: %s", text, logs)
+			}
+		}
+		require.Equal(t, 4, strings.Count(logs, "level=WARN"), "unexpected extra warnings: %s", logs)
+	})
+}
+
 // TestMiddlewareDefaultAuthenticateNotRegisteredWarnsOnce verifies that, in the
 // default authenticate pass, a default authenticate scheme registered without
 // a keyed handler (ErrHandlerNotRegistered) is warned once per scheme and
