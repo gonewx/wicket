@@ -29,6 +29,7 @@ func TestIntrospectionResponseNormalizesTheConfirmation(t *testing.T) {
 		want any
 	}{
 		"object":          {cnf: map[string]any{"jkt": "t"}, want: map[string]any{"jkt": "t"}},
+		"empty object":    {cnf: map[string]any{}, want: map[string]any{}},
 		"object text":     {cnf: `{"jkt":"t"}`, want: map[string]any{"jkt": "t"}},
 		"array text":      {cnf: `["x"]`, want: absent{}},
 		"broken text":     {cnf: `{"jkt":`, want: absent{}},
@@ -50,6 +51,12 @@ func TestIntrospectionResponseNormalizesTheConfirmation(t *testing.T) {
 		"raw empty":       {cnf: json.RawMessage{}, want: absent{}},
 		"bytes nil":       {cnf: []byte(nil), want: absent{}},
 		"raw nil":         {cnf: json.RawMessage(nil), want: absent{}},
+		"nil":             {cnf: nil, want: absent{}},
+		"array":           {cnf: []any{"x"}, want: absent{}},
+		"number":          {cnf: float64(1), want: absent{}},
+		"bool":            {cnf: true, want: absent{}},
+		"nil map":         {cnf: map[string]any(nil), want: absent{}},
+		"string map":      {cnf: map[string]string{"jkt": "t"}, want: absent{}},
 		"no confirmation": {cnf: nil, want: absent{}},
 	}
 	for name, tc := range cases {
