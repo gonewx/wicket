@@ -10,8 +10,10 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -29,6 +31,74 @@ import (
 // storeTokens stores the callback tokens in the properties; a package
 // variable so tests can inject a failure (see export_test.go).
 var storeTokens = auth.StoreTokens
+
+// maxExpiresInSeconds is the largest number of seconds a time.Duration holds.
+const maxExpiresInSeconds = int64(math.MaxInt64 / time.Second)
+
+// jsonNumberPattern matches a JSON number and captures its sign, integer part,
+// fraction digits and exponent.
+var jsonNumberPattern = regexp.MustCompile(`^(-?)(0|[1-9][0-9]*)(?:\.([0-9]+))?(?:[eE]([+-]?[0-9]+))?$`)
+
+// parseExpiresIn reads an expires_in value: a non-negative integer, or a JSON
+// number with an integral value (3600.0, 3.6e3), of at most
+// maxExpiresInSeconds. Surrounding white space is ignored. The arithmetic is
+// decimal, so the text given is never rounded; TokenResponse may already have
+// rounded an unquoted JSON number to float64. A negative zero is zero.
+func parseExpiresIn(value string) (time.Duration, bool) {
+	value = strings.TrimSpace(value)
+
+	seconds, err := strconv.ParseInt(value, 10, 64)
+	if err != nil {
+		var ok bool
+		if seconds, ok = parseIntegralJsonNumber(value); !ok {
+			return 0, false
+		}
+	}
+
+	if seconds < 0 || seconds > maxExpiresInSeconds {
+		return 0, false
+	}
+	return time.Duration(seconds) * time.Second, true
+}
+
+// parseIntegralJsonNumber returns the value of a non-negative JSON number that
+// is integral and fits an int64.
+func parseIntegralJsonNumber(value string) (int64, bool) {
+	match := jsonNumberPattern.FindStringSubmatch(value)
+	if match == nil {
+		return 0, false
+	}
+	sign, integer, fraction, exponentText := match[1], match[2], match[3], match[4]
+
+	// The value is digits * 10^exponent.
+	digits := strings.TrimLeft(integer+fraction, "0")
+	if digits == "" {
+		return 0, true
+	}
+	if sign != "" {
+		return 0, false
+	}
+
+	exponent := 0
+	if exponentText != "" {
+		var err error
+		if exponent, err = strconv.Atoi(exponentText); err != nil {
+			return 0, false
+		}
+	}
+	significant := strings.TrimRight(digits, "0")
+	// Bound the exponent before adjusting it, so the sum cannot overflow.
+	if exponent > len(value)+19 || exponent < -len(value) {
+		return 0, false
+	}
+	exponent += len(digits) - len(significant) - len(fraction)
+	if exponent < 0 || len(significant)+exponent > 19 {
+		return 0, false
+	}
+
+	parsed, err := strconv.ParseInt(significant+strings.Repeat("0", exponent), 10, 64)
+	return parsed, err == nil
+}
 
 type HandlerOverride interface {
 	ExchangeCode(ctx *CodeExchangeContext) (*oauth.TokenResponse, error)
@@ -178,16 +248,16 @@ func (h *Handler[T]) HandleRemoteAuthenticate() (*auth.HandleRequestResult, erro
 		}
 
 		if strings.TrimSpace(tokens.ExpiresIn) != "" {
-			value, err := strconv.Atoi(tokens.ExpiresIn)
-			if err != nil {
-				// An expires_in that is not an integer fails the external
-				// login leg through RemoteFailure.
-				return auth.HandleRequestFail(err, properties), nil
+			if lifetime, ok := parseExpiresIn(tokens.ExpiresIn); ok {
+				// https://www.w3.org/TR/xmlschema-2/#dateTime
+				// https://msdn.microsoft.com/en-us/library/az4se3k1(v=vs.110).aspx
+				expiresAt := h.Clock.Now().Add(lifetime)
+				authTokens = append(authTokens, &auth.Token{Name: "expires_at", Value: expiresAt.Format(time.RFC3339)})
+			} else {
+				// An unusable expires_in only leaves expires_at out; the login
+				// continues. The upstream value is not logged.
+				h.Logger.Warn("The expires_in value of the token response is not usable; expires_at is not saved.")
 			}
-			// https://www.w3.org/TR/xmlschema-2/#dateTime
-			// https://msdn.microsoft.com/en-us/library/az4se3k1(v=vs.110).aspx
-			expiresAt := h.Clock.Now().Add(time.Duration(value) * time.Second)
-			authTokens = append(authTokens, &auth.Token{Name: "expires_at", Value: expiresAt.Format(time.RFC3339)})
 		}
 
 		err = storeTokens(properties, authTokens)
