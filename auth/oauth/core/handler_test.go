@@ -4,7 +4,11 @@
 package core_test
 
 import (
+	"errors"
+	"strings"
 	"testing"
+
+	"github.com/gonewx/wicket"
 
 	oauthcore "github.com/gonewx/wicket/auth/oauth/core"
 )
@@ -15,6 +19,8 @@ func TestOptionsValidation(t *testing.T) {
 	tests := map[string]struct {
 		configure func(*oauthcore.Options)
 		wantErr   string
+		// wantPrefix asserts the core-layer "oauth: " prefix; false for cases intercepted by RemoteOptions.
+		wantPrefix bool
 	}{
 		"rejects empty client id": {
 			configure: func(o *oauthcore.Options) {
@@ -23,7 +29,8 @@ func TestOptionsValidation(t *testing.T) {
 				o.SetTokenEndpoint("https://auth.example.com/token")
 				o.SetCallbackPath("/oauth-callback")
 			},
-			wantErr: "clientId",
+			wantErr:    "oauth: ClientId must be provided",
+			wantPrefix: true,
 		},
 		"rejects empty client secret": {
 			configure: func(o *oauthcore.Options) {
@@ -32,7 +39,8 @@ func TestOptionsValidation(t *testing.T) {
 				o.SetTokenEndpoint("https://auth.example.com/token")
 				o.SetCallbackPath("/oauth-callback")
 			},
-			wantErr: "clientSecret",
+			wantErr:    "oauth: ClientSecret must be provided",
+			wantPrefix: true,
 		},
 		"rejects empty authorization endpoint": {
 			configure: func(o *oauthcore.Options) {
@@ -41,7 +49,8 @@ func TestOptionsValidation(t *testing.T) {
 				o.SetTokenEndpoint("https://auth.example.com/token")
 				o.SetCallbackPath("/oauth-callback")
 			},
-			wantErr: "authorizationEndpoint",
+			wantErr:    "oauth: AuthorizationEndpoint must be provided",
+			wantPrefix: true,
 		},
 		"rejects empty token endpoint": {
 			configure: func(o *oauthcore.Options) {
@@ -50,7 +59,8 @@ func TestOptionsValidation(t *testing.T) {
 				o.SetAuthorizationEndpoint("https://auth.example.com/authorize")
 				o.SetCallbackPath("/oauth-callback")
 			},
-			wantErr: "tokenEndpoint",
+			wantErr:    "oauth: TokenEndpoint must be provided",
+			wantPrefix: true,
 		},
 		"rejects empty callback path": {
 			configure: func(o *oauthcore.Options) {
@@ -60,6 +70,61 @@ func TestOptionsValidation(t *testing.T) {
 				o.SetTokenEndpoint("https://auth.example.com/token")
 			},
 			wantErr: "CallbackPath",
+		},
+		"rejects blank client id": {
+			configure: func(o *oauthcore.Options) {
+				o.SetClientId("   ")
+				o.SetClientSecret("secret")
+				o.SetAuthorizationEndpoint("https://auth.example.com/authorize")
+				o.SetTokenEndpoint("https://auth.example.com/token")
+				o.SetCallbackPath("/oauth-callback")
+			},
+			wantErr:    "oauth: ClientId must be provided",
+			wantPrefix: true,
+		},
+		"rejects blank client secret": {
+			configure: func(o *oauthcore.Options) {
+				o.SetClientId("client-id")
+				o.SetClientSecret("   ")
+				o.SetAuthorizationEndpoint("https://auth.example.com/authorize")
+				o.SetTokenEndpoint("https://auth.example.com/token")
+				o.SetCallbackPath("/oauth-callback")
+			},
+			wantErr:    "oauth: ClientSecret must be provided",
+			wantPrefix: true,
+		},
+		"rejects blank authorization endpoint": {
+			configure: func(o *oauthcore.Options) {
+				o.SetClientId("client-id")
+				o.SetClientSecret("secret")
+				o.SetAuthorizationEndpoint("   ")
+				o.SetTokenEndpoint("https://auth.example.com/token")
+				o.SetCallbackPath("/oauth-callback")
+			},
+			wantErr:    "oauth: AuthorizationEndpoint must be provided",
+			wantPrefix: true,
+		},
+		"rejects blank token endpoint": {
+			configure: func(o *oauthcore.Options) {
+				o.SetClientId("client-id")
+				o.SetClientSecret("secret")
+				o.SetAuthorizationEndpoint("https://auth.example.com/authorize")
+				o.SetTokenEndpoint("   ")
+				o.SetCallbackPath("/oauth-callback")
+			},
+			wantErr:    "oauth: TokenEndpoint must be provided",
+			wantPrefix: true,
+		},
+		"rejects blank callback path": {
+			configure: func(o *oauthcore.Options) {
+				o.SetClientId("client-id")
+				o.SetClientSecret("secret")
+				o.SetAuthorizationEndpoint("https://auth.example.com/authorize")
+				o.SetTokenEndpoint("https://auth.example.com/token")
+				o.SetCallbackPath("   ")
+			},
+			wantErr:    "oauth: CallbackPath must be provided",
+			wantPrefix: true,
 		},
 		"accepts valid options": {
 			configure: func(o *oauthcore.Options) {
@@ -89,6 +154,15 @@ func TestOptionsValidation(t *testing.T) {
 				}
 				if !contains(err.Error(), tc.wantErr) {
 					t.Fatalf("expected error containing %q, got %q", tc.wantErr, err.Error())
+				}
+				if !errors.Is(err, wicket.ArgumentNullException) {
+					t.Fatalf("expected error wrapping ArgumentNullException, got %v", err)
+				}
+				if contains(err.Error(), "Exception_") {
+					t.Fatalf("error %q must not carry legacy Exception_ text", err.Error())
+				}
+				if tc.wantPrefix && !strings.HasPrefix(err.Error(), "oauth: ") {
+					t.Fatalf("error %q must carry the oauth: prefix", err.Error())
 				}
 			}
 		})
