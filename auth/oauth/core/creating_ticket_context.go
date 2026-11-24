@@ -6,7 +6,6 @@ package core
 
 import (
 	"net/http"
-	"strconv"
 	"time"
 
 	"github.com/gonewx/wicket"
@@ -73,14 +72,19 @@ func (c *CreatingTicketContext[T]) RefreshToken() string {
 	return c.TokenResponse.RefreshToken
 }
 
+// ExpiresIn returns the access token lifetime given by TokenResponse.ExpiresIn.
+// Usable values are, ignoring surrounding white space, non-negative integers
+// and JSON numbers with an integral value (3600.0, 3.6e3) of at most 9223372036
+// seconds, the most a time.Duration holds. A zero lifetime is non-nil. It
+// returns nil for any other value, including a missing or blank one. The rule
+// is the one that decides whether expires_at is saved when SaveTokens is set,
+// and expires_at is the time of saving plus this lifetime, to the second.
 func (c *CreatingTicketContext[T]) ExpiresIn() *time.Duration {
-	value, err := strconv.Atoi(c.TokenResponse.ExpiresIn)
-	if err != nil {
+	lifetime, ok := parseExpiresIn(c.TokenResponse.ExpiresIn)
+	if !ok {
 		return nil
 	}
-
-	duration := time.Duration(value) * time.Second
-	return &duration
+	return &lifetime
 }
 
 func (c *CreatingTicketContext[T]) Identity() *claims.ClaimsIdentity {
