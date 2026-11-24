@@ -24,9 +24,10 @@ import (
 // front-channel logout while server-side sessions are not enabled,
 // back-channel logout without a delivering service, and mutual TLS without a
 // tls client authentication parser are not advertised. While
-// EnableJwtRequestUri is off request_uri_parameter_supported is advertised
-// false, and while the authorize endpoint is switched off the pushed
-// authorization entries are not advertised.
+// EnableJwtRequestUri or EnableAuthorizeEndpoint is off
+// request_uri_parameter_supported is advertised false, and while the
+// authorize endpoint is switched off the pushed authorization entries are not
+// advertised.
 type DiscoveryHandler struct {
 	generator responses.DiscoveryResponseGenerator
 	urls      services.ServerUrls
