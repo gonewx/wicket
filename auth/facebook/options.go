@@ -19,6 +19,8 @@ type Options struct {
 	*oauthcore.Options
 
 	// Gets or sets if the appsecret_proof should be generated and sent with Facebook API calls.
+	// When true, an appsecret_proof already carried by a custom UserInformationEndpoint is replaced
+	// by the one computed for the new access token; when false, it is removed from the request.
 	// See https://developers.facebook.com/docs/graph-api/securing-requests/#appsecret_proof for more details.
 	SendAppSecretProof bool
 
