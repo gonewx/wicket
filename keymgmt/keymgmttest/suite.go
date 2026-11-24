@@ -6,10 +6,9 @@ package keymgmttest
 import (
 	"context"
 	"errors"
-	"runtime"
 	"testing"
-	"time"
 
+	"github.com/gonewx/wicket/internal/goroutinecheck"
 	"github.com/gonewx/wicket/keymgmt"
 )
 
@@ -65,55 +64,17 @@ func cancelledContext() context.Context {
 	return ctx
 }
 
-// goroutineTolerance absorbs unrelated test-framework parallelism that can
-// legitimately appear between the two boundary samples of one
-// no-background-activity repetition. noBackgroundGoroutineIterations repeats
-// the operation sequence so the growth statistic is the minimum over several
-// independent samples: a violating store bumps the count on every repetition
-// (its goroutines outlive the sampling span), while a sibling-test burst
-// that happens to collide with a single window is excluded by the minimum.
-// noBackgroundGoroutineSpacing decorrelates the repetitions from the test
-// framework's parallel drain.
-const (
-	goroutineTolerance              = 2
-	noBackgroundGoroutineIterations = 4
-	noBackgroundGoroutineSpacing    = 2 * time.Millisecond
-)
-
 // assertNoBackgroundGoroutines asserts that running the representative store
-// operations on fresh stores spawns no background goroutines: the count is
-// sampled at the operation boundary, immediately before and after each ops
-// block. A go statement registers its goroutine synchronously, so a store
-// that spawns background work shows the bump in the after sample. Sampling at
-// the boundary instead of over a settle window keeps sibling-test activity
-// out of the measurement: in a parallel test binary the count is persistently
-// elevated by running siblings (observed +39 against a +2 tolerance), while
-// the ops block itself takes microseconds. The minimum across the repetitions
-// rejects sibling bursts that collide with an individual window. The case
-// never runs t.Parallel() — the measurement must be synchronous. Timer-only
-// violations (a goroutine-less timer) are not observable through the count
-// and are out of scope for this case.
+// operations on fresh stores spawns no background goroutines. The measurement
+// (boundary sampling, minimum over repetitions, retried rounds after a quiet
+// pause) lives in internal/goroutinecheck, shared by the three suite packages.
+// The case never runs t.Parallel() — the measurement must be synchronous.
 //
 // Derived from: ARCHITECTURE-SPINE.md AD-12 (operational contract — store
 // adapters must not spawn background goroutines or timers).
-func assertNoBackgroundGoroutines[T any](t *testing.T, newStore func() T, ops func(T)) {
+func assertNoBackgroundGoroutines[T any](t testing.TB, newStore func() T, ops func(T)) {
 	t.Helper()
-	minGrowth := int(^uint(0) >> 1)
-	for i := 0; i < noBackgroundGoroutineIterations; i++ {
-		store := newStore()
-		atStart := runtime.NumGoroutine()
-		ops(store)
-		after := runtime.NumGoroutine()
-		if growth := after - atStart; growth < minGrowth {
-			minGrowth = growth
-		}
-		if i+1 < noBackgroundGoroutineIterations {
-			time.Sleep(noBackgroundGoroutineSpacing)
-		}
-	}
-	if minGrowth > goroutineTolerance {
-		t.Fatalf("goroutine count grew by %d while running store operations (tolerance %d)", minGrowth, goroutineTolerance)
-	}
+	goroutinecheck.AssertNoBackgroundGoroutines(t, newStore, ops)
 }
 
 func expectRecordNotFound(t *testing.T, err error) {

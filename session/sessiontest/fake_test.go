@@ -6,6 +6,7 @@ package sessiontest
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -204,4 +205,42 @@ func TestFakeSessionStoreConformanceE2E(t *testing.T) {
 		store.clock = fakeSessionClock{at: fixedNow}
 		return store
 	}, WithMay(true))
+}
+
+// wrapperFatalRecorder records the fatal failure of the wrapped case instead of
+// failing the surrounding test.
+type wrapperFatalRecorder struct {
+	testing.TB
+	failed  bool
+	message string
+}
+
+func (r *wrapperFatalRecorder) Helper() {}
+
+func (r *wrapperFatalRecorder) Fatalf(format string, args ...any) {
+	r.failed = true
+	r.message = fmt.Sprintf(format, args...)
+}
+
+// TestNoBackgroundGoroutinesWrapperRejectsSpawningStore proves the suite's
+// wrapper still rejects a store that spawns goroutines on every call.
+func TestNoBackgroundGoroutinesWrapperRejectsSpawningStore(t *testing.T) {
+	var spawned sync.WaitGroup
+	t.Cleanup(spawned.Wait)
+	recorder := &wrapperFatalRecorder{TB: t}
+	assertNoBackgroundGoroutines(recorder, func() struct{} { return struct{}{} }, func(struct{}) {
+		for i := 0; i < 3; i++ {
+			spawned.Add(1)
+			go func() {
+				defer spawned.Done()
+				time.Sleep(50 * time.Millisecond)
+			}()
+		}
+	})
+	if !recorder.failed {
+		t.Fatal("a store spawning goroutines on every call passed assertNoBackgroundGoroutines")
+	}
+	if !strings.Contains(recorder.message, "while running store operations (tolerance 2)") {
+		t.Fatalf("unexpected failure message %q", recorder.message)
+	}
 }
