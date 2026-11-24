@@ -16,6 +16,11 @@ import (
 	"github.com/gonewx/wicket/claims"
 )
 
+// CreatingTicketContext is the context of the OnCreatingTicket event. It embeds
+// ResultContext only to share the request, scheme, options, Principal and
+// Properties; its Result is never read, so Fail, NoResult and Success do
+// not affect ticket issuance. Return an error from
+// OnCreatingTicket to veto the sign-in.
 type CreatingTicketContext[T oauth.Options[T]] struct {
 	*authevents.ResultContext[T]
 

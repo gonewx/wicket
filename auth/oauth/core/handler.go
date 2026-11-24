@@ -189,7 +189,11 @@ func (h *Handler[T]) HandleRemoteAuthenticate() (*auth.HandleRequestResult, erro
 
 	ticket, err := h.override.CreateTicket(identity, properties, tokens)
 	if err != nil {
-		return nil, err
+		// Any CreateTicket error (for example an OnCreatingTicket veto or a
+		// user information failure) fails the external login leg: the original
+		// error reaches RemoteFailure with the callback properties instead of
+		// an invalid return state.
+		return auth.HandleRequestFail(err, properties), nil
 	}
 
 	if ticket != nil {
