@@ -86,8 +86,9 @@ func (h *RemoteHandler[T]) HandleRequest() (bool, error) {
 	var err error
 	var properties *auth.Properties
 	// Track whether the remote authenticate step commits a response through
-	// h.Response() before it fails, so the RemoteFailure path below does not
-	// report the leg unhandled and let the middleware write over it.
+	// h.Response(), so no path below reports the leg unhandled and lets the
+	// middleware or the pipeline downstream write over it, nor signs in and
+	// redirects over it.
 	authTracker, authResult, err := h.handleRemoteAuthenticateTracked()
 	// An AccessDenied event error fails the external login leg like the other
 	// remote events: it is returned as is, never wrapped as an invalid return
@@ -109,6 +110,13 @@ func (h *RemoteHandler[T]) HandleRequest() (bool, error) {
 			return true, nil
 		} else {
 			if authResult.Skipped || authResult.None {
+				if authTracker.committed {
+					// The response is final: falling through would let the
+					// pipeline downstream write over it.
+					h.Logger.Warn("The remote authenticate step wrote a response before returning Skipped or None; treating the request as handled.",
+						slog.String("scheme", h.Scheme.Name))
+					return true, nil
+				}
 				return false, nil
 			} else {
 				if !authResult.Succeeded() {
@@ -192,8 +200,10 @@ func (h *RemoteHandler[T]) HandleRequest() (bool, error) {
 
 	// We have a ticket if we get here. As for RemoteFailure, only the writer
 	// handed to the event is tracked; the sign-in and redirect below write to
-	// h.Response() directly.
-	ticketTracker := &responseCommitTracker{ResponseWriter: h.Response()}
+	// h.Response() directly. A response the remote authenticate step already
+	// committed counts as committed from the start; the event still runs and
+	// nothing stops it writing again.
+	ticketTracker := &responseCommitTracker{ResponseWriter: h.Response(), committed: authTracker.committed}
 	ticketContext := authevents.NewTicketReceivedContext(h.Request(), ticketTracker, h.Scheme, h.Options, ticket)
 
 	returnUri := ticket.Properties.RedirectUri()
@@ -212,13 +222,17 @@ func (h *RemoteHandler[T]) HandleRequest() (bool, error) {
 	}
 
 	if ticketTracker.committed && (ticketContext.Result == nil || !ticketContext.Result.Handled) {
-		// The event wrote a response without marking the result Handled: the
-		// response is final, so neither sign in nor redirect over it.
+		// The step or the event wrote a response and the result is not Handled:
+		// the response is final, so neither sign in nor redirect over it.
 		attrs := []any{slog.String("scheme", h.Scheme.Name)}
 		if ticketContext.Result != nil && ticketContext.Result.Failure != nil {
 			attrs = append(attrs, slog.String("failure", ticketContext.Result.Failure.Error()))
 		}
-		h.Logger.Warn("The TicketReceived event wrote a response without marking the result Handled; treating the request as handled.", attrs...)
+		if authTracker.committed {
+			h.Logger.Warn("The remote authenticate step wrote a response before returning success; not signing in and treating the request as handled.", attrs...)
+		} else {
+			h.Logger.Warn("The TicketReceived event wrote a response without marking the result Handled; treating the request as handled.", attrs...)
+		}
 		return true, nil
 	}
 
@@ -505,9 +519,11 @@ func (e *remoteEventError) Error() string { return e.err.Error() }
 
 func (e *remoteEventError) Unwrap() error { return e.err }
 
-// responseCommitTracker wraps the response writer handed to a remote event
-// (RemoteFailure, TicketReceived, AccessDenied) and records whether the event
-// committed a response through it.
+// responseCommitTracker wraps the response writer during the remote
+// authenticate step, and the writer handed to a remote event (RemoteFailure,
+// TicketReceived, AccessDenied), and records whether a response was committed
+// through it. For RemoteFailure and TicketReceived, committed is seeded from
+// the step's tracker.
 // Informational 1xx headers (other than 101 Switching Protocols) do not commit
 // the response.
 type responseCommitTracker struct {
