@@ -729,8 +729,9 @@ var switchedOffDiscoveryCases = []switchedOffDiscoveryCase{
 // TestFilterDiscoveryAdvertisementWithdrawsSwitchedOffEndpoints checks every
 // Endpoints.Enable* switch against custom entries under its keys: while the
 // switch is off the generator skips the keys, the custom values land in the
-// document and the filter withdraws them whatever their shape; while it is on
-// the generated values stay.
+// document and the filter withdraws them whatever their shape, except
+// request_uri_parameter_supported, which is written false; while it is on the
+// generated values stay.
 func TestFilterDiscoveryAdvertisementWithdrawsSwitchedOffEndpoints(t *testing.T) {
 	t.Parallel()
 
@@ -786,7 +787,16 @@ func TestFilterDiscoveryAdvertisementWithdrawsSwitchedOffEndpoints(t *testing.T)
 				filterDiscoveryAdvertisement(document, advertisementBaseUrl, options, assembly(), quietLogger())
 
 				for key := range options.Discovery.CustomEntries {
-					if got, ok := document[key]; ok {
+					got, ok := document[key]
+					if key == wicket.DiscoveryRequestUriParameterSupported {
+						// an omitted key means true, so it is written false
+						// whatever the custom entry says
+						if !ok || got != false {
+							t.Errorf("%s = %v (present %v), want false while the switch is off", key, got, ok)
+						}
+						continue
+					}
+					if ok {
 						t.Errorf("%s = %v, want it withdrawn while the switch is off", key, got)
 					}
 				}
@@ -828,20 +838,21 @@ func TestFilterDiscoveryAdvertisementWithdrawsSwitchedOffEndpoints(t *testing.T)
 	}
 
 	// OpenID Connect Discovery 1.0 section 3 reads an omitted
-	// request_uri_parameter_supported as true, so the JWT request URI switch
-	// writes false rather than withdrawing the key.
+	// request_uri_parameter_supported as true, so the JWT request URI and
+	// authorize switches write false rather than withdrawing the key.
 	for _, tc := range []struct {
 		name      string
 		authorize bool
 		jwtUri    bool
 		custom    bool
-		want      any // nil: the key is absent
+		want      bool
 	}{
 		{name: "default", authorize: true, want: false},
 		{name: "jwt request uri off overrides a custom true", authorize: true, custom: true, want: false},
 		{name: "jwt request uri on keeps the generated true", authorize: true, jwtUri: true, want: true},
 		{name: "authorize and jwt request uri off", want: false},
-		{name: "authorize off and jwt request uri on", jwtUri: true},
+		{name: "authorize off and jwt request uri on", jwtUri: true, want: false},
+		{name: "authorize off overrides a custom true", jwtUri: true, custom: true, want: false},
 	} {
 		t.Run("request_uri_parameter_supported "+tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -867,11 +878,7 @@ func TestFilterDiscoveryAdvertisementWithdrawsSwitchedOffEndpoints(t *testing.T)
 			filterDiscoveryAdvertisement(document, advertisementBaseUrl, options, assembly(), quietLogger())
 
 			got, ok := document[wicket.DiscoveryRequestUriParameterSupported]
-			if tc.want == nil {
-				if ok {
-					t.Errorf("%s = %v, want it absent", wicket.DiscoveryRequestUriParameterSupported, got)
-				}
-			} else if !ok || got != tc.want {
+			if !ok || got != tc.want {
 				t.Errorf("%s = %v (present %v), want %v", wicket.DiscoveryRequestUriParameterSupported, got, ok, tc.want)
 			}
 			if _, ok := document[wicket.DiscoveryAuthorizationEndpoint]; ok != tc.authorize {

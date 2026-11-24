@@ -128,11 +128,12 @@ func filterDiscoveryAdvertisement(
 		}
 		// OpenID Connect Discovery 1.0 section 3 reads an omitted
 		// request_uri_parameter_supported as true, so while request objects
-		// by reference are switched off the key is written false rather than
-		// left out, whatever a custom entry says. Pushed authorization
-		// request_uri values are not request objects by reference and are not
-		// covered by this key.
-		if !options.Endpoints.EnableJwtRequestUri {
+		// by reference are switched off, or the authorize endpoint that would
+		// accept them is, the key is written false rather than left out,
+		// whatever a custom entry says. Pushed authorization request_uri
+		// values are not request objects by reference and are not covered by
+		// this key.
+		if !options.Endpoints.EnableJwtRequestUri || !options.Endpoints.EnableAuthorizeEndpoint {
 			document[wicket.DiscoveryRequestUriParameterSupported] = false
 		}
 	}
@@ -288,8 +289,9 @@ func (f *discoveryFilter) keepAsymmetricRequestObjectAlgorithms() {
 // names gets the same rules as a generated value: a key whose
 // Endpoints.Enable* switch is off is withdrawn whatever its value (see
 // endpointSwitchKeys; request_uri_parameter_supported is then written false
-// while EnableJwtRequestUri is off); endpoint URLs, device_code and the CIBA
-// grant in grant_types_supported, front-channel and back-channel logout, iss,
+// while EnableJwtRequestUri or EnableAuthorizeEndpoint is off); endpoint
+// URLs, device_code and the CIBA grant in grant_types_supported,
+// front-channel and back-channel logout, iss,
 // mutual TLS and request object algorithms are checked against the options
 // and the assembly (registered routes, secret parsers, services); a key
 // without a rule, or a value its rule does not inspect (a non-string endpoint
@@ -338,10 +340,10 @@ var generatedDiscoveryKeys = map[string]struct{}{
 // keys are withdrawn whatever their value, so a custom entry under one of
 // them is never advertised; a host advertising an external service uses a key
 // the generator never writes. Every key is in generatedDiscoveryKeys. One key
-// is written back after the withdrawal: while EnableJwtRequestUri is off,
-// request_uri_parameter_supported is advertised false, since an omitted key
-// means true (OpenID Connect Discovery 1.0 section 3). While authorize is off
-// and EnableJwtRequestUri is on, the key stays withdrawn.
+// is written back after the withdrawal: while EnableJwtRequestUri or
+// EnableAuthorizeEndpoint is off, request_uri_parameter_supported is
+// advertised false, since an omitted key means true (OpenID Connect Discovery
+// 1.0 section 3).
 var endpointSwitchKeys = []struct {
 	enabled func(*config_options.EndpointsOptions) bool
 	keys    []string
@@ -464,7 +466,7 @@ func isAbsoluteUrl(raw string) bool {
 // while a switch is off such an entry is withdrawn with the generated keys of
 // that switch (see endpointSwitchKeys). The exception is
 // request_uri_parameter_supported, which the switch rule writes false after
-// the withdrawal while EnableJwtRequestUri is off.
+// the withdrawal while EnableJwtRequestUri or EnableAuthorizeEndpoint is off.
 func (f *discoveryFilter) isHostEntry(key string) bool {
 	if _, ok := f.options.Discovery.CustomEntries[key]; !ok {
 		return false

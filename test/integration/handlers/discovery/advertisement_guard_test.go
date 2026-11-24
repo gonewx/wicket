@@ -247,7 +247,8 @@ func TestDiscoveryAdvertisementMatchesTheAssembly(t *testing.T) {
 			if assembly.customEntries != nil {
 				t.Run("switched-off custom entries are not advertised", func(t *testing.T) {
 					for key := range assembly.customEntries(pipeline.TestServer.URL) {
-						if key == wicket.DiscoveryRequestUriParameterSupported && !pipeline.Options.Endpoints.EnableJwtRequestUri {
+						if key == wicket.DiscoveryRequestUriParameterSupported &&
+							(!pipeline.Options.Endpoints.EnableJwtRequestUri || !pipeline.Options.Endpoints.EnableAuthorizeEndpoint) {
 							// an omitted key means true, so it is written false
 							// whatever the custom entry says
 							require.Equalf(t, false, configuration[key], "%s in the openid configuration", key)
@@ -324,7 +325,7 @@ type guardAssembly struct {
 	// customEntries, when set, returns host custom discovery entries added
 	// after configure, given the test server URL; none of their keys may be
 	// advertised, except request_uri_parameter_supported, which is advertised
-	// false while EnableJwtRequestUri is off.
+	// false while EnableJwtRequestUri or EnableAuthorizeEndpoint is off.
 	customEntries func(baseUrl string) map[string]any
 }
 
@@ -333,7 +334,9 @@ type guardAssembly struct {
 // the endpoint key (a relative path, an absolute URL of this server or an
 // external absolute URL) and under the capability keys depending on it.
 // Server-side sessions are enabled and the JWT request URI is on, so that
-// only the switch withdraws those keys.
+// only the switch withdraws those keys; the exception is
+// request_uri_parameter_supported, which the authorize switch writes false
+// rather than withdrawing.
 func switchedOffCustomEntryAssemblies() []guardAssembly {
 	switches := []struct {
 		name         string

@@ -552,10 +552,12 @@ func TestAuthorizeEndpointSwitchDiscovery(t *testing.T) {
 			require.True(t, gjson.Get(document, key).Exists(), "%s missing: %s", key, document)
 		}
 
-		// authorize off with the JWT request URI on leaves the key out.
+		// authorize off with the JWT request URI on: no endpoint accepts a
+		// request_uri, so both documents say so.
 		*enabled = false
 		document = fixture.discovery(t)
-		require.False(t, gjson.Get(document, "request_uri_parameter_supported").Exists(), "discovery: %s", document)
+		requireRequestUriUnsupported(t, document)
+		requireRequestUriUnsupported(t, fixture.metadata(t))
 		for _, key := range keys {
 			require.False(t, gjson.Get(document, key).Exists(), "%s present: %s", key, document)
 		}
@@ -756,7 +758,7 @@ func TestEndpointSwitchSwitchedOffCustomEndpointEntryIsNotAdvertised(t *testing.
 // With an endpoint switched off, a host's custom entries under the capability
 // keys that the generator writes only while the endpoint is on are not
 // advertised either, except request_uri_parameter_supported, which is
-// advertised false while the JWT request URI is off.
+// advertised false while the JWT request URI or the authorize endpoint is off.
 func TestEndpointSwitchSwitchedOffCustomCapabilityEntriesAreNotAdvertised(t *testing.T) {
 	for name, tt := range map[string]struct {
 		setup   func(options *config_options.WicketOptions)
@@ -775,6 +777,7 @@ func TestEndpointSwitchSwitchedOffCustomCapabilityEntriesAreNotAdvertised(t *tes
 				"request_object_signing_alg_values_supported": []string{"RS256"},
 				"request_uri_parameter_supported":             true,
 			},
+			falseKeys: []string{"request_uri_parameter_supported"},
 		},
 		"jwt request uri": {
 			setup: func(options *config_options.WicketOptions) { options.Endpoints.EnableJwtRequestUri = true },
