@@ -11,7 +11,9 @@ import (
 )
 
 // resourceStoreFailureMessage is the message of the Error record written when
-// a ResourceValidator call fails for a reason other than a protocol rejection.
+// a ResourceValidator call fails for a reason other than a protocol rejection,
+// or when the token request validator's lookup of the client's default scopes
+// in the resource store fails.
 const resourceStoreFailureMessage = "Resource store failed while validating requested resources"
 
 // resourceValidationProtocolError triages an error returned by
@@ -44,7 +46,9 @@ func logResourceStoreFailure(logger *slog.Logger, clientId string, err error) {
 
 // resourceStoreFailure marks a resource store failure returned by a helper
 // whose other errors are protocol rejections, so its caller can answer it as
-// an infrastructure failure. It has already been logged.
+// an infrastructure failure. It has already been logged. Through Unwrap the
+// wrapped error may itself match a protocol sentinel, so callers must check
+// isResourceStoreFailure before matching sentinels.
 type resourceStoreFailure struct{ err error }
 
 func (e *resourceStoreFailure) Error() string { return e.err.Error() }

@@ -748,7 +748,8 @@ func (s *TokenRequestValidator) validateRequestedScopesAndResources(ctx context.
 			if !ignoreImplicitIdentityScopes {
 				resources, err := s.ResourceStore.FindResourcesByScope(ctx, s.validatedRequest.Client.AllowedScopes)
 				if err != nil {
-					return err
+					logResourceStoreFailure(s.Logger, s.validatedRequest.Client.ClientId, err)
+					return &resourceStoreFailure{err: err}
 				}
 
 				clientAllowedScopes = append(clientAllowedScopes, utils.Where(resources.ToScopeNames(), func(x string) bool {
@@ -757,7 +758,8 @@ func (s *TokenRequestValidator) validateRequestedScopesAndResources(ctx context.
 			} else {
 				apiScopes, err := s.ResourceStore.FindApiScopesByName(ctx, s.validatedRequest.Client.AllowedScopes)
 				if err != nil {
-					return err
+					logResourceStoreFailure(s.Logger, s.validatedRequest.Client.ClientId, err)
+					return &resourceStoreFailure{err: err}
 				}
 
 				clientAllowedScopes = append(clientAllowedScopes, utils.Select(apiScopes, func(x *storage_models.ApiScope) string { return x.Name })...)
