@@ -58,6 +58,9 @@ func (h *Handler) CreateTicket(identity *claimspkg.ClaimsIdentity, properties *a
 
 	if h.Options.SendAppSecretProof {
 		query.Set("appsecret_proof", h.generateAppSecretProof(tokens.AccessToken))
+	} else {
+		// A proof carried by a custom endpoint was computed for another token.
+		query.Del("appsecret_proof")
 	}
 
 	if fields := h.Options.Fields(); len(fields) > 0 && query.Get("fields") == "" {

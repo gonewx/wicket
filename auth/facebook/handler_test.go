@@ -1135,3 +1135,34 @@ func TestFacebookCustomUserInfoEndpointReplacesTokenParams(t *testing.T) {
 	assert.Equal(t, []string{"fresh-token"}, query["access_token"])
 	assert.Equal(t, []string{wantProof}, query["appsecret_proof"])
 }
+
+func TestFacebookCustomUserInfoEndpointDropsStaleProofWhenDisabled(t *testing.T) {
+	t.Parallel()
+
+	var gotURL *url.URL
+	mockFacebook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotURL = r.URL
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"u1"}`))
+	}))
+	defer mockFacebook.Close()
+
+	opts := newTestOptions(func(o *facebook.Options) {
+		o.SendAppSecretProof = false
+		o.SetUserInformationEndpoint("https://graph.facebook.com/me?access_token=stale&appsecret_proof=stale&fields=email")
+		o.SetBackchannelHttpHandler(mockTransport(mockFacebook.URL))
+	})
+	h := newTestHandler(opts)
+	initHandler(t, h)
+
+	identity := claimspkg.NewClaimsIdentity(claimspkg.WithAuthenticationType("Facebook"))
+	tokens := &oauth.TokenResponse{AccessToken: "fresh-token", TokenType: "Bearer"}
+	_, err := h.CreateTicket(identity, auth.NewProperties(), tokens)
+	require.NoError(t, err)
+
+	require.NotNil(t, gotURL)
+	query := gotURL.Query()
+	assert.False(t, query.Has("appsecret_proof"), "stale appsecret_proof must not be sent when SendAppSecretProof is disabled")
+	assert.Equal(t, []string{"fresh-token"}, query["access_token"])
+	assert.Equal(t, []string{"email"}, query["fields"])
+}
