@@ -332,9 +332,10 @@ func (c *ServerConfig) AllowInMemoryFallback() {
 	c.allowInMemoryFallback = true
 }
 
-// defaultLogger is the logger Freeze reports store seam warnings to while the
-// host set none with SetLogger. It is the same source as the fallback of the
-// core logger (see newServerConfigLogger); tests may replace it.
+// defaultLogger is the logger Freeze reports store seam warnings and the data
+// protection random key warning to while the host set none with SetLogger. It
+// is the same source as the fallback of the core logger (see
+// newServerConfigLogger); tests may replace it.
 var defaultLogger = server.DefaultLogger
 
 // mustBeMutable panics with "<name> must not be called after Freeze" once the
@@ -349,8 +350,9 @@ func (c *ServerConfig) mustBeMutable(name string) {
 
 // Freeze validates the configuration and freezes it: every exported mutator
 // except SetLogger panics afterwards. Warnings about optional store seams the
-// host did not inject go to the logger set by SetLogger, or to the default
-// logger (server.DefaultLogger()) when none is set.
+// host did not inject, and the warning that data protection runs on a random
+// key, go to the logger set by SetLogger, or to the default logger
+// (server.DefaultLogger()) when none is set.
 func (c *ServerConfig) Freeze() {
 	c.frozen = true
 	c.requireUserInteractionUrls()

@@ -1018,7 +1018,7 @@ cfg.Freeze()
 - **档位强制**：开启高安全档位即开启数据保护；档位开启而未设密钥时不算 `Freeze` 缺项，按随机密钥处理。已在使用档位的宿主升级后即改用 AEAD，应调用 `SetDataProtectionKey` 并让所有实例共享该密钥，否则每次重启都会让此前保护的数据失效。首次开启（含升级后被档位强制开启）本身就等同一次换钥：即使设了共享密钥，开启前以 base64 写下的数据也都解不开（后果见下文「多实例与轮换」），滚动升级期间已开启与未开启的实例也读不了彼此写的数据。
 - **算法**：子密钥 = HKDF-SHA256（宿主密钥，salt 为空，info = `wicket.dataprotection.v1` 后接 purpose 链，每段带 4 字节大端长度前缀），AES-256-GCM 加密，AAD 同 info；载荷为 `0x01 ‖ nonce(12) ‖ 密文+标签`，外层 base64url（无填充）。purpose 链无歧义：`Create("a.b")`、`Create("a").Create("b")`、`Create("b")` 的子密钥互不相同，彼此解不开。每次保护使用随机 nonce，同一明文的输出各不相同。
 - **拒绝而不回退**：`Unprotect` 对篡改、截断、未知版本、他钥或他 purpose 的输出、明文 base64 伪造一律返回 error，绝不回退到 base64 解码。end-session 回调读不出句柄即答 400，不向任何 RP 投递背通道登出。
-- **随机密钥**：开启而未设密钥时，`Freeze` 从 `crypto/rand` 生成仅本进程持有的随机密钥，并经 `SetLogger` 的 logger（未设时为 `slog.Default()`）输出一条 WARN。
+- **随机密钥**：开启而未设密钥时，`Freeze` 从 `crypto/rand` 生成仅本进程持有的随机密钥，并经 `SetLogger` 的 logger（未设时为 `server.DefaultLogger()`，与 `Freeze` 的 store seam 告警同一回退）输出一条 WARN。
 - **多实例与轮换**：服务同一批 client 的多个实例必须共享同一密钥，否则一个实例写出的句柄在另一个实例上解不开。重启（随机密钥）或换钥之后，此前保护的数据全部无法解开：消息句柄与消息 cookie 失效、经它保护的 PAR 载荷与会话 cookie 失效、外部登录（Google/Facebook OAuth）的 state 失效（进行中的外部登录失败）；keymgmt 私钥记录解不开时被跳过：`AutoCreate` 开启时新建密钥，不 panic；`AutoCreate` 关闭时没有可用签名密钥，令牌签名失败，直到宿主另行提供密钥。随机密钥配合持久化记录存储时，每次重启都会新建一条密钥记录，解不开的旧记录留在存储里。
 - **生效时机**：绑定在 `NewRoot()` 内就已构造（keymgmt 构造时会探针往返），早于宿主配置，因此它在每次 `Protect`/`Unprotect` 时读取当前生效的提供者；`Freeze` 之前（即使已声明开启）以及未开启时，行为与以往逐字节相同（base64url 编码）。密钥在 `Freeze` 内一次性确定，之后不变。
 - **座位**：未开启数据保护时，把 `root.DataProtectionProvider()` 注入 PAR（`SetPushedAuthorizationDataProtectionProvider`）或会话 cookie（`SetSessionCookieDataProtectionProvider`）座位，与注入默认 base64 提供者一样被 `Freeze` 拒绝；开启后可以注入。宿主也可以直接注入 `services/impl.NewAEADDataProtectionProvider(key)`。

@@ -6,7 +6,6 @@ package di
 import (
 	"crypto/rand"
 	"fmt"
-	"log/slog"
 
 	"github.com/gonewx/godi"
 	"github.com/gonewx/wicket/dp"
@@ -75,7 +74,9 @@ func (c *ServerConfig) activeDataProtectionProvider() *services_impl.AEADDataPro
 // resolveDataProtection is the data protection step of Freeze: it rejects a
 // key without enabled data protection, generates a random key with a warning
 // when none was set, and publishes the provider. A provider already
-// published is kept, so the key never changes after the first Freeze.
+// published is kept, so the key never changes after the first Freeze. The
+// warning goes to the logger set by SetLogger, or to defaultLogger when none
+// is set, the same as the store seam warnings.
 func (c *ServerConfig) resolveDataProtection() {
 	if !c.DataProtectionEnabled() {
 		if c.dataProtectionKey != nil {
@@ -94,7 +95,7 @@ func (c *ServerConfig) resolveDataProtection() {
 		}
 		logger := c.Logger()
 		if logger == nil {
-			logger = slog.Default()
+			logger = defaultLogger()
 		}
 		logger.Warn(dataProtectionRandomKeyWarning)
 	}
