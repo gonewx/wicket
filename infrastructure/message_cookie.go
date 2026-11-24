@@ -168,10 +168,11 @@ func (m *MessageCookie[T]) cookieRank(name string) (rank int64) {
 }
 
 func (m *MessageCookie[T]) clearOverflow(writing string) {
-	// the cookie being written is replaced, so it is neither counted nor read:
-	names := slices.DeleteFunc(m.cookieNames(), func(n string) bool {
+	// the cookie being written is replaced, so it is neither counted nor read;
+	// a name the request repeats is one message, so it counts once:
+	names := utils.Distinct(slices.DeleteFunc(m.cookieNames(), func(n string) bool {
 		return n == writing
-	})
+	}))
 	toKeep := m.options.UserInteraction.CookieMessageThreshold
 
 	if len(names) < toKeep {
