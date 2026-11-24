@@ -15,6 +15,10 @@ import (
 	storage_models "github.com/gonewx/wicket/storage/models"
 )
 
+// BackchannelAuthenticationNotificationTimeout is the timeout of the default
+// HTTP client used to post CIBA ping notifications.
+const BackchannelAuthenticationNotificationTimeout = 5 * time.Second
+
 type BackchannelAuthenticationThrottlingService struct {
 	options *config_options.WicketOptions
 	clock   services.SystemClock
@@ -50,9 +54,15 @@ type BackchannelAuthenticationNotificationService struct {
 	client *http.Client
 }
 
+// NewBackchannelAuthenticationNotificationService creates the service that
+// posts CIBA ping notifications with client. A non-nil client is used as is and
+// never modified; no timeout is added to it. A nil client selects a new client
+// with the timeout BackchannelAuthenticationNotificationTimeout that uses
+// http.DefaultTransport and the default redirect policy; http.DefaultClient is
+// not consulted.
 func NewBackchannelAuthenticationNotificationService(client *http.Client) *BackchannelAuthenticationNotificationService {
 	if client == nil {
-		client = http.DefaultClient
+		client = &http.Client{Timeout: BackchannelAuthenticationNotificationTimeout}
 	}
 	return &BackchannelAuthenticationNotificationService{client: client}
 }
