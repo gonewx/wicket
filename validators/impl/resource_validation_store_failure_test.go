@@ -4,7 +4,9 @@
 package impl
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -15,6 +17,7 @@ import (
 
 	"github.com/gonewx/wicket"
 	config_options "github.com/gonewx/wicket/config/options"
+	"github.com/gonewx/wicket/storage"
 	"github.com/gonewx/wicket/storage/memory"
 	storage_models "github.com/gonewx/wicket/storage/models"
 	"github.com/gonewx/wicket/validators"
@@ -280,5 +283,108 @@ func TestResourceValidationSentinelsCarryNoWrapText(t *testing.T) {
 				t.Fatalf("answer carries the wrapping text: %v %q", outcome.resultErr, outcome.description)
 			}
 		})
+	}
+}
+
+// defaultScopeFailingStore fails the lookups of the default scopes with err
+// and records which of them were made.
+type defaultScopeFailingStore struct {
+	storage.ResourceStore
+	err   error
+	calls []string
+}
+
+func (s *defaultScopeFailingStore) FindResourcesByScope(context.Context, []string) (*storage_models.Resources, error) {
+	s.calls = append(s.calls, "FindResourcesByScope")
+	return nil, s.err
+}
+
+func (s *defaultScopeFailingStore) FindApiScopesByName(context.Context, []string) ([]*storage_models.ApiScope, error) {
+	s.calls = append(s.calls, "FindApiScopesByName")
+	return nil, s.err
+}
+
+// TestTokenDefaultScopeStoreFailure pins DW-503: without a scope parameter the
+// token request validator looks the client's default scopes up in the
+// resource store; every error of that lookup, protocol sentinels included, is
+// a store failure, logged once and reported on the error channel.
+func TestTokenDefaultScopeStoreFailure(t *testing.T) {
+	t.Parallel()
+
+	grants := map[string]struct {
+		clientId   string
+		lookup     string
+		options    []tokenGrantOption
+		parameters url.Values
+	}{
+		"client_credentials": {
+			clientId:   "client",
+			lookup:     "FindApiScopesByName",
+			parameters: url.Values{wicket.TokenRequestGrantType: {wicket.GrantTypeClientCredentials}},
+		},
+		"password": {
+			clientId: "roclient",
+			lookup:   "FindResourcesByScope",
+			parameters: url.Values{
+				wicket.TokenRequestGrantType: {wicket.GrantTypePassword},
+				wicket.TokenRequestUserName:  {"bob"},
+				wicket.TokenRequestPassword:  {"bob"},
+			},
+		},
+		"extension grant": {
+			clientId:   "customgrantclient",
+			lookup:     "FindResourcesByScope",
+			options:    []tokenGrantOption{withGrantExtensionValidators(validators_mock.NewTestGrantValidator(false, ""))},
+			parameters: url.Values{wicket.TokenRequestGrantType: {"custom_grant"}},
+		},
+	}
+	errs := map[string]error{
+		"store failure":    errors.New(resourceStoreFailureText),
+		"bare sentinel":    wicket.TokenErrorsInvalidScope,
+		"wrapped sentinel": fmt.Errorf("%s: %w", resourceStoreFailureText, wicket.TokenErrorsInvalidScope),
+	}
+
+	for grantName, grant := range grants {
+		for errName, storeErr := range errs {
+			t.Run(grantName+"/"+errName, func(t *testing.T) {
+				t.Parallel()
+
+				f := newTokenGrantFixture(t, grant.options...)
+				store := &defaultScopeFailingStore{ResourceStore: f.validator.ResourceStore, err: storeErr}
+				f.validator.ResourceStore = store
+				var logs bytes.Buffer
+				f.validator.Logger = slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+
+				result, err := f.validator.ValidateRequest(context.Background(), grant.parameters, grantTestSecretResult(t, grant.clientId))
+				if result != nil {
+					t.Fatalf("result error = %v, want no result", result.Error)
+				}
+				if !errors.Is(err, storeErr) {
+					t.Fatalf("returned error = %v, want it to wrap %v", err, storeErr)
+				}
+				if len(store.calls) != 1 || store.calls[0] != grant.lookup {
+					t.Fatalf("store lookups = %v, want one %s", store.calls, grant.lookup)
+				}
+
+				var failures []map[string]any
+				for _, line := range strings.Split(strings.TrimSpace(logs.String()), "\n") {
+					var record map[string]any
+					if err := json.Unmarshal([]byte(line), &record); err != nil {
+						t.Fatalf("decode log record %q: %v", line, err)
+					}
+					if record[slog.MessageKey] == resourceStoreFailureMessage {
+						failures = append(failures, record)
+					}
+				}
+				if len(failures) != 1 {
+					t.Fatalf("log = %q, want one store failure record", logs.String())
+				}
+				// time, level, msg and the two attributes.
+				record := failures[0]
+				if len(record) != 5 || record[slog.LevelKey] != "ERROR" || record["clientId"] != grant.clientId || record["error"] != storeErr.Error() {
+					t.Fatalf("record = %v, want an error record with only clientId %s and the store error", record, grant.clientId)
+				}
+			})
+		}
 	}
 }

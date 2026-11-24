@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -35,33 +36,34 @@ const resourceStoreFailureText = "resource store unreachable: injected-token-det
 
 const resourceStoreFailureLog = "Resource store failed while validating requested resources"
 
-// failingResourceStore is a resource store whose lookups all fail.
+// failingResourceStore is a resource store whose lookups all fail with err.
 type failingResourceStore struct {
 	storage.ResourceStore
+	err error
 }
 
-func (failingResourceStore) FindResourcesByScope(context.Context, []string) (*storage_models.Resources, error) {
-	return nil, errors.New(resourceStoreFailureText)
+func (s failingResourceStore) FindResourcesByScope(context.Context, []string) (*storage_models.Resources, error) {
+	return nil, s.err
 }
 
-func (failingResourceStore) FindApiResourcesByName(context.Context, []string) ([]*storage_models.ApiResource, error) {
-	return nil, errors.New(resourceStoreFailureText)
+func (s failingResourceStore) FindApiResourcesByName(context.Context, []string) ([]*storage_models.ApiResource, error) {
+	return nil, s.err
 }
 
-func (failingResourceStore) FindApiScopesByName(context.Context, []string) ([]*storage_models.ApiScope, error) {
-	return nil, errors.New(resourceStoreFailureText)
+func (s failingResourceStore) FindApiScopesByName(context.Context, []string) ([]*storage_models.ApiScope, error) {
+	return nil, s.err
 }
 
-func (failingResourceStore) FindIdentityResourcesByScope(context.Context, []string) ([]*storage_models.IdentityResource, error) {
-	return nil, errors.New(resourceStoreFailureText)
+func (s failingResourceStore) FindIdentityResourcesByScope(context.Context, []string) ([]*storage_models.IdentityResource, error) {
+	return nil, s.err
 }
 
 // failingResourceRouter routes the token endpoint to the token handler the
-// container would build for the request scope, with a resource validator
-// over a failing resource store.
-type failingResourceRouter struct{}
+// container would build for the request scope, with a failing resource store
+// both for the validator's own lookups and under its resource validator.
+type failingResourceRouter struct{ err error }
 
-func (failingResourceRouter) Find(r *http.Request) (hosting.EndpointHandler, error) {
+func (f failingResourceRouter) Find(r *http.Request) (hosting.EndpointHandler, error) {
 	if r.URL.Path != integration_common.TokenEndpoint {
 		return nil, nil
 	}
@@ -71,8 +73,10 @@ func (failingResourceRouter) Find(r *http.Request) (hosting.EndpointHandler, err
 	if !ok {
 		return nil, errors.New("unexpected token request validator")
 	}
+	store := failingResourceStore{ResourceStore: godi.GetRequired[storage.ResourceStore](scope), err: f.err}
+	validator.ResourceStore = store
 	validator.ResourceValidator = validators_impl.NewResourceValidator(
-		failingResourceStore{ResourceStore: godi.GetRequired[storage.ResourceStore](scope)},
+		store,
 		validators_impl.NewScopeParser(),
 		logger,
 	)
@@ -85,19 +89,31 @@ func (failingResourceRouter) Find(r *http.Request) (hosting.EndpointHandler, err
 }
 
 // A resource store failure while the token request validator checks the
-// requested scopes and resources is answered with the fixed 500 of the
+// requested scopes and resources, or looks up the default scopes of a request
+// without a scope parameter, is answered with the fixed 500 of the
 // hosting middleware; its text reaches the server log only.
 func TestTokenResourceStoreFailureIsServerError(t *testing.T) {
 	t.Parallel()
 
-	tests := map[string]func(t *testing.T, p *integration_common.WicketPipeline) url.Values{
-		"client_credentials": func(*testing.T, *integration_common.WicketPipeline) url.Values {
+	plain := errors.New(resourceStoreFailureText)
+	withoutScope := func(*testing.T, *integration_common.WicketPipeline) url.Values {
+		return url.Values{"grant_type": {wicket.GrantTypeClientCredentials}}
+	}
+	tests := map[string]struct {
+		err  error
+		form func(t *testing.T, p *integration_common.WicketPipeline) url.Values
+	}{
+		"client_credentials": {err: plain, form: func(*testing.T, *integration_common.WicketPipeline) url.Values {
 			return url.Values{
 				"grant_type": {wicket.GrantTypeClientCredentials},
 				"scope":      {scope_name},
 			}
-		},
-		"authorization_code": func(t *testing.T, p *integration_common.WicketPipeline) url.Values {
+		}},
+		"client_credentials without scope": {err: plain, form: withoutScope},
+		// A ResourceValidator call would answer these sentinels with a 400.
+		"client_credentials without scope, bare sentinel":    {err: wicket.TokenErrorsInvalidScope, form: withoutScope},
+		"client_credentials without scope, wrapped sentinel": {err: fmt.Errorf("%s: %w", resourceStoreFailureText, wicket.TokenErrorsInvalidScope), form: withoutScope},
+		"authorization_code": {err: plain, form: func(t *testing.T, p *integration_common.WicketPipeline) url.Values {
 			code := storage_models.NewAuthorizationCode()
 			code.ClientId = client_id
 			code.CreationTime = time.Now()
@@ -112,9 +128,9 @@ func TestTokenResourceStoreFailureIsServerError(t *testing.T) {
 				"code":         {"resource-store-code"},
 				"redirect_uri": {code.RedirectUri},
 			}
-		},
+		}},
 	}
-	for name, form := range tests {
+	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
@@ -130,10 +146,10 @@ func TestTokenResourceStoreFailureIsServerError(t *testing.T) {
 			var logs bytes.Buffer
 			logger := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 			p.Root.ServerConfig().SetLogger(logger)
-			server := httptest.NewServer(hosting.ScopeMiddleware(p.Root)(hosting.NewMiddleware(logger, failingResourceRouter{}).Use(http.NotFoundHandler())))
+			server := httptest.NewServer(hosting.ScopeMiddleware(p.Root)(hosting.NewMiddleware(logger, failingResourceRouter{err: tc.err}).Use(http.NotFoundHandler())))
 			t.Cleanup(server.Close)
 
-			values := form(t, p)
+			values := tc.form(t, p)
 			values.Set("client_id", client_id)
 			values.Set("client_secret", client_secret)
 			response, err := server.Client().PostForm(server.URL+integration_common.TokenEndpoint, values)
@@ -148,12 +164,12 @@ func TestTokenResourceStoreFailureIsServerError(t *testing.T) {
 			if response.StatusCode != http.StatusInternalServerError || string(body) != "Internal Server Error\n" {
 				t.Fatalf("response = %d %q, want the fixed 500", response.StatusCode, body)
 			}
-			if strings.Contains(string(body), resourceStoreFailureText) {
+			if strings.Contains(string(body), tc.err.Error()) {
 				t.Fatalf("response carries the store failure: %q", body)
 			}
 			record := logs.String()
 			if !strings.Contains(record, "level=ERROR msg=\""+resourceStoreFailureLog+"\" clientId="+client_id) ||
-				!strings.Contains(record, resourceStoreFailureText) {
+				!strings.Contains(record, tc.err.Error()) {
 				t.Fatalf("log = %q, want the resource store failure for the client", record)
 			}
 		})
