@@ -181,11 +181,17 @@ func TestDataProtectionWithoutKeyGeneratesRandomKeyAndWarns(t *testing.T) {
 	}
 }
 
+// TestDataProtectionWarningFallsBackToDefaultLogger replaces defaultLogger and
+// slog.Default, so it must not run in parallel.
 func TestDataProtectionWarningFallsBackToDefaultLogger(t *testing.T) {
-	// Not parallel: it replaces slog.Default.
-	logger, out := bufferLogger(slog.LevelDebug)
+	fallback, fallbackOut := bufferLogger(slog.LevelDebug)
+	previousDefaultLogger := defaultLogger
+	defaultLogger = func() *slog.Logger { return fallback }
+	t.Cleanup(func() { defaultLogger = previousDefaultLogger })
+
+	slogDefault, slogOut := bufferLogger(slog.LevelDebug)
 	previous, previousWriter, previousFlags := slog.Default(), log.Writer(), log.Flags()
-	slog.SetDefault(logger)
+	slog.SetDefault(slogDefault)
 	t.Cleanup(func() {
 		// SetDefault redirects the log package; restoring the default slog
 		// handler does not undo that.
@@ -197,8 +203,30 @@ func TestDataProtectionWarningFallsBackToDefaultLogger(t *testing.T) {
 	_, cfg := newAssertionRoot(t)
 	cfg.EnableDataProtection()
 	cfg.Freeze()
+	if !strings.Contains(fallbackOut.String(), "random key") {
+		t.Fatalf("default logger = %q, want the random key warning", fallbackOut.String())
+	}
+	if strings.Contains(slogOut.String(), "random key") {
+		t.Fatalf("slog.Default = %q, want no random key warning", slogOut.String())
+	}
+}
+
+// TestDataProtectionWarningGoesToHostLoggerNotDefaultLogger replaces
+// defaultLogger, so it must not run in parallel.
+func TestDataProtectionWarningGoesToHostLoggerNotDefaultLogger(t *testing.T) {
+	fallback, fallbackOut := bufferLogger(slog.LevelDebug)
+	previousDefaultLogger := defaultLogger
+	defaultLogger = func() *slog.Logger { return fallback }
+	t.Cleanup(func() { defaultLogger = previousDefaultLogger })
+
+	_, cfg, out := newDataProtectionRoot(t)
+	cfg.EnableDataProtection()
+	cfg.Freeze()
 	if !strings.Contains(out.String(), "random key") {
-		t.Fatalf("default logger = %q, want the random key warning", out.String())
+		t.Fatalf("host logger = %q, want the random key warning", out.String())
+	}
+	if strings.Contains(fallbackOut.String(), "random key") {
+		t.Fatalf("default logger = %q, want no random key warning", fallbackOut.String())
 	}
 }
 
