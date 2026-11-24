@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -217,6 +218,23 @@ func (f *switchFixture) discovery(t *testing.T) string {
 	got := f.send(t, call{method: http.MethodGet, path: integration_common.DiscoveryEndpoint})
 	require.Equal(t, http.StatusOK, got.status, "discovery: %s", got.body)
 	return got.body
+}
+
+// metadata returns the RFC 8414 authorization server metadata document.
+func (f *switchFixture) metadata(t *testing.T) string {
+	t.Helper()
+	got := f.send(t, call{method: http.MethodGet, path: wicket.ProtocolRoutePathsAuthorizationServerMetadata})
+	require.Equal(t, http.StatusOK, got.status, "metadata: %s", got.body)
+	return got.body
+}
+
+// requireRequestUriUnsupported requires request_uri_parameter_supported to be
+// the JSON false in document: an omitted key would mean true.
+func requireRequestUriUnsupported(t *testing.T, document string) {
+	t.Helper()
+	value := gjson.Get(document, "request_uri_parameter_supported")
+	require.True(t, value.Exists(), "request_uri_parameter_supported missing: %s", document)
+	require.Equal(t, gjson.False, value.Type, "request_uri_parameter_supported: %s", document)
 }
 
 func (f *switchFixture) authorizeQuery(t *testing.T, clientId string, redirect string) string {
@@ -510,12 +528,17 @@ func TestAuthorizeEndpointSwitchDiscovery(t *testing.T) {
 		for _, key := range keys {
 			require.True(t, gjson.Get(document, key).Exists(), "%s missing: %s", key, document)
 		}
+		// EnableJwtRequestUri is off by default: both documents say so.
+		requireRequestUriUnsupported(t, document)
+		requireRequestUriUnsupported(t, fixture.metadata(t))
 
 		*enabled = false
 		document = fixture.discovery(t)
 		for _, key := range keys {
 			require.False(t, gjson.Get(document, key).Exists(), "%s present: %s", key, document)
 		}
+		requireRequestUriUnsupported(t, document)
+		requireRequestUriUnsupported(t, fixture.metadata(t))
 	})
 
 	t.Run("with request_uri enabled", func(t *testing.T) {
@@ -524,11 +547,12 @@ func TestAuthorizeEndpointSwitchDiscovery(t *testing.T) {
 		enabled := &fixture.Options.Endpoints.EnableAuthorizeEndpoint
 
 		document := fixture.discovery(t)
-		require.True(t, gjson.Get(document, "request_uri_parameter_supported").Exists(), "discovery: %s", document)
+		require.Equal(t, gjson.True, gjson.Get(document, "request_uri_parameter_supported").Type, "discovery: %s", document)
 		for _, key := range keys {
 			require.True(t, gjson.Get(document, key).Exists(), "%s missing: %s", key, document)
 		}
 
+		// authorize off with the JWT request URI on leaves the key out.
 		*enabled = false
 		document = fixture.discovery(t)
 		require.False(t, gjson.Get(document, "request_uri_parameter_supported").Exists(), "discovery: %s", document)
@@ -731,12 +755,15 @@ func TestEndpointSwitchSwitchedOffCustomEndpointEntryIsNotAdvertised(t *testing.
 
 // With an endpoint switched off, a host's custom entries under the capability
 // keys that the generator writes only while the endpoint is on are not
-// advertised either.
+// advertised either, except request_uri_parameter_supported, which is
+// advertised false while the JWT request URI is off.
 func TestEndpointSwitchSwitchedOffCustomCapabilityEntriesAreNotAdvertised(t *testing.T) {
 	for name, tt := range map[string]struct {
 		setup   func(options *config_options.WicketOptions)
 		toggle  func(endpoints *config_options.EndpointsOptions)
 		entries map[string]any
+		// falseKeys are advertised false rather than withdrawn.
+		falseKeys []string
 	}{
 		"authorize": {
 			setup: func(options *config_options.WicketOptions) { options.Endpoints.EnableJwtRequestUri = true },
@@ -757,6 +784,7 @@ func TestEndpointSwitchSwitchedOffCustomCapabilityEntriesAreNotAdvertised(t *tes
 			entries: map[string]any{
 				"request_uri_parameter_supported": true,
 			},
+			falseKeys: []string{"request_uri_parameter_supported"},
 		},
 		"backchannel authentication": {
 			toggle: func(endpoints *config_options.EndpointsOptions) {
@@ -792,21 +820,30 @@ func TestEndpointSwitchSwitchedOffCustomCapabilityEntriesAreNotAdvertised(t *tes
 				require.True(t, gjson.Get(document, key).Exists(), "%s missing: %s", key, document)
 			}
 
-			// Switch off, without custom entries: the keys are absent.
-			tt.toggle(fixture.Options.Endpoints)
-			document = fixture.discovery(t)
-			for key := range tt.entries {
-				require.False(t, gjson.Get(document, key).Exists(), "%s present: %s", key, document)
+			requireSwitchedOff := func(document string) {
+				t.Helper()
+				for key := range tt.entries {
+					if slices.Contains(tt.falseKeys, key) {
+						value := gjson.Get(document, key)
+						require.True(t, value.Exists(), "%s missing: %s", key, document)
+						require.Equal(t, gjson.False, value.Type, "%s: %s", key, document)
+						continue
+					}
+					require.False(t, gjson.Get(document, key).Exists(), "%s present: %s", key, document)
+				}
 			}
 
-			// Switch off, with custom entries: the keys stay absent.
+			// Switch off, without custom entries: the keys are absent (or false).
+			tt.toggle(fixture.Options.Endpoints)
+			requireSwitchedOff(fixture.discovery(t))
+
+			// Switch off, with custom entries: the keys stay absent (or false), in
+			// both documents.
 			for key, value := range tt.entries {
 				fixture.Options.Discovery.CustomEntries[key] = value
 			}
-			document = fixture.discovery(t)
-			for key := range tt.entries {
-				require.False(t, gjson.Get(document, key).Exists(), "%s present: %s", key, document)
-			}
+			requireSwitchedOff(fixture.discovery(t))
+			requireSwitchedOff(fixture.metadata(t))
 		})
 	}
 }

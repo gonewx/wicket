@@ -827,23 +827,74 @@ func TestFilterDiscoveryAdvertisementWithdrawsSwitchedOffEndpoints(t *testing.T)
 		})
 	}
 
-	t.Run("jwt request uri off withdraws a custom request_uri_parameter_supported", func(t *testing.T) {
+	// OpenID Connect Discovery 1.0 section 3 reads an omitted
+	// request_uri_parameter_supported as true, so the JWT request URI switch
+	// writes false rather than withdrawing the key.
+	for _, tc := range []struct {
+		name      string
+		authorize bool
+		jwtUri    bool
+		custom    bool
+		want      any // nil: the key is absent
+	}{
+		{name: "default", authorize: true, want: false},
+		{name: "jwt request uri off overrides a custom true", authorize: true, custom: true, want: false},
+		{name: "jwt request uri on keeps the generated true", authorize: true, jwtUri: true, want: true},
+		{name: "authorize and jwt request uri off", want: false},
+		{name: "authorize off and jwt request uri on", jwtUri: true},
+	} {
+		t.Run("request_uri_parameter_supported "+tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			options := config_options.NewWicketOptions()
+			options.Endpoints.EnableAuthorizeEndpoint = tc.authorize
+			options.Endpoints.EnableJwtRequestUri = tc.jwtUri
+			if tc.custom {
+				options.Discovery.CustomEntries = map[string]any{wicket.DiscoveryRequestUriParameterSupported: true}
+			}
+			document := generatedDocument(false)
+			document[wicket.DiscoveryRequestParameterSupported] = true
+			if !tc.authorize {
+				delete(document, wicket.DiscoveryAuthorizationEndpoint)
+				delete(document, wicket.DiscoveryRequestParameterSupported)
+			}
+			// the generator writes true only while both switches are on; a
+			// custom entry lands while it does not
+			if (tc.authorize && tc.jwtUri) || tc.custom {
+				document[wicket.DiscoveryRequestUriParameterSupported] = true
+			}
+
+			filterDiscoveryAdvertisement(document, advertisementBaseUrl, options, assembly(), quietLogger())
+
+			got, ok := document[wicket.DiscoveryRequestUriParameterSupported]
+			if tc.want == nil {
+				if ok {
+					t.Errorf("%s = %v, want it absent", wicket.DiscoveryRequestUriParameterSupported, got)
+				}
+			} else if !ok || got != tc.want {
+				t.Errorf("%s = %v (present %v), want %v", wicket.DiscoveryRequestUriParameterSupported, got, ok, tc.want)
+			}
+			if _, ok := document[wicket.DiscoveryAuthorizationEndpoint]; ok != tc.authorize {
+				t.Errorf("%s present = %v, want %v", wicket.DiscoveryAuthorizationEndpoint, ok, tc.authorize)
+			}
+			if _, ok := document[wicket.DiscoveryRequestParameterSupported]; ok != tc.authorize {
+				t.Errorf("%s present = %v, want %v", wicket.DiscoveryRequestParameterSupported, ok, tc.authorize)
+			}
+		})
+	}
+
+	t.Run("nil endpoints options skip the switch rule", func(t *testing.T) {
 		t.Parallel()
 
 		options := config_options.NewWicketOptions()
-		options.Endpoints.EnableJwtRequestUri = false
-		options.Discovery.CustomEntries = map[string]any{wicket.DiscoveryRequestUriParameterSupported: true}
+		options.Endpoints = nil
 		document := generatedDocument(false)
-		document[wicket.DiscoveryRequestParameterSupported] = true
 		document[wicket.DiscoveryRequestUriParameterSupported] = true
 
 		filterDiscoveryAdvertisement(document, advertisementBaseUrl, options, assembly(), quietLogger())
 
-		if got, ok := document[wicket.DiscoveryRequestUriParameterSupported]; ok {
-			t.Errorf("%s = %v, want it withdrawn", wicket.DiscoveryRequestUriParameterSupported, got)
-		}
-		if _, ok := document[wicket.DiscoveryRequestParameterSupported]; !ok {
-			t.Errorf("%s missing, want it kept while authorize is on", wicket.DiscoveryRequestParameterSupported)
+		if got, ok := document[wicket.DiscoveryRequestUriParameterSupported]; !ok || got != true {
+			t.Errorf("%s = %v (present %v), want the seeded true", wicket.DiscoveryRequestUriParameterSupported, got, ok)
 		}
 	})
 }

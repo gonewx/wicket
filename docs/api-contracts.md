@@ -40,7 +40,7 @@ Wicket 实现标准 OIDC/OAuth 2.0 协议端点，通过 `hosting.EndpointRouter
 | `EnableEndSessionEndpoint` | End Session 与 End Session Callback |
 | `EnableCheckSessionEndpoint` | Check Session |
 
-- **检查顺序有两种，并存**。Authorize、Authorize Callback、Token、Introspection、CIBA、Revocation、Device Authorization 先检查开关：关闭时对任何请求（不论方法、内容类型、凭据）都返回 404，且不读取请求。Discovery、Discovery JWKS、UserInfo、End Session、End Session Callback、Check Session 先检查请求方法：不允许的方法仍返回 405，End Session 对 POST 还先检查内容类型（415）与表单解析（400）。
+- **检查顺序有两种，并存**。Authorize、Authorize Callback、Token、Introspection、CIBA、Revocation、Device Authorization 先检查开关：关闭时对任何请求（不论方法、内容类型、凭据）都返回 404，且不读取请求。Discovery、Discovery JWKS、Authorization Server Metadata、UserInfo、End Session、End Session Callback、Check Session 先检查请求方法：不允许的方法仍返回 405，End Session 对 POST 还先检查内容类型（415）与表单解析（400）；其中 Authorization Server Metadata 检查的开关是 `EnableDiscoveryEndpoint`。PAR 不属于这两种：它不受 `Endpoints.Enable*` 控制，handler 不做开关检查（是否路由只取决于 `EnablePushedAuthorizationRequests`，见下文 PAR 一段）。
 - **方法与内容类型**。Token 与 CIBA 在开关之后、读取请求之前检查：非 POST → 405，非 `application/x-www-form-urlencoded` → 415（此前两者都进入解析与客户端认证并答 400）；这两项检查不依赖 options，以已标 Deprecated 的构造函数直接构造的 handler 同样执行；405/415 时不调用客户端认证、DPoP、请求校验或令牌签发。
 - **405 带 `Allow`**（RFC 9110 §15.5.6）。所有端点的 405 响应都带 `Allow` 头列出该端点允许的方法：只允许 GET 的端点（Discovery、Discovery JWKS、Authorization Server Metadata、Authorize Callback、End Session Callback、Check Session）为 `GET`，只允许 POST 的端点（Token、CIBA、Introspection、Revocation、Device Authorization、PAR）为 `POST`，UserInfo 与 End Session 为 `GET, POST`；DCR 端点的 `Allow` 见下文 DCR 一节。开关关闭答 404 时不带 `Allow`。Authorize 端点没有 405：非 GET 的非表单请求答 415。
 - **被关闭的端点由 wicket 回答 404**，请求不会交给宿主的下一个 handler；宿主不能靠关闭开关让自己的 handler 接管同一路径。
@@ -50,7 +50,7 @@ Wicket 实现标准 OIDC/OAuth 2.0 协议端点，通过 `hosting.EndpointRouter
 
 > 常量中还定义了 mTLS 路径（`/connect/mtls/*`），但这些端点**尚未提供**：没有注册路由，discovery 也不宣告。端点注册随 handler 落地逐步启用，届时 discovery 自动恢复对应宣告。
 
-PAR 端点不受 `Endpoints.Enable*` 控制（`EndpointsOptions` 没有它的开关）：唯一开关是 `ServerConfig.EnablePushedAuthorizationRequests`。未启用时 `/connect/pushedauthorization` 与 mTLS 别名 `/connect/mtls/pushedauthorization` 的路由不产出 handler，请求落到宿主的下一个 handler（通常 404）；mTLS 别名另需 `EnableClientCertificateAuthentication`。
+PAR 端点不受 `Endpoints.Enable*` 控制（`EndpointsOptions` 没有它的开关）：唯一开关是 `ServerConfig.EnablePushedAuthorizationRequests`。未启用时 `/connect/pushedauthorization` 与 mTLS 别名 `/connect/mtls/pushedauthorization` 的路由不产出 handler，请求落到宿主的下一个 handler（通常 404）；mTLS 别名另需 `EnableClientCertificateAuthentication`。`EnableAuthorizeEndpoint` 关闭时 PAR 端点照常应答，但 discovery 不宣告 `pushed_authorization_request_endpoint`、`require_pushed_authorization_requests` 与 PAR 的 mTLS 别名（推送的请求无处继续）。
 
 DCR 端点同样不受 `Endpoints.Enable*` 控制：唯一开关是 `ServerConfig` 上的启用声明，由 `clientregistration.Enable` 写入。未启用时 `/connect/register` 的路由不产出 handler，请求落到宿主的下一个 handler（通常 404）。
 
@@ -137,7 +137,7 @@ cfg.Freeze()
 |------|------|------|
 | `RequestUriLifetime` | 60s | 入口有效期，即推送响应的 `expires_in`；首次访问 authorize 时判定 |
 | `InteractionGracePeriod` | 10min | 交互往返宽限：入口有效期内进入 authorize 的请求，登录 / 同意往返可延续到 入口有效期 + 宽限 |
-| `RequireForAllClients` | false | 全局强制 PAR：所有 client 只能经 PAR `request_uri` 访问 authorize；discovery 宣告 `require_pushed_authorization_requests: true` |
+| `RequireForAllClients` | false | 全局强制 PAR：所有 client 只能经 PAR `request_uri` 访问 authorize；discovery 宣告 `require_pushed_authorization_requests: true`（`EnableAuthorizeEndpoint` 关闭时 PAR 两键都不宣告） |
 | `Clock` | 容器的 `services.SystemClock` | 判定时限用的时钟 |
 
 零值时长取默认值。
@@ -845,16 +845,16 @@ RAT 轮换；`client_secret` 过期（恒为 0）；软件声明；`tos_uri`、`
 | `introspection_signing_alg_values_supported` | 仅由 handler 写入：装配声明了签名内省响应（组合根总是声明），settle 后文档的 `introspection_endpoint` 是本服务 base URL 下的 `connect/introspect` 路由（路径不区分大小写），且 `KeyMaterialService.GetAllSigningCredentials` 至少有一个凭据时，写入全部凭据算法（去重，保持首次出现顺序，与 `id_token_signing_alg_values_supported` 同源）；否则不宣告。宿主同名自定义条目被删除并记录告警。读取凭据失败时 discovery 请求返回错误（中间件既有 5xx） |
 | `tls_client_auth` / `self_signed_tls_client_auth` | 逐个判定：该方法在已注册解析器的 `GetAvailableAuthenticationMethods()` 中 |
 | `tls_client_certificate_bound_access_tokens`、`mtls_endpoint_aliases` | 至少注册了一种 tls 类客户端认证解析器。alias 条目逐条判定：对应主端点仍被宣告，且路径形态（未配置 `MutualTls.DomainName`）的 alias 路径已注册为端点路由（配置了 `DomainName` 的 domain / sub-domain 形态位于其他主机，只看主端点）；删空后整个键移除 |
-| `pushed_authorization_request_endpoint` / `require_pushed_authorization_requests` | 仅由 handler 写入：PAR 已启用且其路由已注册时写入端点 URL 与是否全局强制；否则两键一律移除（宿主同名自定义条目同样被移除）。`mtls_endpoint_aliases` 已宣告且 mTLS 别名路由已注册时追加 PAR 别名（路径形态 `connect/mtls/pushedauthorization`，或按 `MutualTls.DomainName` 的 domain / sub-domain 形态） |
+| `pushed_authorization_request_endpoint` / `require_pushed_authorization_requests` | 仅由 handler 写入：PAR 已启用、其路由已注册且 `EnableAuthorizeEndpoint` 打开时写入端点 URL 与是否全局强制；否则两键一律移除（宿主同名自定义条目同样被移除），PAR 的 mTLS 别名也一并移除。authorize 关闭时推送的请求无处继续，故不宣告 PAR，但 PAR 端点本身照常应答。`mtls_endpoint_aliases` 已宣告且 mTLS 别名路由已注册时追加 PAR 别名（路径形态 `connect/mtls/pushedauthorization`，或按 `MutualTls.DomainName` 的 domain / sub-domain 形态） |
 | `registration_endpoint` | 动态客户端注册已启用（`clientregistration.Enable`）且其路由已注册时，由 handler 写入 `{base URL}/connect/register`，覆盖宿主同名自定义条目；未启用时不动该键，宿主自定义条目原样保留 |
 | `prompt_values_supported` | 仅由 handler 写入：装配声明了账户创建页（`ServerConfig.SetAccountCreationUrl`）且 settle 后文档含 `authorization_endpoint` 时写入 `none`、`login`、`consent`、`select_account`、`create`；否则不宣告。宿主同名自定义条目被删除并记录告警。见「账户创建（`prompt=create`）」 |
 
-开关 → 键（开关关闭时撤下这些键，含宿主经 `Discovery.CustomEntries` 写入的同名值，不论值的形状）：
+开关 → 键（开关关闭时撤下这些键，含宿主经 `Discovery.CustomEntries` 写入的同名值，不论值的形状；唯一例外是 `request_uri_parameter_supported`，见 `EnableJwtRequestUri` 行）：
 
-| 开关 | 撤下的键 |
+| 开关 | 撤下的键（或写入的值） |
 |------|----------|
 | `EnableAuthorizeEndpoint` | `authorization_endpoint`、`request_parameter_supported`、`request_object_signing_alg_values_supported`、`request_uri_parameter_supported` |
-| `EnableJwtRequestUri` | `request_uri_parameter_supported` |
+| `EnableJwtRequestUri` | `request_uri_parameter_supported`：撤下后写入 `false`（不论宿主同名自定义值）。OpenID Connect Discovery 1.0 §3 规定该键省略时默认为 `true`，所以关闭时显式宣告 `false`。`EnableAuthorizeEndpoint` 关闭而 `EnableJwtRequestUri` 打开时该键缺省（随 authorize 行撤下）。该键只描述按引用取 request object 的 `request_uri`；PAR 签发的 `urn:ietf:params:oauth:request_uri:` 不受它影响，`false` 时照常可用 |
 | `EnableTokenEndpoint` | `token_endpoint` |
 | `EnableUserInfoEndpoint` | `userinfo_endpoint` |
 | `EnableCheckSessionEndpoint` | `check_session_iframe` |
@@ -866,7 +866,7 @@ RAT 轮换；`client_secret` 过期（恒为 0）；软件声明；`tos_uri`、`
 
 任一开关撤下的端点键若在 `mtls_endpoint_aliases` 中有别名（`token_endpoint`、`revocation_endpoint`、`introspection_endpoint`、`device_authorization_endpoint`），该别名随主端点一并去掉，删空后整个键移除。
 
-所有协议路由无论开关都会注册，开关关闭的端点返回 404（UserInfo、End Session、Check Session 先检查请求方法，见上文"端点列表"之后关于检查顺序的说明）；因此开关关闭时，上表的键一律不宣告：既包括指回本服务路由的同名自定义值（`~/` 相对路径或本服务绝对 URL），也包括指向外部主机的绝对 URL，以及依附该端点的能力键的同名自定义值。开关关闭表示本服务不提供该能力，宿主若要宣告外部服务，请用 generator 从不写入的键名。`grant_types_supported` 中的 `device_code` 与 `urn:openid:params:grant-type:ciba` 按上表规则随对应端点键消失，宿主以 `ShowGrantTypes=false` 并在同名自定义条目中写入的列表同样逐项判定，其余值保留。令牌撤销端点与设备授权端点已注册，`revocation_endpoint`、`device_authorization_endpoint` 以及 `grant_types_supported` 中的 `device_code` 在默认装配下照常输出。authorize 或 token 端点关闭后，`response_types_supported`、`response_modes_supported`、`grant_types_supported`（除上述两个值）、`token_endpoint_auth_methods_supported` 等仍照常输出。`frontchannel_logout_supported` / `frontchannel_logout_session_supported` 只在 end-session 端点开启且 server-side sessions 开启时宣告；front-channel 通知地址只按经会话存储核对后的登出上下文生成（见下文"Back-Channel Logout 发送"中的 front-channel 一段）。宿主通过 `Discovery.CustomEntries` 添加的条目不参与过滤，但键名与生成键相同的除外。生成键指 generator 会写入文档的键，其中多数按开关写入：开关打开时 generator 丢弃同名自定义值；开关关闭时 generator 不写该键，同名自定义值会进入生成结果，随即被开关规则撤下。这些键下的值一律按上表过滤（列表值无论是 `[]string` 还是从配置解码出的 `[]any` 都逐项判定）。被过滤撤下的能力，宿主无法借生成键名重新宣告：就端点而言，路径未注册为端点路由时，同名自定义值若指向本服务 base URL 下的该路径（包括宿主在 wicket 端点路由之外自行提供的路径），或不是绝对 URL，照样被撤下，即使自定义值与生成值相同。宿主自有的能力请用 generator 从不写入的键名宣告（例如未启用动态客户端注册时的 `registration_endpoint`），这类键只可能来自宿主，原样保留。
+所有协议路由无论开关都会注册，开关关闭的端点返回 404（UserInfo、End Session、Check Session 先检查请求方法，见上文"端点列表"之后关于检查顺序的说明）；因此开关关闭时，上表的键一律不宣告（`request_uri_parameter_supported` 例外，`EnableJwtRequestUri` 关闭时宣告为 `false`）：既包括指回本服务路由的同名自定义值（`~/` 相对路径或本服务绝对 URL），也包括指向外部主机的绝对 URL，以及依附该端点的能力键的同名自定义值。开关关闭表示本服务不提供该能力，宿主若要宣告外部服务，请用 generator 从不写入的键名。`grant_types_supported` 中的 `device_code` 与 `urn:openid:params:grant-type:ciba` 按上表规则随对应端点键消失，宿主以 `ShowGrantTypes=false` 并在同名自定义条目中写入的列表同样逐项判定，其余值保留。令牌撤销端点与设备授权端点已注册，`revocation_endpoint`、`device_authorization_endpoint` 以及 `grant_types_supported` 中的 `device_code` 在默认装配下照常输出。authorize 或 token 端点关闭后，`response_types_supported`、`response_modes_supported`、`grant_types_supported`（除上述两个值）、`token_endpoint_auth_methods_supported` 等仍照常输出。`frontchannel_logout_supported` / `frontchannel_logout_session_supported` 只在 end-session 端点开启且 server-side sessions 开启时宣告；front-channel 通知地址只按经会话存储核对后的登出上下文生成（见下文"Back-Channel Logout 发送"中的 front-channel 一段）。宿主通过 `Discovery.CustomEntries` 添加的条目不参与过滤，但键名与生成键相同的除外。生成键指 generator 会写入文档的键，其中多数按开关写入：开关打开时 generator 丢弃同名自定义值；开关关闭时 generator 不写该键，同名自定义值会进入生成结果，随即被开关规则撤下。这些键下的值一律按上表过滤（列表值无论是 `[]string` 还是从配置解码出的 `[]any` 都逐项判定）。被过滤撤下的能力，宿主无法借生成键名重新宣告：就端点而言，路径未注册为端点路由时，同名自定义值若指向本服务 base URL 下的该路径（包括宿主在 wicket 端点路由之外自行提供的路径），或不是绝对 URL，照样被撤下，即使自定义值与生成值相同。宿主自有的能力请用 generator 从不写入的键名宣告（例如未启用动态客户端注册时的 `registration_endpoint`），这类键只可能来自宿主，原样保留。
 
 `MutualTls.Enabled=true` 且有任何 mTLS 相关值（上表最后两行）被移除时，每生成一次文档记一条 `slog` Warn。
 

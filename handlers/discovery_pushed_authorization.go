@@ -31,14 +31,18 @@ func (h *DiscoveryHandler) ServePushedAuthorization(required bool) {
 
 // settlePushedAuthorizationAdvertisement writes the pushed authorization
 // entries of the filtered document. While pushed authorization is not served,
-// or its route is not registered, neither entry is advertised, whatever the
-// custom entries say. Otherwise the endpoint URL and the requirement flag are
-// written, and the mutual TLS alias is added to an advertised aliases entry
-// when its route is registered.
+// its route is not registered, or the authorize endpoint is switched off (a
+// pushed request could not be continued at the authorize endpoint), neither
+// entry nor the mutual TLS alias is advertised, whatever the custom entries
+// say; the pushed authorization endpoint itself keeps answering. Nil options
+// or nil Endpoints options do not withdraw anything. Otherwise the endpoint
+// URL and the requirement flag are written, and the mutual TLS alias is added
+// to an advertised aliases entry when its route is registered.
 func settlePushedAuthorizationAdvertisement(document map[string]any, baseUrl string, options *config_options.WicketOptions, assembly discoveryAssembly, declared discoveryPushedAuthorization) {
 	baseUrl = utils.RemoveTrailingSlash(baseUrl)
 	endpointPath := utils.EnsureLeadingSlash(wicket.ProtocolRoutePathsPushedAuthorization)
-	if !declared.served || !assembly.hasEndpointPath(endpointPath) {
+	authorizeOff := options != nil && options.Endpoints != nil && !options.Endpoints.EnableAuthorizeEndpoint
+	if !declared.served || !assembly.hasEndpointPath(endpointPath) || authorizeOff {
 		delete(document, wicket.DiscoveryPushedAuthorizationRequestEndpoint)
 		delete(document, wicket.DiscoveryRequirePushedAuthorizationRequests)
 		removePushedAuthorizationAlias(document)
