@@ -247,6 +247,13 @@ func TestDiscoveryAdvertisementMatchesTheAssembly(t *testing.T) {
 			if assembly.customEntries != nil {
 				t.Run("switched-off custom entries are not advertised", func(t *testing.T) {
 					for key := range assembly.customEntries(pipeline.TestServer.URL) {
+						if key == wicket.DiscoveryRequestUriParameterSupported && !pipeline.Options.Endpoints.EnableJwtRequestUri {
+							// an omitted key means true, so it is written false
+							// whatever the custom entry says
+							require.Equalf(t, false, configuration[key], "%s in the openid configuration", key)
+							require.Equalf(t, false, metadata[key], "%s in the authorization server metadata", key)
+							continue
+						}
 						require.NotContainsf(t, configuration, key, "%s advertised in the openid configuration", key)
 						require.NotContainsf(t, metadata, key, "%s advertised in the authorization server metadata", key)
 					}
@@ -316,7 +323,8 @@ type guardAssembly struct {
 	declare func(*integration_common.WicketPipeline)
 	// customEntries, when set, returns host custom discovery entries added
 	// after configure, given the test server URL; none of their keys may be
-	// advertised.
+	// advertised, except request_uri_parameter_supported, which is advertised
+	// false while EnableJwtRequestUri is off.
 	customEntries func(baseUrl string) map[string]any
 }
 
