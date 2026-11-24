@@ -21,14 +21,20 @@ Wicket 作为中间件嵌入宿主 HTTP 应用，提供 OIDC/OAuth 2.0 协议端
 ## 快速开始
 
 ```go
-root := di.NewRoot()
+root, err := di.NewRoot()
+if err != nil {
+    return err
+}
 defer root.Close()
 
 cfg := godi.GetRequired[*di.ServerConfig](root)
 cfg.SetClients(...)
 cfg.SetSigningCredentialStores(...)
 
-srv := server.NewServer(root)
+srv, err := server.DefaultServer(root)
+if err != nil {
+    return err
+}
 mux := http.NewServeMux()
 mux.Handle("/", srv.UseWicket()(yourAppHandler))
 http.ListenAndServe(":8080", mux)

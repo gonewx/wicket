@@ -124,12 +124,14 @@ GitHub Actions（`.github/workflows/ci.yml`）在每次 push 与 pull request �
 
 ### 打 tag 前核对清单
 
+第 4–6 项的 go 命令一律加 `GOWORK=off` 前缀：主检出可能存在 `go.work`（`use ( . ../godi )`），不加时 `go build`/`go test` 会把 `github.com/gonewx/godi` 解析到本地 `../godi`，而非 `go.mod` 锁定的版本，核对的就不是将要发布的依赖组合。（外层 `go generate ./...` 加载包时同样读取 `go.work`，故第 4 项也统一加前缀；`di/root.go` 的 `//go:generate` 指令内自带的 `GOWORK=off` 只作用于生成器本身。）
+
 1. **锁定待打 tag 的提交：** 该提交即 `origin/main` 的当前提交——`git fetch origin` 后 `git rev-parse HEAD` 等于 `git rev-parse origin/main`，且该提交的 CI 已绿。以下各项均在该提交上执行，核对通过后直接在其上打 tag；核对期间若出现新提交，须从本项重来。
 2. **工作树干净：** `git status --porcelain` 为空。
 3. **CHANGELOG 已定版：** `CHANGELOG.md` 的 `[Unreleased]` 已改为 `[X.Y.Z] - 日期` 条目（含底部链接 `[X.Y.Z]: https://github.com/gonewx/wicket/releases/tag/vX.Y.Z`），并已随该提交合入。
-4. **生成零漂移：** 执行 `mise exec -- go generate ./...` 后 `git status --porcelain` 仍为空（同「提交前门禁」的漂移门禁）。生成器必须是 `go.mod` 中 `tool github.com/gonewx/godi/cmd/godi-gen` 指令锁定的版本——`di/root.go` 的 `//go:generate` 经 `go tool godi-gen` 调用即为该版本；不得改用 PATH 上另行安装的 godi-gen 手工生成，否则会以漂移产物发布。
-5. **构建与测试全绿：** `mise exec -- go build ./...`、`mise exec -- go test ./...`、`mise exec -- go test -tags=integration ./...`（带 `//go:build integration` 的集成测试不在 `go test ./...` 与 CI 中运行）；工具链变更后的首轮验证遵守「缓存纪律」。
-6. **血缘门禁：** 在发布窗口本地执行 `mise exec -- go test ./tests/e2e/...`（前提与干净 worktree 做法见「持续集成」）。
+4. **生成零漂移：** 执行 `GOWORK=off mise exec -- go generate ./...` 后 `git status --porcelain` 仍为空（同「提交前门禁」的漂移门禁）。生成器必须是 `go.mod` 中 `tool github.com/gonewx/godi/cmd/godi-gen` 指令锁定的版本——`di/root.go` 的 `//go:generate` 经 `go tool godi-gen` 调用即为该版本；不得改用 PATH 上另行安装的 godi-gen 手工生成，否则会以漂移产物发布。
+5. **构建与测试全绿：** `GOWORK=off mise exec -- go build ./...`、`GOWORK=off mise exec -- go test ./...`、`GOWORK=off mise exec -- go test -tags=integration ./...`（带 `//go:build integration` 的集成测试不在 `go test ./...` 与 CI 中运行）；工具链变更后的首轮验证遵守「缓存纪律」。
+6. **血缘门禁：** 在发布窗口本地执行 `GOWORK=off mise exec -- go test ./tests/e2e/...`（前提与干净 worktree 做法见「持续集成」）。
 
 ### 打 tag
 
