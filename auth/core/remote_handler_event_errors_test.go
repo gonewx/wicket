@@ -147,6 +147,14 @@ func customRedirect(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/custom", http.StatusFound)
 }
 
+// setTicketResult returns a TicketReceived event that only sets the result.
+func setTicketResult(result *auth.HandleRequestResult) func(*authevents.TicketReceivedContext[*RemoteOptions]) error {
+	return func(ctx *authevents.TicketReceivedContext[*RemoteOptions]) error {
+		ctx.Result = result
+		return nil
+	}
+}
+
 // TestRemoteEventErrors covers the remote event error matrix. Each row is
 // driven twice: through a real server and the authentication middleware, to
 // assert what the client receives (status, Location, a single WriteHeader,
@@ -296,6 +304,96 @@ func TestRemoteEventErrors(t *testing.T) {
 			wantHandled: true, wantStatus: http.StatusForbidden, wantBody: "account is disabled\n",
 			wantWarn:        "The TicketReceived event wrote a response without marking the result Handled",
 			wantWarnFailure: authevents.ErrFailWithoutError,
+		},
+		"TicketReceived nil failure result without a response": {
+			onTicketReceived: setTicketResult(auth.HandleRequestFail(nil, nil)),
+			wantHandled:      false, wantErrIs: wicket.InvalidOperationException, wantErrText: "An error was returned from the TicketReceived event. The result is not Handled or Skipped and carries neither a failure nor a ticket",
+			wantStatus: http.StatusInternalServerError, wantBody: "External login failed.\n",
+		},
+		"TicketReceived nil failure result without a response and an ExternalFailurePath": {
+			failurePath:      "/account/external-failure",
+			onTicketReceived: setTicketResult(auth.HandleRequestFail(nil, nil)),
+			wantHandled:      false, wantErrIs: wicket.InvalidOperationException, wantErrText: "An error was returned from the TicketReceived event. The result is not Handled or Skipped and carries neither a failure nor a ticket",
+			wantStatus: http.StatusFound, wantLocation: "/account/external-failure?error=" + auth.ExternalLoginFailedError,
+		},
+		"TicketReceived response with a nil failure result": {
+			onTicketReceived: func(ctx *authevents.TicketReceivedContext[*RemoteOptions]) error {
+				http.Error(ctx.Response, "account is disabled", http.StatusForbidden)
+				ctx.Result = auth.HandleRequestFail(nil, nil)
+				return nil
+			},
+			wantHandled: true, wantStatus: http.StatusForbidden, wantBody: "account is disabled\n",
+			wantWarn: "The TicketReceived event wrote a response without marking the result Handled",
+		},
+		"TicketReceived empty result without a response": {
+			onTicketReceived: setTicketResult(&auth.HandleRequestResult{}),
+			wantHandled:      false, wantErrIs: wicket.InvalidOperationException, wantErrText: "An error was returned from the TicketReceived event. The result is not Handled or Skipped and carries neither a failure nor a ticket",
+			wantStatus: http.StatusInternalServerError, wantBody: "External login failed.\n",
+		},
+		"TicketReceived empty result without a response and an ExternalFailurePath": {
+			failurePath:      "/account/external-failure",
+			onTicketReceived: setTicketResult(&auth.HandleRequestResult{}),
+			wantHandled:      false, wantErrIs: wicket.InvalidOperationException, wantErrText: "An error was returned from the TicketReceived event. The result is not Handled or Skipped and carries neither a failure nor a ticket",
+			wantStatus: http.StatusFound, wantLocation: "/account/external-failure?error=" + auth.ExternalLoginFailedError,
+		},
+		"TicketReceived response with an empty result": {
+			onTicketReceived: func(ctx *authevents.TicketReceivedContext[*RemoteOptions]) error {
+				http.Error(ctx.Response, "account is disabled", http.StatusForbidden)
+				ctx.Result = &auth.HandleRequestResult{}
+				return nil
+			},
+			wantHandled: true, wantStatus: http.StatusForbidden, wantBody: "account is disabled\n",
+			wantWarn: "The TicketReceived event wrote a response without marking the result Handled",
+		},
+		"TicketReceived no result without a response": {
+			onTicketReceived: setTicketResult(auth.HandleRequestNoResult()),
+			wantHandled:      false, wantErrIs: wicket.InvalidOperationException, wantErrText: "An error was returned from the TicketReceived event. The result is not Handled or Skipped and carries neither a failure nor a ticket",
+			wantStatus: http.StatusInternalServerError, wantBody: "External login failed.\n",
+		},
+		"TicketReceived no result without a response and an ExternalFailurePath": {
+			failurePath:      "/account/external-failure",
+			onTicketReceived: setTicketResult(auth.HandleRequestNoResult()),
+			wantHandled:      false, wantErrIs: wicket.InvalidOperationException, wantErrText: "An error was returned from the TicketReceived event. The result is not Handled or Skipped and carries neither a failure nor a ticket",
+			wantStatus: http.StatusFound, wantLocation: "/account/external-failure?error=" + auth.ExternalLoginFailedError,
+		},
+		"TicketReceived response with a no result": {
+			onTicketReceived: func(ctx *authevents.TicketReceivedContext[*RemoteOptions]) error {
+				http.Error(ctx.Response, "account is disabled", http.StatusForbidden)
+				ctx.Result = auth.HandleRequestNoResult()
+				return nil
+			},
+			wantHandled: true, wantStatus: http.StatusForbidden, wantBody: "account is disabled\n",
+			wantWarn: "The TicketReceived event wrote a response without marking the result Handled",
+		},
+		"TicketReceived bare Handled result": {
+			onTicketReceived: func(ctx *authevents.TicketReceivedContext[*RemoteOptions]) error {
+				http.Error(ctx.Response, "account is disabled", http.StatusForbidden)
+				ctx.Result = &auth.HandleRequestResult{Handled: true}
+				return nil
+			},
+			wantHandled: true, wantStatus: http.StatusForbidden, wantBody: "account is disabled\n",
+		},
+		"TicketReceived bare Skipped result without a response": {
+			onTicketReceived: setTicketResult(&auth.HandleRequestResult{Skipped: true}),
+			wantHandled:      false, wantStatus: http.StatusAccepted, wantNext: true,
+		},
+		"TicketReceived response with a bare Skipped result": {
+			onTicketReceived: func(ctx *authevents.TicketReceivedContext[*RemoteOptions]) error {
+				http.Error(ctx.Response, "account is disabled", http.StatusForbidden)
+				ctx.Result = &auth.HandleRequestResult{Skipped: true}
+				return nil
+			},
+			wantHandled: true, wantStatus: http.StatusForbidden, wantBody: "account is disabled\n",
+			wantWarn: "The TicketReceived event wrote a response without marking the result Handled",
+		},
+		"TicketReceived failure result without a response": {
+			onTicketReceived: setTicketResult(auth.HandleRequestFail(errEvent, nil)),
+			wantHandled:      false, wantErrIs: errEvent, wantErrText: "An error was returned from the TicketReceived event.",
+			wantStatus: http.StatusInternalServerError, wantBody: "External login failed.\n",
+		},
+		"TicketReceived ticket result signs in and redirects": {
+			onTicketReceived: setTicketResult(auth.HandleRequestSuccess(auth.NewTicket(claims.NewClaimsPrincipal(), "ext", auth.NewProperties()))),
+			wantHandled:      true, wantStatus: http.StatusFound, wantLocation: "/home", wantSignIns: 1,
 		},
 		"AccessDenied error bypasses a skipping RemoteFailure": {
 			accessDenied: true,

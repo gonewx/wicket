@@ -225,8 +225,8 @@ func (h *RemoteHandler[T]) HandleRequest() (bool, error) {
 		// The step or the event wrote a response and the result is not Handled:
 		// the response is final, so neither sign in nor redirect over it.
 		attrs := []any{slog.String("scheme", h.Scheme.Name)}
-		if ticketContext.Result != nil && ticketContext.Result.Failure != nil {
-			attrs = append(attrs, slog.String("failure", ticketContext.Result.Failure.Error()))
+		if result := ticketContext.Result; result != nil && result.Result != nil && result.Failure != nil {
+			attrs = append(attrs, slog.String("failure", result.Failure.Error()))
 		}
 		if authTracker.committed {
 			h.Logger.Warn("The remote authenticate step wrote a response before returning success; not signing in and treating the request as handled.", attrs...)
@@ -245,8 +245,14 @@ func (h *RemoteHandler[T]) HandleRequest() (bool, error) {
 				h.Logger.Debug("The SigningIn event returned Skipped.")
 				return false, nil
 			} else {
-				if ticketContext.Result.Failure != nil {
-					return false, fmt.Errorf("An error was returned from the TicketReceived event. %w", ticketContext.Result.Failure)
+				// A host-built result may leave the embedded Result nil.
+				inner := ticketContext.Result.Result
+				if inner != nil && inner.Failure != nil {
+					return false, fmt.Errorf("An error was returned from the TicketReceived event. %w", inner.Failure)
+				}
+				if inner == nil || inner.Ticket == nil {
+					// Not a success: signing in would bypass the event's decision.
+					return false, fmt.Errorf("An error was returned from the TicketReceived event. The result is not Handled or Skipped and carries neither a failure nor a ticket. %w", wicket.InvalidOperationException)
 				}
 			}
 		}
