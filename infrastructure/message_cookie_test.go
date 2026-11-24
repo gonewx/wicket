@@ -6,6 +6,7 @@ package infrastructure
 import (
 	"crypto/tls"
 	"encoding/base64"
+	"encoding/json"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gonewx/wicket"
 	config_options "github.com/gonewx/wicket/config/options"
 	"github.com/gonewx/wicket/dp"
 	models_messages "github.com/gonewx/wicket/models/messages"
@@ -268,4 +270,52 @@ func TestMessageCookie_SecureFollowsTrustedProxy(t *testing.T) {
 			require.Equal(t, c.want, cookies[0].Secure, "clear")
 		})
 	}
+}
+
+// unmarshalableMessage is a named message type json.Marshal rejects, so
+// protect fails; its %T string is a valid cookie name prefix.
+type unmarshalableMessage struct{ Fn func() }
+
+// A Write that fails sends no Set-Cookie: the overflow purge runs only after
+// the message is protected (DW-459).
+func TestMessageCookie_WriteFailureClearsNothing(t *testing.T) {
+	t.Run("nil message", func(t *testing.T) {
+		m, recorder := newTestMessageCookie(t, 2, map[string]int64{"a": 100, "b": 200, "c": 300})
+
+		err := m.Write("fresh", nil)
+
+		require.ErrorIs(t, err, wicket.ArgumentNullException)
+		require.Empty(t, recorder.Header().Values("Set-Cookie"))
+	})
+
+	t.Run("protect failure", func(t *testing.T) {
+		options := config_options.NewWicketOptions()
+		options.UserInteraction.CookieMessageThreshold = 2
+		request := httptest.NewRequest(http.MethodGet, "https://wicket.test/", nil)
+		recorder := httptest.NewRecorder()
+		m := NewMessageCookie[unmarshalableMessage](slog.New(slog.DiscardHandler), options, request, recorder, stubServerUrls{}, encodingProtector{})
+		for id, at := range map[string]string{"a": "100", "b": "200", "c": "300"} {
+			value := encodingProtector{}.Protect([]byte(`{"Created":` + at + `}`))
+			request.AddCookie(&http.Cookie{Name: m.cookieFullName(id), Value: string(value)})
+		}
+		require.Len(t, m.cookieNames(), 3)
+
+		err := m.Write("fresh", models_messages.NewMessageWithCreated(unmarshalableMessage{}, 400))
+
+		var unsupported *json.UnsupportedTypeError
+		require.ErrorAs(t, err, &unsupported)
+		require.Empty(t, recorder.Header().Values("Set-Cookie"))
+	})
+}
+
+// When the purged oldest cookie has the written id, the write lands after the
+// purge, so the cookie survives.
+func TestMessageCookie_WriteAfterPurgeOfSameName(t *testing.T) {
+	m, recorder := newTestMessageCookie(t, 2, map[string]int64{"fresh": 100, "middle": 200, "newest": 300})
+	requestNames := m.cookieNames()
+
+	require.NoError(t, m.Write("fresh", models_messages.NewMessageWithCreated("payload-fresh", 400)))
+
+	require.Equal(t, fullNames(m, "middle", "fresh"), expiredCookieNames(recorder))
+	require.Equal(t, fullNames(m, "newest", "fresh"), survivingCookieNames(requestNames, recorder))
 }
