@@ -14,7 +14,9 @@ import (
 )
 
 // A token store adapter may hand the cnf claim back as the JSON text of the
-// object; introspection returns it as the object all the same.
+// object; introspection returns it as the object all the same, and leaves out
+// a string it cannot read as an object, still answering the rest of the
+// response.
 func TestIntrospectionReturnsAStoredConfirmationTextAsAnObject(t *testing.T) {
 	s := newScene(t, sceneOptions{enable: true})
 	key := newProofKey(t)
@@ -37,13 +39,14 @@ func TestIntrospectionReturnsAStoredConfirmationTextAsAnObject(t *testing.T) {
 		"broken text": `{"jkt":`,
 		"null text":   `null`,
 		"plain text":  "plain",
+		"empty text":  "",
 	} {
 		t.Run(name, func(t *testing.T) {
 			handle := "introspected-" + strings.ReplaceAll(name, " ", "-")
 			s.storeUserInfoReference(handle, time.Now(), text)
 			introspection := s.introspect(handle)
 			require.Equal(t, true, introspection["active"])
-			require.Equal(t, text, introspection["cnf"])
+			require.NotContains(t, introspection, "cnf")
 		})
 	}
 }

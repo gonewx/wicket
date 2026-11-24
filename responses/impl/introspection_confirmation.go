@@ -11,12 +11,11 @@ import (
 )
 
 // normalizeConfirmation rewrites the cnf member of an introspection response
-// into the JSON object a resource server expects. A string holding the JSON
-// text of an object becomes that object; other strings are left unchanged.
-// Raw JSON bytes ([]byte or json.RawMessage) holding an object become that
-// object; any other bytes (broken, null, an array, a scalar, empty) cannot
-// be returned as a confirmation, so the member is dropped and a warning
-// naming only the Go type is logged.
+// into the JSON object a resource server expects. A string or raw JSON bytes
+// ([]byte or json.RawMessage) holding the JSON text of an object become that
+// object; any other text (broken, null, an array, a scalar, a plain string,
+// empty) cannot be returned as a confirmation, so the member is dropped and
+// a warning naming only the Go type is logged.
 func (g *IntrospectionResponseGenerator) normalizeConfirmation(response map[string]any) {
 	value, ok := response[wicket.JwtClaimTypesConfirmation]
 	if !ok {
@@ -24,9 +23,7 @@ func (g *IntrospectionResponseGenerator) normalizeConfirmation(response map[stri
 	}
 	switch cnf := value.(type) {
 	case string:
-		if confirmation, ok := decodeConfirmationObject([]byte(cnf)); ok {
-			response[wicket.JwtClaimTypesConfirmation] = confirmation
-		}
+		g.replaceOrDropConfirmation(response, []byte(cnf), value)
 	case []byte:
 		g.replaceOrDropConfirmation(response, cnf, value)
 	case json.RawMessage:
