@@ -135,19 +135,7 @@ func registerPluggableServicesAndValidators() {
 	})
 	godi.AddTransient[validators.BackchannelAuthenticationRequestValidator, validators_impl.BackchannelAuthenticationRequestValidator](&r)
 	// From: IdentityServer4/src/IdentityServer/Configuration/DependencyInjection/BuilderExtensions/Core.cs#L185 (TryAddTransient)
-	godi.AddTransientFactory[services.TokenService](&r, func(p godi.Provider) services.TokenService {
-		return services_impl.NewTokenService(
-			godi.GetRequired[services.ClaimsService](p),
-			godi.GetRequired[storage.ReferenceTokenStore](p),
-			godi.GetRequired[services.TokenCreationService](p),
-			godi.GetRequired[services.SystemClock](p),
-			godi.GetRequired[services.KeyMaterialService](p),
-			godi.GetRequired[*config_options.WicketOptions](p),
-			godi.GetRequired[*slog.Logger](p),
-			requestFromProvider(p),
-			accessTokenConfirmationFromProvider(p),
-		)
-	})
+	godi.AddTransientFactory[services.TokenService](&r, tokenServiceFromProvider)
 	// From: IdentityServer4/src/IdentityServer/Configuration/DependencyInjection/BuilderExtensions/Core.cs#L197 (TryAddTransient)
 	godi.AddTransientFactory[services.InteractionService](&r, func(p godi.Provider) services.InteractionService {
 		return services_impl.NewInteractionService(

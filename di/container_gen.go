@@ -2566,19 +2566,7 @@ func (r *Root) NewBackchannelAuthenticationRequestValidator() validators.Backcha
 }
 
 func (r *Root) NewTokenService() services.TokenService {
-	v := (func(p godi.Provider) services.TokenService {
-		return impl.NewTokenService(
-			godi.GetRequired[services.ClaimsService](p),
-			godi.GetRequired[storage.ReferenceTokenStore](p),
-			godi.GetRequired[services.TokenCreationService](p),
-			godi.GetRequired[services.SystemClock](p),
-			godi.GetRequired[services.KeyMaterialService](p),
-			godi.GetRequired[*options.WicketOptions](p),
-			godi.GetRequired[*slog.Logger](p),
-			requestFromProvider(p),
-			accessTokenConfirmationFromProvider(p),
-		)
-	})(r)
+	v := (tokenServiceFromProvider)(r)
 	r.disp.TrackAny(v)
 	return v
 }
@@ -6021,19 +6009,7 @@ func (s *scope) NewBackchannelAuthenticationRequestValidator() validators.Backch
 }
 
 func (s *scope) NewTokenService() services.TokenService {
-	v := (func(p godi.Provider) services.TokenService {
-		return impl.NewTokenService(
-			godi.GetRequired[services.ClaimsService](p),
-			godi.GetRequired[storage.ReferenceTokenStore](p),
-			godi.GetRequired[services.TokenCreationService](p),
-			godi.GetRequired[services.SystemClock](p),
-			godi.GetRequired[services.KeyMaterialService](p),
-			godi.GetRequired[*options.WicketOptions](p),
-			godi.GetRequired[*slog.Logger](p),
-			requestFromProvider(p),
-			accessTokenConfirmationFromProvider(p),
-		)
-	})(s)
+	v := (tokenServiceFromProvider)(s)
 	s.disp.TrackAny(v)
 	return v
 }
