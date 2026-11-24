@@ -52,6 +52,8 @@ func TestMtlsSubDomainAliasSplitsBaseUrl(t *testing.T) {
 		{name: "no scheme falls back to path form", baseUrl: "wicket.test", want: "wicket.test/connect/mtls/token"},
 		{name: "no scheme with port falls back to path form", baseUrl: "wicket.test:8443", want: "wicket.test:8443/connect/mtls/token"},
 		{name: "unparsable falls back to path form", baseUrl: "https://[::1", want: "https://[::1/connect/mtls/token"},
+		{name: "no host name with port falls back to path form", baseUrl: "https://:8443", want: "https://:8443/connect/mtls/token"},
+		{name: "no host name with path prefix falls back to path form", baseUrl: "https://:8443/tenant", want: "https://:8443/tenant/connect/mtls/token"},
 		// An IP literal host has no sub-domain: these fall back to the path form.
 		// The pushed authorization alias mirrors this table, see
 		// TestPushedAuthorizationSubDomainAliasSplitsBaseUrl in handlers.

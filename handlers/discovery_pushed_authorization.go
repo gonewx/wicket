@@ -82,7 +82,7 @@ func removePushedAuthorizationAlias(document map[string]any) {
 // the mtls path prefix of baseUrl, or on the configured mutual TLS domain or
 // sub-domain. The sub-domain form takes the host (with its port) and the path
 // prefix of the parsed baseUrl, always with the https scheme and without
-// userinfo, query or fragment; when baseUrl does not parse, has no host, or
+// userinfo, query or fragment; when baseUrl does not parse, has no host name, or
 // its host is an IP literal, it falls back to the path form.
 func pushedAuthorizationMtlsAlias(baseUrl string, options *config_options.WicketOptions) string {
 	route := wicket.ProtocolRoutePathsPushedAuthorization
@@ -97,7 +97,7 @@ func pushedAuthorizationMtlsAlias(baseUrl string, options *config_options.Wicket
 		return fmt.Sprintf("https://%s/%s", domain, route)
 	}
 	parsed, err := url.Parse(baseUrl)
-	if err != nil || parsed.Host == "" || net.ParseIP(parsed.Hostname()) != nil {
+	if err != nil || parsed.Hostname() == "" || net.ParseIP(parsed.Hostname()) != nil {
 		return baseUrl + "/" + strings.Replace(route, wicket.ProtocolRoutePathsConnectPathPrefix, wicket.ProtocolRoutePathsMtlsPathPrefix, 1)
 	}
 	pathPrefix := strings.TrimRight(parsed.EscapedPath(), "/")
