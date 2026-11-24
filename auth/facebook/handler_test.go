@@ -246,6 +246,31 @@ func TestFacebookOptionsValidateDelegatesCoreMessage(t *testing.T) {
 	assert.NotContains(t, err.Error(), "Exception_")
 }
 
+// TestFacebookOptionsValidateBlankCallbackPath observes, through the facebook
+// Validate delegation, that an empty and a whitespace-only CallbackPath yield the
+// same auth/core RemoteOptions message (DW-488).
+func TestFacebookOptionsValidateBlankCallbackPath(t *testing.T) {
+	t.Parallel()
+
+	validate := func(callbackPath string) error {
+		opts := facebook.NewOptions()
+		opts.SetAppId("id")
+		opts.SetAppSecret("secret")
+		opts.SetCallbackPath(callbackPath)
+		return opts.Validate()
+	}
+
+	emptyErr := validate("")
+	blankErr := validate("   ")
+	for _, err := range []error{emptyErr, blankErr} {
+		require.Error(t, err)
+		assert.ErrorIs(t, err, wicket.ArgumentNullException)
+		assert.True(t, strings.HasPrefix(err.Error(), "The CallbackPath option must be provided. "), "unexpected error %q", err.Error())
+		assert.False(t, strings.HasPrefix(err.Error(), "oauth: "), "unexpected oauth: prefix in %q", err.Error())
+	}
+	assert.Equal(t, emptyErr.Error(), blankErr.Error())
+}
+
 func TestFacebookAppIdAliasing(t *testing.T) {
 	t.Parallel()
 

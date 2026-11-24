@@ -7,6 +7,7 @@ package core
 import (
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/gonewx/wicket"
@@ -108,12 +109,13 @@ func (ro *RemoteOptions) ValidateByScheme(scheme string) error {
 }
 
 // Validate Check that the options are valid.  Should throw an exception if things are not ok.
+// An empty or whitespace-only CallbackPath is rejected with an error wrapping wicket.ArgumentNullException.
 func (ro *RemoteOptions) Validate() error {
 	if err := ro.SchemeOptions.Validate(); err != nil {
 		return err
 	}
 
-	if ro.callbackPath == "" {
+	if strings.TrimSpace(ro.callbackPath) == "" {
 		return fmt.Errorf("The CallbackPath option must be provided. %w", wicket.ArgumentNullException)
 	}
 
