@@ -11,6 +11,8 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -125,13 +127,118 @@ func TestBackchannelAuthenticationNotificationServiceDefaultClient(t *testing.T)
 	if client.Timeout != BackchannelAuthenticationNotificationTimeout {
 		t.Fatalf("timeout = %v, want %v", client.Timeout, BackchannelAuthenticationNotificationTimeout)
 	}
-	// A nil transport is http.DefaultTransport; a nil CheckRedirect is the
-	// default redirect policy.
+	// A nil transport is http.DefaultTransport.
 	if client.Transport != nil {
 		t.Fatalf("transport = %T, want nil", client.Transport)
 	}
-	if client.CheckRedirect != nil {
-		t.Fatal("CheckRedirect is set, want nil")
+	if client.CheckRedirect == nil {
+		t.Fatal("CheckRedirect = nil, want redirects not followed")
+	}
+	if err := client.CheckRedirect(nil, nil); err != http.ErrUseLastResponse {
+		t.Fatalf("CheckRedirect error = %v, want %v", err, http.ErrUseLastResponse)
+	}
+}
+
+// notificationRequest is one request received by a redirecting endpoint.
+type notificationRequest struct {
+	method        string
+	path          string
+	authorization string
+	body          string
+}
+
+// newRedirectingNotificationServer answers /notify with statusCode and a
+// Location on the same host, where the Go default policy keeps the
+// Authorization header, and any other path with 204. The returned function
+// closes the server and returns the requests it received.
+func newRedirectingNotificationServer(t *testing.T, statusCode int) (string, func() []notificationRequest) {
+	t.Helper()
+
+	var mu sync.Mutex
+	var requests []notificationRequest
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Errorf("read body: %v", err)
+		}
+		mu.Lock()
+		requests = append(requests, notificationRequest{r.Method, r.URL.Path, r.Header.Get("Authorization"), string(body)})
+		mu.Unlock()
+		if r.URL.Path == "/notify" {
+			w.Header().Set("Location", "/target")
+			w.WriteHeader(statusCode)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(server.Close)
+	return server.URL + "/notify", func() []notificationRequest {
+		server.Close()
+		mu.Lock()
+		defer mu.Unlock()
+		return requests
+	}
+}
+
+func TestBackchannelAuthenticationNotificationServiceDefaultClientRedirects(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		name       string
+		statusCode int
+		wantErr    bool
+	}{
+		{"200", http.StatusOK, false},
+		{"204", http.StatusNoContent, false},
+		{"301", http.StatusMovedPermanently, true},
+		{"302", http.StatusFound, true},
+		{"303", http.StatusSeeOther, true},
+		{"307", http.StatusTemporaryRedirect, true},
+		{"308", http.StatusPermanentRedirect, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			endpoint, received := newRedirectingNotificationServer(t, tt.statusCode)
+			err := NewBackchannelAuthenticationNotificationService(nil).Notify(&models.BackchannelAuthenticationRequest{
+				RequestId:                  "auth-request-id",
+				ClientNotificationEndpoint: endpoint,
+				ClientNotificationToken:    "notification-token",
+			})
+			if tt.wantErr && (err == nil || err.Error() != "backchannel authentication notification failed") {
+				t.Fatalf("error = %v, want the notification failure", err)
+			}
+			if !tt.wantErr && err != nil {
+				t.Fatalf("notify: %v", err)
+			}
+			want := []notificationRequest{
+				{http.MethodPost, "/notify", "Bearer notification-token", `{"auth_req_id":"auth-request-id"}`},
+			}
+			if got := received(); !slices.Equal(got, want) {
+				t.Fatalf("requests = %+v, want %+v", got, want)
+			}
+		})
+	}
+}
+
+func TestBackchannelAuthenticationNotificationServiceInjectedClientFollowsRedirect(t *testing.T) {
+	t.Parallel()
+
+	endpoint, received := newRedirectingNotificationServer(t, http.StatusTemporaryRedirect)
+	err := NewBackchannelAuthenticationNotificationService(&http.Client{Timeout: time.Minute}).Notify(&models.BackchannelAuthenticationRequest{
+		RequestId:                  "auth-request-id",
+		ClientNotificationEndpoint: endpoint,
+		ClientNotificationToken:    "notification-token",
+	})
+	if err != nil {
+		t.Fatalf("notify: %v", err)
+	}
+	want := []notificationRequest{
+		{http.MethodPost, "/notify", "Bearer notification-token", `{"auth_req_id":"auth-request-id"}`},
+		{http.MethodPost, "/target", "Bearer notification-token", `{"auth_req_id":"auth-request-id"}`},
+	}
+	if got := received(); !slices.Equal(got, want) {
+		t.Fatalf("requests = %+v, want %+v", got, want)
 	}
 }
 

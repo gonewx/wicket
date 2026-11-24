@@ -236,3 +236,63 @@ func TestBackchannelAuthenticationNotifyFailureRemovesFromConfiguredStore(t *tes
 		t.Fatalf("find error = %v, want %v", err, storage.ErrNotFound)
 	}
 }
+
+// With no host-injected client, the container-wired endpoint does not follow a
+// redirect of the notification endpoint: the notification fails, the target
+// receives nothing and the stored request is removed.
+func TestBackchannelAuthenticationDefaultNotificationClientDoesNotFollowRedirect(t *testing.T) {
+	t.Parallel()
+
+	type notification struct{ path, requestID string }
+	received := make(chan notification, 10)
+	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			AuthReqID string `json:"auth_req_id"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		received <- notification{r.URL.Path, body.AuthReqID}
+		if r.URL.Path == "/notify" {
+			w.Header().Set("Location", "/target")
+			w.WriteHeader(http.StatusTemporaryRedirect)
+		}
+	}))
+	t.Cleanup(endpoint.Close)
+
+	requests := storage_memory.NewMemoryBackchannelAuthenticationRequestStore()
+	p := newCibaPipeline(&capturingUserValidator{subject: "123"}, func(p *integration_common.WicketPipeline) {
+		p.Clients[0].BackchannelTokenDeliveryMode = wicket.BackchannelTokenDeliveryModesPing
+		p.Clients[0].ClientNotificationEndpoint = endpoint.URL + "/notify"
+		p.Root.ServerConfig().SetBackchannelAuthenticationRequestStore(requests)
+	})
+	t.Cleanup(p.TestServer.Close)
+	p.Options.BackchannelAuthentication.AllowedDeliveryModes = []string{wicket.BackchannelTokenDeliveryModesPing}
+
+	response, err := p.BackChannelClient.PostForm(p.TestServer.URL+integration_common.BackchannelAuthenticationEndpoint, url.Values{
+		"client_id":                 {"client1"},
+		"client_secret":             {"secret"},
+		"scope":                     {"openid scope1"},
+		"login_hint":                {"bob"},
+		"client_notification_token": {notifyFailureToken},
+	})
+	if err != nil {
+		t.Fatalf("post: %v", err)
+	}
+	body, err := io.ReadAll(response.Body)
+	_ = response.Body.Close()
+	if err != nil {
+		t.Fatalf("read body: %v", err)
+	}
+	if response.StatusCode != http.StatusInternalServerError || string(body) != "Internal Server Error\n" {
+		t.Fatalf("response = %d %q, want the fixed 500", response.StatusCode, body)
+	}
+	if len(received) != 1 {
+		t.Fatalf("notification requests = %d, want 1", len(received))
+	}
+	got := <-received
+	if got.path != "/notify" || got.requestID == "" {
+		t.Fatalf("notification = %+v, want /notify with an auth_req_id", got)
+	}
+	if _, err := requests.FindBackchannelAuthenticationRequest(context.Background(), got.requestID); !errors.Is(err, storage.ErrNotFound) {
+		t.Fatalf("find error = %v, want %v", err, storage.ErrNotFound)
+	}
+}
