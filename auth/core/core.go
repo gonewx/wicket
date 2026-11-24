@@ -329,17 +329,22 @@ func ResultFromContext(ctx context.Context) *auth.Result {
 // when empty, it terminates the request with a 500 so the failure surfaces
 // rather than falling through to a bare 404.
 func Middleware(provider auth.SchemeProvider, logger *slog.Logger, failurePath string) func(http.Handler) http.Handler {
-	// Wiring diagnostics for the request-handler dispatch are deduplicated per
-	// middleware instance, each cause tracked on its own: a missing scope and a
+	// Wiring diagnostics are deduplicated per middleware instance, each cause
+	// tracked on its own. In the default authenticate pass, a default scheme
+	// registered with no keyed handler (ErrHandlerNotRegistered) warns once
+	// per scheme. In the request-handler dispatch, a missing scope and a
 	// missing HandlerProvider warn once each, a handler missing the
 	// auth.RequestHandler contract once per scheme, and a registered scheme
-	// with no keyed handler (ErrHandlerNotRegistered) once per scheme. They are
-	// constant wiring errors, so warning on every request would only flood the
-	// log. Other resolution failures, such as a failing Initialize, may depend
-	// on the request and still warn on every request.
+	// with no keyed handler (ErrHandlerNotRegistered) once per scheme; the
+	// default pass and the dispatch track ErrHandlerNotRegistered separately,
+	// so neither suppresses the other's warning. They are constant wiring
+	// errors, so warning on every request would only flood the log. Other
+	// resolution failures, such as a failing Initialize, may depend on the
+	// request and still warn on every request.
 	var missingScopeOnce, missingHandlersOnce sync.Once
-	var contractWarned sync.Map      // scheme name -> struct{}
-	var notRegisteredWarned sync.Map // scheme name -> struct{}
+	var defaultNotRegisteredWarned sync.Map // scheme name -> struct{}
+	var contractWarned sync.Map             // scheme name -> struct{}
+	var notRegisteredWarned sync.Map        // scheme name -> struct{}
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if scheme := provider.GetDefaultAuthenticateScheme(); scheme != nil {
@@ -348,6 +353,11 @@ func Middleware(provider auth.SchemeProvider, logger *slog.Logger, failurePath s
 						handler, err := handlers.GetHandler(r, w, scheme.Name)
 						switch {
 						case err != nil:
+							if errors.Is(err, ErrHandlerNotRegistered) {
+								if _, warned := defaultNotRegisteredWarned.LoadOrStore(scheme.Name, struct{}{}); warned {
+									break
+								}
+							}
 							logWarn(logger, "authentication handler resolution failed", scheme.Name, err)
 						case handler != nil:
 							result, err := handler.Authenticate()
