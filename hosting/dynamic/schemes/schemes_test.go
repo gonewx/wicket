@@ -327,6 +327,14 @@ func TestAuthSchemeProviderRequestHandlerSchemesSymmetry(t *testing.T) {
 			},
 			wantNames: []string{"shared", "extra"},
 		},
+		"static non-handler name shadows the dynamic row": {
+			enabled: true,
+			inner:   newFakeInner(auth.NewScheme("cookie", "cookie"), requestHandlerScheme("static")),
+			resolver: func(t *testing.T) *dynamicscheme.Resolver {
+				return enabledResolver(t, dynProvider("cookie", true), dynProvider("dyn", true))
+			},
+			wantNames: []string{"static", "dyn"},
+		},
 	}
 
 	for name, tc := range cases {
@@ -445,7 +453,7 @@ func TestMergeDynamicSkipsNilProviders(t *testing.T) {
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			merged := mergeDynamic(static, tc.providers)
+			merged := mergeDynamic(static, nil, tc.providers)
 			assertNames(t, "mergeDynamic", merged, tc.want)
 			if merged[0] != shared {
 				t.Fatalf("static entry must be kept verbatim at the head")
@@ -458,7 +466,7 @@ func TestMergeDynamicKeepsStaticNil(t *testing.T) {
 	t.Parallel()
 
 	static := []*auth.Scheme{nil, requestHandlerScheme("shared")}
-	merged := mergeDynamic(static, []*dynamicscheme.Provider{nil, dynProvider("dyn-a", true)})
+	merged := mergeDynamic(static, nil, []*dynamicscheme.Provider{nil, dynProvider("dyn-a", true)})
 	if len(merged) != 3 || merged[0] != nil || merged[1] != static[1] || merged[2] == nil || merged[2].Name != "dyn-a" {
 		t.Fatalf("merged = %#v, want [nil shared dyn-a]", merged)
 	}
@@ -488,5 +496,89 @@ func TestAuthSchemeProviderNilProvidersFromStore(t *testing.T) {
 	assertNames(t, "GetRequestHandlerSchemes", handlers, []string{"shared", "dyn-b"})
 	if handlers[0] != shared {
 		t.Fatalf("GetRequestHandlerSchemes: static entry must win on conflict")
+	}
+}
+
+func TestMergeDynamicReservedShadowsDynamic(t *testing.T) {
+	t.Parallel()
+
+	handler := requestHandlerScheme("static")
+	cookie := auth.NewScheme("cookie", "cookie")
+	providers := []*dynamicscheme.Provider{dynProvider("cookie", true), dynProvider("dyn", true)}
+
+	cases := map[string]struct {
+		reserved []*auth.Scheme
+		want     []string
+	}{
+		"nil reserved keeps static-only dedupe": {
+			reserved: nil,
+			want:     []string{"static", "cookie", "dyn"},
+		},
+		"reserved name shadows the dynamic row": {
+			reserved: []*auth.Scheme{cookie, handler},
+			want:     []string{"static", "dyn"},
+		},
+		"reserved with nil entries": {
+			reserved: []*auth.Scheme{nil, cookie, nil, handler, nil},
+			want:     []string{"static", "dyn"},
+		},
+		"reserved only nil": {
+			reserved: []*auth.Scheme{nil, nil},
+			want:     []string{"static", "cookie", "dyn"},
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			merged := mergeDynamic([]*auth.Scheme{handler}, tc.reserved, providers)
+			assertNames(t, "mergeDynamic", merged, tc.want)
+			if merged[0] != handler {
+				t.Fatalf("static entry must be kept verbatim at the head")
+			}
+		})
+	}
+}
+
+// TestAuthSchemeProviderRequestHandlerNamesMatchAllSchemes pins the invariant
+// the authentication middleware relies on: every name in the handler list
+// resolves (through GetScheme / GetAllSchemes, static first) to a scheme that
+// handles requests, so a dynamic provider shadowed by a static non-handler
+// scheme never leaks into the handler list.
+func TestAuthSchemeProviderRequestHandlerNamesMatchAllSchemes(t *testing.T) {
+	t.Parallel()
+
+	cookie := auth.NewScheme("cookie", "cookie")
+	handler := requestHandlerScheme("static")
+	inner := newFakeInner(cookie, handler)
+	inner.all = []*auth.Scheme{cookie, nil, handler} // nil registry entry must be tolerated
+	resolver := enabledResolver(t, dynProvider("cookie", true), dynProvider("dyn", true))
+	provider := NewAuthSchemeProvider(decorate(inner), &config_options.DynamicProviderOptions{Enabled: true}, resolver, nil)
+
+	handlers, err := provider.GetRequestHandlerSchemes()
+	if err != nil {
+		t.Fatalf("GetRequestHandlerSchemes error: %v", err)
+	}
+	assertNames(t, "GetRequestHandlerSchemes", handlers, []string{"static", "dyn"})
+
+	got := map[string]bool{}
+	for _, scheme := range handlers {
+		got[scheme.Name] = true
+		if resolved := provider.GetScheme(scheme.Name); resolved == nil || !resolved.HandlesRequests {
+			t.Fatalf("GetScheme(%s) = %v, want a request-handling scheme", scheme.Name, resolved)
+		}
+	}
+	want := map[string]bool{}
+	for _, scheme := range provider.GetAllSchemes() {
+		if scheme != nil && scheme.HandlesRequests {
+			want[scheme.Name] = true
+		}
+	}
+	if len(got) != len(want) {
+		t.Fatalf("handler names = %v, want the HandlesRequests names of GetAllSchemes %v", got, want)
+	}
+	for name := range want {
+		if !got[name] {
+			t.Fatalf("handler names = %v, missing %s from GetAllSchemes", got, name)
+		}
 	}
 }

@@ -22,10 +22,11 @@ type snapshot struct {
 // Resolver merges the dynamic provider store view behind a per-instance TTL
 // cache. When disabled it exposes no dynamic providers and refuses registration,
 // preserving the static-only pass-through baseline. The cache holds the
-// enabled-provider snapshot with an absolute expiry computed from the injected
-// clock; a read after expiry reloads from the store, and Register/Remove
-// invalidate the cache immediately so a runtime change is visible without waiting
-// for the TTL. A non-positive cacheTTL disables caching.
+// enabled-provider snapshot with an absolute expiry of load start + cacheTTL,
+// read from the injected clock when the load begins, so a slow store load eats
+// into the TTL rather than extending it; a read after expiry reloads from the
+// store, and Register/Remove invalidate the cache immediately so a runtime
+// change is visible without waiting for the TTL. A non-positive cacheTTL disables caching.
 //
 // The store is never called while r.mu is held: the mutex only guards the cache
 // fields, the generation counter and the in-flight load, so a slow store does not
@@ -59,8 +60,11 @@ type Resolver struct {
 type loadCall struct {
 	done chan struct{}
 	gen  uint64
-	snap *snapshot
-	err  error
+	// start is the clock reading taken when the load was registered; the cache
+	// expiry is computed from it, not from when the load returned.
+	start time.Time
+	snap  *snapshot
+	err   error
 	// waiters counts the reads that joined this load (guarded by Resolver.mu).
 	waiters int
 }
@@ -167,10 +171,11 @@ func (r *Resolver) snapshot() (*snapshot, error) {
 		return call.snap, call.err
 	}
 
-	// The deferred commit and close run on success, error and panic alike
-	// (including a panic in the commit itself): waiters are always released, a
-	// panicking store leaves the preset errLoadAborted for them, and the
-	// registration is cleared so the next read retries.
+	// The deferred commit and close run on success, error and panic alike:
+	// waiters are always released, a panicking store leaves the preset
+	// errLoadAborted for them, and the registration is cleared so the next read
+	// retries. commit does not read the Clock (the expiry base was taken in
+	// lookup), so a panicking Clock can only surface before a load registers.
 	defer close(call.done)
 	defer r.commit(call)
 
@@ -181,8 +186,9 @@ func (r *Resolver) snapshot() (*snapshot, error) {
 
 // lookup runs the locked part of a cached read. It returns the cached snapshot
 // on a hit; otherwise the in-flight load of the current generation, with owner
-// set when the caller registered it and must run it. r.mu is released by defer
-// so a panicking Clock cannot leave it held.
+// set when the caller registered it and must run it. The load start time is read
+// before the load is registered, so a panicking Clock leaves no half-registered
+// load behind; r.mu is released by defer so it cannot leave the mutex held either.
 func (r *Resolver) lookup() (snap *snapshot, call *loadCall, owner bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -196,13 +202,16 @@ func (r *Resolver) lookup() (snap *snapshot, call *loadCall, owner bool) {
 		r.inflight.waiters++
 		return nil, r.inflight, false
 	}
-	r.inflight = &loadCall{done: make(chan struct{}), gen: r.gen, err: errLoadAborted}
+	start := r.clock.Now()
+	r.inflight = &loadCall{done: make(chan struct{}), gen: r.gen, start: start, err: errLoadAborted}
 	return nil, r.inflight, true
 }
 
 // commit clears call's registration if it is still current and caches its
-// result when the load succeeded and its generation is still current. r.mu is
-// released by defer so a panicking Clock cannot leave it held.
+// result when the load succeeded and its generation is still current. The expiry
+// counts from the load start, so a load that outlived the TTL is cached already
+// expired and the next read reloads. It does not consult the Clock; r.mu is
+// still released by defer so no panic can leave it held.
 func (r *Resolver) commit(call *loadCall) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -211,9 +220,8 @@ func (r *Resolver) commit(call *loadCall) {
 		r.inflight = nil
 	}
 	if call.err == nil && call.gen == r.gen {
-		expiresAt := r.clock.Now().Add(r.cacheTTL)
 		r.cached = call.snap
-		r.expiresAt = expiresAt
+		r.expiresAt = call.start.Add(r.cacheTTL)
 	}
 }
 

@@ -829,3 +829,126 @@ func TestResolverStaleLoadKeepsNewerRegistration(t *testing.T) {
 		t.Fatalf("AllProviders calls = %d, want 2", got)
 	}
 }
+
+// TestResolverCacheExpiryCountsFromLoadStart pins that the cache TTL counts from
+// when the store load began, not when it returned: a slow load eats into the
+// TTL instead of extending how long its snapshot is served.
+func TestResolverCacheExpiryCountsFromLoadStart(t *testing.T) {
+	t.Parallel()
+
+	t.Run("slow load", func(t *testing.T) {
+		t.Parallel()
+
+		store := newGatedStore()
+		t.Cleanup(store.releaseAll)
+		_ = store.PutProvider(provider("a", true))
+		clock := newFakeClock()
+		r := NewResolver(store, clock, true, time.Minute)
+
+		first := goAll(r)
+		store.awaitEntered(t)
+		clock.advance(50 * time.Second) // the load takes 50s by the injected clock
+		store.release(0)
+		if res := awaitAll(t, first); res.err != nil || !equalSchemes(res.schemes, "a") {
+			t.Fatalf("first read = %v,%v, want [a],nil", res.schemes, res.err)
+		}
+
+		// 61s since the load began (only 11s since it returned): expired.
+		clock.advance(11 * time.Second)
+		second := goAll(r)
+		// A reload blocks on its gate, so the read can only return first when
+		// it was served from the cache.
+		select {
+		case i := <-store.entered:
+			store.release(i)
+		case res := <-second:
+			t.Fatalf("read 61s after load start was served from cache (%v,%v); want a reload", res.schemes, res.err)
+		case <-time.After(testWait):
+			t.Fatal("timed out waiting for the post-expiry read")
+		}
+		if res := awaitAll(t, second); res.err != nil || !equalSchemes(res.schemes, "a") {
+			t.Fatalf("second read = %v,%v, want [a],nil", res.schemes, res.err)
+		}
+		if got := store.calls.Load(); got != 2 {
+			t.Fatalf("AllProviders calls = %d, want 2 (expiry counts from load start)", got)
+		}
+	})
+
+	t.Run("fast load stays cached within TTL", func(t *testing.T) {
+		t.Parallel()
+
+		store := newGatedStore()
+		t.Cleanup(store.releaseAll)
+		_ = store.PutProvider(provider("a", true))
+		clock := newFakeClock()
+		r := NewResolver(store, clock, true, time.Minute)
+
+		first := goAll(r)
+		store.awaitEntered(t)
+		store.release(0)
+		if res := awaitAll(t, first); res.err != nil || !equalSchemes(res.schemes, "a") {
+			t.Fatalf("first read = %v,%v, want [a],nil", res.schemes, res.err)
+		}
+
+		clock.advance(59 * time.Second)
+		if res := awaitAll(t, goAll(r)); res.err != nil || !equalSchemes(res.schemes, "a") {
+			t.Fatalf("cached read = %v,%v, want [a],nil", res.schemes, res.err)
+		}
+		if got := store.calls.Load(); got != 1 {
+			t.Fatalf("AllProviders calls = %d, want 1 (fast load served from cache within TTL)", got)
+		}
+	})
+}
+
+// panicClock wraps fakeClock and panics on the Now() call with index panicAt
+// (0-based).
+type panicClock struct {
+	*fakeClock
+	calls   atomic.Int32
+	panicAt int32
+}
+
+func (c *panicClock) Now() time.Time {
+	if c.calls.Add(1)-1 == c.panicAt {
+		panic("clock panic")
+	}
+	return c.fakeClock.Now()
+}
+
+// TestResolverClockPanicLeavesNoHalfRegisteredLoad pins that the load start is
+// read before the in-flight load is registered: a Clock panicking at that read
+// must not leave a registered load nobody runs, which would block every later
+// read on its done channel.
+func TestResolverClockPanicLeavesNoHalfRegisteredLoad(t *testing.T) {
+	t.Parallel()
+
+	store := newGatedStore()
+	t.Cleanup(store.releaseAll)
+	store.releaseAll()
+	_ = store.PutProvider(provider("a", true))
+	// On a cold cache the first Now() call is the load-start read in lookup.
+	clock := &panicClock{fakeClock: newFakeClock(), panicAt: 0}
+	r := NewResolver(store, clock, true, time.Minute)
+
+	recovered := make(chan any, 1)
+	go func() {
+		defer func() { recovered <- recover() }()
+		_, _ = r.All()
+	}()
+	select {
+	case v := <-recovered:
+		if v == nil {
+			t.Fatal("cache-missing read should propagate the clock panic")
+		}
+	case <-time.After(testWait):
+		t.Fatal("timed out waiting for the panicking read")
+	}
+
+	res := awaitAll(t, goAll(r))
+	if res.err != nil || !equalSchemes(res.schemes, "a") {
+		t.Fatalf("read after clock panic = %v,%v, want [a],nil", res.schemes, res.err)
+	}
+	if got := store.calls.Load(); got != 1 {
+		t.Fatalf("AllProviders calls = %d, want 1", got)
+	}
+}
