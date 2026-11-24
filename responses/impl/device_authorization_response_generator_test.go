@@ -189,6 +189,23 @@ func TestDeviceAuthorizationResponseVerificationUriCompleteIsEscaped(t *testing.
 	}
 }
 
+func TestDeviceAuthorizationResponseVerificationUriCompleteFallbackIsEscaped(t *testing.T) {
+	f := newDeviceGeneratorFixture()
+	f.options.UserInteraction.DeviceVerificationUrl = "https://idp.example.com/device?a=%zz"
+	f.options.UserInteraction.DeviceVerificationUserCodeParameter = "user code"
+	f.generator.code = "a&b=c"
+	g, result := f.handle(t)
+
+	response, err := g.Handle(context.Background(), result, "https://idp.example.com")
+	if err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+	want := "https://idp.example.com/device?a=%zz&user+code=a%26b%3Dc"
+	if response.VerificationUriComplete != want {
+		t.Fatalf("verification_uri_complete = %q, want %q", response.VerificationUriComplete, want)
+	}
+}
+
 func TestDeviceAuthorizationResponseVerificationUriCompleteQuery(t *testing.T) {
 	cases := []struct {
 		name         string
@@ -237,16 +254,56 @@ func TestDeviceAuthorizationResponseVerificationUriCompleteQuery(t *testing.T) {
 			wantComplete: "https://idp.example.com/device?userCode=123456789#top",
 		},
 		{
-			name:         "malformed query falls back to concatenation",
+			name:         "malformed query falls back to appending with ampersand",
 			url:          "https://idp.example.com/device?a=%zz",
 			wantUri:      "https://idp.example.com/device?a=%zz",
-			wantComplete: "https://idp.example.com/device?a=%zz?userCode=123456789",
+			wantComplete: "https://idp.example.com/device?a=%zz&userCode=123456789",
+			prefix:       true,
+		},
+		{
+			name:         "semicolon separator falls back to appending with ampersand",
+			url:          "https://idp.example.com/device?a=1;b=2",
+			wantUri:      "https://idp.example.com/device?a=1;b=2",
+			wantComplete: "https://idp.example.com/device?a=1;b=2&userCode=123456789",
+			prefix:       true,
+		},
+		{
+			name:         "malformed query fallback inserts before fragment",
+			url:          "https://idp.example.com/device?a=%zz#top",
+			wantUri:      "https://idp.example.com/device?a=%zz#top",
+			wantComplete: "https://idp.example.com/device?a=%zz&userCode=123456789#top",
+		},
+		{
+			name:         "unparsable uri with query falls back to appending with ampersand",
+			url:          "https://idp.example.com/%zz?tenant=a",
+			wantUri:      "https://idp.example.com/%zz?tenant=a",
+			wantComplete: "https://idp.example.com/%zz?tenant=a&userCode=123456789",
+			prefix:       true,
+		},
+		{
+			name:         "fallback keeps same parameter and appends another",
+			url:          "https://idp.example.com/device?userCode=%zz",
+			wantUri:      "https://idp.example.com/device?userCode=%zz",
+			wantComplete: "https://idp.example.com/device?userCode=%zz&userCode=123456789",
+			prefix:       true,
+		},
+		{
+			name:         "fallback ignores question mark after fragment",
+			url:          "https://idp.example.com/%zz#x?y",
+			wantUri:      "https://idp.example.com/%zz#x?y",
+			wantComplete: "https://idp.example.com/%zz#x?y?userCode=123456789",
 		},
 		{
 			name:         "unparsable uri falls back to concatenation",
 			url:          "https://idp.example.com/%zz",
 			wantUri:      "https://idp.example.com/%zz",
 			wantComplete: "https://idp.example.com/%zz?userCode=123456789",
+		},
+		{
+			name:         "unparsable uri with fragment falls back to concatenation",
+			url:          "https://idp.example.com/%zz#top",
+			wantUri:      "https://idp.example.com/%zz#top",
+			wantComplete: "https://idp.example.com/%zz#top?userCode=123456789",
 		},
 	}
 	for _, tc := range cases {
