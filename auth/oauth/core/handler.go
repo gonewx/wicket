@@ -26,6 +26,10 @@ import (
 	"github.com/gonewx/wicket/utils"
 )
 
+// storeTokens stores the callback tokens in the properties; a package
+// variable so tests can inject a failure (see export_test.go).
+var storeTokens = auth.StoreTokens
+
 type HandlerOverride interface {
 	ExchangeCode(ctx *CodeExchangeContext) (*oauth.TokenResponse, error)
 	CreateTicket(identity *claimspkg.ClaimsIdentity, properties *auth.Properties, tokens *oauth.TokenResponse) (*auth.Ticket, error)
@@ -144,7 +148,10 @@ func (h *Handler[T]) HandleRemoteAuthenticate() (*auth.HandleRequestResult, erro
 	codeExchangeContext := NewCodeExchangeContext(properties, code, h.BuildRedirectUri(h.Options.CallbackPath()))
 	tokens, err := h.override.ExchangeCode(codeExchangeContext)
 	if err != nil {
-		return nil, err
+		// A code exchange error (for example a backchannel transport failure)
+		// fails the external login leg: the original error reaches
+		// RemoteFailure with the callback properties.
+		return auth.HandleRequestFail(err, properties), nil
 	}
 
 	if tokens.Error != nil {
@@ -173,7 +180,9 @@ func (h *Handler[T]) HandleRemoteAuthenticate() (*auth.HandleRequestResult, erro
 		if strings.TrimSpace(tokens.ExpiresIn) != "" {
 			value, err := strconv.Atoi(tokens.ExpiresIn)
 			if err != nil {
-				return nil, err
+				// An expires_in that is not an integer fails the external
+				// login leg through RemoteFailure.
+				return auth.HandleRequestFail(err, properties), nil
 			}
 			// https://www.w3.org/TR/xmlschema-2/#dateTime
 			// https://msdn.microsoft.com/en-us/library/az4se3k1(v=vs.110).aspx
@@ -181,9 +190,11 @@ func (h *Handler[T]) HandleRemoteAuthenticate() (*auth.HandleRequestResult, erro
 			authTokens = append(authTokens, &auth.Token{Name: "expires_at", Value: expiresAt.Format(time.RFC3339)})
 		}
 
-		err = auth.StoreTokens(properties, authTokens)
+		err = storeTokens(properties, authTokens)
 		if err != nil {
-			return nil, err
+			// A token storage error fails the external login leg through
+			// RemoteFailure.
+			return auth.HandleRequestFail(err, properties), nil
 		}
 	}
 

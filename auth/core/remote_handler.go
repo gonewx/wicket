@@ -95,8 +95,8 @@ func (h *RemoteHandler[T]) HandleRequest() (bool, error) {
 	}
 	if err != nil || authResult == nil {
 		if err != nil {
-			// 保留 HandleRemoteAuthenticate 返回的真实失败原因（例如后端换取 token
-			// 失败、correlation 读取异常等），避免被下面的通用消息掩盖导致无法定位根因。
+			// 保留 HandleRemoteAuthenticate 返回的真实失败原因（例如 correlation
+			// 读取异常等），避免被下面的通用消息掩盖导致无法定位根因。
 			err = fmt.Errorf("Invalid return state, unable to redirect: %w. %w", err, wicket.InvalidOperationException)
 		} else {
 			err = fmt.Errorf("Invalid return state, unable to redirect. %w", wicket.InvalidOperationException)
