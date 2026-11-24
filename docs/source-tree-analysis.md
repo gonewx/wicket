@@ -165,7 +165,7 @@ wicket/                          # Module: github.com/gonewx/wicket
 │       └── hosting/           # 托管层测试
 │
 ├── tests/protocol/             # 协议/契约回归（不读证据仓，CI 执行）
-├── tests/e2e/                  # 溯源与命名卫生门禁（整包本地发布窗口执行；CI 不运行整包，只按名执行其中部分（三个）无证据仓依赖的测试）
+├── tests/e2e/                  # 溯源与命名卫生门禁（整包本地发布窗口执行；CI 不运行整包，只按名执行其中 29 个无证据仓依赖的测试）
 ├── tools/                      # 工具（token_tools.go）
 └── docs/                       # 项目文档
 ```

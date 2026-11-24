@@ -90,13 +90,13 @@ GitHub Actions（`.github/workflows/ci.yml`）在每次 push 与 pull request �
 | 全量测试 | `go test $pkgs`，`$pkgs` 为 `go list ./...` 排除 `tests/e2e` 整包后的包列表（为空即失败），见下；不带 `-tags=integration`，带该标签的测试不在 CI 运行 |
 | 竞态测试 | `go test -race ./di/... ./dynamicscheme/... ./auth/core/...`（与全量测试同一步骤） |
 | 协议回归 | `tests/protocol`（协议/契约回归：CIBA、resource indicator、OIDC 外部令牌校验、存储/会话/密钥一致性套件、写语义、运维契约、日志契约、工具链守卫等）——不读证据仓，随全量测试在 CI 执行 |
-| 按名门禁 | `tests/e2e` 中部分（三个）无证据仓依赖的测试，分两步以 `-count=1 -run '^...$'` 精确执行：slog 容器门禁 `TestSlogContainerAttributeGateE2E`、`TestSlogContainerAttributeGateDiscriminatesE2E`；From 注释门禁自证 `TestApacheFromCommentGateDetectsViolationsE2E`（只在临时目录夹具上验证检测器，不扫描本仓） |
+| 按名门禁 | `tests/e2e` 中 29 个无证据仓依赖的测试，分三步以 `-count=1 -run '^...$'` 精确执行：slog 容器门禁 `TestSlogContainerAttributeGateE2E`、`TestSlogContainerAttributeGateDiscriminatesE2E`；From 注释门禁自证 `TestApacheFromCommentGateDetectsViolationsE2E`（只在临时目录夹具上验证检测器，不扫描本仓）；其余 26 个（名单见 `ci.yml` 的 `Run the remaining evidence-free e2e tests` 步骤，其中仅 `TestCommitMessagesUseNeutralTerminologyE2E` 读取本仓完整 git 历史，依赖检出的 `fetch-depth: 0`）。各步执行前先逐名断言测试存在 |
 | 编译覆盖 | `go vet ./tests/e2e/...`（不执行测试，无需证据仓） |
 | 血缘门禁 | `GOWORK=off mise exec -- go test ./tests/e2e/...`（整包，含溯源与命名卫生）——**整包在本地发布窗口执行，CI 对该包只执行上述按名门禁（及编译覆盖）** |
 
 表中由 CI 执行的命令不带 `GOWORK=off`：CI 的干净检出没有 `go.work`。本地复现这些命令时须加 `GOWORK=off`，并经 `mise exec --` 调用（见「构建命令」）。
 
-**证据仓兄弟布局：** `tests/e2e` 的溯源类测试要求私有证据仓检出为本仓的兄弟目录（名称约定见 `tests/e2e/source_provenance_ledger_test.go` 的 `evidenceRepositoryRoot`；需要完整 git 历史，非 shallow），找不到即失败、无降级。不在兄弟位置时（如 bmad-loop 的 worktree 内），设环境变量 `WICKET_EVIDENCE_ROOT` 指向证据仓检出（必须是绝对路径，且目录内含溯源台账），例如 `WICKET_EVIDENCE_ROOT=/abs/path/to/evidence GOWORK=off mise exec -- go test ./tests/e2e/...`；变量已设但为相对路径或目录内无台账时直接失败，不回退兄弟路径。**该证据仓凭据与历史均不进入 CI**：CI 不检出证据仓，全量测试显式排除 `tests/e2e` 整包；血缘门禁整包在本地发布窗口（如发版前）执行。CI 侧对该包只按名执行部分（三个）无证据仓依赖的测试（见上表「按名门禁」），并保留编译级覆盖（`go vet ./tests/e2e/...`）以捕获包内 API 漂移导致的编译断裂。
+**证据仓兄弟布局：** `tests/e2e` 的溯源类测试要求私有证据仓检出为本仓的兄弟目录（名称约定见 `tests/e2e/source_provenance_ledger_test.go` 的 `evidenceRepositoryRoot`；需要完整 git 历史，非 shallow），找不到即失败、无降级。不在兄弟位置时（如 bmad-loop 的 worktree 内），设环境变量 `WICKET_EVIDENCE_ROOT` 指向证据仓检出（必须是绝对路径，且目录内含溯源台账），例如 `WICKET_EVIDENCE_ROOT=/abs/path/to/evidence GOWORK=off mise exec -- go test ./tests/e2e/...`；变量已设但为相对路径或目录内无台账时直接失败，不回退兄弟路径。**该证据仓凭据与历史均不进入 CI**：CI 不检出证据仓，全量测试显式排除 `tests/e2e` 整包；血缘门禁整包在本地发布窗口（如发版前）执行。CI 侧对该包只按名执行 29 个无证据仓依赖的测试（见上表「按名门禁」），并保留编译级覆盖（`go vet ./tests/e2e/...`）以捕获包内 API 漂移导致的编译断裂。
 
 **CI 与本地门禁的关系：** CI 为干净检出，不受本地工具态目录影响；本地主工作树可能含工具态伪影（例如 `.rnix/` 下的缓存文件），个别命名规范类测试的跳过目录集较窄，可能据此误伤。本地需要全量验证时，用 `git worktree add` 建干净 worktree、在兄弟位置放置证据仓（或设 `WICKET_EVIDENCE_ROOT`）后复跑上述命令（含 `GOWORK=off mise exec -- go test ./tests/e2e/...` 血缘门禁）。
 
@@ -222,7 +222,7 @@ type(scope): description
 | 单元测试 | 各包 `*_test.go` | 直接构造 struct | 快速反馈 |
 | 集成测试 | `test/integration/` | `di.NewRoot()` + `t.Cleanup` | 完整容器 |
 | 协议回归 | `tests/protocol/` | 完整 HTTP 管道 / 一致性套件子进程 | 协议与契约回归（CI 执行） |
-| 端到端 | `tests/e2e/` | 读本仓与证据仓 | 溯源与命名卫生（整包在本地发布窗口执行；CI 不运行整包，只按名执行其中部分（三个）无证据仓依赖的测试） |
+| 端到端 | `tests/e2e/` | 读本仓与证据仓 | 溯源与命名卫生（整包在本地发布窗口执行；CI 不运行整包，只按名执行其中 29 个无证据仓依赖的测试） |
 
 **规则：**
 - 单元测试和集成测试不得混用
