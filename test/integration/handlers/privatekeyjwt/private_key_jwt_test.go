@@ -294,10 +294,20 @@ func mustBeInvalidClient(t *testing.T, name string, r reply) {
 	if r.field("error") != "invalid_client" || r.field("access_token") != "" {
 		t.Fatalf("%s: status %d body %s, want invalid_client", name, r.status, r.body)
 	}
-	// The token error result of the endpoint always writes the description
-	// member; for a failed client authentication it has to stay empty.
-	if r.field("error_description") != "" || strings.Contains(r.body, "error_uri") {
-		t.Fatalf("%s: failure carries a description: %s", name, r.body)
+	// PJ-48: error_description does not appear in the response, not even as
+	// an empty string, neither does error_uri, and error is the only member.
+	var document map[string]any
+	if err := json.Unmarshal([]byte(r.body), &document); err != nil {
+		t.Fatalf("%s: body is not a JSON object: %v: %s", name, err, r.body)
+	}
+	for _, member := range []string{"error_description", "error_uri"} {
+		if _, present := document[member]; present {
+			t.Fatalf("%s: failure carries %s: %s", name, member, r.body)
+		}
+	}
+	// Nothing else beside error may tell one failure from another.
+	if len(document) != 1 {
+		t.Fatalf("%s: failure carries members other than error: %s", name, r.body)
 	}
 }
 
@@ -419,6 +429,47 @@ func TestFailedAssertionsAreIndistinguishable(t *testing.T) {
 	elsewhere := s.post(integration_common.RevocationEndpoint, withAssertion(replayed, url.Values{"token": {"unknown-token"}}))
 	if elsewhere.status == http.StatusOK {
 		t.Fatalf("replayed assertion accepted at the revocation endpoint")
+	}
+	mustBeInvalidClient(t, "replay at the revocation endpoint", elsewhere)
+
+	// A failure answered with 401 and a challenge, because the request
+	// carries an Authorization header, has no description either, also
+	// when the form carries a failing assertion beside the header.
+	withBasic := func(values url.Values) reply {
+		t.Helper()
+		request, err := http.NewRequest(http.MethodPost, s.pipeline.TestServer.URL+integration_common.TokenEndpoint,
+			strings.NewReader(values.Encode()))
+		if err != nil {
+			t.Fatalf("request: %v", err)
+		}
+		request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		request.SetBasicAuth(secretClientId, "wrong-secret")
+		response, err := http.DefaultClient.Do(request)
+		if err != nil {
+			t.Fatalf("post with Authorization header: %v", err)
+		}
+		body, err := io.ReadAll(response.Body)
+		response.Body.Close()
+		if err != nil {
+			t.Fatalf("read: %v", err)
+		}
+		return reply{status: response.StatusCode, header: response.Header, body: string(body)}
+	}
+	for _, tc := range []struct {
+		name   string
+		values url.Values
+	}{
+		{"Authorization header failure", tokenRequest()},
+		{"Authorization header beside a failing assertion", withAssertion(s.key.sign(t, expired), tokenRequest())},
+	} {
+		challenged := withBasic(tc.values)
+		if challenged.status != http.StatusUnauthorized {
+			t.Fatalf("%s: status %d body %s, want 401", tc.name, challenged.status, challenged.body)
+		}
+		if challenged.header.Get("WWW-Authenticate") == "" {
+			t.Fatalf("%s: 401 without a WWW-Authenticate challenge", tc.name)
+		}
+		mustBeInvalidClient(t, tc.name, challenged)
 	}
 
 	for i, r := range replies[1:] {
