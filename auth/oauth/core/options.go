@@ -72,9 +72,10 @@ func (o *Options) SetEvents(value any) {
 	o.RemoteOptions.SetEvents(value)
 }
 
-// Validate first delegates to RemoteOptions.Validate, whose errors are returned unchanged, then
-// returns an "oauth: <Field> must be provided" error wrapping wicket.ArgumentNullException when
-// ClientId, ClientSecret, AuthorizationEndpoint, TokenEndpoint or CallbackPath is blank.
+// Validate first delegates to RemoteOptions.Validate, whose errors are returned unchanged (including
+// an empty or whitespace-only CallbackPath), then returns an "oauth: <Field> must be
+// provided" error wrapping wicket.ArgumentNullException when ClientId, ClientSecret,
+// AuthorizationEndpoint or TokenEndpoint is blank.
 func (o *Options) Validate() error {
 	if err := o.RemoteOptions.Validate(); err != nil {
 		return err
@@ -94,10 +95,6 @@ func (o *Options) Validate() error {
 
 	if strings.TrimSpace(o.tokenEndpoint) == "" {
 		return fmt.Errorf("oauth: TokenEndpoint must be provided: %w", wicket.ArgumentNullException)
-	}
-
-	if strings.TrimSpace(o.CallbackPath()) == "" {
-		return fmt.Errorf("oauth: CallbackPath must be provided: %w", wicket.ArgumentNullException)
 	}
 
 	return nil

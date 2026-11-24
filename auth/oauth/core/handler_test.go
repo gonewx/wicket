@@ -69,7 +69,8 @@ func TestOptionsValidation(t *testing.T) {
 				o.SetAuthorizationEndpoint("https://auth.example.com/authorize")
 				o.SetTokenEndpoint("https://auth.example.com/token")
 			},
-			wantErr: "CallbackPath",
+			wantErr:    "The CallbackPath option must be provided. ",
+			wantPrefix: false,
 		},
 		"rejects blank client id": {
 			configure: func(o *oauthcore.Options) {
@@ -123,8 +124,8 @@ func TestOptionsValidation(t *testing.T) {
 				o.SetTokenEndpoint("https://auth.example.com/token")
 				o.SetCallbackPath("   ")
 			},
-			wantErr:    "oauth: CallbackPath must be provided",
-			wantPrefix: true,
+			wantErr:    "The CallbackPath option must be provided. ",
+			wantPrefix: false,
 		},
 		"accepts valid options": {
 			configure: func(o *oauthcore.Options) {
@@ -166,6 +167,43 @@ func TestOptionsValidation(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestOptionsValidateBlankCallbackPathSingleMessage checks that an empty and a
+// whitespace-only CallbackPath are both rejected by RemoteOptions.Validate with
+// the same auth/core message, never an oauth: prefixed one (DW-488).
+func TestOptionsValidateBlankCallbackPathSingleMessage(t *testing.T) {
+	t.Parallel()
+
+	validate := func(callbackPath string) error {
+		o := oauthcore.NewOptions()
+		o.SetClientId("client-id")
+		o.SetClientSecret("secret")
+		o.SetAuthorizationEndpoint("https://auth.example.com/authorize")
+		o.SetTokenEndpoint("https://auth.example.com/token")
+		o.SetCallbackPath(callbackPath)
+		return o.Validate()
+	}
+
+	emptyErr := validate("")
+	blankErr := validate("   ")
+	for _, err := range []error{emptyErr, blankErr} {
+		if err == nil {
+			t.Fatal("expected validation error, got nil")
+		}
+		if !strings.HasPrefix(err.Error(), "The CallbackPath option must be provided. ") {
+			t.Fatalf("unexpected error %q", err.Error())
+		}
+		if strings.HasPrefix(err.Error(), "oauth: ") {
+			t.Fatalf("error %q must not carry the oauth: prefix", err.Error())
+		}
+		if !errors.Is(err, wicket.ArgumentNullException) {
+			t.Fatalf("expected error wrapping ArgumentNullException, got %v", err)
+		}
+	}
+	if emptyErr.Error() != blankErr.Error() {
+		t.Fatalf("empty and blank CallbackPath messages differ: %q vs %q", emptyErr.Error(), blankErr.Error())
 	}
 }
 
