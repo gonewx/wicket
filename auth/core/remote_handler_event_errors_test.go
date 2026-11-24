@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/gonewx/wicket"
 	"github.com/gonewx/wicket/auth"
 	authevents "github.com/gonewx/wicket/auth/core/events"
 	"github.com/gonewx/wicket/claims"
@@ -233,6 +234,23 @@ func TestRemoteEventErrors(t *testing.T) {
 			wantHandled: false, wantErrIs: errEvent, wantErrText: "An error was returned from the TicketReceived event.",
 			wantStatus: http.StatusFound, wantLocation: "/account/external-failure?error=" + auth.ExternalLoginFailedError,
 		},
+		"TicketReceived nil failure without a response": {
+			onTicketReceived: func(ctx *authevents.TicketReceivedContext[*RemoteOptions]) error {
+				ctx.Fail(nil)
+				return nil
+			},
+			wantHandled: false, wantErrIs: authevents.ErrFailWithoutError, wantErrText: "An error was returned from the TicketReceived event.",
+			wantStatus: http.StatusInternalServerError, wantBody: "External login failed.\n",
+		},
+		"TicketReceived nil failure without a response and an ExternalFailurePath": {
+			failurePath: "/account/external-failure",
+			onTicketReceived: func(ctx *authevents.TicketReceivedContext[*RemoteOptions]) error {
+				ctx.Fail(nil)
+				return nil
+			},
+			wantHandled: false, wantErrIs: authevents.ErrFailWithoutError, wantErrText: "An error was returned from the TicketReceived event.",
+			wantStatus: http.StatusFound, wantLocation: "/account/external-failure?error=" + auth.ExternalLoginFailedError,
+		},
 		"TicketReceived response with Handled": {
 			onTicketReceived: func(ctx *authevents.TicketReceivedContext[*RemoteOptions]) error {
 				http.Error(ctx.Response, "account is disabled", http.StatusForbidden)
@@ -268,6 +286,16 @@ func TestRemoteEventErrors(t *testing.T) {
 			wantHandled: true, wantStatus: http.StatusForbidden, wantBody: "account is disabled\n",
 			wantWarn:        "The TicketReceived event wrote a response without marking the result Handled",
 			wantWarnFailure: errEvent,
+		},
+		"TicketReceived response with a nil Fail": {
+			onTicketReceived: func(ctx *authevents.TicketReceivedContext[*RemoteOptions]) error {
+				http.Error(ctx.Response, "account is disabled", http.StatusForbidden)
+				ctx.Fail(nil)
+				return nil
+			},
+			wantHandled: true, wantStatus: http.StatusForbidden, wantBody: "account is disabled\n",
+			wantWarn:        "The TicketReceived event wrote a response without marking the result Handled",
+			wantWarnFailure: authevents.ErrFailWithoutError,
 		},
 		"AccessDenied error bypasses a skipping RemoteFailure": {
 			accessDenied: true,
@@ -385,7 +413,7 @@ func TestRemoteEventErrors(t *testing.T) {
 				}
 				if tc.wantErrIs != nil {
 					require.Contains(t, out, `msg="request-handler processing failed"`, "middleware logs the leg failure")
-					require.Contains(t, out, errEvent.Error(), "middleware log carries the event error")
+					require.Contains(t, out, tc.wantErrIs.Error(), "middleware log carries the failure")
 				} else {
 					require.NotContains(t, out, "request-handler processing failed")
 				}
@@ -409,6 +437,11 @@ func TestRemoteEventErrors(t *testing.T) {
 					return
 				}
 				require.ErrorIs(t, err, tc.wantErrIs)
+				if errors.Is(tc.wantErrIs, authevents.ErrFailWithoutError) {
+					require.ErrorIs(t, err, wicket.InvalidOperationException)
+				} else {
+					require.NotErrorIs(t, err, authevents.ErrFailWithoutError)
+				}
 				if tc.wantOriginalErr {
 					require.ErrorIs(t, err, errAccessDenied, "the original remote failure stays in the chain")
 				}
