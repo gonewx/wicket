@@ -49,12 +49,13 @@ type remoteFailureObservation struct {
 	remoteFailureCalls  int
 	failure             error
 	properties          *auth.Properties
+	response            *httptest.ResponseRecorder
 }
 
 // driveRemoteAuthFailureCallback runs a code callback through a real oauth
 // Handler whose backchannel uses transport, and returns HandleRequest's
 // results with the observed events.
-func driveRemoteAuthFailureCallback(t *testing.T, transport http.RoundTripper, saveTokens bool) (bool, error, *remoteFailureObservation) {
+func driveRemoteAuthFailureCallback(t *testing.T, transport http.RoundTripper, saveTokens bool, configure ...func(*oauthcore.Events[*oauthcore.Options])) (bool, error, *remoteFailureObservation) {
 	t.Helper()
 
 	const correlationId = "cid"
@@ -76,6 +77,9 @@ func driveRemoteAuthFailureCallback(t *testing.T, transport http.RoundTripper, s
 		obs.failure = ctx.Failure
 		obs.properties = ctx.Properties
 		return nil
+	}
+	for _, c := range configure {
+		c(events)
 	}
 
 	opts := oauthcore.NewOptions()
@@ -103,6 +107,7 @@ func driveRemoteAuthFailureCallback(t *testing.T, transport http.RoundTripper, s
 	request.AddCookie(&http.Cookie{Name: h.Options.CorrelationCookie().Name() + correlationId, Value: authcore.CorrelationMarker})
 
 	handled, err := h.HandleRequest()
+	obs.response = response
 	return handled, err, obs
 }
 
@@ -185,4 +190,30 @@ func TestOAuthCallbackSaveTokensSucceeds(t *testing.T) {
 	assert.Equal(t, "Bearer", obs.ticketProperties.Items[auth.TokenKeyPrefix+"token_type"])
 	assert.Equal(t, "2026-11-23T13:00:00Z", obs.ticketProperties.Items[auth.TokenKeyPrefix+"expires_at"])
 	assert.Equal(t, "access_token;token_type;expires_at", obs.ticketProperties.Items[auth.TokenNamesKey])
+}
+
+// TestOAuthCallbackCreatingTicketWritesThenFails covers DW-478 on the real
+// oauth path: a CreatingTicket event that writes a response through its
+// context and then fails makes HandleRemoteAuthenticate return a failed
+// result. The RemoteFailure event still runs, but the leg is reported handled,
+// so the authentication middleware writes nothing over the event's response.
+func TestOAuthCallbackCreatingTicketWritesThenFails(t *testing.T) {
+	t.Parallel()
+
+	transport := tokenEndpointTransport(`{"access_token":"at","token_type":"Bearer","expires_in":3600}`)
+	errCreating := errors.New("creating ticket rejected")
+
+	handled, err, obs := driveRemoteAuthFailureCallback(t, transport, false, func(events *oauthcore.Events[*oauthcore.Options]) {
+		events.OnCreatingTicket = func(ctx *oauthcore.CreatingTicketContext[*oauthcore.Options]) error {
+			http.Error(ctx.Response, "account blocked", http.StatusForbidden)
+			return errCreating
+		}
+	})
+
+	assert.True(t, handled, "a committed response must be reported handled")
+	require.ErrorIs(t, err, errCreating)
+	assert.Equal(t, 1, obs.remoteFailureCalls, "OnRemoteFailure must still run")
+	assert.Zero(t, obs.ticketReceivedCalls, "OnTicketReceived must not fire")
+	assert.Equal(t, http.StatusForbidden, obs.response.Code)
+	assert.Equal(t, "account blocked\n", obs.response.Body.String())
 }
