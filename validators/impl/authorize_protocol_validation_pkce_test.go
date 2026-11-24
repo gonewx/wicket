@@ -63,6 +63,7 @@ func TestAuthorizeProtocolValidationPkce(t *testing.T) {
 			},
 			expected: func(r *require.Assertions, result *validators_models.AuthorizeRequestValidationResult) {
 				r.NoError(result.Error)
+				r.Equal(strings.Repeat("x", lengths.CodeChallengeMinLength), result.ValidatedRequest.CodeChallenge)
 			},
 		},
 		{
@@ -80,6 +81,8 @@ func TestAuthorizeProtocolValidationPkce(t *testing.T) {
 			},
 			expected: func(r *require.Assertions, result *validators_models.AuthorizeRequestValidationResult) {
 				r.NoError(result.Error)
+				r.Equal(strings.Repeat("x", lengths.CodeChallengeMinLength), result.ValidatedRequest.CodeChallenge)
+				r.Equal(wicket.CodeChallengeMethodsPlain, result.ValidatedRequest.CodeChallengeMethod)
 			},
 		},
 		{
