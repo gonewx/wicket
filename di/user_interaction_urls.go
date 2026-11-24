@@ -26,18 +26,19 @@ const (
 	rootPathHint  = "write it as \"/path\" (the device authorization response appends it to the base URL without resolving \"~/\")"
 )
 
-// validateUserInteractionUrls rejects an interaction address (LoginUrl,
-// ConsentUrl, ErrorUrl, LogoutUrl or DeviceVerificationUrl) that starts with
+// validateUserInteractionUrls rejects an interaction address that starts with
 // "~", once leading ASCII control characters and spaces (bytes up to 0x20) are
-// skipped, but is not local per utils.IsLocalUrl: "~", "~error", "~\error",
+// skipped. For LoginUrl, ConsentUrl, ErrorUrl and LogoutUrl only a value that
+// is not local per utils.IsLocalUrl is rejected: "~", "~error", "~\error",
 // "~//error", "~/\error", a "~/" value holding a control character, or such a
 // value behind leading whitespace. The interaction results use a non-local
 // value verbatim instead of resolving it against the base URL, and browsers
-// strip the leading bytes the check skips. Values that do not start with "~"
-// (such as "//host" or "/\host") are not checked. The error suggests the
-// "~/path" form, except for DeviceVerificationUrl: the device authorization
-// response appends a local value to the base URL without resolving "~/", so
-// it suggests "/path".
+// strip the leading bytes the check skips; the error suggests the "~/path"
+// form. DeviceVerificationUrl is rejected whenever it starts with "~", local
+// "~/" values included: the device authorization response appends a local
+// value to the base URL without resolving "~/", so the error suggests "/path".
+// Values that do not start with "~" (such as "//host" or "/\host") are not
+// checked.
 func validateUserInteractionUrls(options *config_options.WicketOptions) error {
 	if options == nil || options.UserInteraction == nil {
 		return nil
@@ -46,18 +47,19 @@ func validateUserInteractionUrls(options *config_options.WicketOptions) error {
 	fields := []struct {
 		name  string
 		value string
-		hint  string
 	}{
-		{"LoginUrl", ui.LoginUrl, tildePathHint},
-		{"ConsentUrl", ui.ConsentUrl, tildePathHint},
-		{"ErrorUrl", ui.ErrorUrl, tildePathHint},
-		{"LogoutUrl", ui.LogoutUrl, tildePathHint},
-		{"DeviceVerificationUrl", ui.DeviceVerificationUrl, rootPathHint},
+		{"LoginUrl", ui.LoginUrl},
+		{"ConsentUrl", ui.ConsentUrl},
+		{"ErrorUrl", ui.ErrorUrl},
+		{"LogoutUrl", ui.LogoutUrl},
 	}
 	for _, field := range fields {
 		if startsWithTilde(field.value) && !utils.IsLocalUrl(field.value) {
-			return fmt.Errorf("UserInteraction.%s \"%s\" starts with \"~\" and is not a local address; %s", field.name, field.value, field.hint)
+			return fmt.Errorf("UserInteraction.%s \"%s\" starts with \"~\" and is not a local address; %s", field.name, field.value, tildePathHint)
 		}
+	}
+	if startsWithTilde(ui.DeviceVerificationUrl) {
+		return fmt.Errorf("UserInteraction.DeviceVerificationUrl \"%s\" starts with \"~\"; %s", ui.DeviceVerificationUrl, rootPathHint)
 	}
 	return nil
 }
@@ -73,9 +75,9 @@ func startsWithTilde(value string) bool {
 }
 
 // requireUserInteractionUrls fails assembly when a WicketOptions value bound to
-// the configuration carries an interaction address that starts with "~" but is
-// not local (see validateUserInteractionUrls). Values changed after Freeze are
-// not checked.
+// the configuration carries an interaction address that
+// validateUserInteractionUrls rejects. Values changed after Freeze are not
+// checked.
 func (c *ServerConfig) requireUserInteractionUrls() {
 	c.highSecurityProfileOptionsMu.Lock()
 	bound := append([]*config_options.WicketOptions(nil), c.highSecurityProfileOptions...)

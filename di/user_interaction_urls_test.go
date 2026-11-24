@@ -36,14 +36,17 @@ func setUserInteractionUrl(t *testing.T, options *config_options.WicketOptions, 
 
 var acceptedUserInteractionUrls = []string{
 	"/x",
-	"~/x",
-	"~/",
 	"https://ui.example/x",
 	"",
 	// Values not starting with "~" are out of scope even when not local.
 	"//host/x",
 	`/\host`,
 }
+
+// tildeLocalUserInteractionUrls are local "~/" values: accepted for every
+// interaction address except DeviceVerificationUrl, which the device
+// authorization response does not resolve against the base URL.
+var tildeLocalUserInteractionUrls = []string{"~/x", "~/", "~/device"}
 
 var rejectedUserInteractionUrls = []string{
 	"~//x",
@@ -73,7 +76,23 @@ func TestValidateUserInteractionUrls(t *testing.T) {
 				}
 			})
 		}
-		for _, value := range rejectedUserInteractionUrls {
+		for _, value := range tildeLocalUserInteractionUrls {
+			if field == "DeviceVerificationUrl" {
+				continue
+			}
+			t.Run(fmt.Sprintf("%s accepts %q", field, value), func(t *testing.T) {
+				options := config_options.NewWicketOptions()
+				setUserInteractionUrl(t, options, field, value)
+				if err := validateUserInteractionUrls(options); err != nil {
+					t.Fatalf("unexpected error: %v", err)
+				}
+			})
+		}
+		rejected := rejectedUserInteractionUrls
+		if field == "DeviceVerificationUrl" {
+			rejected = append(append([]string(nil), rejected...), tildeLocalUserInteractionUrls...)
+		}
+		for _, value := range rejected {
 			t.Run(fmt.Sprintf("%s rejects %q", field, value), func(t *testing.T) {
 				options := config_options.NewWicketOptions()
 				setUserInteractionUrl(t, options, field, value)
@@ -159,11 +178,13 @@ func TestFreezeAcceptsUserInteractionUrls(t *testing.T) {
 	cases := []struct {
 		name  string
 		value string
+		// tildeLocal values are accepted for every field but DeviceVerificationUrl.
+		tildeLocal bool
 	}{
 		{name: "defaults"},
 		{name: "local path", value: "/x"},
-		{name: "tilde path", value: "~/x"},
-		{name: "tilde root", value: "~/"},
+		{name: "tilde path", value: "~/x", tildeLocal: true},
+		{name: "tilde root", value: "~/", tildeLocal: true},
 		{name: "absolute url", value: "https://ui.example/x"},
 		{name: "protocol relative", value: "//host/x"},
 	}
@@ -172,11 +193,35 @@ func TestFreezeAcceptsUserInteractionUrls(t *testing.T) {
 			urls := map[string]string{}
 			if tc.value != "" {
 				for _, field := range userInteractionUrlFields {
+					if tc.tildeLocal && field == "DeviceVerificationUrl" {
+						continue
+					}
 					urls[field] = tc.value
 				}
 			}
 			cfg := userInteractionRoot(t, urls)
 			cfg.Freeze()
+		})
+	}
+}
+
+// DeviceVerificationUrl is appended to the base URL without resolving "~/", so
+// Freeze rejects it whenever it starts with "~", local "~/" values included.
+func TestFreezeRejectsTildeDeviceVerificationUrl(t *testing.T) {
+	for _, value := range []string{"~/device", "~/x", "~/"} {
+		t.Run(value, func(t *testing.T) {
+			cfg := userInteractionRoot(t, map[string]string{"DeviceVerificationUrl": value})
+			text := panicText(t, cfg.Freeze)
+			for _, want := range []string{`UserInteraction.DeviceVerificationUrl "` + value + `"`, `write it as "/path"`} {
+				if !strings.Contains(text, want) {
+					t.Fatalf("panic text %q does not contain %q", text, want)
+				}
+			}
+			for _, unwanted := range []string{`"~/path"`, "is not a local address"} {
+				if strings.Contains(text, unwanted) {
+					t.Fatalf("panic text %q contains %q", text, unwanted)
+				}
+			}
 		})
 	}
 }

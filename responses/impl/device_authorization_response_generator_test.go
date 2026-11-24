@@ -189,6 +189,103 @@ func TestDeviceAuthorizationResponseVerificationUriCompleteIsEscaped(t *testing.
 	}
 }
 
+func TestDeviceAuthorizationResponseVerificationUriCompleteQuery(t *testing.T) {
+	cases := []struct {
+		name         string
+		url          string
+		wantUri      string
+		wantComplete string
+		prefix       bool
+	}{
+		{
+			name:         "no query",
+			url:          "https://idp.example.com/device",
+			wantUri:      "https://idp.example.com/device",
+			wantComplete: "https://idp.example.com/device?userCode=123456789",
+			prefix:       true,
+		},
+		{
+			name:         "existing query",
+			url:          "https://idp.example.com/device?tenant=a",
+			wantUri:      "https://idp.example.com/device?tenant=a",
+			wantComplete: "https://idp.example.com/device?tenant=a&userCode=123456789",
+			prefix:       true,
+		},
+		{
+			name:         "relative path with query",
+			url:          "/device?tenant=a",
+			wantUri:      "https://idp.example.com/device?tenant=a",
+			wantComplete: "https://idp.example.com/device?tenant=a&userCode=123456789",
+			prefix:       true,
+		},
+		{
+			name:         "keys are sorted",
+			url:          "https://idp.example.com/device?z=1",
+			wantUri:      "https://idp.example.com/device?z=1",
+			wantComplete: "https://idp.example.com/device?userCode=123456789&z=1",
+		},
+		{
+			name:         "same parameter is replaced",
+			url:          "https://idp.example.com/device?userCode=old",
+			wantUri:      "https://idp.example.com/device?userCode=old",
+			wantComplete: "https://idp.example.com/device?userCode=123456789",
+		},
+		{
+			name:         "fragment is kept",
+			url:          "https://idp.example.com/device#top",
+			wantUri:      "https://idp.example.com/device#top",
+			wantComplete: "https://idp.example.com/device?userCode=123456789#top",
+		},
+		{
+			name:         "malformed query falls back to concatenation",
+			url:          "https://idp.example.com/device?a=%zz",
+			wantUri:      "https://idp.example.com/device?a=%zz",
+			wantComplete: "https://idp.example.com/device?a=%zz?userCode=123456789",
+		},
+		{
+			name:         "unparsable uri falls back to concatenation",
+			url:          "https://idp.example.com/%zz",
+			wantUri:      "https://idp.example.com/%zz",
+			wantComplete: "https://idp.example.com/%zz?userCode=123456789",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newDeviceGeneratorFixture()
+			f.options.UserInteraction.DeviceVerificationUrl = tc.url
+			g, result := f.handle(t)
+
+			response, err := g.Handle(context.Background(), result, "https://idp.example.com")
+			if err != nil {
+				t.Fatalf("Handle: %v", err)
+			}
+			if response.VerificationUri != tc.wantUri {
+				t.Fatalf("verification_uri = %q, want %q", response.VerificationUri, tc.wantUri)
+			}
+			if response.VerificationUriComplete != tc.wantComplete {
+				t.Fatalf("verification_uri_complete = %q, want %q", response.VerificationUriComplete, tc.wantComplete)
+			}
+			if tc.prefix && !strings.HasPrefix(response.VerificationUriComplete, response.VerificationUri) {
+				t.Fatalf("verification_uri_complete %q does not start with verification_uri %q", response.VerificationUriComplete, response.VerificationUri)
+			}
+		})
+	}
+}
+
+func TestDeviceAuthorizationResponseVerificationUriCompleteOmittedForBlankParameter(t *testing.T) {
+	f := newDeviceGeneratorFixture()
+	f.options.UserInteraction.DeviceVerificationUserCodeParameter = "  "
+	g, result := f.handle(t)
+
+	response, err := g.Handle(context.Background(), result, "https://idp.example.com")
+	if err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+	if response.VerificationUriComplete != "" {
+		t.Fatalf("verification_uri_complete = %q, want empty", response.VerificationUriComplete)
+	}
+}
+
 func TestDeviceAuthorizationResponseInterval(t *testing.T) {
 	cases := []struct {
 		name            string
