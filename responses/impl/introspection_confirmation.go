@@ -12,11 +12,12 @@ import (
 
 // normalizeConfirmation rewrites the cnf member of an introspection response
 // into the JSON object a resource server expects. A non-nil map[string]any is
-// kept as is. A string or raw JSON bytes ([]byte or json.RawMessage) holding
-// the JSON text of an object become that object. Any other text (broken, null,
-// an array, a scalar, a plain string, empty) and any other Go type (nil, a nil
-// map, a slice, a number, a bool, map[string]string, ...) is dropped and a
-// warning naming only the Go type is logged.
+// kept as is. A non-nil map[string]string is copied into a new map[string]any;
+// the caller's map is not modified. A string or raw JSON bytes ([]byte or
+// json.RawMessage) holding the JSON text of an object become that object. Any
+// other text (broken, null, an array, a scalar, a plain string, empty), a nil
+// map and any other Go type (nil, a slice, a number, a bool, ...) is dropped
+// and a warning naming only the Go type is logged.
 func (g *IntrospectionResponseGenerator) normalizeConfirmation(response map[string]any) {
 	value, ok := response[wicket.JwtClaimTypesConfirmation]
 	if !ok {
@@ -27,6 +28,16 @@ func (g *IntrospectionResponseGenerator) normalizeConfirmation(response map[stri
 		if cnf == nil {
 			g.dropConfirmation(response, value)
 		}
+	case map[string]string:
+		if cnf == nil {
+			g.dropConfirmation(response, value)
+			return
+		}
+		confirmation := make(map[string]any, len(cnf))
+		for key, member := range cnf {
+			confirmation[key] = member
+		}
+		response[wicket.JwtClaimTypesConfirmation] = confirmation
 	case string:
 		g.replaceOrDropConfirmation(response, []byte(cnf), value)
 	case []byte:

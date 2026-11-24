@@ -86,6 +86,36 @@ func TestIntrospectionReadsAStoredConfirmationFromRawJSONBytes(t *testing.T) {
 	}
 }
 
+// A token store adapter may hand the cnf claim back as a map of strings;
+// introspection returns a non-nil map as the object and leaves a nil one out,
+// still answering the rest of the response.
+func TestIntrospectionReadsAStoredConfirmationFromAStringMap(t *testing.T) {
+	s := newScene(t, sceneOptions{enable: true})
+	key := newProofKey(t)
+
+	for name, cnf := range map[string]map[string]string{
+		"members": {"jkt": key.thumbprint(), "x5t#S256": "certificate-thumbprint"},
+		"empty":   {},
+		"nil":     nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			handle := "introspected-string-map-" + name
+			s.storeUserInfoReference(handle, time.Now(), cnf)
+			introspection := s.introspect(handle)
+			require.Equal(t, true, introspection["active"])
+			if cnf == nil {
+				require.NotContains(t, introspection, "cnf")
+				return
+			}
+			want := map[string]any{}
+			for member, value := range cnf {
+				want[member] = value
+			}
+			require.Equal(t, want, introspection["cnf"])
+		})
+	}
+}
+
 // A token store adapter may hand the cnf claim back as raw JSON bytes or as
 // a map of strings; the userinfo endpoint reads the binding from each.
 func TestUserInfoAcceptsOtherConfirmationShapes(t *testing.T) {
