@@ -79,7 +79,11 @@ jobs:
       # slog 容器门禁只读取本仓文件与 go list 输出，不依赖证据档案，CI 单独执行。
       - name: Run slog container gate
         working-directory: wicket
-        run: go test -count=1 -run '^TestSlogContainerAttributeGate(Discriminates)?E2E$' ./tests/e2e/
+        # 先断言测试存在，防改名后静默绿（-run 无匹配时退出码仍为 0）。
+        run: |
+          go test -list '^TestSlogContainerAttributeGateE2E$' ./tests/e2e/ | grep -x 'TestSlogContainerAttributeGateE2E'
+          go test -list '^TestSlogContainerAttributeGateDiscriminatesE2E$' ./tests/e2e/ | grep -x 'TestSlogContainerAttributeGateDiscriminatesE2E'
+          go test -count=1 -run '^TestSlogContainerAttributeGate(Discriminates)?E2E$' ./tests/e2e/
 
       # From 注释门禁的自证测试只用临时目录夹具，不依赖证据仓，CI 单独执行。
       - name: Run From comment gate self-check
