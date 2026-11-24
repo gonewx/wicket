@@ -6,13 +6,18 @@ package impl
 import (
 	"bytes"
 	"context"
+	"errors"
+	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
+	"testing/iotest"
 
 	"github.com/stretchr/testify/require"
 
@@ -177,6 +182,94 @@ func TestBearerTokenUsageValidatorSchemeUnexpectedHeaderLogsNoCredential(t *test
 				require.Equal(t, map[string]string{
 					"headerLength": strconv.Itoa(len(strings.TrimSpace(tc.authorization))),
 				}, unexpected[0].attrs)
+			}
+
+			require.NotEmpty(t, records)
+			for _, r := range records {
+				for _, f := range tc.forbidden {
+					require.NotContains(t, r.message, f)
+					for k, v := range r.attrs {
+						require.NotContains(t, v, f, "attribute %q", k)
+					}
+				}
+			}
+			for _, f := range tc.forbidden {
+				require.NotContains(t, text, f)
+			}
+		})
+	}
+}
+
+// DW-508: a form parse failure is logged by its error type only; neither the
+// error text nor the offending input fragments reach the log.
+func TestBearerTokenUsageValidatorSchemeFormParseFailureLogsNoBody(t *testing.T) {
+	t.Parallel()
+
+	const token = "s3cretTokenValue9f2a7c"
+
+	readErr := errors.New("read failed near " + token)
+
+	cases := []struct {
+		name          string
+		rawQuery      string
+		body          io.Reader
+		forbidden     []string
+		wantEscapeErr bool
+		wantErrIs     error
+		tokenFound    bool
+	}{
+		{name: "invalid escape", body: strings.NewReader("access_token=ab%zz"), forbidden: []string{"%zz"}, wantEscapeErr: true},
+		{name: "escape holds token characters", body: strings.NewReader("access_token=%" + token), forbidden: []string{"%s3", token}, wantEscapeErr: true},
+		{name: "invalid escape in query", rawQuery: "access_token=ab%zz", body: strings.NewReader("foo=bar"), forbidden: []string{"%zz"}, wantEscapeErr: true},
+		{name: "semicolon separator", body: strings.NewReader("access_token=" + token + ";x"), forbidden: []string{token}},
+		{name: "body read failure", body: iotest.ErrReader(readErr), forbidden: []string{token}, wantErrIs: readErr},
+		{name: "valid body", body: strings.NewReader("access_token=" + token), forbidden: []string{token}, tokenFound: true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			h := newBearerSchemeCaptureHandler()
+			req := httptest.NewRequest(http.MethodPost, "/", tc.body)
+			req.URL.RawQuery = tc.rawQuery
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+
+			result, err := NewBearerTokenUsageValidator(slog.New(h)).Validate(req)
+
+			records, text := h.snapshot()
+
+			var failures []bearerSchemeLogRecord
+			for _, r := range records {
+				if r.message == "validatePostBody fail" {
+					failures = append(failures, r)
+				}
+			}
+
+			if tc.tokenFound {
+				require.NoError(t, err)
+				require.NotNil(t, result)
+				require.True(t, result.TokenFound)
+				require.Equal(t, token, result.Token)
+				require.Equal(t, validators_models.PostBody, result.UsageType)
+				require.Empty(t, failures, "a parsed body must not log validatePostBody fail")
+			} else {
+				require.Error(t, err)
+				require.Nil(t, result)
+				if tc.wantEscapeErr {
+					require.IsType(t, url.EscapeError(""), err)
+				}
+				if tc.wantErrIs != nil {
+					require.ErrorIs(t, err, tc.wantErrIs)
+				}
+
+				wantType := fmt.Sprintf("%T", err)
+				if tc.wantEscapeErr {
+					wantType = "url.EscapeError"
+				}
+				require.Len(t, failures, 1, "the validatePostBody fail record must be emitted once")
+				require.Equal(t, slog.LevelError, failures[0].level)
+				require.Equal(t, map[string]string{"errorType": wantType}, failures[0].attrs)
 			}
 
 			require.NotEmpty(t, records)

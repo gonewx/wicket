@@ -5,6 +5,7 @@
 package impl
 
 import (
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -38,7 +39,7 @@ func (v *BearerTokenUsageValidator) Validate(req *http.Request) (*validators_mod
 	if extensions.HasApplicationFormContentType(req) {
 		result, err := v.validatePostBody(req)
 		if err != nil {
-			v.logger.Error("validatePostBody fail", slog.String("err", err.Error()))
+			v.logger.Error("validatePostBody fail", slog.String("errorType", fmt.Sprintf("%T", err)))
 			return nil, err
 		}
 
