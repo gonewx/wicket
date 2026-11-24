@@ -60,7 +60,7 @@ Wicket 支持多种外部身份提供者（IdP），允许用户通过第三方�
 |------|------|
 | `ClientId` | Google Cloud Console 分配的 Client ID |
 | `ClientSecret` | 对应的 Client Secret |
-| `CallbackPath` | 回调路径（默认 `/signin-google`） |
+| `CallbackPath` | 回调路径（默认 `/signin-google`）；须以 `/` 开头且首尾不带空白 |
 | `Scope` | 请求的权限列表 |
 | `UsePkce` | 是否启用 PKCE |
 

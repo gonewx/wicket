@@ -1128,3 +1128,14 @@ func TestGoogleCallbackCreateTicketFailureRoutesToRemoteFailure(t *testing.T) {
 		})
 	}
 }
+
+// TestGoogleOptionsValidateDefaultCallbackPath checks that the default
+// CallbackPath satisfies the auth/core shape rules (DW-528).
+func TestGoogleOptionsValidateDefaultCallbackPath(t *testing.T) {
+	t.Parallel()
+
+	opts := google.NewOptions()
+	opts.SetClientId("id")
+	opts.SetClientSecret("secret")
+	require.NoError(t, opts.Validate())
+}
