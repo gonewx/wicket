@@ -78,7 +78,10 @@ Wicket 支持多种外部身份提供者（IdP），允许用户通过第三方�
 ### 集成示例
 
 ```go
-root := di.NewRoot()
+root, err := di.NewRoot()
+if err != nil {
+    return err
+}
 defer root.Close()
 
 cfg := godi.GetRequired[*di.ServerConfig](root)
@@ -409,6 +412,15 @@ verifier, err := oidcverify.NewVerifier(ctx, cfg, clock)
 | `Audiences` | `[]string` | 多受众（任一匹配即通过）；非空时优先，`Audience` 被忽略且不校验，二者只设其一 |
 | `ClockSkew` | `time.Duration` | 时钟偏差容忍（默认 5 分钟） |
 | `NonceRequired` | `bool` | 是否强制 Nonce 验证 |
+
+**构造期校验：** `NewVerifier` 在构造时校验生效的发行者与受众列表（`Issuers` 非空时取 `Issuers`，否则取非空的 `Issuer`；受众同理），违反任一条即返回错误、不创建验证器（错误信息均以 `oidcverify: ` 开头）：
+
+- 至少配置一个发行者（否则 `at least one issuer must be configured`）；
+- 至少配置一个受众（否则 `at least one audience must be configured`）；
+- 每个条目去除首尾空白后不得为空（否则 `issuer entries must not be empty (index N)` / `audience entries must not be empty (index N)`）；
+- 每个条目不得带首尾空白（否则 `issuer entries must not have leading or trailing whitespace (index N)` / `audience entries must not have leading or trailing whitespace (index N)`）。
+
+上述规则只校验、不改写：带首尾空白的值不会被自动裁剪，须由调用方传入规范值。
 
 ### JWKS 缓存
 
@@ -811,6 +823,7 @@ Cookie 选项类型 `authcookies.AuthenticationOptions` 由默认装配注册（
 package main
 
 import (
+    "log"
     "log/slog"
     "net/http"
 
@@ -820,7 +833,10 @@ import (
 )
 
 func main() {
-    root := di.NewRoot()
+    root, err := di.NewRoot()
+    if err != nil {
+        log.Fatal(err)
+    }
     defer root.Close()
 
     cfg := godi.GetRequired[*di.ServerConfig](root)
@@ -834,7 +850,11 @@ func main() {
     cfg.SetExternalFailurePath("/account/external-failure")
 
     // 启动服务器
-    srv := server.NewServer(root)
+    srv, err := server.DefaultServer(root)
+    if err != nil {
+        root.Close() // log.Fatal 会调用 os.Exit，跳过 defer
+        log.Fatal(err)
+    }
     handler := srv.UseWicket()(myAppHandler())
 
     http.ListenAndServe(":8080", handler)
