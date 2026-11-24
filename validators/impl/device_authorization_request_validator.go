@@ -126,7 +126,11 @@ func (v *DeviceAuthorizationRequestValidator) validateScope(ctx context.Context,
 	)
 
 	if err != nil {
-		return v.invalid(request, err, "")
+		if protocolErr := resourceValidationProtocolError(err, wicket.AuthorizeErrorsInvalidTarget, wicket.AuthorizeErrorsInvalidScope); protocolErr != nil {
+			return v.invalid(request, protocolErr, "")
+		}
+		logResourceStoreFailure(v.Logger, request.Client.ClientId, err)
+		return v.invalid(request, wicket.AuthorizeErrorsServerError, "")
 	}
 
 	if !validatedResources.Succeeded() {

@@ -24,8 +24,10 @@ type ClientConfigurationValidator interface {
 // input: resource validation request -> behavior: resolve allowed resources -> output: validation result or error.
 // Rejections are reported in the result fields (InvalidScopes,
 // InvalidResourceGaps) or as the invalid_target/invalid_scope error
-// sentinels of package wicket; the authorize request validator treats any
-// other returned error as an infrastructure failure (server_error).
+// sentinels of package wicket (possibly wrapped). The authorize, device
+// authorization, CIBA backchannel authentication and token request
+// validators treat any other returned error as a resource store failure:
+// they log it and answer it as a server error, never with its text.
 type ResourceValidator interface {
 	ValidateRequestedResources(ctx context.Context, request *validators_models.ResourceValidationRequest) (*validators_models.ResourceValidationResult, error)
 }

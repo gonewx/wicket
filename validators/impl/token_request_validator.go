@@ -287,7 +287,11 @@ func (s *TokenRequestValidator) validateAuthorizationCodeRequest(ctx context.Con
 	)
 
 	if err != nil {
-		return s.invalid(err, ""), nil
+		if protocolErr := resourceValidationProtocolError(err, wicket.TokenErrorsInvalidTarget, wicket.TokenErrorsInvalidScope); protocolErr != nil {
+			return s.invalid(protocolErr, ""), nil
+		}
+		logResourceStoreFailure(s.Logger, s.validatedRequest.Client.ClientId, err)
+		return nil, err
 	}
 
 	if !validatedResources.Succeeded() {
@@ -345,6 +349,9 @@ func (s *TokenRequestValidator) validateClientCredentialsRequest(ctx context.Con
 	// check if client is allowed to request scopes
 	scopeError := s.validateRequestedScopesAndResources(ctx, parameters, true, true)
 	if scopeError != nil {
+		if isResourceStoreFailure(scopeError) {
+			return nil, scopeError
+		}
 		return s.invalid(scopeError, ""), nil
 	}
 
@@ -375,6 +382,9 @@ func (s *TokenRequestValidator) validateResourceOwnerCredentialRequest(ctx conte
 	// check if client is allowed to request scopes
 	scopeError := s.validateRequestedScopesAndResources(ctx, parameters, false, false)
 	if scopeError != nil {
+		if isResourceStoreFailure(scopeError) {
+			return nil, scopeError
+		}
 		return s.invalid(scopeError, ""), nil
 	}
 
@@ -509,6 +519,10 @@ func (s *TokenRequestValidator) validateRefreshTokenRequest(ctx context.Context,
 	)
 
 	if err != nil {
+		if resourceValidationProtocolError(err, wicket.TokenErrorsInvalidTarget, wicket.TokenErrorsInvalidScope) == nil {
+			logResourceStoreFailure(s.Logger, s.validatedRequest.Client.ClientId, err)
+			return nil, err
+		}
 		s.Logger.Error("Resource validation failed. aborting", slog.String("error", err.Error()))
 		return s.invalid(wicket.TokenErrorsInvalidGrant, ""), nil
 	}
@@ -584,6 +598,10 @@ func (s *TokenRequestValidator) validateDeviceCodeRequest(ctx context.Context, p
 	)
 
 	if err != nil {
+		if resourceValidationProtocolError(err, wicket.TokenErrorsInvalidTarget, wicket.TokenErrorsInvalidScope) == nil {
+			logResourceStoreFailure(s.Logger, s.validatedRequest.Client.ClientId, err)
+			return nil, err
+		}
 		s.Logger.Error("Resource validation failed. aborting", slog.String("error", err.Error()))
 		return s.invalid(wicket.TokenErrorsInvalidGrant, ""), nil
 	}
@@ -645,6 +663,10 @@ func (s *TokenRequestValidator) validateBackchannelAuthenticationRequest(ctx con
 		},
 	)
 	if err != nil {
+		if protocolErr := resourceValidationProtocolError(err, wicket.TokenErrorsInvalidTarget, wicket.TokenErrorsInvalidScope); protocolErr != nil {
+			return s.invalid(protocolErr, ""), nil
+		}
+		logResourceStoreFailure(s.Logger, s.validatedRequest.Client.ClientId, err)
 		return nil, err
 	}
 	if !validatedResources.Succeeded() {
@@ -675,6 +697,9 @@ func (s *TokenRequestValidator) validateExtensionGrantRequest(ctx context.Contex
 	// check if client is allowed to request scopes
 	scopesError := s.validateRequestedScopesAndResources(ctx, parameters, false, false)
 	if scopesError != nil {
+		if isResourceStoreFailure(scopesError) {
+			return nil, scopesError
+		}
 		return s.invalid(scopesError, ""), nil
 	}
 
@@ -780,7 +805,11 @@ func (s *TokenRequestValidator) validateRequestedScopesAndResources(ctx context.
 	)
 
 	if err != nil {
-		return err
+		if protocolErr := resourceValidationProtocolError(err, wicket.TokenErrorsInvalidTarget, wicket.TokenErrorsInvalidScope); protocolErr != nil {
+			return protocolErr
+		}
+		logResourceStoreFailure(s.Logger, s.validatedRequest.Client.ClientId, err)
+		return &resourceStoreFailure{err: err}
 	}
 	if !resourceValidationResult.Succeeded() {
 
