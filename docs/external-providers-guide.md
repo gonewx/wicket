@@ -402,11 +402,11 @@ verifier, err := oidcverify.NewVerifier(ctx, cfg, clock)
 
 | 字段 | 类型 | 说明 |
 |------|------|------|
-| `Issuer` | `string` | 单一发行者（与 `Issuers` 二选一） |
-| `Issuers` | `[]string` | 多发行者（任一匹配即通过） |
+| `Issuer` | `string` | 单一发行者；`Issuers` 非空时被忽略且不校验，二者只设其一 |
+| `Issuers` | `[]string` | 多发行者（任一匹配即通过）；非空时优先，`Issuer` 被忽略且不校验，二者只设其一 |
 | `JWKSURI` | `string` | JWKS 端点 URL |
-| `Audience` | `string` | 单一受众（与 `Audiences` 二选一） |
-| `Audiences` | `[]string` | 多受众（任一匹配即通过） |
+| `Audience` | `string` | 单一受众；`Audiences` 非空时被忽略且不校验，二者只设其一 |
+| `Audiences` | `[]string` | 多受众（任一匹配即通过）；非空时优先，`Audience` 被忽略且不校验，二者只设其一 |
 | `ClockSkew` | `time.Duration` | 时钟偏差容忍（默认 5 分钟） |
 | `NonceRequired` | `bool` | 是否强制 Nonce 验证 |
 

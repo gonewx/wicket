@@ -30,10 +30,20 @@ type VerifiedToken struct {
 }
 
 type ProviderConfig struct {
-	Issuer        string
-	Issuers       []string
-	JWKSURI       string
-	Audience      string
+	// Issuer is the single accepted issuer. It is ignored, and not
+	// validated, when Issuers is non-empty; set only one of the two.
+	Issuer string
+	// Issuers lists the accepted issuers; a token matching any of them
+	// passes. When non-empty it takes precedence and Issuer is ignored
+	// and not validated; set only one of the two.
+	Issuers []string
+	JWKSURI string
+	// Audience is the single accepted audience. It is ignored, and not
+	// validated, when Audiences is non-empty; set only one of the two.
+	Audience string
+	// Audiences lists the accepted audiences; a token matching any of
+	// them passes. When non-empty it takes precedence and Audience is
+	// ignored and not validated; set only one of the two.
 	Audiences     []string
 	ClockSkew     time.Duration
 	NonceRequired bool

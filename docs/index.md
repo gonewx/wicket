@@ -52,7 +52,10 @@ GOWORK=off mise exec -- go generate ./...
 ## 宿主集成示例
 
 ```go
-root := di.NewRoot()
+root, err := di.NewRoot()
+if err != nil {
+    return err
+}
 defer root.Close()
 
 // 通过 ServerConfig 注入存储、客户端、密钥等
@@ -60,7 +63,10 @@ cfg := godi.GetRequired[*di.ServerConfig](root)
 cfg.SetClients(...)
 cfg.SetSigningCredentialStores(...)
 
-srv := server.NewServer(root)
+srv, err := server.DefaultServer(root)
+if err != nil {
+    return err
+}
 mux := http.NewServeMux()
 mux.Handle("/", srv.UseWicket()(yourAppHandler))
 http.ListenAndServe(":8080", mux)

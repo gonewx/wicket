@@ -117,6 +117,14 @@ type TokenService interface {
 // input: refresh token request/handle -> behavior: create, validate, or update -> output: handle/result or error.
 type RefreshTokenService interface {
 	CreateRefreshToken(ctx context.Context, request *responses_models.RefreshTokenCreationRequest) (string, error)
+	// UpdateRefreshToken records a redemption of the refresh token in
+	// request and returns the handle the client is to use next. When the
+	// record has already been redeemed, was updated concurrently, or has
+	// been removed (revoked or deleted) since validation, it returns an
+	// error wrapping storage.ErrVersionConflict; the token endpoint answers
+	// that error with invalid_grant. Custom implementations must honor
+	// this contract so such redemptions are refused rather than answered
+	// with a server error.
 	UpdateRefreshToken(ctx context.Context, request *responses_models.RefreshTokenUpdateRequest) (string, error)
 	ValidateRefreshToken(ctx context.Context, handle string, client *models.Client) *validators_models.TokenValidationResult
 }
@@ -135,6 +143,10 @@ type HandleGenerationService interface {
 
 // UserCodeGenerator creates device-flow user codes.
 // input: none -> behavior: generate code and expose policy -> output: code/type/retry limit.
+// Generate must draw from a cryptographically secure random source (such
+// as crypto/rand), and the code space must carry enough entropy that the
+// code cannot practically be guessed within its lifetime (RFC 8628 §5.1,
+// §6.1). The default generator draws 9-digit numeric codes from crypto/rand.
 type UserCodeGenerator interface {
 	Generate() string
 	GetUserCodeType() string
