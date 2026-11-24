@@ -1,6 +1,7 @@
 # CI 承载：构建门禁（生成物漂移检查 + 构建）与全量测试（含 tests/protocol
-# 协议/契约回归）。溯源类 e2e 门禁（tests/e2e：仓库溯源与命名卫生）依赖
-# 本仓外的私有证据档案，在本地发布窗口执行，不参与 CI（见下方说明）。
+# 协议/契约回归）。tests/e2e（仓库溯源与命名卫生）的溯源类测试依赖本仓外的
+# 私有证据档案，整包不在 CI 运行，在本地发布窗口执行；CI 只按名单独执行其中
+# 部分（三个）无证据仓依赖的测试（见下方说明）。
 # 工具链版本由 mise.toml pin，不使用运行器自带版本。
 name: ci
 
@@ -23,8 +24,10 @@ jobs:
           fetch-depth: 0
 
       # 溯源类 e2e 血缘门禁依赖本仓外的私有证据档案（本地兄弟目录，
-      # 凭据与历史均不进入 CI），在本地发布窗口执行，不参与 CI。
-      # 其余门禁（生成物漂移、构建、全量测试）均在 CI 覆盖。
+      # 凭据与历史均不进入 CI），tests/e2e 整包不在 CI 运行，在本地发布窗口
+      # 执行；其中部分（三个）无证据仓依赖的测试由下方步骤按名单独执行。
+      # CI 另覆盖生成物漂移、构建与全量测试；全量测试不含 tests/e2e，也不含
+      # 带 integration 标签的测试。
 
       - name: Install the pinned toolchain via mise
         uses: jdx/mise-action@v4
@@ -56,7 +59,8 @@ jobs:
         working-directory: wicket
         run: go build ./...
 
-      # tests/e2e 依赖本仓外的私有证据档案（见上），在本地执行，CI 排除。
+      # tests/e2e 的溯源类测试依赖本仓外的私有证据档案（见上），整包在本地执行，
+      # 此步骤排除整包；其中部分（三个）无证据仓依赖的测试由后续步骤按名单独执行。
       # tests/protocol（协议/契约回归）不读证据档案，不在排除之列，由下方
       # go test $pkgs 执行。
       # 锚定整包路径（含未来子包），避免子串误配（如未来 tests/e2e-extra）；
@@ -77,9 +81,18 @@ jobs:
         working-directory: wicket
         run: go test -count=1 -run '^TestSlogContainerAttributeGate(Discriminates)?E2E$' ./tests/e2e/
 
-      # tests/e2e 整包在本地发布窗口执行（依赖兄弟证据仓，凭据不进 CI）。
-      # CI 侧保留编译级覆盖：go build 不编译 _test.go，go vet 可捕获该包
-      # 因 API 漂移导致的编译断裂（不执行测试，无需证据仓）。
+      # From 注释门禁的自证测试只用临时目录夹具，不依赖证据仓，CI 单独执行。
+      - name: Run From comment gate self-check
+        working-directory: wicket
+        # 先断言测试存在，防改名后静默绿（-run 无匹配时退出码仍为 0）。
+        run: |
+          go test -list '^TestApacheFromCommentGateDetectsViolationsE2E$' ./tests/e2e/ | grep -x 'TestApacheFromCommentGateDetectsViolationsE2E'
+          go test -count=1 -run '^TestApacheFromCommentGateDetectsViolationsE2E$' ./tests/e2e/
+
+      # tests/e2e 整包在本地发布窗口执行（依赖兄弟证据仓，凭据不进 CI），
+      # CI 只按名执行上面两步的三个测试；对整包另保留编译级覆盖：
+      # go build 不编译 _test.go，go vet 可捕获该包因 API 漂移导致的编译断裂
+      # （不执行测试，无需证据仓）。
       - name: Compile lineage gates (vet)
         working-directory: wicket
         run: go vet ./tests/e2e/...

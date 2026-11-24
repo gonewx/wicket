@@ -85,7 +85,7 @@ cfg.AllowInMemoryFallback()
 
 ### 可选缝：authorization parameters message store 与 client store
 
-`storeSeams()` 中的每条缝都带类别：`AuthorizationParametersMessageStore` 与 `ClientStore` 两条为**可选缝**，client registration store 一条与 PAR 的两条（pushed authorization request store、pushed authorization data protection）为**特性条件必需缝**（见下文「注入可写 client 注册存储」「注入 PAR 存储与 PAR 数据保护」），其余十条为必需缝。可选缝未注入时 `Freeze()` 不失败，也不需要 `AllowInMemoryFallback()`；配置了 logger 时 `Freeze()` 为每条未注入的可选缝记一条 WARN（只记一次，不随解析反复输出）：
+`storeSeams()` 中的每条缝都带类别：`AuthorizationParametersMessageStore` 与 `ClientStore` 两条为**可选缝**，client registration store 一条与 PAR 的两条（pushed authorization request store、pushed authorization data protection）为**特性条件必需缝**（见下文「注入可写 client 注册存储」「注入 PAR 存储与 PAR 数据保护」），其余十条为必需缝。可选缝未注入时 `Freeze()` 不失败，也不需要 `AllowInMemoryFallback()`；`Freeze()` 为每条未注入的可选缝记一条 WARN（只记一次，不随解析反复输出）。未调用 `SetLogger` 或调用 `SetLogger(nil)` 时，WARN 照样经默认 logger（`server.DefaultLogger()`）输出；要由宿主的 logger 接收，须在 `Freeze()` 之前调用 `SetLogger`，之后仍可调用，但不会补发已发出的告警：
 
 - 未注入 `AuthorizationParametersMessageStore`：不在服务端保存授权参数。
 - 未注入 `ClientStore`：client 来自 `SetClients` / `SetClientsProvider` 的静态列表，由内存实现提供。经 `SetClientRegistrationStore` 注入的值同时填充这条缝，此时不记 WARN。
