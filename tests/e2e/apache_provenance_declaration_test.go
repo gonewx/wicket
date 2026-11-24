@@ -161,10 +161,11 @@ var looseFromCommentPattern = regexp.MustCompile(`^\s*//\s*From:`)
 // not only Apache-origin ledger paths, and returns one message per violation:
 // forbidden From provenance, a From comment outside the Apache-origin ledger
 // (refs keyed by current path), or a From comment whose reference differs from
-// the ledger. Files outside the ledger are matched loosely (indented or
-// unspaced From lines count, see looseFromCommentPattern); ledger files only
-// consider top-level "// From:" lines, so indented method-level From lines
-// there stay allowed. Files that no longer exist are skipped.
+// the ledger. All files are matched loosely (indented or unspaced From lines
+// count, see looseFromCommentPattern) for forbidden provenance; in ledger files
+// only top-level "// From:" lines are compared with the ledger reference, so
+// indented or unspaced From lines there without forbidden provenance stay
+// allowed. Files that no longer exist are skipped.
 func fromCommentViolations(t *testing.T, root string, files []string, refs map[string]string) []string {
 	t.Helper()
 
@@ -179,11 +180,7 @@ func fromCommentViolations(t *testing.T, root string, files []string, refs map[s
 		}
 		wantRef, inLedger := refs[rel]
 		for lineNo, line := range strings.Split(string(data), "\n") {
-			if inLedger {
-				if !strings.HasPrefix(line, "// From:") {
-					continue
-				}
-			} else if !looseFromCommentPattern.MatchString(line) {
+			if !looseFromCommentPattern.MatchString(line) {
 				continue
 			}
 			if strings.Contains(line, "Due"+"nde") || strings.Contains(line, "6."+"1.4") || strings.Contains(line, "Due"+"ndeSoftware") {
@@ -192,6 +189,9 @@ func fromCommentViolations(t *testing.T, root string, files []string, refs map[s
 			}
 			if !inLedger {
 				violations = append(violations, fmt.Sprintf("%s:%d has From comment outside Apache-origin ledger: %s", rel, lineNo+1, line))
+				continue
+			}
+			if !strings.HasPrefix(line, "// From:") {
 				continue
 			}
 			want := "// From: IdentityServer4/" + wantRef
@@ -217,11 +217,14 @@ func TestApacheFromCommentGateDetectsViolationsE2E(t *testing.T) {
 		"fixture/indented_from.go":   "package fixture\n\n\t" + from + "x.cs\n",
 		"fixture/unspaced_from.go":   "package fixture\n\n" + unspacedFrom + "y.cs\n",
 		"fixture/forbidden_loose.go": "package fixture\n\n\t" + unspacedFrom + "Due" + "nde.cs\n",
-		// Ledger files intentionally keep the top-level-only rule: indented
-		// method-level and unspaced From lines there are not reported
-		// (method-level From rules are out of scope, DW-506).
-		"fixture/ledger_method.go":   "package fixture\n\n" + from + "src/Method.cs\n\n\t" + from + "src/Method.cs#L12\n",
-		"fixture/ledger_unspaced.go": "package fixture\n\n" + from + "src/Unspaced.cs\n" + unspacedFrom + "src/Other.cs\n",
+		// Ledger files compare references only on top-level From lines:
+		// indented method-level and unspaced From lines there are reported
+		// only for forbidden provenance (DW-523); other method-level From
+		// rules are out of scope (DW-506).
+		"fixture/ledger_method.go":             "package fixture\n\n" + from + "src/Method.cs\n\n\t" + from + "src/Method.cs#L12\n",
+		"fixture/ledger_unspaced.go":           "package fixture\n\n" + from + "src/Unspaced.cs\n" + unspacedFrom + "src/Other.cs\n",
+		"fixture/ledger_forbidden_indented.go": "package fixture\n\n" + from + "src/Indented.cs\n\n\t" + from + "src/Due" + "nde.cs#L12\n",
+		"fixture/ledger_forbidden_unspaced.go": "package fixture\n\n" + from + "src/Unspaced.cs\n" + unspacedFrom + "6." + "1.4/src/Unspaced.cs\n",
 	}
 	root := t.TempDir()
 	for rel, content := range variants {
@@ -240,17 +243,21 @@ func TestApacheFromCommentGateDetectsViolationsE2E(t *testing.T) {
 	}
 	sort.Strings(files)
 	refs := map[string]string{
-		"fixture/mismatched_ref.go":  "src/Mismatched.cs",
-		"fixture/matching_ref.go":    "src/Matching.cs",
-		"fixture/absent.go":          "src/Absent.cs",
-		"fixture/ledger_method.go":   "src/Method.cs",
-		"fixture/ledger_unspaced.go": "src/Unspaced.cs",
+		"fixture/mismatched_ref.go":            "src/Mismatched.cs",
+		"fixture/matching_ref.go":              "src/Matching.cs",
+		"fixture/absent.go":                    "src/Absent.cs",
+		"fixture/ledger_method.go":             "src/Method.cs",
+		"fixture/ledger_unspaced.go":           "src/Unspaced.cs",
+		"fixture/ledger_forbidden_indented.go": "src/Indented.cs",
+		"fixture/ledger_forbidden_unspaced.go": "src/Unspaced.cs",
 	}
 	violations := fromCommentViolations(t, root, files, refs)
 
 	want := []string{
 		"fixture/forbidden_loose.go:3 contains forbidden From provenance: \t" + unspacedFrom + "Due" + "nde.cs",
 		"fixture/indented_from.go:3 has From comment outside Apache-origin ledger: \t" + from + "x.cs",
+		"fixture/ledger_forbidden_indented.go:5 contains forbidden From provenance: \t" + from + "src/Due" + "nde.cs#L12",
+		"fixture/ledger_forbidden_unspaced.go:4 contains forbidden From provenance: " + unspacedFrom + "6." + "1.4/src/Unspaced.cs",
 		fmt.Sprintf("fixture/mismatched_ref.go:3 From comment = %q, want %q", from+"src/Other.cs", from+"src/Mismatched.cs"),
 		"fixture/outside_ledger.go:3 has From comment outside Apache-origin ledger: " + from + "x.cs",
 		"fixture/unspaced_from.go:3 has From comment outside Apache-origin ledger: " + unspacedFrom + "y.cs",
