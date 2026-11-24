@@ -5,6 +5,8 @@ package handlers
 
 import (
 	"fmt"
+	"net"
+	"net/url"
 	"strings"
 
 	"github.com/gonewx/wicket"
@@ -78,7 +80,10 @@ func removePushedAuthorizationAlias(document map[string]any) {
 // pushedAuthorizationMtlsAlias builds the mutual TLS alias URL of the pushed
 // authorization request endpoint the way the other aliases are built: under
 // the mtls path prefix of baseUrl, or on the configured mutual TLS domain or
-// sub-domain.
+// sub-domain. The sub-domain form takes the host (with its port) and the path
+// prefix of the parsed baseUrl, always with the https scheme and without
+// userinfo, query or fragment; when baseUrl does not parse, has no host, or
+// its host is an IP literal, it falls back to the path form.
 func pushedAuthorizationMtlsAlias(baseUrl string, options *config_options.WicketOptions) string {
 	route := wicket.ProtocolRoutePathsPushedAuthorization
 	domain := ""
@@ -91,9 +96,10 @@ func pushedAuthorizationMtlsAlias(baseUrl string, options *config_options.Wicket
 	if strings.Contains(domain, ".") {
 		return fmt.Sprintf("https://%s/%s", domain, route)
 	}
-	_, host, found := strings.Cut(baseUrl, "://")
-	if !found {
-		host = baseUrl
+	parsed, err := url.Parse(baseUrl)
+	if err != nil || parsed.Host == "" || net.ParseIP(parsed.Hostname()) != nil {
+		return baseUrl + "/" + strings.Replace(route, wicket.ProtocolRoutePathsConnectPathPrefix, wicket.ProtocolRoutePathsMtlsPathPrefix, 1)
 	}
-	return fmt.Sprintf("https://%s.%s/%s", domain, host, route)
+	pathPrefix := strings.TrimRight(parsed.EscapedPath(), "/")
+	return fmt.Sprintf("https://%s.%s%s/%s", domain, parsed.Host, pathPrefix, route)
 }
