@@ -831,9 +831,11 @@ func newDefaultBackChannelLogoutHttpClient() *http.Client {
 // nor modified, and no timeout is added to it, so a client without a timeout
 // lets an unresponsive notification endpoint hold the CIBA request. With nil
 // (the default) a client with the timeout
-// services_impl.BackchannelAuthenticationNotificationTimeout is used. Redirects
-// follow the client's own policy (the default client follows them), and client
-// registration outbound filtering does not apply.
+// services_impl.BackchannelAuthenticationNotificationTimeout is used; it does
+// not follow redirects, so a 3xx answer fails the notification. An injected
+// client follows redirects according to its own policy, and following one can
+// hand the auth_req_id and the notification token to the redirect target. Client
+// registration outbound filtering does not apply to either client.
 func (c *ServerConfig) SetBackchannelAuthenticationNotificationHttpClient(client *http.Client) {
 	c.mustBeMutable("SetBackchannelAuthenticationNotificationHttpClient")
 	c.backchannelAuthenticationNotificationHttpClient = client
@@ -841,7 +843,8 @@ func (c *ServerConfig) SetBackchannelAuthenticationNotificationHttpClient(client
 
 // BackchannelAuthenticationNotificationHttpClient returns the host-provided
 // client unchanged, or nil when the host provided none; the notification
-// service then uses its own default client with a bounded timeout.
+// service then uses its own default client, which has a bounded timeout and does
+// not follow redirects.
 func (c *ServerConfig) BackchannelAuthenticationNotificationHttpClient() *http.Client {
 	if c == nil {
 		return nil

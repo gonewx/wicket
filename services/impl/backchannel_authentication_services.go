@@ -56,13 +56,20 @@ type BackchannelAuthenticationNotificationService struct {
 
 // NewBackchannelAuthenticationNotificationService creates the service that
 // posts CIBA ping notifications with client. A non-nil client is used as is and
-// never modified; no timeout is added to it. A nil client selects a new client
-// with the timeout BackchannelAuthenticationNotificationTimeout that uses
-// http.DefaultTransport and the default redirect policy; http.DefaultClient is
-// not consulted.
+// never modified: no timeout is added to it, and it follows redirects according
+// to its own policy. A nil client selects a new client with the timeout
+// BackchannelAuthenticationNotificationTimeout that uses http.DefaultTransport
+// and does not follow redirects, so that a 3xx answer is a Notify error and
+// neither the auth_req_id nor the notification token reaches the redirect
+// target; http.DefaultClient is not consulted.
 func NewBackchannelAuthenticationNotificationService(client *http.Client) *BackchannelAuthenticationNotificationService {
 	if client == nil {
-		client = &http.Client{Timeout: BackchannelAuthenticationNotificationTimeout}
+		client = &http.Client{
+			Timeout: BackchannelAuthenticationNotificationTimeout,
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		}
 	}
 	return &BackchannelAuthenticationNotificationService{client: client}
 }
