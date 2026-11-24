@@ -2,6 +2,7 @@ package e2e_test
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -122,31 +123,20 @@ func TestApacheFromCommentsAndForbiddenCodeE2E(t *testing.T) {
 		}
 	}
 
-	for _, rel := range goFiles(t) {
-		if _, ok := apacheRefs[rel]; !ok {
-			continue
-		}
+	files := goFiles(t)
+	if violations := fromCommentViolations(t, projectRoot(t), files, apacheRefs); len(violations) > 0 {
+		t.Fatalf("From comment violations (%d):\n%s", len(violations), strings.Join(violations, "\n"))
+	}
+
+	// Forbidden tokens are scanned only in Apache-origin ledger paths.
+	for _, rel := range files {
 		content, ok := readWalkedProjectFile(t, rel)
 		if !ok {
 			continue
 		}
-		for lineNo, line := range strings.Split(content, "\n") {
-			if !strings.HasPrefix(line, "// From:") {
-				continue
-			}
-			if strings.Contains(line, "Due"+"nde") || strings.Contains(line, "6."+"1.4") || strings.Contains(line, "Due"+"ndeSoftware") {
-				t.Fatalf("%s:%d contains forbidden From provenance: %s", rel, lineNo+1, line)
-			}
-			wantRef, ok := apacheRefs[rel]
-			if !ok {
-				t.Fatalf("%s:%d has From comment outside Apache-origin ledger: %s", rel, lineNo+1, line)
-			}
-			want := "// From: IdentityServer4/" + wantRef
-			if line != want {
-				t.Fatalf("%s:%d From comment = %q, want %q", rel, lineNo+1, line, want)
-			}
+		if _, ok := apacheRefs[rel]; !ok {
+			continue
 		}
-
 		for _, forbidden := range []string{
 			"Due" + "ndeSoftware",
 			"Due" + "nde Software",
@@ -158,6 +148,89 @@ func TestApacheFromCommentsAndForbiddenCodeE2E(t *testing.T) {
 				t.Fatalf("%s contains forbidden independent subsystem/v5+ token %q", rel, forbidden)
 			}
 		}
+	}
+}
+
+// fromCommentViolations checks every top-level From comment line in files
+// (relative to root), not only Apache-origin ledger paths, and returns one
+// message per violation: forbidden From provenance, a From comment outside the
+// Apache-origin ledger (refs keyed by current path), or a From comment whose
+// reference differs from the ledger. Files that no longer exist are skipped.
+func fromCommentViolations(t *testing.T, root string, files []string, refs map[string]string) []string {
+	t.Helper()
+
+	var violations []string
+	for _, rel := range files {
+		data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			t.Fatalf("read %s: %v", rel, err)
+		}
+		for lineNo, line := range strings.Split(string(data), "\n") {
+			if !strings.HasPrefix(line, "// From:") {
+				continue
+			}
+			if strings.Contains(line, "Due"+"nde") || strings.Contains(line, "6."+"1.4") || strings.Contains(line, "Due"+"ndeSoftware") {
+				violations = append(violations, fmt.Sprintf("%s:%d contains forbidden From provenance: %s", rel, lineNo+1, line))
+				continue
+			}
+			wantRef, ok := refs[rel]
+			if !ok {
+				violations = append(violations, fmt.Sprintf("%s:%d has From comment outside Apache-origin ledger: %s", rel, lineNo+1, line))
+				continue
+			}
+			want := "// From: IdentityServer4/" + wantRef
+			if line != want {
+				violations = append(violations, fmt.Sprintf("%s:%d From comment = %q, want %q", rel, lineNo+1, line, want))
+			}
+		}
+	}
+	return violations
+}
+
+func TestApacheFromCommentGateDetectsViolationsE2E(t *testing.T) {
+	t.Parallel()
+
+	from := "// " + "From: " + trademarkTokenLegacyProduct + "4/"
+	variants := map[string]string{
+		"fixture/outside_ledger.go": "package fixture\n\n" + from + "x.cs\n",
+		"fixture/mismatched_ref.go": "package fixture\n\n" + from + "src/Other.cs\n",
+		"fixture/matching_ref.go":   "package fixture\n\n" + from + "src/Matching.cs\n",
+		"fixture/no_from.go":        "package fixture\n\n// plain comment\n",
+		"fixture/token_only.go":     "package fixture\n\n// LicenseValidator\n",
+		"fixture/indented_from.go":  "package fixture\n\n\t" + from + "x.cs\n",
+	}
+	root := t.TempDir()
+	for rel, content := range variants {
+		path := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatalf("create fixture dir for %s: %v", rel, err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatalf("write fixture %s: %v", rel, err)
+		}
+	}
+
+	files := []string{"fixture/absent.go"}
+	for rel := range variants {
+		files = append(files, rel)
+	}
+	sort.Strings(files)
+	refs := map[string]string{
+		"fixture/mismatched_ref.go": "src/Mismatched.cs",
+		"fixture/matching_ref.go":   "src/Matching.cs",
+		"fixture/absent.go":         "src/Absent.cs",
+	}
+	violations := fromCommentViolations(t, root, files, refs)
+
+	want := []string{
+		fmt.Sprintf("fixture/mismatched_ref.go:3 From comment = %q, want %q", from+"src/Other.cs", from+"src/Mismatched.cs"),
+		"fixture/outside_ledger.go:3 has From comment outside Apache-origin ledger: " + from + "x.cs",
+	}
+	if !reflect.DeepEqual(violations, want) {
+		t.Fatalf("From comment violations = %q, want %q", violations, want)
 	}
 }
 
@@ -394,5 +467,124 @@ func TestApacheOriginHeaderGateDetectsMissingHeaderE2E(t *testing.T) {
 	}
 	if checked != 15 {
 		t.Fatalf("Apache-origin header gate checked %d rows, want 15", checked)
+	}
+}
+
+// unregisteredApacheHeaderFiles is the reverse of apacheOriginHeaderViolations:
+// it returns the sorted paths among files (relative to root) that carry the
+// upstream Apache header but are not a current path of any source class B
+// ledger row mapped through currentApachePaths. Files that no longer exist are
+// skipped, because the working tree may change between listing and reading.
+// It also returns the number of header-bearing files it saw.
+func unregisteredApacheHeaderFiles(t *testing.T, root string, files []string, rows []ledgerRow) ([]string, int) {
+	t.Helper()
+
+	registered := map[string]bool{}
+	for _, row := range rows {
+		if row.SourceClass != "B" {
+			continue
+		}
+		for _, rel := range currentApachePaths(row.Path) {
+			registered[rel] = true
+		}
+	}
+
+	var violations []string
+	withHeader := 0
+	for _, rel := range files {
+		data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			t.Fatalf("read %s: %v", rel, err)
+		}
+		if !hasApacheUpstreamHeader(string(data)) {
+			continue
+		}
+		withHeader++
+		if !registered[rel] {
+			violations = append(violations, rel)
+		}
+	}
+	sort.Strings(violations)
+	return violations, withHeader
+}
+
+func TestApacheUpstreamHeaderFilesRegisteredE2E(t *testing.T) {
+	t.Parallel()
+
+	rows := readLedgerRows(t, filepath.Join(evidenceRepositoryRoot(t), ledgerFileName))
+	violations, withHeader := unregisteredApacheHeaderFiles(t, projectRoot(t), goFiles(t), rows)
+	if withHeader == 0 {
+		t.Fatalf("Apache upstream header reverse gate saw no header-bearing Go files")
+	}
+	if len(violations) > 0 {
+		t.Fatalf("Go files carry the upstream Apache header but are not Apache-origin ledger paths (%d):\n%s",
+			len(violations), strings.Join(violations, "\n"))
+	}
+}
+
+func TestApacheUpstreamHeaderReverseGateDetectsUnregisteredE2E(t *testing.T) {
+	t.Parallel()
+
+	header := apacheUpstreamCopyrightLine + "\n" + apacheUpstreamLicenseLine + "\n"
+	body := "\npackage fixture\n"
+	filler := "// fixture filler\n"
+
+	variants := map[string]string{
+		"fixture/registered.go":        header + body,
+		"fixture/registered_crlf.go":   strings.ReplaceAll(header+body, "\n", "\r\n"),
+		"di/inmemory.go":               header + body,
+		"di/dsl_inmemory.go":           header + body,
+		"di/dsl_core.go":               header + body,
+		"di/core.go":                   header + body,
+		"fixture/unregistered.go":      header + body,
+		"fixture/unregistered_crlf.go": strings.ReplaceAll(header+body, "\n", "\r\n"),
+		"fixture/other_class.go":       header + body,
+		"fixture/at_window_edge.go":    strings.Repeat(filler, apacheUpstreamHeaderWindow-2) + header + body,
+		"fixture/plain.go":             "// Copyright 2026 Decker.\n" + body,
+		"fixture/copyright_only.go":    apacheUpstreamCopyrightLine + "\n" + body,
+		"fixture/license_only.go":      apacheUpstreamLicenseLine + "\n" + body,
+		"fixture/non_adjacent.go":      apacheUpstreamCopyrightLine + "\n" + filler + apacheUpstreamLicenseLine + "\n" + body,
+		"fixture/past_window.go":       strings.Repeat(filler, apacheUpstreamHeaderWindow) + header + body,
+	}
+	root := t.TempDir()
+	for rel, content := range variants {
+		path := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatalf("create fixture dir for %s: %v", rel, err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatalf("write fixture %s: %v", rel, err)
+		}
+	}
+
+	files := []string{"fixture/absent.go"}
+	for rel := range variants {
+		files = append(files, rel)
+	}
+	rows := []ledgerRow{
+		{Path: "fixture/registered.go", SourceClass: "B"},
+		{Path: "fixture/registered_crlf.go", SourceClass: "B"},
+		{Path: "di/inmemory.go", SourceClass: "B"},
+		{Path: "di/core.go", SourceClass: "B"},
+		{Path: "fixture/absent.go", SourceClass: "B"},
+		{Path: "fixture/other_class.go", SourceClass: "C"},
+	}
+	violations, withHeader := unregisteredApacheHeaderFiles(t, root, files, rows)
+
+	want := []string{
+		"di/core.go",
+		"fixture/at_window_edge.go",
+		"fixture/other_class.go",
+		"fixture/unregistered.go",
+		"fixture/unregistered_crlf.go",
+	}
+	if !reflect.DeepEqual(violations, want) {
+		t.Fatalf("unregistered Apache header files = %q, want %q", violations, want)
+	}
+	if withHeader != 10 {
+		t.Fatalf("reverse gate saw %d header-bearing files, want 10", withHeader)
 	}
 }
