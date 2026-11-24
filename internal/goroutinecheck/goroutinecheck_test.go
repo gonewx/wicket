@@ -1,7 +1,7 @@
 // Copyright 2026 Decker.
 // Licensed under the Apache License, Version 2.0.
 
-package storagetest
+package goroutinecheck
 
 import (
 	"fmt"
@@ -13,7 +13,7 @@ import (
 
 // fatalRecorder stands in for the testing.TB a case reports to and records
 // the fatal failure instead of failing the surrounding test, so a check can
-// assert that the measurement rejects a violation. runNoBackgroundGoroutinesCase
+// assert that the measurement rejects a violation. AssertNoBackgroundGoroutines
 // calls Fatalf as its last statement, so recording without stopping the
 // goroutine is enough.
 type fatalRecorder struct {
@@ -133,7 +133,7 @@ func measuredStores(t *testing.T, churn *siblingChurn) func() *measuredStore {
 }
 
 // TestNoBackgroundGoroutinesMeasurementUnderChurn pins the sampling logic of
-// runNoBackgroundGoroutinesCase in both directions while sibling-like churn
+// AssertNoBackgroundGoroutines in both directions while sibling-like churn
 // runs: a store that spawns nothing passes, and a store that spawns three
 // short-lived goroutines on every call is still rejected with the usual
 // message.
@@ -141,13 +141,13 @@ func TestNoBackgroundGoroutinesMeasurementUnderChurn(t *testing.T) {
 	churn := startSiblingChurn(t)
 
 	t.Run("clean store passes", func(t *testing.T) {
-		runNoBackgroundGoroutinesCase(t, measuredStores(t, churn), func(*measuredStore) {})
+		AssertNoBackgroundGoroutines(t, measuredStores(t, churn), func(*measuredStore) {})
 	})
 
 	t.Run("violating store fails", func(t *testing.T) {
 		recorder := &fatalRecorder{TB: t}
 		calls := 0
-		runNoBackgroundGoroutinesCase(recorder, measuredStores(t, churn), func(s *measuredStore) {
+		AssertNoBackgroundGoroutines(recorder, measuredStores(t, churn), func(s *measuredStore) {
 			calls++
 			violatingOps(s)
 		})
@@ -178,7 +178,7 @@ func TestNoBackgroundGoroutinesRetriesCollidedRound(t *testing.T) {
 			spawnFor(s, 500*time.Millisecond)
 		}
 	}
-	runNoBackgroundGoroutinesCase(t, measuredStores(t, nil), ops)
+	AssertNoBackgroundGoroutines(t, measuredStores(t, nil), ops)
 	if calls <= noBackgroundGoroutineIterations {
 		t.Fatalf("ops ran %d times, want a retried round after the first %d", calls, noBackgroundGoroutineIterations)
 	}
