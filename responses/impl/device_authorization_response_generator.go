@@ -103,10 +103,21 @@ func (g *DeviceAuthorizationResponseGenerator) Handle(ctx context.Context, valid
 	}
 
 	if strings.TrimSpace(g.options.UserInteraction.DeviceVerificationUserCodeParameter) != "" {
-		response.VerificationUriComplete = fmt.Sprintf("%s?%s=%s",
-			response.VerificationUri,
-			url.QueryEscape(g.options.UserInteraction.DeviceVerificationUserCodeParameter),
-			url.QueryEscape(response.UserCode))
+		// set the user code on the existing query; fall back to plain
+		// concatenation when the URI or its query does not parse
+		if u, err := url.Parse(response.VerificationUri); err == nil {
+			if query, err := url.ParseQuery(u.RawQuery); err == nil {
+				query.Set(g.options.UserInteraction.DeviceVerificationUserCodeParameter, response.UserCode)
+				u.RawQuery = query.Encode()
+				response.VerificationUriComplete = u.String()
+			}
+		}
+		if response.VerificationUriComplete == "" {
+			response.VerificationUriComplete = fmt.Sprintf("%s?%s=%s",
+				response.VerificationUri,
+				url.QueryEscape(g.options.UserInteraction.DeviceVerificationUserCodeParameter),
+				url.QueryEscape(response.UserCode))
+		}
 	}
 
 	// expiration

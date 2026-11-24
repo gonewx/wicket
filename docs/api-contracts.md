@@ -115,7 +115,7 @@ options.TrustedProxy = &config_options.TrustedProxyOptions{
 
 `ServerUrls.GetWicketRelativeUrl` 处理 `~/` 前缀时，会去掉其后余下的全部前导 `/` 再拼 `BaseUrl()`：`~/error`、`~//error`、`~///error` 都得到 `<BaseUrl>error`，`~/` 得到 `<BaseUrl>`。注意 `utils.IsLocalUrl` 仍把 `~//…` 视为非本地地址（防开放重定向），登录、同意、授权错误与登出结果只对本地地址调用 `GetWicketRelativeUrl`，因此 `LoginUrl` / `ConsentUrl` / `ErrorUrl` / `LogoutUrl` 应写成 `~/error` 这类单斜杠形式。
 
-`ServerConfig.Freeze()` 检查五个交互地址 `LoginUrl`、`ConsentUrl`、`ErrorUrl`、`LogoutUrl`、`DeviceVerificationUrl`：去掉前导 ASCII 控制字符与空格（字节 ≤ 0x20）后以 `~` 开头的值，原值必须满足 `utils.IsLocalUrl`，否则 panic。因此 `~`、`~error`、`~\error`、`~//error`、`~/\error`、含 ASCII 控制字符的 `~/…`，以及前导空白加 `~…`（如 ` ~/error`；浏览器会剥掉这些前导字节）都被拒绝。对容器已物化的每个 `WicketOptions`，任一字段不合规即 panic，消息点名字段（如 `UserInteraction.LoginUrl`）与原值，并提示改写为 `~/path`；`DeviceVerificationUrl` 例外，提示改写为 `/path`——设备授权响应生成器只把本地值直接拼到 base URL 后面，不解析 `~/`（`~/device` 会得到 `https://host~/device`）。检查在 `Freeze()` 的其他装配检查之前运行。`Freeze()` 之后再改写这些字段，或从不调用 `Freeze()` 的装配，不受此检查覆盖。不以 `~` 开头的值（如 `//host`、`/\host`、`https://…`）不在检查范围内。
+`ServerConfig.Freeze()` 检查五个交互地址 `LoginUrl`、`ConsentUrl`、`ErrorUrl`、`LogoutUrl`、`DeviceVerificationUrl`：对前四个字段，去掉前导 ASCII 控制字符与空格（字节 ≤ 0x20）后以 `~` 开头的值，原值必须满足 `utils.IsLocalUrl`，否则 panic；`DeviceVerificationUrl` 只要（同样去掉前导字节后）以 `~` 开头一律拒绝，`~/device`、`~/` 等本地 `~/` 值也不例外。因此 `~`、`~error`、`~\error`、`~//error`、`~/\error`、含 ASCII 控制字符的 `~/…`，以及前导空白加 `~…`（如 ` ~/error`；浏览器会剥掉这些前导字节）都被拒绝。对容器已物化的每个 `WicketOptions`，任一字段不合规即 panic，消息点名字段（如 `UserInteraction.LoginUrl`）与原值，并提示改写为 `~/path`；`DeviceVerificationUrl` 例外，消息不说“不是本地地址”，提示改写为 `/path`——设备授权响应生成器只把本地值直接拼到 base URL 后面，不解析 `~/`（`~/device` 会得到 `https://host~/device`）。检查在 `Freeze()` 的其他装配检查之前运行。`Freeze()` 之后再改写这些字段，或从不调用 `Freeze()` 的装配，不受此检查覆盖。不以 `~` 开头的值（如 `//host`、`/\host`、`https://…`）不在检查范围内。
 
 ## 推送授权请求（PAR）
 
@@ -1143,7 +1143,7 @@ client_id=<client_id>
 }
 ```
 
-  `expires_in` 取客户端的 `DeviceCodeLifetime`。`interval` 取客户端的 `PollingInterval`（设置即原样采用，含 0），未设时取 `DeviceFlow.Interval`（默认 5），与令牌端点节流判定所用的间隔一致。`verification_uri` 取 `UserInteraction.DeviceVerificationUrl`（相对路径时拼上服务器 base URL）；`verification_uri_complete` 为 `verification_uri?<参数名>=<user_code>`，参数名（`DeviceVerificationUserCodeParameter`）与 user code 各自经 URL 查询编码（`url.QueryEscape`），参数名为空时不输出 `verification_uri_complete`。
+  `expires_in` 取客户端的 `DeviceCodeLifetime`。`interval` 取客户端的 `PollingInterval`（设置即原样采用，含 0），未设时取 `DeviceFlow.Interval`（默认 5），与令牌端点节流判定所用的间隔一致。`verification_uri` 取 `UserInteraction.DeviceVerificationUrl`（相对路径时拼上服务器 base URL）；`verification_uri_complete` 在 `verification_uri` 已有的查询参数上设置 `<参数名>=<user_code>`（参数名取 `DeviceVerificationUserCodeParameter`）：已有参数保留，只出现一个 `?`（`/device?tenant=a` 得到 `…/device?tenant=a&userCode=…`）；查询串按 `url.Values.Encode` 重新编码并按键排序，参数名与 user code 经 URL 查询编码；同名参数被覆盖；fragment 保留在查询串之后（`/device#top` 得到 `/device?userCode=…#top`）。`verification_uri` 无法解析或已有查询串无法解析（畸形转义如 `?a=%zz`，或 Go 拒绝的 `;` 分隔符如 `?a=1;b=2`）时回退为直接拼接 `verification_uri?<参数名>=<user_code>`（两者各自 `url.QueryEscape`），不报错，此时仍会出现第二个 `?`。参数名为空白时不输出 `verification_uri_complete`。
 - user code 默认为 9 位数字（`[100000000, 999999999]`），由 `crypto/rand` 生成。生成后按 user code 查询 store 判断是否已被占用：store 返回 `storage.ErrNotFound` 或空记录时采用；已被占用则重新生成，达到生成器的重试上限仍未得到可用 user code 时请求失败；查询时的其他存储错误按基础设施错误（包装后）上抛，不再重试，也不写入 device code。
 - 宿主自定义 `services.UserCodeGenerator` 时，`Generate` 须使用密码学安全随机源（CSPRNG，如 `crypto/rand`），且码空间的熵须足以使 user code 在其有效期内无法被实际猜中（RFC 8628 §5.1、§6.1）；必要时同时配合较短的 `DeviceCodeLifetime`，并由宿主在验证页自行限制尝试次数（wicket 不提供）。
 - 设备随后在令牌端点轮询：
