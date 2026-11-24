@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/gonewx/wicket"
+	"github.com/gonewx/wicket/claims"
 	"github.com/gonewx/wicket/extensions"
 	responses_models "github.com/gonewx/wicket/responses/models"
 	"github.com/gonewx/wicket/services"
@@ -186,11 +187,15 @@ func (g *TokenResponseGenerator) handleRefreshTokenRequest(ctx context.Context, 
 			return nil, err
 		}
 	} else {
-		// The client's current configuration decides the form and owner of a reissued token.
+		// The client's current configuration decides the form, owner and jti of a reissued token.
 		accessToken.AccessTokenType = request.ValidatedRequest.AccessTokenType
 		accessToken.ClientId = request.ValidatedRequest.ClientId
 		accessToken.CreationTime = g.clock.Now()
 		accessToken.Lifetime = request.ValidatedRequest.AccessTokenLifetime
+		accessToken.IncludeJwtId = request.ValidatedRequest.Client.IncludeJwtId
+		if !accessToken.IncludeJwtId {
+			accessToken.Claims = utils.Where(accessToken.Claims, func(c *claims.Claim) bool { return c.Type != wicket.JwtClaimTypesJwtId })
+		}
 	}
 
 	accessTokenString, err := g.tokenService.CreateSecurityToken(ctx, accessToken)

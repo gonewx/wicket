@@ -16,6 +16,7 @@ import (
 	storage_impl "github.com/gonewx/wicket/storage/impl"
 	storage_models "github.com/gonewx/wicket/storage/models"
 	"github.com/gonewx/wicket/test"
+	test_setup "github.com/gonewx/wicket/test/integration/clients/setup"
 	integration_common "github.com/gonewx/wicket/test/integration/common"
 	"github.com/gonewx/wicket/utils"
 )
@@ -25,6 +26,10 @@ const (
 	reuseJwtToReferenceUpdate = "reuse.jwt.to.reference.update"
 	reuseReferenceToJwt       = "reuse.reference.to.jwt"
 	reuseLegacyNoClientId     = "reuse.legacy.no.client.id"
+	reuseJwtIdOffToOn         = "reuse.jwtid.off.to.on"
+	reuseJwtIdOnToOff         = "reuse.jwtid.on.to.off"
+	reuseJwtIdUpdate          = "reuse.jwtid.update"
+	reuseRoclientReference    = "roclient.reference"
 )
 
 // reuseFixture is a pipeline whose clients the test reconfigures between
@@ -48,17 +53,31 @@ func newReuseFixture(t *testing.T) *reuseFixture {
 	for id, c := range map[string]struct {
 		tokenType wicket.AccessTokenType
 		update    bool
+		jwtId     bool
 	}{
-		reuseJwtToReference:       {wicket.AccessTokenTypeJwt, false},
-		reuseJwtToReferenceUpdate: {wicket.AccessTokenTypeJwt, true},
-		reuseReferenceToJwt:       {wicket.AccessTokenTypeReference, false},
-		reuseLegacyNoClientId:     {wicket.AccessTokenTypeReference, false},
+		reuseJwtToReference:       {wicket.AccessTokenTypeJwt, false, true},
+		reuseJwtToReferenceUpdate: {wicket.AccessTokenTypeJwt, true, true},
+		reuseReferenceToJwt:       {wicket.AccessTokenTypeReference, false, true},
+		reuseLegacyNoClientId:     {wicket.AccessTokenTypeReference, false, true},
+		reuseJwtIdOffToOn:         {wicket.AccessTokenTypeJwt, false, false},
+		reuseJwtIdOnToOff:         {wicket.AccessTokenTypeJwt, false, true},
+		reuseJwtIdUpdate:          {wicket.AccessTokenTypeJwt, true, false},
 	} {
 		client := issuanceClient(id, c.tokenType, wicket.GrantTypesResourceOwnerPasswordAndClientCredentials)
 		client.UpdateAccessTokenClaimsOnRefresh = c.update
+		client.IncludeJwtId = c.jwtId
 		clients[id] = client
 		pipeline.Clients = append(pipeline.Clients, client)
 	}
+	// The shared integration fixture client: a password grant reference client
+	// with offline access, used as is.
+	for _, client := range test_setup.GetClients() {
+		if client.ClientId == reuseRoclientReference {
+			clients[client.ClientId] = client
+			pipeline.Clients = append(pipeline.Clients, client)
+		}
+	}
+	require.Contains(t, clients, reuseRoclientReference, "the shared client fixture must define %s", reuseRoclientReference)
 
 	resource := storage_models.NewApiResource()
 	resource.Name = "api1"
@@ -153,6 +172,17 @@ func TestRefreshReuseFollowsClientAccessTokenType(t *testing.T) {
 		reissued, _ := f.refresh(t, reuseReferenceToJwt, refresh)
 		payload := jwtPayload(t, reissued)
 		require.Equal(t, reuseReferenceToJwt, payload.Get("client_id").String(), "payload: %s", payload.Raw)
+	})
+
+	t.Run(reuseRoclientReference, func(t *testing.T) {
+		access, refresh := f.issue(t, reuseRoclientReference)
+		f.requireReferenceHandle(t, access)
+
+		f.clients[reuseRoclientReference].AccessTokenType = wicket.AccessTokenTypeJwt
+
+		reissued, _ := f.refresh(t, reuseRoclientReference, refresh)
+		payload := jwtPayload(t, reissued)
+		require.Equal(t, reuseRoclientReference, payload.Get("client_id").String(), "payload: %s", payload.Raw)
 	})
 }
 
