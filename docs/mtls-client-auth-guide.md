@@ -41,7 +41,7 @@ cfg.Freeze()
 - 只开启用声明、不开 `MutualTls.Enabled`：认证照常可用，但 discovery 不宣告任何 mTLS 内容。
 - 只开 `MutualTls.Enabled`、不开启用声明：维持此前行为，宣告守卫撤下 mTLS 条目并记 Warn。
 - 只启用了自签方式（未配置 `TrustedAuthorities`）而开 `MutualTls.Enabled` 时，`tls_client_auth` 被宣告守卫撤下并照例记 Warn。
-- `MutualTls.DomainName` 决定别名形态：为空时为路径形态（`<base>/connect/mtls/token`），含点时为独立域名（`https://<domain>/connect/token`），不含点时为子域（`https://<name>.<base host>/connect/token`）。域名形态下别名主机由宿主自行部署并转发到同一服务。
+- `MutualTls.DomainName` 决定别名形态：为空时为路径形态（`<base>/connect/mtls/token`），含点时为独立域名（`https://<domain>/connect/token`），不含点时为子域（`https://<name>.<base host>/connect/token`）。域名形态下别名主机由宿主自行部署并转发到同一服务。两种域名形态对 baseUrl 路径前缀的处理不同：整域形态不带前缀（baseUrl 为 `https://op.example/tenant` 时仍为 `https://<domain>/connect/token`），子域形态保留前缀（`https://<name>.op.example/tenant/connect/token`），宿主需在 mTLS 域上自行把这些路径映射到对应路由。子域形态在 baseUrl 无法解析、没有主机或主机为 IP 字面量（如 `https://127.0.0.1:8443`、`https://[::1]`）时退回路径形态（`<base>/connect/mtls/token`）。PAR 别名（`pushed_authorization_request_endpoint`）与其余别名按同一规则生成。
 - `tls_client_certificate_bound_access_tokens` 同样需要二者同时成立才宣告（值为 `true`），见下文“证书绑定 access token”。
 
 ## 证书来源缝

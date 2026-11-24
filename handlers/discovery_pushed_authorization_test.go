@@ -99,3 +99,48 @@ func TestSettlePushedAuthorizationAdvertisement(t *testing.T) {
 		})
 	}
 }
+
+// TestPushedAuthorizationSubDomainAliasSplitsBaseUrl mirrors
+// TestMtlsSubDomainAliasSplitsBaseUrl in responses/impl: for the same baseUrl
+// the pushed authorization alias has the shape of the token alias, only the
+// route differs.
+func TestPushedAuthorizationSubDomainAliasSplitsBaseUrl(t *testing.T) {
+	t.Parallel()
+
+	routes := []string{"/" + wicket.ProtocolRoutePathsPushedAuthorization, "/" + wicket.ProtocolRoutePathsMtlsPushedAuthorization}
+	tests := []struct {
+		name    string
+		baseUrl string
+		want    string
+	}{
+		{name: "with port", baseUrl: "https://wicket.test:8443", want: "https://mtls.wicket.test:8443/connect/pushedauthorization"},
+		{name: "with path prefix", baseUrl: "https://wicket.test/tenant/a", want: "https://mtls.wicket.test/tenant/a/connect/pushedauthorization"},
+		{name: "path prefix with trailing slash", baseUrl: "https://wicket.test/tenant/", want: "https://mtls.wicket.test/tenant/connect/pushedauthorization"},
+		{name: "userinfo and query dropped", baseUrl: "https://u@wicket.test/p?q=1", want: "https://mtls.wicket.test/p/connect/pushedauthorization"},
+		{name: "no scheme falls back to path form", baseUrl: "wicket.test", want: "wicket.test/connect/mtls/pushedauthorization"},
+		{name: "no scheme with port falls back to path form", baseUrl: "wicket.test:8443", want: "wicket.test:8443/connect/mtls/pushedauthorization"},
+		{name: "unparsable falls back to path form", baseUrl: "https://[::1", want: "https://[::1/connect/mtls/pushedauthorization"},
+		{name: "IPv4 host falls back to path form", baseUrl: "https://127.0.0.1", want: "https://127.0.0.1/connect/mtls/pushedauthorization"},
+		{name: "IPv4 host with port falls back to path form", baseUrl: "https://127.0.0.1:8443", want: "https://127.0.0.1:8443/connect/mtls/pushedauthorization"},
+		{name: "IPv6 host falls back to path form", baseUrl: "https://[::1]", want: "https://[::1]/connect/mtls/pushedauthorization"},
+		{name: "IPv6 host with port falls back to path form", baseUrl: "https://[::1]:8443", want: "https://[::1]:8443/connect/mtls/pushedauthorization"},
+		{name: "IP host with path prefix falls back to path form", baseUrl: "https://127.0.0.1/tenant", want: "https://127.0.0.1/tenant/connect/mtls/pushedauthorization"},
+		{name: "IP host with userinfo and query falls back to path form", baseUrl: "https://u@127.0.0.1/p?q=1", want: "https://u@127.0.0.1/p?q=1/connect/mtls/pushedauthorization"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			options := config_options.NewWicketOptions()
+			options.MutualTls.DomainName = "mtls"
+			document := map[string]any{
+				wicket.DiscoveryMtlsEndpointAliases: map[string]string{},
+			}
+			settlePushedAuthorizationAdvertisement(document, tc.baseUrl, options, discoveryAssembly{endpointPaths: routes}, discoveryPushedAuthorization{served: true})
+
+			aliases, _ := document[wicket.DiscoveryMtlsEndpointAliases].(map[string]string)
+			if got := aliases[wicket.DiscoveryPushedAuthorizationRequestEndpoint]; got != tc.want {
+				t.Fatalf("baseUrl %q: got alias %q, want %q", tc.baseUrl, got, tc.want)
+			}
+		})
+	}
+}

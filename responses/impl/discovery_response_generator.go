@@ -8,6 +8,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/url"
 	"strings"
 
@@ -79,7 +80,7 @@ func (g *DiscoveryResponseGenerator) constructMtlsEndpoint(baseUrl string, issue
 	} else {
 		// sub-domain based
 		parsed, err := url.Parse(baseUrl)
-		if err != nil || parsed.Host == "" {
+		if err != nil || parsed.Host == "" || net.ParseIP(parsed.Hostname()) != nil {
 			return baseUrl + "/" + strings.Replace(endpoint, wicket.ProtocolRoutePathsConnectPathPrefix, wicket.ProtocolRoutePathsMtlsPathPrefix, -1)
 		}
 		pathPrefix := strings.TrimRight(parsed.EscapedPath(), "/")

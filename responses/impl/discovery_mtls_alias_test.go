@@ -52,6 +52,15 @@ func TestMtlsSubDomainAliasSplitsBaseUrl(t *testing.T) {
 		{name: "no scheme falls back to path form", baseUrl: "wicket.test", want: "wicket.test/connect/mtls/token"},
 		{name: "no scheme with port falls back to path form", baseUrl: "wicket.test:8443", want: "wicket.test:8443/connect/mtls/token"},
 		{name: "unparsable falls back to path form", baseUrl: "https://[::1", want: "https://[::1/connect/mtls/token"},
+		// An IP literal host has no sub-domain: these fall back to the path form.
+		// The pushed authorization alias mirrors this table, see
+		// TestPushedAuthorizationSubDomainAliasSplitsBaseUrl in handlers.
+		{name: "IPv4 host falls back to path form", baseUrl: "https://127.0.0.1", want: "https://127.0.0.1/connect/mtls/token"},
+		{name: "IPv4 host with port falls back to path form", baseUrl: "https://127.0.0.1:8443", want: "https://127.0.0.1:8443/connect/mtls/token"},
+		{name: "IPv6 host falls back to path form", baseUrl: "https://[::1]", want: "https://[::1]/connect/mtls/token"},
+		{name: "IPv6 host with port falls back to path form", baseUrl: "https://[::1]:8443", want: "https://[::1]:8443/connect/mtls/token"},
+		{name: "IP host with path prefix falls back to path form", baseUrl: "https://127.0.0.1/tenant", want: "https://127.0.0.1/tenant/connect/mtls/token"},
+		{name: "IP host with userinfo and query falls back to path form", baseUrl: "https://u@127.0.0.1/p?q=1", want: "https://u@127.0.0.1/p?q=1/connect/mtls/token"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
