@@ -11,6 +11,8 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/gonewx/wicket/accessor"
@@ -758,6 +760,152 @@ func TestMiddlewareDefaultAuthenticateNotRegisteredWarnsOnce(t *testing.T) {
 		require.Equal(t, 1, strings.Count(logs, `msg="request-handler resolution failed" scheme=ext `), "log: %s", logs)
 		require.Equal(t, 2, strings.Count(logs, "level=WARN"), "unexpected extra warnings: %s", logs)
 	})
+}
+
+// plainSchemeProvider exposes only the auth.SchemeProvider methods, hiding the
+// optional unregistered-default reporting of the wrapped provider.
+type plainSchemeProvider struct{ auth.SchemeProvider }
+
+// TestMiddlewareUnregisteredDefaultWarnsOnce verifies that a configured default
+// authenticate scheme name with no registered scheme is warned once per
+// middleware instance, that other configurations do not warn, and that every
+// request reaches downstream.
+func TestMiddlewareUnregisteredDefaultWarnsOnce(t *testing.T) {
+	t.Parallel()
+
+	const requests = 3
+	warning := func(name string) string {
+		return `msg="default authentication skipped" scheme=` + name +
+			` error="configured default authentication scheme is not registered"`
+	}
+	newSchemes := func(t *testing.T, defaultAuthenticate, defaultScheme string) auth.SchemeProvider {
+		t.Helper()
+		options := auth.NewOptions()
+		options.DefaultAuthenticateScheme = defaultAuthenticate
+		options.DefaultScheme = defaultScheme
+		schemes := NewSchemeProvider(options)
+		require.NoError(t, schemes.AddScheme(auth.NewScheme("cookie", "handler")))
+		return schemes
+	}
+	provider := newKeyedProvider()
+	provider.factories["cookie"] = func() auth.Handler { return plainHandler{} }
+	provider.services[reflect.TypeFor[auth.HandlerProvider]()] = auth.HandlerProvider(
+		NewHandlerProvider(newSchemes(t, "", ""), provider))
+	serve := func(pipeline http.Handler) {
+		request := httptest.NewRequest(http.MethodGet, "/", nil)
+		request = request.WithContext(hosting.ContextWithScope(request.Context(), provider))
+		pipeline.ServeHTTP(httptest.NewRecorder(), request)
+	}
+
+	cases := map[string]struct {
+		defaultAuthenticate string
+		defaultScheme       string
+		hideReporter        bool
+		nilLogger           bool
+		wantName            string // empty: no warning
+	}{
+		"DefaultAuthenticateScheme unregistered":  {defaultAuthenticate: "cokie", wantName: "cokie"},
+		"DefaultScheme unregistered":              {defaultScheme: "cokie", wantName: "cokie"},
+		"authenticate name shadows DefaultScheme": {defaultAuthenticate: "cokie", defaultScheme: "cookie", wantName: "cokie"},
+		"not configured":                          {},
+		"DefaultAuthenticateScheme registered":    {defaultAuthenticate: "cookie"},
+		"DefaultScheme registered":                {defaultScheme: "cookie"},
+		"unused DefaultScheme unregistered":       {defaultAuthenticate: "cookie", defaultScheme: "cokie"},
+		"provider without the optional interface": {defaultAuthenticate: "cokie", hideReporter: true},
+		"nil logger does not panic":               {defaultAuthenticate: "cokie", nilLogger: true},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			schemes := newSchemes(t, tc.defaultAuthenticate, tc.defaultScheme)
+			if tc.hideReporter {
+				schemes = plainSchemeProvider{schemes}
+			}
+			var logBuf bytes.Buffer
+			var logger *slog.Logger
+			if !tc.nilLogger {
+				logger = slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelWarn}))
+			}
+			nextCalls := 0
+			pipeline := Middleware(schemes, logger, "")(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+				require.Nil(t, ResultFromContext(r.Context()), "request must proceed anonymously")
+				nextCalls++
+			}))
+			for range requests {
+				serve(pipeline)
+			}
+
+			require.Equal(t, requests, nextCalls, "every request must reach downstream")
+			logs := logBuf.String()
+			want := 0
+			if tc.wantName != "" {
+				want = 1
+				require.Contains(t, logs, warning(tc.wantName))
+			}
+			require.Equal(t, want, strings.Count(logs, "level=WARN"), "log: %s", logs)
+		})
+	}
+
+	t.Run("dedupe is per middleware instance", func(t *testing.T) {
+		t.Parallel()
+
+		schemes := newSchemes(t, "cokie", "")
+		var logBuf bytes.Buffer
+		logger := slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelWarn}))
+		nextCalls := 0
+		downstream := http.HandlerFunc(func(http.ResponseWriter, *http.Request) { nextCalls++ })
+		for range 2 {
+			pipeline := Middleware(schemes, logger, "")(downstream)
+			for range requests {
+				serve(pipeline)
+			}
+		}
+
+		require.Equal(t, 2*requests, nextCalls)
+		require.Equal(t, 2, strings.Count(logBuf.String(), warning("cokie")), "log: %s", logBuf.String())
+		require.Equal(t, 2, strings.Count(logBuf.String(), "level=WARN"), "log: %s", logBuf.String())
+	})
+
+	t.Run("concurrent requests warn once", func(t *testing.T) {
+		t.Parallel()
+
+		const workers = 32
+		// The barrier holds every request inside the provider query until all
+		// have arrived, so all of them pass the fast-path check and compete.
+		schemes := &barrierSchemeProvider{SchemeProvider: newSchemes(t, "cokie", "")}
+		schemes.arrived.Add(workers)
+		var logBuf bytes.Buffer // slog.TextHandler serializes writes
+		logger := slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelWarn}))
+		var nextCalls atomic.Int32
+		pipeline := Middleware(schemes, logger, "")(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { nextCalls.Add(1) }))
+		var wg sync.WaitGroup
+		for range workers {
+			wg.Go(func() { serve(pipeline) })
+		}
+		wg.Wait()
+		serve(pipeline) // deduplicated: must not query the provider again
+
+		require.EqualValues(t, workers+1, nextCalls.Load())
+		require.EqualValues(t, workers, schemes.queries.Load(), "no query after the warning")
+		require.Equal(t, 1, strings.Count(logBuf.String(), warning("cokie")), "log: %s", logBuf.String())
+		require.Equal(t, 1, strings.Count(logBuf.String(), "level=WARN"), "log: %s", logBuf.String())
+	})
+}
+
+// barrierSchemeProvider counts unregistered-default queries and blocks each one
+// until the expected number has arrived.
+type barrierSchemeProvider struct {
+	auth.SchemeProvider
+	arrived sync.WaitGroup
+	queries atomic.Int32
+}
+
+func (p *barrierSchemeProvider) UnregisteredDefaultAuthenticateScheme() string {
+	p.queries.Add(1)
+	p.arrived.Done()
+	p.arrived.Wait()
+	return p.SchemeProvider.(unregisteredDefaultReporter).UnregisteredDefaultAuthenticateScheme()
 }
 
 // TestHandlerProviderNotRegisteredSentinel verifies that a registered scheme

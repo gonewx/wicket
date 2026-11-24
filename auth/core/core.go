@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"sync"
+	"sync/atomic"
 
 	"github.com/gonewx/godi"
 	"github.com/gonewx/wicket/accessor"
@@ -66,6 +67,17 @@ func (p *SchemeProvider) findScheme(name string) *auth.Scheme {
 
 func (p *SchemeProvider) GetDefaultAuthenticateScheme() *auth.Scheme {
 	return p.schemeByName(p.defaultAuthenticateName())
+}
+
+// UnregisteredDefaultAuthenticateScheme returns the configured default
+// authenticate scheme name when no scheme is registered under it, and "" when
+// the name resolves or no default is configured.
+func (p *SchemeProvider) UnregisteredDefaultAuthenticateScheme() string {
+	name := p.defaultAuthenticateName()
+	if p.schemeByName(name) != nil {
+		return ""
+	}
+	return name
 }
 
 func (p *SchemeProvider) GetDefaultChallengeScheme() *auth.Scheme {
@@ -323,6 +335,16 @@ func ResultFromContext(ctx context.Context) *auth.Result {
 	return nil
 }
 
+// unregisteredDefaultReporter is optionally implemented by an
+// auth.SchemeProvider so Middleware can tell a default authenticate scheme that
+// is configured but not registered from one that is not configured.
+type unregisteredDefaultReporter interface {
+	// UnregisteredDefaultAuthenticateScheme returns the configured default
+	// authenticate scheme name only when it is known not to be registered, and
+	// "" otherwise.
+	UnregisteredDefaultAuthenticateScheme() string
+}
+
 // Middleware drives the authentication passes for each request. failurePath
 // selects the external login failure response: when non-empty, a failed
 // request-handler leg redirects there with a neutral error query parameter;
@@ -332,7 +354,9 @@ func Middleware(provider auth.SchemeProvider, logger *slog.Logger, failurePath s
 	// Wiring diagnostics are deduplicated per middleware instance, each cause
 	// tracked on its own. In the default authenticate pass, a missing scope, a
 	// missing HandlerProvider, and a default scheme registered with no keyed
-	// handler (ErrHandlerNotRegistered) each warn once per scheme. In the
+	// handler (ErrHandlerNotRegistered) each warn once per scheme, and a
+	// configured default scheme name that is not registered warns once (after
+	// that the provider is no longer queried for it). In the
 	// request-handler dispatch, a missing scope and a missing HandlerProvider
 	// warn once each, a handler missing the auth.RequestHandler contract once
 	// per scheme, and a registered scheme with no keyed handler
@@ -343,6 +367,7 @@ func Middleware(provider auth.SchemeProvider, logger *slog.Logger, failurePath s
 	// failing Initialize, may depend on the request and still warn on every
 	// request.
 	var missingScopeOnce, missingHandlersOnce sync.Once
+	var defaultUnregisteredWarned atomic.Bool
 	var defaultMissingScopeWarned sync.Map    // scheme name -> struct{}
 	var defaultMissingHandlersWarned sync.Map // scheme name -> struct{}
 	var defaultNotRegisteredWarned sync.Map   // scheme name -> struct{}
@@ -385,6 +410,14 @@ func Middleware(provider auth.SchemeProvider, logger *slog.Logger, failurePath s
 								httpAccessor.SetRequest(r)
 							}
 						}
+					}
+				}
+			} else if !defaultUnregisteredWarned.Load() {
+				if reporter, ok := provider.(unregisteredDefaultReporter); ok {
+					if name := reporter.UnregisteredDefaultAuthenticateScheme(); name != "" &&
+						defaultUnregisteredWarned.CompareAndSwap(false, true) {
+						logWarn(logger, "default authentication skipped", name,
+							errors.New("configured default authentication scheme is not registered"))
 					}
 				}
 			}

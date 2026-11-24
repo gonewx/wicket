@@ -88,6 +88,29 @@ func (p AuthSchemeProvider) GetDefaultAuthenticateScheme() *auth.Scheme {
 	return p.innerDefault(auth.SchemeProvider.GetDefaultAuthenticateScheme)
 }
 
+// UnregisteredDefaultAuthenticateScheme returns the default authenticate scheme
+// name the inner registry reports as unregistered, unless a dynamic provider
+// carries that name. It is "" when the inner registry cannot report one, and
+// when the dynamic lookup fails, since the name is then not known to be
+// unregistered. It uses resolver.Get because GetScheme hides resolver errors.
+// The dynamic scheme still does not become the default.
+func (p AuthSchemeProvider) UnregisteredDefaultAuthenticateScheme() string {
+	reporter, ok := p.inner.(interface {
+		UnregisteredDefaultAuthenticateScheme() string
+	})
+	if !ok {
+		return ""
+	}
+	name := reporter.UnregisteredDefaultAuthenticateScheme()
+	if name == "" || !p.dynamicEnabled() {
+		return name
+	}
+	if _, found, err := p.resolver.Get(name); err != nil || found {
+		return ""
+	}
+	return name
+}
+
 func (p AuthSchemeProvider) GetDefaultChallengeScheme() *auth.Scheme {
 	return p.innerDefault(auth.SchemeProvider.GetDefaultChallengeScheme)
 }
