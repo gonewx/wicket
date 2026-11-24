@@ -85,13 +85,16 @@ func (h *RemoteHandler[T]) HandleRequest() (bool, error) {
 	var ticket *auth.Ticket
 	var err error
 	var properties *auth.Properties
-	authResult, err := h.remoteOverride.HandleRemoteAuthenticate()
+	// Track whether the remote authenticate step commits a response through
+	// h.Response() before it fails, so the RemoteFailure path below does not
+	// report the leg unhandled and let the middleware write over it.
+	authTracker, authResult, err := h.handleRemoteAuthenticateTracked()
 	// An AccessDenied event error fails the external login leg like the other
 	// remote events: it is returned as is, never wrapped as an invalid return
 	// state nor handed to the RemoteFailure event.
 	var eventErr *remoteEventError
 	if errors.As(err, &eventErr) {
-		return eventErr.committed, err
+		return eventErr.committed || authTracker.committed, err
 	}
 	if err != nil || authResult == nil {
 		if err != nil {
@@ -127,8 +130,10 @@ func (h *RemoteHandler[T]) HandleRequest() (bool, error) {
 		// otherwise return (false, err) and the middleware would write its own
 		// failure response over it. Only writes made through ctx.Response are
 		// visible here: an event closure writing to some other writer it holds
-		// directly still double-writes.
-		tracker := &responseCommitTracker{ResponseWriter: h.Response()}
+		// directly still double-writes. A response the remote authenticate
+		// step already committed counts as committed from the start; the event
+		// still runs and nothing stops it writing again.
+		tracker := &responseCommitTracker{ResponseWriter: h.Response(), committed: authTracker.committed}
 		errorContext := authevents.NewRemoteFailureContext(h.Request(), tracker, h.Scheme, h.Options, err)
 		errorContext.Properties = properties
 		if eventErr := h.Events().RemoteFailure(errorContext); eventErr != nil {
@@ -144,8 +149,13 @@ func (h *RemoteHandler[T]) HandleRequest() (bool, error) {
 			if errorContext.Result != nil && errorContext.Result.Failure != nil {
 				err = fmt.Errorf("An error was returned from the RemoteFailure event. %w", errorContext.Result.Failure)
 			}
-			h.Logger.Warn("The RemoteFailure event wrote a response without marking the result Handled; treating the request as handled.",
-				slog.String("scheme", h.Scheme.Name))
+			if authTracker.committed {
+				h.Logger.Warn("The remote authenticate step wrote a response before failing; treating the request as handled.",
+					slog.String("scheme", h.Scheme.Name))
+			} else {
+				h.Logger.Warn("The RemoteFailure event wrote a response without marking the result Handled; treating the request as handled.",
+					slog.String("scheme", h.Scheme.Name))
+			}
 			return true, err
 		}
 
@@ -242,6 +252,24 @@ func (h *RemoteHandler[T]) HandleRequest() (bool, error) {
 	return true, nil
 }
 
+// handleRemoteAuthenticateTracked calls the remote authenticate step with
+// h.Response() wrapped in a responseCommitTracker, restoring the writer as
+// soon as the step returns (or panics), so the events, sign in and redirect
+// that follow keep writing to the original writer. Only writes the step makes
+// through h.Response() during the call are seen. During the step h.Response()
+// is a *responseCommitTracker, which reaches the original writer only through
+// http.ResponseController (Unwrap): an override that type-asserts h.Response()
+// to a concrete writer type or to http.Hijacker sees the tracker instead.
+func (h *RemoteHandler[T]) handleRemoteAuthenticateTracked() (*responseCommitTracker, *auth.HandleRequestResult, error) {
+	original := h.response
+	tracker := &responseCommitTracker{ResponseWriter: original}
+	h.response = tracker
+	defer func() { h.response = original }()
+
+	result, err := h.remoteOverride.HandleRemoteAuthenticate()
+	return tracker, result, err
+}
+
 func (h *RemoteHandler[T]) HandleAuthenticate() (*auth.Result, error) {
 	fail := auth.Fail(fmt.Errorf("Remote authentication does not directly support AuthenticateAsync"))
 
@@ -286,13 +314,12 @@ func (h *RemoteHandler[T]) HandleAuthenticate() (*auth.Result, error) {
 	return fail, nil
 }
 
+// HandleForbidden answers a forbid of this remote scheme with 403. Handler.Forbid
+// has already forwarded it when ForwardForbid (or ForwardDefault) resolves to
+// another scheme; forbidding through the service again under this scheme's
+// name would resolve the same cached handler and recurse without bound.
 func (h *RemoteHandler[T]) HandleForbidden(properties *auth.Properties) error {
-	svc, err := service(h.Request().Context())
-	if err != nil {
-		return err
-	}
-
-	return svc.Forbid(h.Request(), h.Response(), h.Scheme.Name, nil)
+	return h.Handler.HandleForbidden(properties)
 }
 
 // generateCorrelationId Produces a cookie containing a nonce used to correlate the current remote authentication request.
