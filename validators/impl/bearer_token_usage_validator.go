@@ -67,7 +67,7 @@ func (v *BearerTokenUsageValidator) validateAuthorizationHeader(req *http.Reques
 				}
 			}
 		} else {
-			v.logger.Debug("Unexpected header format", slog.String("header", header))
+			v.logger.Debug("Unexpected header format", slog.Int("headerLength", len(header)))
 		}
 	}
 
