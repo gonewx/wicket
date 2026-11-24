@@ -56,3 +56,58 @@ func TestRemoteOptionsValidateAcceptsCallbackPath(t *testing.T) {
 		t.Fatalf("expected no error, got %v", err)
 	}
 }
+
+// TestRemoteOptionsValidateCallbackPathShape checks that a CallbackPath with
+// surrounding white space or without a leading "/" is rejected with an error
+// wrapping wicket.ArgumentException, and that Validate leaves the stored value
+// unchanged (DW-528).
+func TestRemoteOptionsValidateCallbackPathShape(t *testing.T) {
+	t.Parallel()
+
+	const (
+		whitespaceErr = "The CallbackPath option must not have leading or trailing white space. argument_exception"
+		prefixErr     = "The CallbackPath option must start with '/'. argument_exception"
+	)
+
+	tests := map[string]struct {
+		callbackPath string
+		wantErr      string
+	}{
+		"accepts valid path":            {callbackPath: "/cb"},
+		"rejects leading white space":   {callbackPath: " /cb", wantErr: whitespaceErr},
+		"rejects trailing white space":  {callbackPath: "/cb\n", wantErr: whitespaceErr},
+		"rejects missing leading slash": {callbackPath: "cb", wantErr: prefixErr},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			o := NewRemoteOptions()
+			o.SetCallbackPath(tc.callbackPath)
+			err := o.Validate()
+
+			if got := o.CallbackPath(); got != tc.callbackPath {
+				t.Fatalf("stored CallbackPath changed from %q to %q", tc.callbackPath, got)
+			}
+			if tc.wantErr == "" {
+				if err != nil {
+					t.Fatalf("expected no error, got %v", err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatal("expected validation error, got nil")
+			}
+			if err.Error() != tc.wantErr {
+				t.Fatalf("expected error %q, got %q", tc.wantErr, err.Error())
+			}
+			if !errors.Is(err, wicket.ArgumentException) {
+				t.Fatalf("expected error wrapping ArgumentException, got %v", err)
+			}
+			if errors.Is(err, wicket.ArgumentNullException) {
+				t.Fatalf("error %v must not wrap ArgumentNullException", err)
+			}
+		})
+	}
+}

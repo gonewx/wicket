@@ -63,6 +63,7 @@ func (*Options) New() *Options {
 }
 
 // Validate checks that the options are valid and returns an error wrapping wicket.ArgumentNullException when AppId or AppSecret is missing.
+// It then delegates to the oauth Options.Validate, whose errors are returned unchanged.
 func (o *Options) Validate() error {
 	if strings.TrimSpace(o.AppId()) == "" {
 		return fmt.Errorf("facebook: AppId must be provided: %w", wicket.ArgumentNullException)

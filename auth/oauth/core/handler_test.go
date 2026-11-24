@@ -207,6 +207,30 @@ func TestOptionsValidateBlankCallbackPathSingleMessage(t *testing.T) {
 	}
 }
 
+// TestOptionsValidateCallbackPathShapeDelegation checks that Options.Validate
+// returns the auth/core error for a malformed CallbackPath unchanged, before its
+// own required field checks (DW-528).
+func TestOptionsValidateCallbackPathShapeDelegation(t *testing.T) {
+	t.Parallel()
+
+	for _, callbackPath := range []string{" /cb", "/cb\n", "cb"} {
+		o := oauthcore.NewOptions()
+		o.SetCallbackPath(callbackPath)
+
+		err := o.Validate()
+		coreErr := o.RemoteOptions.Validate()
+		if err == nil || coreErr == nil {
+			t.Fatalf("CallbackPath %q: expected validation errors, got %v and %v", callbackPath, err, coreErr)
+		}
+		if err.Error() != coreErr.Error() {
+			t.Fatalf("CallbackPath %q: expected error %q, got %q", callbackPath, coreErr.Error(), err.Error())
+		}
+		if !errors.Is(err, wicket.ArgumentException) {
+			t.Fatalf("CallbackPath %q: expected error wrapping ArgumentException, got %v", callbackPath, err)
+		}
+	}
+}
+
 func TestRemoteOptionsValidation(t *testing.T) {
 	t.Parallel()
 

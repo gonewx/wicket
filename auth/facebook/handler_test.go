@@ -271,6 +271,17 @@ func TestFacebookOptionsValidateBlankCallbackPath(t *testing.T) {
 	assert.Equal(t, emptyErr.Error(), blankErr.Error())
 }
 
+// TestFacebookOptionsValidateDefaultCallbackPath checks that the default
+// CallbackPath satisfies the auth/core shape rules (DW-528).
+func TestFacebookOptionsValidateDefaultCallbackPath(t *testing.T) {
+	t.Parallel()
+
+	opts := facebook.NewOptions()
+	opts.SetAppId("id")
+	opts.SetAppSecret("secret")
+	require.NoError(t, opts.Validate())
+}
+
 func TestFacebookAppIdAliasing(t *testing.T) {
 	t.Parallel()
 
