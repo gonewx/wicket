@@ -54,10 +54,10 @@ func (h *Handler) CreateTicket(identity *claimspkg.ClaimsIdentity, properties *a
 	}
 
 	query := endpoint.Query()
-	query.Add("access_token", tokens.AccessToken)
+	query.Set("access_token", tokens.AccessToken)
 
 	if h.Options.SendAppSecretProof {
-		query.Add("appsecret_proof", h.generateAppSecretProof(tokens.AccessToken))
+		query.Set("appsecret_proof", h.generateAppSecretProof(tokens.AccessToken))
 	}
 
 	if fields := h.Options.Fields(); len(fields) > 0 && query.Get("fields") == "" {
@@ -98,6 +98,16 @@ func (h *Handler) CreateTicket(identity *claimspkg.ClaimsIdentity, properties *a
 	ctx.RunClaimActions()
 	if err := h.Events().CreatingTicket(ctx); err != nil {
 		return nil, fmt.Errorf("facebook: creating ticket event: %w", err)
+	}
+
+	// The NameIdentifier is checked on the mapped principal rather than on the
+	// raw payload so the claim actions (and any host remapping) decide its source.
+	nameIdentifier := ctx.Principal.FindFirst(claimspkg.NameIdentifier)
+	if nameIdentifier == nil {
+		return nil, errors.New("facebook: user information yields no user id")
+	}
+	if id, ok := nameIdentifier.Value.(string); !ok || strings.TrimSpace(id) == "" {
+		return nil, errors.New("facebook: user information yields an empty user id")
 	}
 
 	return auth.NewTicket(ctx.Principal, h.Scheme.Name, ctx.Properties()), nil

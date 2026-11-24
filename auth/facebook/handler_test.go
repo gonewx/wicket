@@ -4,6 +4,9 @@
 package facebook_test
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -546,13 +549,11 @@ func TestFacebookCreateTicket(t *testing.T) {
 			wantErr:         true,
 			wantErrContains: "facebook: retrieving user information failed with status 500",
 		},
-		"handles empty userinfo gracefully": {
+		"rejects empty userinfo without a user id": {
 			userinfoStatus:  http.StatusOK,
 			userinfoPayload: map[string]any{},
-			checkTicket: func(t *testing.T, ticket *auth.Ticket) {
-				require.NotNil(t, ticket)
-				assert.Equal(t, "Facebook", ticket.Scheme)
-			},
+			wantErr:         true,
+			wantErrContains: "facebook: user information yields no user id",
 		},
 		"ticket has correct authentication scheme": {
 			userinfoStatus: http.StatusOK,
@@ -994,4 +995,126 @@ func TestFacebookCreateTicketCreatingTicketEvent(t *testing.T) {
 			assert.Equal(t, "Facebook", ticket.Scheme)
 		})
 	}
+}
+
+func TestFacebookCreateTicketRequiresNameIdentifier(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct {
+		payload          string
+		onCreatingTicket func(*oauthcore.CreatingTicketContext[*facebook.Options]) error
+		wantErr          string
+		wantID           string
+	}{
+		"id present issues a ticket": {
+			payload: `{"id":"u1"}`,
+			wantID:  "u1",
+		},
+		"missing id yields no user id": {
+			payload: `{}`,
+			wantErr: "facebook: user information yields no user id",
+		},
+		"whitespace id yields an empty user id": {
+			payload: `{"id":"  "}`,
+			wantErr: "facebook: user information yields an empty user id",
+		},
+		"numeric id is skipped by claim action and yields no user id": {
+			payload: `{"id":123}`,
+			wantErr: "facebook: user information yields no user id",
+		},
+		"creating ticket event supplies the user id": {
+			payload: `{}`,
+			onCreatingTicket: func(ctx *oauthcore.CreatingTicketContext[*facebook.Options]) error {
+				ctx.Identity().AddClaim(claimspkg.NewClaim(
+					claimspkg.WithClaimType(claimspkg.NameIdentifier),
+					claimspkg.WithClaimValue("event-id"),
+				))
+				return nil
+			},
+			wantID: "event-id",
+		},
+		"non-string id from event yields an empty user id": {
+			payload: `{}`,
+			onCreatingTicket: func(ctx *oauthcore.CreatingTicketContext[*facebook.Options]) error {
+				ctx.Identity().AddClaim(claimspkg.NewClaim(
+					claimspkg.WithClaimType(claimspkg.NameIdentifier),
+					claimspkg.WithClaimValue(123),
+				))
+				return nil
+			},
+			wantErr: "facebook: user information yields an empty user id",
+		},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			mockFacebook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(tc.payload))
+			}))
+			defer mockFacebook.Close()
+
+			opts := newTestOptions(func(o *facebook.Options) {
+				o.SetBackchannelHttpHandler(mockTransport(mockFacebook.URL))
+				evts := oauthcore.NewEvents[*facebook.Options]()
+				if tc.onCreatingTicket != nil {
+					evts.OnCreatingTicket = tc.onCreatingTicket
+				}
+				o.SetEvents(evts)
+			})
+			h := newTestHandler(opts)
+			initHandler(t, h)
+
+			identity := claimspkg.NewClaimsIdentity(claimspkg.WithAuthenticationType("Facebook"))
+			tokens := &oauth.TokenResponse{AccessToken: "tok", TokenType: "Bearer"}
+			ticket, err := h.CreateTicket(identity, auth.NewProperties(), tokens)
+
+			if tc.wantErr != "" {
+				require.Error(t, err)
+				assert.Nil(t, ticket)
+				assert.EqualError(t, err, tc.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			require.NotNil(t, ticket)
+			claim := ticket.Principal.FindFirst(claimspkg.NameIdentifier)
+			require.NotNil(t, claim)
+			assert.Equal(t, tc.wantID, claim.Value)
+		})
+	}
+}
+
+func TestFacebookCustomUserInfoEndpointReplacesTokenParams(t *testing.T) {
+	t.Parallel()
+
+	var gotURL *url.URL
+	mockFacebook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotURL = r.URL
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"u1"}`))
+	}))
+	defer mockFacebook.Close()
+
+	opts := newTestOptions(func(o *facebook.Options) {
+		o.SetUserInformationEndpoint("https://graph.facebook.com/me?access_token=stale&appsecret_proof=stale")
+		o.SetBackchannelHttpHandler(mockTransport(mockFacebook.URL))
+	})
+	h := newTestHandler(opts)
+	initHandler(t, h)
+
+	identity := claimspkg.NewClaimsIdentity(claimspkg.WithAuthenticationType("Facebook"))
+	tokens := &oauth.TokenResponse{AccessToken: "fresh-token", TokenType: "Bearer"}
+	_, err := h.CreateTicket(identity, auth.NewProperties(), tokens)
+	require.NoError(t, err)
+
+	mac := hmac.New(sha256.New, []byte("test-app-secret"))
+	mac.Write([]byte("fresh-token"))
+	wantProof := hex.EncodeToString(mac.Sum(nil))
+
+	require.NotNil(t, gotURL)
+	query := gotURL.Query()
+	assert.Equal(t, []string{"fresh-token"}, query["access_token"])
+	assert.Equal(t, []string{wantProof}, query["appsecret_proof"])
 }
