@@ -291,7 +291,7 @@ func TestDeviceAuthorizationResponseVerificationUriCompleteQuery(t *testing.T) {
 			name:         "fallback ignores question mark after fragment",
 			url:          "https://idp.example.com/%zz#x?y",
 			wantUri:      "https://idp.example.com/%zz#x?y",
-			wantComplete: "https://idp.example.com/%zz#x?y?userCode=123456789",
+			wantComplete: "https://idp.example.com/%zz?userCode=123456789#x?y",
 		},
 		{
 			name:         "unparsable uri falls back to concatenation",
@@ -300,10 +300,28 @@ func TestDeviceAuthorizationResponseVerificationUriCompleteQuery(t *testing.T) {
 			wantComplete: "https://idp.example.com/%zz?userCode=123456789",
 		},
 		{
-			name:         "unparsable uri with fragment falls back to concatenation",
+			name:         "unparsable uri with fragment inserts before fragment",
 			url:          "https://idp.example.com/%zz#top",
 			wantUri:      "https://idp.example.com/%zz#top",
-			wantComplete: "https://idp.example.com/%zz#top?userCode=123456789",
+			wantComplete: "https://idp.example.com/%zz?userCode=123456789#top",
+		},
+		{
+			name:         "fallback splits at first hash",
+			url:          "https://idp.example.com/%zz#a#b",
+			wantUri:      "https://idp.example.com/%zz#a#b",
+			wantComplete: "https://idp.example.com/%zz?userCode=123456789#a#b",
+		},
+		{
+			name:         "fallback keeps empty fragment",
+			url:          "https://idp.example.com/%zz#",
+			wantUri:      "https://idp.example.com/%zz#",
+			wantComplete: "https://idp.example.com/%zz?userCode=123456789#",
+		},
+		{
+			name:         "malformed fragment inserts before fragment",
+			url:          "https://idp.example.com/device#%zz",
+			wantUri:      "https://idp.example.com/device#%zz",
+			wantComplete: "https://idp.example.com/device?userCode=123456789#%zz",
 		},
 	}
 	for _, tc := range cases {

@@ -113,20 +113,19 @@ func (g *DeviceAuthorizationResponseGenerator) Handle(ctx context.Context, valid
 			}
 		}
 		if response.VerificationUriComplete == "" {
-			// DW-502: when the part before the first '#' already has a query,
-			// append with '&' before the fragment, keeping the query bytes as-is
-			if base, fragment, hasFragment := strings.Cut(response.VerificationUri, "#"); strings.Contains(base, "?") {
-				response.VerificationUriComplete = base + "&" +
-					url.QueryEscape(g.options.UserInteraction.DeviceVerificationUserCodeParameter) + "=" +
-					url.QueryEscape(response.UserCode)
-				if hasFragment {
-					response.VerificationUriComplete += "#" + fragment
-				}
-			} else {
-				response.VerificationUriComplete = fmt.Sprintf("%s?%s=%s",
-					response.VerificationUri,
-					url.QueryEscape(g.options.UserInteraction.DeviceVerificationUserCodeParameter),
-					url.QueryEscape(response.UserCode))
+			// DW-502, DW-529: insert the parameter before the first '#', with '&'
+			// when that part already has a query and '?' otherwise, keeping the
+			// existing bytes as-is
+			base, fragment, hasFragment := strings.Cut(response.VerificationUri, "#")
+			separator := "?"
+			if strings.Contains(base, "?") {
+				separator = "&"
+			}
+			response.VerificationUriComplete = base + separator +
+				url.QueryEscape(g.options.UserInteraction.DeviceVerificationUserCodeParameter) + "=" +
+				url.QueryEscape(response.UserCode)
+			if hasFragment {
+				response.VerificationUriComplete += "#" + fragment
 			}
 		}
 	}
