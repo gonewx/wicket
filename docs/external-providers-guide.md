@@ -31,6 +31,18 @@ Wicket 支持多种外部身份提供者（IdP），允许用户通过第三方�
 
 ---
 
+## 回调路径规则
+
+本节适用于 Google 与 Facebook 的 `CallbackPath`。
+
+`auth/core` 的 `RemoteOptions.Validate` 强制以下约束：`CallbackPath` 不得为空或仅含空白，须以 `/` 开头且首尾不带空白，且不得含 `?`、`#`、`%`、`;`、`\` 或控制字符，不得以 `.` 或 `..` 作为完整路径段（如 `/a/../cb`），并须为合法 UTF-8。
+
+填写未编码的路径；关联 cookie 的 Path 使用其百分号编码形式（如 `/a b` 对应 `/a%20b`）。
+
+应避免使用 `!`、`'`、`(`、`)`、`*`、`[`、`]`、`|`：它们在 cookie Path 中会被编码，而浏览器在请求路径中保留原样，两者不匹配，浏览器可能不回传关联 cookie，导致登录失败。
+
+---
+
 ## Google
 
 ### 基本信息
@@ -60,7 +72,7 @@ Wicket 支持多种外部身份提供者（IdP），允许用户通过第三方�
 |------|------|
 | `ClientId` | Google Cloud Console 分配的 Client ID |
 | `ClientSecret` | 对应的 Client Secret |
-| `CallbackPath` | 回调路径（默认 `/signin-google`）；须以 `/` 开头且首尾不带空白，且不得含 `?`、`#`、`%`、`;`、`\` 或控制字符，不得以 `.` 或 `..` 作为完整路径段（如 `/a/../cb`），并须为合法 UTF-8。填写未编码的路径；关联 cookie 的 Path 使用其百分号编码形式（如 `/a b` 对应 `/a%20b`）。应避免使用 `!`、`'`、`(`、`)`、`*`、`[`、`]`、`\|`：它们在 cookie Path 中会被编码，而浏览器在请求路径中保留原样，两者不匹配，浏览器可能不回传关联 cookie，导致登录失败 |
+| `CallbackPath` | 回调路径（默认 `/signin-google`）；约束见[回调路径规则](#回调路径规则) |
 | `Scope` | 请求的权限列表 |
 | `UsePkce` | 是否启用 PKCE |
 
@@ -123,6 +135,7 @@ cfg.SetAuthenticationHandlerProvider(wicket.GoogleAuthenticationScheme, func(p g
 |------|------|------|
 | `SendAppSecretProof` | `bool` | 是否发送 appsecret_proof（默认 `true`）；为 `true` 时，自定义 `UserInformationEndpoint` 自带的 `appsecret_proof` 会被按新 access token 计算的值替换，为 `false` 时则从请求中移除；两种情况下，端点自带的 `appsecret_time` 都会被移除 |
 | `Fields` | `[]string` | 从 Graph API 获取的用户字段 |
+| `CallbackPath` | `string` | 回调路径（默认 `/signin-facebook`），经 `SetCallbackPath` 设置；约束见[回调路径规则](#回调路径规则) |
 
 Facebook 使用 `AppId` / `AppSecret` 术语（映射到 `ClientId` / `ClientSecret`）：
 
@@ -158,7 +171,7 @@ opts.SetAppSecret("your-facebook-app-secret")
 
 ### 验证要求
 
-`Options.Validate()` 强制要求 `AppId` 和 `AppSecret` 非空，否则启动失败。
+`Options.Validate()` 强制要求 `AppId` 和 `AppSecret` 非空，否则启动失败。它还校验 `CallbackPath`，见[回调路径规则](#回调路径规则)。
 
 ---
 
