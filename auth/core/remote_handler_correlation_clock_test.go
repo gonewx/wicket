@@ -116,6 +116,33 @@ func TestGenerateCorrelationIdWiresInjectedClock(t *testing.T) {
 	}
 }
 
+// TestGenerateCorrelationIdNilItems generates a correlation id into properties
+// whose Items is nil: it is stored there and matches the cookie name (DW-576).
+func TestGenerateCorrelationIdNilItems(t *testing.T) {
+	t.Parallel()
+
+	clock := common.NewMockSystemClock()
+	clock.SetNow(time.Date(2026, 7, 21, 8, 0, 0, 0, time.UTC))
+
+	req := httptest.NewRequest(http.MethodGet, "http://example.com/signin-ext", nil)
+	rec := httptest.NewRecorder()
+	h := newCorrelationTestHandler(clock, req, rec)
+
+	props := &auth.Properties{}
+	if err := h.GenerateCorrelationId(props); err != nil {
+		t.Fatalf("GenerateCorrelationId returned error: %v", err)
+	}
+
+	got := props.Items[CorrelationProperty]
+	if got == "" {
+		t.Fatal("expected a correlation id to be stored on properties")
+	}
+	want := strings.TrimPrefix(correlationCookie(t, rec).Name, h.Options.CorrelationCookie().Name())
+	if got != want {
+		t.Fatalf("expected correlation id %q from the cookie name, got %q", want, got)
+	}
+}
+
 // TestValidateCorrelationIdRoundTrip drives both production use sites end to end:
 // GenerateCorrelationId writes the cookie, and ValidateCorrelationId reads it back
 // on a follow-up request under the same injected clock, returning true. This is the

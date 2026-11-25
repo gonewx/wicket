@@ -483,10 +483,12 @@ func TestGoogleBuildChallengeUrlPkce(t *testing.T) {
 	t.Parallel()
 
 	tests := map[string]struct {
-		usePkce bool
+		usePkce    bool
+		properties *auth.Properties
 	}{
-		"pkce enabled":             {usePkce: true},
-		"pkce disabled by default": {usePkce: false},
+		"pkce enabled":             {usePkce: true, properties: auth.NewProperties()},
+		"pkce enabled, nil items":  {usePkce: true, properties: &auth.Properties{}}, // DW-576
+		"pkce disabled by default": {usePkce: false, properties: auth.NewProperties()},
 	}
 
 	for name, tc := range tests {
@@ -500,7 +502,7 @@ func TestGoogleBuildChallengeUrlPkce(t *testing.T) {
 			h := newTestHandler(opts)
 			initHandler(t, h)
 
-			challengeUrl, err := h.BuildChallengeUrl(auth.NewProperties(), "http://testhost/signin-google")
+			challengeUrl, err := h.BuildChallengeUrl(tc.properties, "http://testhost/signin-google")
 			require.NoError(t, err)
 			parsed, err := url.Parse(challengeUrl)
 			require.NoError(t, err)

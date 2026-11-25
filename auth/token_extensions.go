@@ -41,10 +41,11 @@ func StoreTokens(properties *Properties, tokens []*Token) error {
 
 		// REVIEW: should probably check that there are no ; in the token name and throw or encode
 		tokenNames = append(tokenNames, token.Name)
-		properties.Items[TokenKeyPrefix+token.Name] = token.Value
+		properties.SetString(TokenKeyPrefix+token.Name, &token.Value)
 	}
 	if len(tokenNames) > 0 {
-		properties.Items[TokenNamesKey] = strings.Join(tokenNames, ";")
+		joinedNames := strings.Join(tokenNames, ";")
+		properties.SetString(TokenNamesKey, &joinedNames)
 	}
 
 	return nil
