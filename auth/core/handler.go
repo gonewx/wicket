@@ -232,7 +232,10 @@ func (h *Handler[T]) handleAuthenticateOnce() (*auth.Result, error) {
 	return h.result, nil
 }
 
-// OriginalPath Gets the path as seen by the authentication middleware.
+// OriginalPath Gets the path as seen by the authentication middleware. Without
+// a feature it is the decoded URL.Path of the request; with one it is the
+// feature's value as it is, percent-encoded or not (see auth.Feature). Do not
+// build URLs from it without taking that difference into account.
 func (h *Handler[T]) OriginalPath() string {
 	ctx := h.Request().Context()
 	if ctx == nil {

@@ -373,9 +373,20 @@ func (h *Handler[T]) CreateTicket(identity *claimspkg.ClaimsIdentity, properties
 	return auth.NewTicket(ctx.Principal, h.Scheme.Name, ctx.Properties()), nil
 }
 
+// returnPath returns the path of the default return address after login, in
+// percent-encoded form: the feature's OriginalPath, as it is, when a feature is
+// set, otherwise the escaped request path. OriginalPath itself is not used as
+// it returns the decoded path without a feature.
+func (h *Handler[T]) returnPath() string {
+	if feature := authcore.FeatureFrom(h.Request().Context()); feature != nil {
+		return feature.OriginalPath()
+	}
+	return h.Request().URL.EscapedPath()
+}
+
 func (h *Handler[T]) HandleChallenge(properties *auth.Properties) error {
 	if properties.RedirectUri() == nil || strings.TrimSpace(*properties.RedirectUri()) == "" {
-		redirectUri := h.OriginalPathBase() + h.OriginalPath()
+		redirectUri := h.OriginalPathBase() + h.returnPath()
 		if rawQuery := h.Request().URL.RawQuery; rawQuery != "" {
 			redirectUri += "?" + rawQuery
 		}
