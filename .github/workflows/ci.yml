@@ -122,7 +122,7 @@ jobs:
       # tests/e2e 的溯源类测试依赖本仓外的私有证据档案（见上），整包在本地执行，
       # 此步骤排除整包；其中 29 个无证据仓依赖的测试由后续步骤按名单独执行。
       # tests/protocol（协议/契约回归）不读证据档案，不在排除之列，由下方
-      # go test $pkgs 执行；tests/cigate（按名门禁脚本的验证）同样由其执行。
+      # go test $pkgs 执行；tests/cigate（按名门禁与归类检查脚本的验证）同样由其执行。
       # 锚定整包路径（含未来子包），避免子串误配（如未来 tests/e2e-extra）；
       # go list 为空则显式失败，防静默绿。
       - name: Run all tests
@@ -136,62 +136,14 @@ jobs:
           go test $pkgs
           go test -race ./di/... ./dynamicscheme/... ./auth/core/...
 
-      # 断言 tests/e2e 的每个顶层测试恰属执行名单或排除名单之一（名单见 job 的 env）：
+      # 断言 tests/e2e 的每个顶层测试恰属执行名单或排除名单之一（名单见 job 的 env，
+      # 以变量名传入），断言全部在 .github/scripts/check-test-lists.sh：
       # 未归类、重复（同一名单内、执行步骤之间、执行与排除之间）、失效（包内已无此名）
-      # 全部检查完才退出，一并报告。-list 的输出另含 ok 行与基准测试，只取
-      # Test/Fuzz/Example；编译错误由 go 直接输出；列表为空则显式失败，防静默绿。
+      # 全部检查完才退出，一并报告；go test -list 失败或列表为空亦失败。
+      # 脚本的正向与负向行为由 tests/cigate 验证（随上面的全量测试执行）。
       - name: Check that every e2e test is listed exactly once
         working-directory: wicket
-        run: |
-          set -euo pipefail
-          if ! output="$(go test -list . ./tests/e2e/)"; then
-            printf '%s\n' "$output"
-            echo "go test -list failed for ./tests/e2e/"
-            exit 1
-          fi
-          mapfile -t found < <(sed -nE '/^(Test|Fuzz|Example)/p' <<<"$output")
-          if [ "${#found[@]}" -eq 0 ]; then
-            printf '%s\n' "$output"
-            echo "no tests listed in ./tests/e2e/; failing loudly"
-            exit 1
-          fi
-
-          declare -A in_package=() lists=() count=()
-          for name in "${found[@]}"; do
-            in_package[$name]=1
-          done
-          names=()
-          for list in E2E_SLOG_TESTS E2E_FROM_COMMENT_TESTS E2E_REMAINING_TESTS E2E_EXCLUDED_TESTS; do
-            for name in ${!list}; do
-              if [ -z "${count[$name]-}" ]; then
-                names+=("$name")
-              fi
-              count[$name]=$(( ${count[$name]-0} + 1 ))
-              lists[$name]+=" $list"
-            done
-          done
-
-          failed=0
-          for name in "${found[@]}"; do
-            if [ -z "${count[$name]-}" ]; then
-              echo "unlisted: $name (run it in a fresh clone without the evidence repository first: add it to an executed list if it passes there, to E2E_EXCLUDED_TESTS if it fails only for lack of the evidence repository)"
-              failed=1
-            fi
-          done
-          for name in "${names[@]}"; do
-            if [ "${count[$name]}" -gt 1 ]; then
-              echo "duplicate: $name (in:${lists[$name]})"
-              failed=1
-            fi
-            if [ -z "${in_package[$name]-}" ]; then
-              echo "stale: $name (not in ./tests/e2e/; in:${lists[$name]})"
-              failed=1
-            fi
-          done
-          if [ "$failed" -eq 0 ]; then
-            echo "all ${#found[@]} tests in ./tests/e2e/ are listed exactly once"
-          fi
-          exit "$failed"
+        run: bash .github/scripts/check-test-lists.sh ./tests/e2e/ E2E_SLOG_TESTS E2E_FROM_COMMENT_TESTS E2E_REMAINING_TESTS E2E_EXCLUDED_TESTS
 
       # 以下三步按名执行 tests/e2e 的测试，断言全部在 .github/scripts/run-named-tests.sh：
       # 名单内测试须存在、go test 须成功、逐名须有顶层 PASS 行，且日志不得有任何层级
