@@ -338,7 +338,9 @@ func (s *KeySource) fetchedKey(ctx context.Context, options Options, principal P
 // is still within its lifetime is returned as is. Any fetch, the first one
 // included, happens at most once per minimum refresh interval for an
 // address; a caller that may not fetch gets the cached set when it is still
-// usable and an error otherwise.
+// usable and an error otherwise. A fetch is not cancelled with any caller,
+// the one that started it included: each caller, that one too, waits for it
+// only until its own context ends.
 func (s *KeySource) keySet(ctx context.Context, options Options, principal Principal, address *url.URL, refresh bool) ([]registeredKey, bool, error) {
 	uri := principal.JwksUri
 	s.mu.Lock()
@@ -378,6 +380,21 @@ func (s *KeySource) keySet(ctx context.Context, options Options, principal Princ
 	entry.inflight = fetch
 	s.mu.Unlock()
 
+	// The fetch runs on its own: it keeps the values of ctx but not its
+	// cancellation, so a caller that goes away does not fail the fetch for the
+	// callers sharing it. JwksFetchTimeout still bounds it.
+	go s.complete(context.WithoutCancel(ctx), options, principal, address, entry, fetch)
+	select {
+	case <-fetch.done:
+		return fetch.keys, true, fetch.err
+	case <-ctx.Done():
+		return nil, true, ctx.Err()
+	}
+}
+
+// complete fetches the JWK Set address for a fetch in progress, stores the
+// outcome in the cache entry and hands it to every caller waiting on fetch.
+func (s *KeySource) complete(ctx context.Context, options Options, principal Principal, address *url.URL, entry *jwksEntry, fetch *jwksFetch) {
 	keys, category, err := s.fetch(ctx, options, address)
 
 	s.mu.Lock()
@@ -390,12 +407,10 @@ func (s *KeySource) keySet(ctx context.Context, options Options, principal Princ
 		fetch.err = err
 	}
 	s.mu.Unlock()
-	close(fetch.done)
 	if err != nil {
 		s.warn(principal, address, category)
-		return nil, true, err
 	}
-	return keys, true, nil
+	close(fetch.done)
 }
 
 // evictLocked keeps the cache within its bound by dropping the entry whose

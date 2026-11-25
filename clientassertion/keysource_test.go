@@ -4,6 +4,8 @@
 package clientassertion
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -32,13 +34,19 @@ func newJwksServer(t *testing.T, body string) *jwksServer {
 	return s
 }
 
-func (s *jwksServer) serve(w http.ResponseWriter, _ *http.Request) {
+func (s *jwksServer) serve(w http.ResponseWriter, r *http.Request) {
 	s.requests.Add(1)
 	s.mu.Lock()
 	status, body, location, delay := s.status, s.body, s.location, s.delay
 	s.mu.Unlock()
 	if delay > 0 {
-		time.Sleep(delay)
+		// A client that gives up ends the handler at once, so a long delay
+		// does not hold the server open after the test.
+		select {
+		case <-time.After(delay):
+		case <-r.Context().Done():
+			return
+		}
 	}
 	if location != "" {
 		w.Header().Set("Location", location)
@@ -157,8 +165,10 @@ func TestKeySourceFetchFailures(t *testing.T) {
 		{"invalid JSON", func(s *jwksServer, _ *Options) { s.body = "{not json" }},
 		{"empty key set", func(s *jwksServer, _ *Options) { s.body = `{"keys":[]}` }},
 		{"timeout", func(s *jwksServer, o *Options) {
-			s.delay = 300 * time.Millisecond
-			o.JwksFetchTimeout = 20 * time.Millisecond
+			// The timeout covers dialling and the TLS handshake too, so it is
+			// long enough for the request to reach the server under load.
+			s.delay = 10 * time.Second
+			o.JwksFetchTimeout = 500 * time.Millisecond
 		}},
 	}
 	for _, tc := range cases {
@@ -272,6 +282,102 @@ func TestKeySourceSharesOneFetchAmongConcurrentCallers(t *testing.T) {
 	}
 	if got := server.count(); got != 1 {
 		t.Fatalf("server saw %d requests, want 1", got)
+	}
+}
+
+func TestKeySourceSharesAFetchFailureAmongConcurrentCallers(t *testing.T) {
+	key := keyFor(t, "ES256", "a")
+	server := newJwksServer(t, keySet(t, key))
+	server.publish(http.StatusInternalServerError, "")
+	server.delay = 50 * time.Millisecond
+	f := newFixture(server.options())
+	principal := Principal{ID: "client", JwksUri: server.address()}
+
+	const callers = 8
+	assertions := make([]string, callers)
+	for i := range assertions {
+		assertions[i] = key.sign(t, "ES256", f.claims("client"))
+	}
+	errs := make([]error, callers)
+	var wg sync.WaitGroup
+	for i := 0; i < callers; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			errs[i] = f.verify(principal, assertions[i])
+		}(i)
+	}
+	wg.Wait()
+	for _, err := range errs {
+		mustReject(t, f, err)
+	}
+	if got := server.count(); got != 1 {
+		t.Fatalf("server saw %d requests, want 1", got)
+	}
+	if got := strings.Count(f.logs.String(), "could not be fetched"); got != 1 {
+		t.Fatalf("fetch failure logged %d times, want 1", got)
+	}
+
+	mustReject(t, f, f.verify(principal, key.sign(t, "ES256", f.claims("client"))))
+	if got := server.count(); got != 1 {
+		t.Fatalf("server saw %d requests after the failure, want 1 (rate limited)", got)
+	}
+}
+
+func TestKeySourceFetchOutlivesTheCancelledRequestThatStartedIt(t *testing.T) {
+	key := keyFor(t, "ES256", "a")
+	server := newJwksServer(t, keySet(t, key))
+	const delay = 1 * time.Second
+	server.delay = delay
+	f := newFixture(server.options())
+	principal := Principal{ID: "client", JwksUri: server.address()}
+	starterAssertion := key.sign(t, "ES256", f.claims("client"))
+	waiterAssertion := key.sign(t, "ES256", f.claims("client"))
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	started := time.Now()
+	starter := make(chan error, 1)
+	go func() { starter <- f.verifier.Verify(ctx, principal, testAudience, starterAssertion) }()
+	for server.count() == 0 {
+		if time.Since(started) > 5*time.Second {
+			t.Fatal("the starting request never reached the server")
+		}
+		time.Sleep(time.Millisecond)
+	}
+
+	waiter := make(chan error, 1)
+	go func() { waiter <- f.verify(principal, waiterAssertion) }()
+	// Give the waiter time to join the fetch in progress.
+	time.Sleep(20 * time.Millisecond)
+	cancelled := time.Now()
+	cancel()
+
+	err := <-starter
+	returned := time.Since(cancelled)
+	if err == nil {
+		t.Fatal("cancelled request accepted, want rejection")
+	}
+	if errors.Is(err, ErrAuthenticationUnavailable) {
+		t.Fatalf("cancelled request reported as unavailable: %v", err)
+	}
+	if returned >= delay/4 {
+		t.Fatalf("cancelled request returned %v after its cancellation, want less than %v", returned, delay/4)
+	}
+	if logs := f.logs.String(); !strings.Contains(logs, "reason="+reasonKeyUnavailable) {
+		t.Fatalf("log does not record the key unavailable reason: %s", logs)
+	}
+	if err := <-waiter; err != nil {
+		t.Fatalf("waiter: %v", err)
+	}
+	if err := f.verify(principal, key.sign(t, "ES256", f.claims("client"))); err != nil {
+		t.Fatalf("Verify after the fetch: %v", err)
+	}
+	if got := server.count(); got != 1 {
+		t.Fatalf("server saw %d requests, want 1", got)
+	}
+	if logs := f.logs.String(); strings.Contains(logs, "could not be fetched") {
+		t.Fatalf("fetch failure logged: %s", logs)
 	}
 }
 
