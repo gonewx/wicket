@@ -13,8 +13,13 @@ import (
 
 // AuthenticationOptions Configures the login and logout views and behavior.
 type AuthenticationOptions struct {
-	//  Sets the cookie authentication scheme configured by the host used for interactive users. If not set, the scheme will inferred from the host's default authentication scheme.
-	//  This setting is typically used when AddPolicyScheme is used in the host as the default scheme.
+	// CookieAuthenticationScheme names the cookie scheme whose options complete the user interaction options.
+	// When the cookie options of that scheme are created by name, which is left to the host's cookie handler,
+	// UserInteraction.LoginUrl, LoginReturnUrlParameter and LogoutUrl are filled, where empty, from their LoginPath,
+	// ReturnUrlParameter and LogoutPath.
+	// If not set, auth.Options.DefaultAuthenticateScheme is used or, when that is not set either, DefaultScheme.
+	// This setting does not change the scheme used for authentication at run time: to use another one the host must
+	// configure the default authentication scheme (auth.Options.DefaultAuthenticateScheme or DefaultScheme).
 	CookieAuthenticationScheme string
 
 	//  Sets the cookie lifetime (only effective if the built-in cookie handler is used)
