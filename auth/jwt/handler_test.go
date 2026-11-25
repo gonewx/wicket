@@ -328,6 +328,52 @@ func TestSaveBearerToken(t *testing.T) {
 	require.Equal(t, token, response.Body.String())
 }
 
+// TestSaveBearerTokenReplacesEventTokens stores a token in the TokenValidated
+// event; SaveToken replaces it with access_token (DW-579).
+func TestSaveBearerTokenReplacesEventTokens(t *testing.T) {
+	t.Parallel()
+
+	signingKey := newSigningKey(t, strings.Repeat("a", 128), testKid)
+	var stored bool
+	var storeErr error
+	opts := newTestOptions(t, keySet(t, signingKey), func(o *jwt.Options) {
+		o.SaveToken = true
+		events := jwt.NewEvents()
+		events.OnTokenValidated = func(ctx *jwt.TokenValidatedContext) error {
+			storeErr = auth.StoreTokens(ctx.Properties(), []*auth.Token{{Name: "other", Value: "other-token"}})
+			_, stored = ctx.Properties().Items[auth.TokenKeyPrefix+"other"]
+			return nil
+		}
+		o.SetEvents(events)
+	})
+
+	token := signToken(t, signingKey, nil)
+
+	got := map[string]string{}
+	endpoint := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		result := core.ResultFromContext(r.Context())
+		if result == nil || !result.Succeeded() {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		for key, value := range result.Properties.Items {
+			if key == auth.TokenNamesKey || strings.HasPrefix(key, auth.TokenKeyPrefix) {
+				got[key] = value
+			}
+		}
+	})
+
+	response := serve(t, opts, "Bearer "+token, endpoint)
+
+	require.Equal(t, http.StatusOK, response.Code)
+	require.NoError(t, storeErr)
+	require.True(t, stored, "the event must have stored its token")
+	require.Equal(t, map[string]string{
+		auth.TokenNamesKey:                   "access_token",
+		auth.TokenKeyPrefix + "access_token": token,
+	}, got)
+}
+
 // TestMiddlewareResultFromContext is contracts M1 and M2 at the middleware seam:
 // a successful authentication places a succeeded result on the request context,
 // while an unauthenticated request leaves the context result absent. M3 and M4
