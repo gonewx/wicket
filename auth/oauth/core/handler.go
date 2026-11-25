@@ -463,7 +463,7 @@ func (h *Handler[T]) BuildChallengeUrl(properties *auth.Properties, redirectUri 
 		codeVerifier := base64.RawURLEncoding.EncodeToString(bytes)
 
 		// Store this for use during the code redemption.
-		properties.Items[oauth.CodeVerifierKey] = codeVerifier
+		properties.SetString(oauth.CodeVerifierKey, &codeVerifier)
 
 		hasher := sha256.New()
 		hasher.Write([]byte(codeVerifier))

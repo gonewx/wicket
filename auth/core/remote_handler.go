@@ -402,7 +402,7 @@ func (h *RemoteHandler[T]) GenerateCorrelationId(properties *auth.Properties) er
 	h.Options.CorrelationCookie().SetClock(h.Clock)
 	cookieOptions := h.Options.CorrelationCookie().Build(h.Request())
 
-	properties.Items[CorrelationProperty] = correlationId
+	properties.SetString(CorrelationProperty, &correlationId)
 
 	cookieName := h.Options.CorrelationCookie().Name() + correlationId
 
