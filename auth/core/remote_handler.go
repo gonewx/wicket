@@ -309,8 +309,25 @@ func (h *RemoteHandler[T]) HandleRequest() (bool, error) {
 		ticketContext.ReturnUri = "/"
 	}
 
-	http.Redirect(h.Response(), h.Request(), ticketContext.ReturnUri, ExternalRedirectStatusCode(h.Request().Context()))
+	http.Redirect(h.Response(), h.Request(), escapeLocalPathBackslashes(ticketContext.ReturnUri), ExternalRedirectStatusCode(h.Request().Context()))
 	return true, nil
+}
+
+// escapeLocalPathBackslashes returns returnUri with every raw backslash before
+// the first "?" replaced by "%5C" when returnUri is local according to
+// utils.IsLocalUrl, and returnUri itself otherwise. http.Redirect removes dot
+// segments from a local path, so a local "/./\other.example" would be sent as
+// "/\other.example", which browsers resolve to another site. A fragment before
+// the first "?" is escaped too: http.Redirect cleans it as part of the path.
+func escapeLocalPathBackslashes(returnUri string) string {
+	if !utils.IsLocalUrl(returnUri) {
+		return returnUri
+	}
+	path, query := returnUri, ""
+	if i := strings.IndexByte(returnUri, '?'); i >= 0 {
+		path, query = returnUri[:i], returnUri[i:]
+	}
+	return strings.ReplaceAll(path, `\`, "%5C") + query
 }
 
 // handleRemoteAuthenticateTracked calls the remote authenticate step with

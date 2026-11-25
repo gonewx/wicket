@@ -42,8 +42,9 @@ func (silentSignInService) SignIn(*http.Request, http.ResponseWriter, string, *c
 }
 
 // newReturnAddressHandler builds and initializes a real oauth Handler on
-// request whose state unprotects to props.
-func newReturnAddressHandler(t *testing.T, props *auth.Properties, request *http.Request) (*oauthcore.Handler[*oauthcore.Options], *httptest.ResponseRecorder) {
+// request whose state unprotects to props. Each configure function may set up
+// the events.
+func newReturnAddressHandler(t *testing.T, props *auth.Properties, request *http.Request, configure ...func(*oauthcore.Events[*oauthcore.Options])) (*oauthcore.Handler[*oauthcore.Options], *httptest.ResponseRecorder) {
 	t.Helper()
 
 	opts := oauthcore.NewOptions()
@@ -54,7 +55,11 @@ func newReturnAddressHandler(t *testing.T, props *auth.Properties, request *http
 	opts.SetCallbackPath("/signin-oauth")
 	opts.SetSignInScheme("cookies")
 	opts.SetStateDataFormat(fixedStateFormat{props: props})
-	opts.SetEvents(oauthcore.NewEvents[*oauthcore.Options]())
+	events := oauthcore.NewEvents[*oauthcore.Options]()
+	for _, c := range configure {
+		c(events)
+	}
+	opts.SetEvents(events)
 	opts.SetBackchannel(&http.Client{Transport: tokenEndpointTransport(`{"access_token":"at"}`)})
 	require.NoError(t, opts.Validate())
 

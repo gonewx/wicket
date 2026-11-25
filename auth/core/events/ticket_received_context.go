@@ -13,7 +13,9 @@ import (
 type TicketReceivedContext[T auth.RemoteOptions[T]] struct {
 	*RemoteContext[T]
 
-	// Gets or sets the URL to redirect to after signin.
+	// Gets or sets the URL to redirect to after signin. When it is local
+	// (utils.IsLocalUrl), the redirect sends every raw backslash before its
+	// first "?" as "%5C".
 	ReturnUri string
 }
 

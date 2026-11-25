@@ -10,6 +10,8 @@ import (
 
 	"github.com/gonewx/wicket/auth"
 	authcore "github.com/gonewx/wicket/auth/core"
+	authevents "github.com/gonewx/wicket/auth/core/events"
+	oauthcore "github.com/gonewx/wicket/auth/oauth/core"
 	"github.com/gonewx/wicket/hosting"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -18,13 +20,25 @@ import (
 // TestOAuthDefaultReturnAddressIsLocal drives a challenge and its callback
 // through to the redirect after login: a default return address that is
 // neither empty nor local is replaced by "/" (DW-577), and so is one with a raw
-// backslash in its path (DW-580).
+// backslash in its path (DW-580). A RedirectUri set by the caller is stored as
+// it is, and the redirect encodes the raw backslashes in the path of a local
+// one (DW-582).
 func TestOAuthDefaultReturnAddressIsLocal(t *testing.T) {
 	t.Parallel()
 
 	type featureValues struct{ pathBase, path string }
 	external := "//other.example/x"
 	externalBackslash := `/./\other.example/x`
+	backslashAndQuery := `/./\other.example/x?y=\z`
+	queryBackslash := `/a?x=\y`
+	queryBackslashQuestion := `/a?x=\y?z`
+	innerBackslash := `/a\b`
+	tildeBackslash := `~/../\other.example`
+	fragmentBackslash := `/#/../\other.example`
+	encodedBackslash := "/a%5Cb"
+	absoluteBackslash := `https://other.example/a\b`
+	doubleSlashBackslash := `//other.example/a\b`
+	slashBackslash := `/\other.example/x`
 	empty, blank := "", "  "
 
 	cases := map[string]struct {
@@ -70,8 +84,31 @@ func TestOAuthDefaultReturnAddressIsLocal(t *testing.T) {
 		"blank RedirectUri":       {target: "//evil.example/x", redirectUri: &blank, want: "/"},
 		"RedirectUri set":         {target: "/other", redirectUri: &external, want: external},
 		"RedirectUri set, backslash": {
-			target: "/other", redirectUri: &externalBackslash, want: externalBackslash, wantLocation: `/\other.example/x`,
+			target: "/other", redirectUri: &externalBackslash, want: externalBackslash, wantLocation: "/%5Cother.example/x",
 		},
+		"RedirectUri set, backslash in path and query": {
+			target: "/other", redirectUri: &backslashAndQuery, want: backslashAndQuery, wantLocation: `/%5Cother.example/x?y=\z`,
+		},
+		"RedirectUri set, backslash in query": {target: "/other", redirectUri: &queryBackslash, want: queryBackslash},
+		"RedirectUri set, backslash before second question mark": {
+			target: "/other", redirectUri: &queryBackslashQuestion, want: queryBackslashQuestion,
+		},
+		"RedirectUri set, inner backslash": {
+			target: "/other", redirectUri: &innerBackslash, want: innerBackslash, wantLocation: "/a%5Cb",
+		},
+		// Relative to the callback path, /signin-oauth.
+		"RedirectUri set, backslash after tilde": {
+			target: "/other", redirectUri: &tildeBackslash, want: tildeBackslash, wantLocation: "/%5Cother.example",
+		},
+		// http.Redirect cleans a fragment as part of the path.
+		"RedirectUri set, backslash in fragment": {
+			target: "/other", redirectUri: &fragmentBackslash, want: fragmentBackslash, wantLocation: "/%5Cother.example",
+		},
+		"RedirectUri set, encoded backslash": {target: "/other", redirectUri: &encodedBackslash, want: encodedBackslash},
+		// Addresses that are not local are the caller's choice.
+		"RedirectUri set, absolute URL with backslash": {target: "/other", redirectUri: &absoluteBackslash, want: absoluteBackslash},
+		"RedirectUri set, double slash with backslash": {target: "/other", redirectUri: &doubleSlashBackslash, want: doubleSlashBackslash},
+		"RedirectUri set, slash backslash":             {target: "/other", redirectUri: &slashBackslash, want: slashBackslash},
 		"RedirectUri set, double slash path": {
 			target: "//evil.example/x", redirectUri: &external, want: external,
 		},
@@ -116,4 +153,36 @@ func TestOAuthDefaultReturnAddressIsLocal(t *testing.T) {
 			assert.Equal(t, wantLocation, response.Header().Get("Location"))
 		})
 	}
+}
+
+// TestOAuthTicketReceivedReturnAddressBackslash checks that the redirect after
+// login also encodes the raw backslashes in the path of a local ReturnUri set
+// by the TicketReceived event (DW-582).
+func TestOAuthTicketReceivedReturnAddressBackslash(t *testing.T) {
+	t.Parallel()
+
+	props := auth.NewProperties()
+	challenge, challengeResponse := newReturnAddressHandler(t, props, httptest.NewRequest(http.MethodGet, "https://example.com/plain", nil))
+	require.NoError(t, challenge.HandleChallenge(props))
+	cookies := challengeResponse.Result().Cookies()
+	require.Len(t, cookies, 1)
+
+	request := httptest.NewRequest(http.MethodGet, "https://example.com/signin-oauth?code=auth-code&state=state-token", nil)
+	request = request.WithContext(hosting.ContextWithScope(request.Context(), signInScope{
+		authOptionsScope{opts: fixedAuthOptions{value: auth.NewOptions()}},
+	}))
+	request.AddCookie(&http.Cookie{Name: cookies[0].Name, Value: cookies[0].Value})
+	callback, response := newReturnAddressHandler(t, props, request, func(events *oauthcore.Events[*oauthcore.Options]) {
+		events.OnTicketReceived = func(ctx *authevents.TicketReceivedContext[*oauthcore.Options]) error {
+			assert.Equal(t, "/plain", ctx.ReturnUri)
+			ctx.ReturnUri = `/./\other.example/x`
+			return nil
+		}
+	})
+	handled, err := callback.HandleRequest()
+	require.NoError(t, err)
+	require.True(t, handled)
+
+	assert.Equal(t, http.StatusFound, response.Code)
+	assert.Equal(t, "/%5Cother.example/x", response.Header().Get("Location"))
 }
