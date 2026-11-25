@@ -5,6 +5,7 @@ package auth
 
 import (
 	"net/http"
+	"strings"
 
 	"github.com/gonewx/wicket/claims"
 )
@@ -27,11 +28,26 @@ func NewProperties() *Properties {
 	}
 }
 
+// GetTokens returns the tokens saved by StoreTokens, in the order their names
+// were stored. A listed name without a stored value entry is skipped, while an
+// empty value is kept. A token whose name contains ";" cannot be read back. It
+// returns nil when there are no stored tokens, and does not modify Items.
 func (p *Properties) GetTokens() []*Token {
-	if p == nil || p.Items == nil {
+	if p == nil {
 		return nil
 	}
-	return nil
+	names, ok := p.Items[TokenNamesKey]
+	if !ok {
+		return nil
+	}
+
+	var tokens []*Token
+	for _, name := range strings.Split(names, ";") {
+		if value, ok := p.Items[TokenKeyPrefix+name]; ok {
+			tokens = append(tokens, &Token{Name: name, Value: value})
+		}
+	}
+	return tokens
 }
 
 type Result struct {
