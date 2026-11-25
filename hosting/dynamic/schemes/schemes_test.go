@@ -16,6 +16,7 @@ import (
 	"github.com/gonewx/wicket"
 	"github.com/gonewx/wicket/auth"
 	authcore "github.com/gonewx/wicket/auth/core"
+	"github.com/gonewx/wicket/claims"
 	config_options "github.com/gonewx/wicket/config/options"
 	"github.com/gonewx/wicket/dynamicscheme"
 )
@@ -717,6 +718,144 @@ func TestAuthSchemeProviderUnregisteredDefaultStoreFailure(t *testing.T) {
 			if p.GetDefaultAuthenticateScheme() != nil {
 				t.Fatal("a dynamic scheme must not become the default")
 			}
+		})
+	}
+}
+
+// recordingHandlers is an auth.HandlerProvider that resolves any non-empty
+// scheme to a handler, so a call is recorded if the service dispatches one.
+type recordingHandlers struct{ calls []string }
+
+func (h *recordingHandlers) GetHandler(_ *http.Request, _ http.ResponseWriter, scheme string) (auth.Handler, error) {
+	if scheme == "" {
+		return nil, nil
+	}
+	return recordingHandler{h}, nil
+}
+
+type recordingHandler struct{ owner *recordingHandlers }
+
+func (recordingHandler) Initialize(*http.Request, http.ResponseWriter, *auth.Scheme) error {
+	return nil
+}
+func (recordingHandler) Authenticate() (*auth.Result, error) { return auth.NoResult(), nil }
+func (h recordingHandler) record(verb string) error {
+	h.owner.calls = append(h.owner.calls, verb)
+	return nil
+}
+func (h recordingHandler) Challenge(*auth.Properties) error { return h.record("challenge") }
+func (h recordingHandler) Forbid(*auth.Properties) error    { return h.record("forbid") }
+func (h recordingHandler) SignIn(*claims.ClaimsPrincipal, *auth.Properties) error {
+	return h.record("sign-in")
+}
+func (h recordingHandler) SignOut(*auth.Properties) error { return h.record("sign-out") }
+
+// serviceVerbs drives each operation with an empty scheme.
+var serviceVerbs = map[string]func(*authcore.Service) error{
+	"challenge": func(s *authcore.Service) error {
+		return s.Challenge(httptest.NewRequest(http.MethodGet, "/", nil), httptest.NewRecorder(), "", nil)
+	},
+	"forbid": func(s *authcore.Service) error {
+		return s.Forbid(httptest.NewRequest(http.MethodGet, "/", nil), httptest.NewRecorder(), "", nil)
+	},
+	"sign-in": func(s *authcore.Service) error {
+		return s.SignIn(httptest.NewRequest(http.MethodGet, "/", nil), httptest.NewRecorder(), "", claims.NewClaimsPrincipal(), nil)
+	},
+	"sign-out": func(s *authcore.Service) error {
+		return s.SignOut(httptest.NewRequest(http.MethodGet, "/", nil), httptest.NewRecorder(), "", nil)
+	},
+}
+
+// verbDefault is the name configured as the default of verb by verbRegistry.
+func verbDefault(verb string) string { return "ext-" + verb }
+
+// verbRegistry is the real static registry with a distinct default per
+// operation; only the given names are registered.
+func verbRegistry(t *testing.T, registered ...string) auth.SchemeProvider {
+	t.Helper()
+	options := auth.NewOptions()
+	options.DefaultChallengeScheme = verbDefault("challenge")
+	options.DefaultForbidScheme = verbDefault("forbid")
+	options.DefaultSignInScheme = verbDefault("sign-in")
+	options.DefaultSignOutScheme = verbDefault("sign-out")
+	registry := authcore.NewSchemeProvider(options)
+	for _, name := range registered {
+		if err := registry.AddScheme(auth.NewScheme(name, "handler")); err != nil {
+			t.Fatalf("AddScheme: %v", err)
+		}
+	}
+	return registry
+}
+
+// assertVerb runs verb with an empty scheme over p; want is "error", "noop" or
+// "called".
+func assertVerb(t *testing.T, p auth.SchemeProvider, verb, want string) {
+	t.Helper()
+	handlers := &recordingHandlers{}
+	err := serviceVerbs[verb](authcore.NewService(p, handlers))
+	if want == "error" {
+		if !errors.Is(err, wicket.InvalidOperationException) || !strings.Contains(err.Error(), `"`+verbDefault(verb)+`"`) {
+			t.Fatalf("error = %v, want InvalidOperationException naming %q", err, verbDefault(verb))
+		}
+	} else if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	wantCalls := ""
+	if want == "called" {
+		wantCalls = verb
+	}
+	if got := strings.Join(handlers.calls, ","); got != wantCalls {
+		t.Fatalf("handler calls = %q, want %q", got, wantCalls)
+	}
+}
+
+// TestAuthSchemeProviderUnregisteredDefaultServiceError verifies the service's
+// unregistered-default error through the dynamic wrapper.
+func TestAuthSchemeProviderUnregisteredDefaultServiceError(t *testing.T) {
+	t.Parallel()
+
+	for verb := range serviceVerbs {
+		name := verbDefault(verb)
+		cases := map[string]struct {
+			inner    *wicket.Decorator[auth.SchemeProvider]
+			resolver *dynamicscheme.Resolver
+			want     string
+		}{
+			"dynamic row missing":        {decorate(verbRegistry(t)), enabledResolver(t), "error"},
+			"dynamic row disabled":       {decorate(verbRegistry(t)), enabledResolver(t, dynProvider(name, false)), "error"},
+			"dynamic subsystem disabled": {decorate(verbRegistry(t)), dynamicscheme.NewResolver(nil, nil, false, 0), "error"},
+			"nil resolver":               {decorate(verbRegistry(t)), nil, "error"},
+			"resolved dynamically":       {decorate(verbRegistry(t)), enabledResolver(t, dynProvider(name, true)), "noop"},
+			"registered statically":      {decorate(verbRegistry(t, name)), enabledResolver(t), "called"},
+			"not configured":             {decorate(staticRegistry(t, "")), enabledResolver(t), "noop"},
+			"inner without reporting":    {decorate(newFakeInner()), enabledResolver(t), "noop"},
+			"nil inner":                  {nil, enabledResolver(t), "noop"},
+		}
+		for label, tc := range cases {
+			t.Run(verb+"/"+label, func(t *testing.T) {
+				t.Parallel()
+				p := NewAuthSchemeProvider(tc.inner, &config_options.DynamicProviderOptions{Enabled: true}, tc.resolver, nil)
+				assertVerb(t, p, verb, tc.want)
+			})
+		}
+	}
+}
+
+// TestAuthSchemeProviderUnregisteredDefaultServiceStoreFailure verifies that a
+// dynamic store failure is a silent no-op and that the error surfaces once the
+// store recovers without the name.
+func TestAuthSchemeProviderUnregisteredDefaultServiceStoreFailure(t *testing.T) {
+	t.Parallel()
+
+	for verb := range serviceVerbs {
+		t.Run(verb, func(t *testing.T) {
+			t.Parallel()
+			store := &flakyStore{ProviderStore: dynamicscheme.NewMemoryStore(), err: errors.New("boom")}
+			resolver := dynamicscheme.NewResolver(store, nil, true, 0)
+			p := NewAuthSchemeProvider(decorate(verbRegistry(t)), &config_options.DynamicProviderOptions{Enabled: true}, resolver, nil)
+			assertVerb(t, p, verb, "noop")
+			store.err = nil
+			assertVerb(t, p, verb, "error")
 		})
 	}
 }

@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 
 	"github.com/gonewx/godi"
+	"github.com/gonewx/wicket"
 	"github.com/gonewx/wicket/accessor"
 	"github.com/gonewx/wicket/auth"
 	"github.com/gonewx/wicket/claims"
@@ -73,11 +74,7 @@ func (p *SchemeProvider) GetDefaultAuthenticateScheme() *auth.Scheme {
 // authenticate scheme name when no scheme is registered under it, and "" when
 // the name resolves or no default is configured.
 func (p *SchemeProvider) UnregisteredDefaultAuthenticateScheme() string {
-	name := p.defaultAuthenticateName()
-	if p.schemeByName(name) != nil {
-		return ""
-	}
-	return name
+	return p.unregisteredName(p.defaultAuthenticateName())
 }
 
 func (p *SchemeProvider) GetDefaultChallengeScheme() *auth.Scheme {
@@ -85,7 +82,7 @@ func (p *SchemeProvider) GetDefaultChallengeScheme() *auth.Scheme {
 }
 
 func (p *SchemeProvider) GetDefaultForbidScheme() *auth.Scheme {
-	return p.schemeByName(firstNonEmpty(p.options.DefaultForbidScheme, p.defaultChallengeName()))
+	return p.schemeByName(p.defaultForbidName())
 }
 
 func (p *SchemeProvider) GetDefaultSignInScheme() *auth.Scheme {
@@ -93,7 +90,31 @@ func (p *SchemeProvider) GetDefaultSignInScheme() *auth.Scheme {
 }
 
 func (p *SchemeProvider) GetDefaultSignOutScheme() *auth.Scheme {
-	return p.schemeByName(firstNonEmpty(p.options.DefaultSignOutScheme, p.defaultSignInName()))
+	return p.schemeByName(p.defaultSignOutName())
+}
+
+// UnregisteredDefaultChallengeScheme is the challenge counterpart of
+// UnregisteredDefaultAuthenticateScheme.
+func (p *SchemeProvider) UnregisteredDefaultChallengeScheme() string {
+	return p.unregisteredName(p.defaultChallengeName())
+}
+
+// UnregisteredDefaultForbidScheme is the forbid counterpart of
+// UnregisteredDefaultAuthenticateScheme.
+func (p *SchemeProvider) UnregisteredDefaultForbidScheme() string {
+	return p.unregisteredName(p.defaultForbidName())
+}
+
+// UnregisteredDefaultSignInScheme is the sign-in counterpart of
+// UnregisteredDefaultAuthenticateScheme.
+func (p *SchemeProvider) UnregisteredDefaultSignInScheme() string {
+	return p.unregisteredName(p.defaultSignInName())
+}
+
+// UnregisteredDefaultSignOutScheme is the sign-out counterpart of
+// UnregisteredDefaultAuthenticateScheme.
+func (p *SchemeProvider) UnregisteredDefaultSignOutScheme() string {
+	return p.unregisteredName(p.defaultSignOutName())
 }
 
 func (p *SchemeProvider) defaultAuthenticateName() string {
@@ -106,6 +127,23 @@ func (p *SchemeProvider) defaultChallengeName() string {
 
 func (p *SchemeProvider) defaultSignInName() string {
 	return firstNonEmpty(p.options.DefaultSignInScheme, p.options.DefaultScheme)
+}
+
+func (p *SchemeProvider) defaultForbidName() string {
+	return firstNonEmpty(p.options.DefaultForbidScheme, p.defaultChallengeName())
+}
+
+func (p *SchemeProvider) defaultSignOutName() string {
+	return firstNonEmpty(p.options.DefaultSignOutScheme, p.defaultSignInName())
+}
+
+// unregisteredName returns name when no scheme is registered under it, and ""
+// otherwise.
+func (p *SchemeProvider) unregisteredName(name string) string {
+	if p.schemeByName(name) != nil {
+		return ""
+	}
+	return name
 }
 
 // schemeByName resolves a configured default name to a registered scheme; an
@@ -264,6 +302,10 @@ func (s *Service) Challenge(r *http.Request, w http.ResponseWriter, scheme strin
 	if scheme == "" {
 		if def := s.schemes.GetDefaultChallengeScheme(); def != nil {
 			scheme = def.Name
+		} else if reporter, ok := s.schemes.(unregisteredVerbDefaultReporter); ok {
+			if name := reporter.UnregisteredDefaultChallengeScheme(); name != "" {
+				return unregisteredDefaultError("challenge", name)
+			}
 		}
 	}
 	handler, err := s.handlers.GetHandler(r, w, scheme)
@@ -277,6 +319,10 @@ func (s *Service) Forbid(r *http.Request, w http.ResponseWriter, scheme string, 
 	if scheme == "" {
 		if def := s.schemes.GetDefaultForbidScheme(); def != nil {
 			scheme = def.Name
+		} else if reporter, ok := s.schemes.(unregisteredVerbDefaultReporter); ok {
+			if name := reporter.UnregisteredDefaultForbidScheme(); name != "" {
+				return unregisteredDefaultError("forbid", name)
+			}
 		}
 	}
 	handler, err := s.handlers.GetHandler(r, w, scheme)
@@ -290,6 +336,10 @@ func (s *Service) SignIn(r *http.Request, w http.ResponseWriter, scheme string, 
 	if scheme == "" {
 		if def := s.schemes.GetDefaultSignInScheme(); def != nil {
 			scheme = def.Name
+		} else if reporter, ok := s.schemes.(unregisteredVerbDefaultReporter); ok {
+			if name := reporter.UnregisteredDefaultSignInScheme(); name != "" {
+				return unregisteredDefaultError("sign-in", name)
+			}
 		}
 	}
 	handler, err := s.handlers.GetHandler(r, w, scheme)
@@ -306,6 +356,10 @@ func (s *Service) SignOut(r *http.Request, w http.ResponseWriter, scheme string,
 	if scheme == "" {
 		if def := s.schemes.GetDefaultSignOutScheme(); def != nil {
 			scheme = def.Name
+		} else if reporter, ok := s.schemes.(unregisteredVerbDefaultReporter); ok {
+			if name := reporter.UnregisteredDefaultSignOutScheme(); name != "" {
+				return unregisteredDefaultError("sign-out", name)
+			}
 		}
 	}
 	handler, err := s.handlers.GetHandler(r, w, scheme)
@@ -343,6 +397,25 @@ type unregisteredDefaultReporter interface {
 	// authenticate scheme name only when it is known not to be registered, and
 	// "" otherwise.
 	UnregisteredDefaultAuthenticateScheme() string
+}
+
+// unregisteredVerbDefaultReporter is optionally implemented by an
+// auth.SchemeProvider so Service can tell a default scheme that is configured
+// but not registered from one that is not configured. It is separate from
+// unregisteredDefaultReporter so a provider implementing only that one keeps
+// the Middleware warning. Each method returns the configured default name only
+// when it is known not to be registered, and "" otherwise.
+type unregisteredVerbDefaultReporter interface {
+	UnregisteredDefaultChallengeScheme() string
+	UnregisteredDefaultForbidScheme() string
+	UnregisteredDefaultSignInScheme() string
+	UnregisteredDefaultSignOutScheme() string
+}
+
+// unregisteredDefaultError reports that the default scheme of an operation is
+// configured under a name that is not registered.
+func unregisteredDefaultError(operation, name string) error {
+	return fmt.Errorf("The configured default %s scheme %q is not registered. %w", operation, name, wicket.InvalidOperationException)
 }
 
 // Middleware drives the authentication passes for each request. failurePath
