@@ -243,6 +243,7 @@ func TestRemoteEventErrors(t *testing.T) {
 
 	errEvent := errors.New("host event failed")
 	const errTextNilPrincipal = "No principal is available to sign in after the TicketReceived event. "
+	const errTextNilProperties = "No properties are available to sign in with after the TicketReceived event. "
 	// Compared by pointer only: the handler under test must not mutate them,
 	// as the rows run in parallel.
 	newPrincipal, newProperties := claims.NewClaimsPrincipal(), auth.NewProperties()
@@ -652,6 +653,140 @@ func TestRemoteEventErrors(t *testing.T) {
 			wantHandled: false, wantErrIs: wicket.InvalidOperationException, wantErrText: "An error was returned from the TicketReceived event. The result is not Handled or Skipped and carries neither a failure nor a ticket",
 			wantStatus: http.StatusInternalServerError, wantBody: "External login failed.\n",
 		},
+		"TicketReceived nil properties without a result": {
+			onTicketReceived: func(ctx *authevents.TicketReceivedContext[*RemoteOptions]) error {
+				ctx.Properties = nil
+				return nil
+			},
+			wantHandled: false, wantErrIs: wicket.InvalidOperationException, wantErrText: errTextNilProperties,
+			wantStatus: http.StatusInternalServerError, wantBody: "External login failed.\n",
+		},
+		"TicketReceived nil properties without a result and an ExternalFailurePath": {
+			failurePath: "/account/external-failure",
+			onTicketReceived: func(ctx *authevents.TicketReceivedContext[*RemoteOptions]) error {
+				ctx.Properties = nil
+				return nil
+			},
+			wantHandled: false, wantErrIs: wicket.InvalidOperationException, wantErrText: errTextNilProperties,
+			wantStatus: http.StatusFound, wantLocation: "/account/external-failure?error=" + auth.ExternalLoginFailedError,
+		},
+		"TicketReceived nil properties with a success result": {
+			onTicketReceived: func(ctx *authevents.TicketReceivedContext[*RemoteOptions]) error {
+				ctx.Properties = nil
+				ctx.Success()
+				return nil
+			},
+			wantHandled: false, wantErrIs: wicket.InvalidOperationException, wantErrText: errTextNilProperties,
+			wantStatus: http.StatusInternalServerError, wantBody: "External login failed.\n",
+		},
+		"TicketReceived nil properties with a success result and an ExternalFailurePath": {
+			failurePath: "/account/external-failure",
+			onTicketReceived: func(ctx *authevents.TicketReceivedContext[*RemoteOptions]) error {
+				ctx.Properties = nil
+				ctx.Success()
+				return nil
+			},
+			wantHandled: false, wantErrIs: wicket.InvalidOperationException, wantErrText: errTextNilProperties,
+			wantStatus: http.StatusFound, wantLocation: "/account/external-failure?error=" + auth.ExternalLoginFailedError,
+		},
+		"TicketReceived nil properties with a ticket result": {
+			onTicketReceived: func(ctx *authevents.TicketReceivedContext[*RemoteOptions]) error {
+				ctx.Properties = nil
+				ctx.Result = auth.HandleRequestSuccess(auth.NewTicket(claims.NewClaimsPrincipal(), "ext", auth.NewProperties()))
+				return nil
+			},
+			wantHandled: false, wantErrIs: wicket.InvalidOperationException, wantErrText: errTextNilProperties,
+			wantStatus: http.StatusInternalServerError, wantBody: "External login failed.\n",
+		},
+		"TicketReceived nil properties with a ticket result and an ExternalFailurePath": {
+			failurePath: "/account/external-failure",
+			onTicketReceived: func(ctx *authevents.TicketReceivedContext[*RemoteOptions]) error {
+				ctx.Properties = nil
+				ctx.Result = auth.HandleRequestSuccess(auth.NewTicket(claims.NewClaimsPrincipal(), "ext", auth.NewProperties()))
+				return nil
+			},
+			wantHandled: false, wantErrIs: wicket.InvalidOperationException, wantErrText: errTextNilProperties,
+			wantStatus: http.StatusFound, wantLocation: "/account/external-failure?error=" + auth.ExternalLoginFailedError,
+		},
+		"TicketReceived nil principal and nil properties": {
+			onTicketReceived: func(ctx *authevents.TicketReceivedContext[*RemoteOptions]) error {
+				ctx.Principal = nil
+				ctx.Properties = nil
+				return nil
+			},
+			wantHandled: false, wantErrIs: wicket.InvalidOperationException, wantErrText: errTextNilPrincipal,
+			wantStatus: http.StatusInternalServerError, wantBody: "External login failed.\n",
+		},
+		"TicketReceived nil properties with a response": {
+			onTicketReceived: func(ctx *authevents.TicketReceivedContext[*RemoteOptions]) error {
+				ctx.Properties = nil
+				http.Error(ctx.Response, "account is disabled", http.StatusForbidden)
+				return nil
+			},
+			wantHandled: true, wantStatus: http.StatusForbidden, wantBody: "account is disabled\n",
+			wantWarn: "The TicketReceived event wrote a response without marking the result Handled",
+		},
+		"TicketReceived nil properties with a response and a success result": {
+			onTicketReceived: func(ctx *authevents.TicketReceivedContext[*RemoteOptions]) error {
+				ctx.Properties = nil
+				http.Error(ctx.Response, "account is disabled", http.StatusForbidden)
+				ctx.Success()
+				return nil
+			},
+			wantHandled: true, wantStatus: http.StatusForbidden, wantBody: "account is disabled\n",
+			wantWarn: "The TicketReceived event wrote a response without marking the result Handled",
+		},
+		"TicketReceived nil properties with Handled": {
+			onTicketReceived: func(ctx *authevents.TicketReceivedContext[*RemoteOptions]) error {
+				ctx.Properties = nil
+				http.Error(ctx.Response, "account is disabled", http.StatusForbidden)
+				ctx.HandleResponse()
+				return nil
+			},
+			wantHandled: true, wantStatus: http.StatusForbidden, wantBody: "account is disabled\n",
+		},
+		"TicketReceived nil properties with Skipped": {
+			onTicketReceived: func(ctx *authevents.TicketReceivedContext[*RemoteOptions]) error {
+				ctx.Properties = nil
+				ctx.SkipHandler()
+				return nil
+			},
+			wantHandled: false, wantStatus: http.StatusAccepted, wantNext: true,
+		},
+		"TicketReceived nil properties with Fail": {
+			onTicketReceived: func(ctx *authevents.TicketReceivedContext[*RemoteOptions]) error {
+				ctx.Properties = nil
+				ctx.Fail(errEvent)
+				return nil
+			},
+			wantHandled: false, wantErrIs: errEvent, wantErrIsNot: wicket.InvalidOperationException, wantErrText: "An error was returned from the TicketReceived event.",
+			wantStatus: http.StatusInternalServerError, wantBody: "External login failed.\n",
+		},
+		"TicketReceived nil properties with an event error": {
+			onTicketReceived: func(ctx *authevents.TicketReceivedContext[*RemoteOptions]) error {
+				ctx.Properties = nil
+				return errEvent
+			},
+			wantHandled: false, wantErrIs: errEvent, wantErrIsNot: wicket.InvalidOperationException, wantErrText: "An error was returned from the TicketReceived event.",
+			wantStatus: http.StatusInternalServerError, wantBody: "External login failed.\n",
+		},
+		"TicketReceived nil properties with a no result": {
+			onTicketReceived: func(ctx *authevents.TicketReceivedContext[*RemoteOptions]) error {
+				ctx.Properties = nil
+				ctx.Result = auth.HandleRequestNoResult()
+				return nil
+			},
+			wantHandled: false, wantErrIs: wicket.InvalidOperationException, wantErrText: "An error was returned from the TicketReceived event. The result is not Handled or Skipped and carries neither a failure nor a ticket",
+			wantStatus: http.StatusInternalServerError, wantBody: "External login failed.\n",
+		},
+		"TicketReceived replaced properties without a result": {
+			onTicketReceived: func(ctx *authevents.TicketReceivedContext[*RemoteOptions]) error {
+				ctx.Properties = newProperties
+				return nil
+			},
+			wantHandled: true, wantStatus: http.StatusFound, wantLocation: "/home", wantSignIns: 1,
+			wantProperties: newProperties,
+		},
 		"AccessDenied error bypasses a skipping RemoteFailure": {
 			accessDenied: true,
 			onAccessDenied: func(*authevents.AccessDeniedContext[*RemoteOptions]) error {
@@ -940,6 +1075,76 @@ func TestRemoteEventErrors(t *testing.T) {
 					require.Contains(t, err.Error(), tc.wantErrText)
 				}
 			})
+		})
+	}
+}
+
+// propertiesSignInHandler is an auth.SignInHandler that dereferences the
+// properties it signs in with, as real handlers may.
+type propertiesSignInHandler struct {
+	auth.Handler // nil: only Initialize and SignIn are called
+	signIns      *atomic.Int32
+}
+
+func (*propertiesSignInHandler) Initialize(*http.Request, http.ResponseWriter, *auth.Scheme) error {
+	return nil
+}
+
+func (h *propertiesSignInHandler) SignIn(_ *claims.ClaimsPrincipal, properties *auth.Properties) error {
+	h.signIns.Add(1)
+	_ = properties.Items[AuthSchemeKey]
+	return nil
+}
+
+// TestRemoteHandlerNilPropertiesNeverReachSignInHandler drives HandleRequest
+// through the real Service to a sign-in handler that dereferences properties.
+func TestRemoteHandlerNilPropertiesNeverReachSignInHandler(t *testing.T) {
+	t.Parallel()
+
+	for name, clearProperties := range map[string]bool{"kept": false, "nil": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			var signIns, failureCalls atomic.Int32
+			var issued atomic.Pointer[signInCall]
+			schemes := NewSchemeProvider(auth.NewOptions())
+			require.NoError(t, schemes.AddScheme(auth.NewScheme("cookies", "handler")))
+			provider := eventScope(&signInRecorder{})
+			provider.factories["cookies"] = func() auth.Handler {
+				return &propertiesSignInHandler{signIns: &signIns}
+			}
+			provider.services[reflect.TypeFor[auth.Service]()] = auth.Service(NewService(schemes, NewHandlerProvider(schemes, provider)))
+
+			tc := eventErrorsCase{
+				onTicketReceived: func(ctx *authevents.TicketReceivedContext[*RemoteOptions]) error {
+					if clearProperties {
+						ctx.Properties = nil
+					}
+					return nil
+				},
+			}
+			request := httptest.NewRequest(http.MethodGet, "http://example.com/signin-ext", nil)
+			response := httptest.NewRecorder()
+			h := buildEventErrorsHandler(tc, common.NewTestLogger(), &failureCalls, &issued)
+			h.request = request.WithContext(hosting.ContextWithScope(request.Context(), provider))
+			h.response = response
+
+			var handled bool
+			var err error
+			require.NotPanics(t, func() { handled, err = h.HandleRequest() })
+			require.Zero(t, failureCalls.Load(), "RemoteFailure calls")
+			if clearProperties {
+				require.False(t, handled)
+				require.ErrorIs(t, err, wicket.InvalidOperationException)
+				require.ErrorContains(t, err, "No properties are available to sign in with after the TicketReceived event. ")
+				require.Zero(t, signIns.Load(), "SignIn calls")
+				require.Empty(t, response.Header().Get("Location"))
+				return
+			}
+			require.NoError(t, err)
+			require.True(t, handled)
+			require.Equal(t, int32(1), signIns.Load(), "SignIn calls")
+			require.Equal(t, "/home", response.Header().Get("Location"))
 		})
 	}
 }
