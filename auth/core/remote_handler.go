@@ -267,6 +267,12 @@ func (h *RemoteHandler[T]) HandleRequest() (bool, error) {
 		}
 	}
 
+	// Whoever left the principal nil (the event or the remote authenticate
+	// step), there is no one to sign in.
+	if ticketContext.Principal == nil {
+		return false, fmt.Errorf("No principal is available to sign in after the TicketReceived event. %w", wicket.InvalidOperationException)
+	}
+
 	svc, err := service(h.Request().Context())
 	if err != nil {
 		return false, err
