@@ -11,7 +11,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -25,16 +27,46 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// signInRecorder is an auth.Service test double counting SignIn calls; SignIn
+// signInCall is the identity one SignIn call received.
+type signInCall struct {
+	principal  *claims.ClaimsPrincipal
+	properties *auth.Properties
+}
+
+// signInRecorder is an auth.Service test double recording SignIn calls; SignIn
 // writes nothing, so the callback redirect stays the only default response.
 type signInRecorder struct {
 	noopSignInService
-	signIns *atomic.Int32
+	mu    sync.Mutex
+	calls []signInCall
 }
 
-func (s signInRecorder) SignIn(*http.Request, http.ResponseWriter, string, *claims.ClaimsPrincipal, *auth.Properties) error {
-	s.signIns.Add(1)
+func (s *signInRecorder) SignIn(_ *http.Request, _ http.ResponseWriter, _ string, principal *claims.ClaimsPrincipal, properties *auth.Properties) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.calls = append(s.calls, signInCall{principal: principal, properties: properties})
 	return nil
+}
+
+func (s *signInRecorder) recorded() []signInCall {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.calls)
+}
+
+// ticketRecorder wraps an auth.RemoteHandlerOverride and records the identity
+// of the ticket its remote authenticate step yields, before any event runs.
+type ticketRecorder struct {
+	auth.RemoteHandlerOverride
+	issued *atomic.Pointer[signInCall]
+}
+
+func (o ticketRecorder) HandleRemoteAuthenticate() (*auth.HandleRequestResult, error) {
+	result, err := o.RemoteHandlerOverride.HandleRemoteAuthenticate()
+	if result != nil && result.Result != nil && result.Ticket != nil {
+		o.issued.Store(&signInCall{principal: result.Ticket.Principal, properties: result.Ticket.Properties})
+	}
+	return result, err
 }
 
 // accessDeniedOverride mirrors the oauth handler's access_denied branch: it
@@ -112,14 +144,41 @@ type eventErrorsCase struct {
 	wantBody         string // exact client body; empty => not checked
 	wantNext         bool   // the downstream handler runs (and answers 202)
 	wantSignIns      int32
+	wantPrincipal    *claims.ClaimsPrincipal // the instance signed in; nil => the remote step's
+	wantProperties   *auth.Properties        // the instance signed in with; nil => the remote step's
 	wantFailureCalls int32
 	wantWarn         string // substring of a handler WARN line; empty => none from the handler
 	wantWarnFailure  error  // error carried by that line's failure attribute; nil => no attribute
 }
 
+// requireSignIns asserts the number of recorded SignIn calls and, by pointer,
+// the identity each received; issued is the identity the remote step yielded.
+func (tc eventErrorsCase) requireSignIns(t *testing.T, recorder *signInRecorder, issued *signInCall) {
+	t.Helper()
+	calls := recorder.recorded()
+	require.Len(t, calls, int(tc.wantSignIns), "SignIn calls")
+	if len(calls) == 0 {
+		return
+	}
+	require.NotNil(t, issued, "the remote step yields a ticket")
+	wantPrincipal, wantProperties := tc.wantPrincipal, tc.wantProperties
+	if wantPrincipal == nil {
+		wantPrincipal = issued.principal
+	}
+	if wantProperties == nil {
+		wantProperties = issued.properties
+	}
+	require.NotNil(t, wantPrincipal, "a case that signs in expects a principal")
+	for _, call := range calls {
+		require.Same(t, wantPrincipal, call.principal, "SignIn principal")
+		require.Same(t, wantProperties, call.properties, "SignIn properties")
+	}
+}
+
 // buildEventErrorsHandler assembles the handler of a case, counting
-// RemoteFailure invocations and logging to logger.
-func buildEventErrorsHandler(tc eventErrorsCase, logger *slog.Logger, failureCalls *atomic.Int32) *RemoteHandler[*RemoteOptions] {
+// RemoteFailure invocations, recording the remote step's ticket identity in
+// issued and logging to logger.
+func buildEventErrorsHandler(tc eventErrorsCase, logger *slog.Logger, failureCalls *atomic.Int32, issued *atomic.Pointer[signInCall]) *RemoteHandler[*RemoteOptions] {
 	opts := NewRemoteOptions()
 	opts.SetCallbackPath("/signin-ext")
 	opts.SetSignInScheme("cookies")
@@ -138,6 +197,7 @@ func buildEventErrorsHandler(tc eventErrorsCase, logger *slog.Logger, failureCal
 	} else {
 		h.remoteOverride = successOverride{returnUri: "/home"}
 	}
+	h.remoteOverride = ticketRecorder{RemoteHandlerOverride: h.remoteOverride, issued: issued}
 	h.Handler.Events = &RemoteEvents[*RemoteOptions]{
 		OnRemoteFailure: func(ctx *authevents.RemoteFailureContext[*RemoteOptions]) error {
 			failureCalls.Add(1)
@@ -153,11 +213,11 @@ func buildEventErrorsHandler(tc eventErrorsCase, logger *slog.Logger, failureCal
 }
 
 // eventScope builds a request scope exposing auth.Options (302 redirects) and
-// a SignIn-counting auth.Service.
-func eventScope(signIns *atomic.Int32) *keyedProvider {
+// recorder as the auth.Service.
+func eventScope(recorder *signInRecorder) *keyedProvider {
 	provider := newKeyedProvider()
 	provider.services[reflect.TypeFor[optspkg.Options[*auth.Options]]()] = optspkg.Options[*auth.Options](stubAuthOptions{value: auth.NewOptions()})
-	provider.services[reflect.TypeFor[auth.Service]()] = auth.Service(signInRecorder{signIns: signIns})
+	provider.services[reflect.TypeFor[auth.Service]()] = auth.Service(recorder)
 	return provider
 }
 
@@ -183,6 +243,12 @@ func TestRemoteEventErrors(t *testing.T) {
 
 	errEvent := errors.New("host event failed")
 	const errTextNilPrincipal = "No principal is available to sign in after the TicketReceived event. "
+	// Compared by pointer only: the handler under test must not mutate them,
+	// as the rows run in parallel.
+	newPrincipal, newProperties := claims.NewClaimsPrincipal(), auth.NewProperties()
+	otherTicketResult := func() *auth.HandleRequestResult {
+		return auth.HandleRequestSuccess(auth.NewTicket(claims.NewClaimsPrincipal(), "ext", auth.NewProperties()))
+	}
 	cases := map[string]eventErrorsCase{
 		"default events sign in and redirect": {
 			wantHandled: true, wantStatus: http.StatusFound, wantLocation: "/home", wantSignIns: 1,
@@ -411,8 +477,43 @@ func TestRemoteEventErrors(t *testing.T) {
 			wantStatus: http.StatusInternalServerError, wantBody: "External login failed.\n",
 		},
 		"TicketReceived ticket result signs in and redirects": {
-			onTicketReceived: setTicketResult(auth.HandleRequestSuccess(auth.NewTicket(claims.NewClaimsPrincipal(), "ext", auth.NewProperties()))),
+			onTicketReceived: setTicketResult(otherTicketResult()),
 			wantHandled:      true, wantStatus: http.StatusFound, wantLocation: "/home", wantSignIns: 1,
+		},
+		"TicketReceived replaced principal without a result": {
+			onTicketReceived: func(ctx *authevents.TicketReceivedContext[*RemoteOptions]) error {
+				ctx.Principal = newPrincipal
+				return nil
+			},
+			wantHandled: true, wantStatus: http.StatusFound, wantLocation: "/home", wantSignIns: 1,
+			wantPrincipal: newPrincipal,
+		},
+		"TicketReceived replaced principal with a success result": {
+			onTicketReceived: func(ctx *authevents.TicketReceivedContext[*RemoteOptions]) error {
+				ctx.Principal = newPrincipal
+				ctx.Success()
+				return nil
+			},
+			wantHandled: true, wantStatus: http.StatusFound, wantLocation: "/home", wantSignIns: 1,
+			wantPrincipal: newPrincipal,
+		},
+		"TicketReceived replaced principal with a ticket result": {
+			onTicketReceived: func(ctx *authevents.TicketReceivedContext[*RemoteOptions]) error {
+				ctx.Principal = newPrincipal
+				ctx.Result = otherTicketResult()
+				return nil
+			},
+			wantHandled: true, wantStatus: http.StatusFound, wantLocation: "/home", wantSignIns: 1,
+			wantPrincipal: newPrincipal,
+		},
+		"TicketReceived replaced properties with a ticket result": {
+			onTicketReceived: func(ctx *authevents.TicketReceivedContext[*RemoteOptions]) error {
+				ctx.Properties = newProperties
+				ctx.Result = otherTicketResult()
+				return nil
+			},
+			wantHandled: true, wantStatus: http.StatusFound, wantLocation: "/home", wantSignIns: 1,
+			wantProperties: newProperties,
 		},
 		"TicketReceived nil principal without a result": {
 			onTicketReceived: func(ctx *authevents.TicketReceivedContext[*RemoteOptions]) error {
@@ -483,10 +584,11 @@ func TestRemoteEventErrors(t *testing.T) {
 		"TicketReceived supplies the principal the remote step left nil": {
 			nilPrincipal: true,
 			onTicketReceived: func(ctx *authevents.TicketReceivedContext[*RemoteOptions]) error {
-				ctx.Principal = claims.NewClaimsPrincipal()
+				ctx.Principal = newPrincipal
 				return nil
 			},
 			wantHandled: true, wantStatus: http.StatusFound, wantLocation: "/home", wantSignIns: 1,
+			wantPrincipal: newPrincipal,
 		},
 		"TicketReceived nil principal with a response": {
 			onTicketReceived: func(ctx *authevents.TicketReceivedContext[*RemoteOptions]) error {
@@ -724,15 +826,17 @@ func TestRemoteEventErrors(t *testing.T) {
 			t.Parallel()
 
 			t.Run("middleware", func(t *testing.T) {
-				var signIns, failureCalls atomic.Int32
+				var failureCalls atomic.Int32
+				var issued atomic.Pointer[signInCall]
+				recorder := &signInRecorder{}
 				logs := &lockedBuffer{}
 				logger := slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelWarn}))
 
 				schemes := NewSchemeProvider(auth.NewOptions())
 				require.NoError(t, schemes.AddScheme(auth.NewRequestHandlerScheme("ext", "handler")))
-				provider := eventScope(&signIns)
+				provider := eventScope(recorder)
 				provider.factories["ext"] = func() auth.Handler {
-					return &eventErrorsHandler{RemoteHandler: buildEventErrorsHandler(tc, logger, &failureCalls)}
+					return &eventErrorsHandler{RemoteHandler: buildEventErrorsHandler(tc, logger, &failureCalls, &issued)}
 				}
 				provider.services[reflect.TypeFor[auth.HandlerProvider]()] = auth.HandlerProvider(NewHandlerProvider(schemes, provider))
 
@@ -773,7 +877,7 @@ func TestRemoteEventErrors(t *testing.T) {
 				require.Equal(t, int32(1), writeHeaders.Load(), "WriteHeader calls")
 				require.NotContains(t, errorLog.String(), "superfluous", "server ErrorLog")
 				require.Equal(t, tc.wantNext, nextCalled.Load(), "downstream runs")
-				require.Equal(t, tc.wantSignIns, signIns.Load(), "SignIn calls")
+				tc.requireSignIns(t, recorder, issued.Load())
 				require.Equal(t, tc.wantFailureCalls, failureCalls.Load(), "RemoteFailure calls")
 
 				out := logs.String()
@@ -797,17 +901,19 @@ func TestRemoteEventErrors(t *testing.T) {
 			})
 
 			t.Run("HandleRequest", func(t *testing.T) {
-				var signIns, failureCalls atomic.Int32
+				var failureCalls atomic.Int32
+				var issued atomic.Pointer[signInCall]
+				recorder := &signInRecorder{}
 				request := httptest.NewRequest(http.MethodGet, "http://example.com/signin-ext", nil)
-				request = request.WithContext(hosting.ContextWithScope(request.Context(), eventScope(&signIns)))
-				h := buildEventErrorsHandler(tc, common.NewTestLogger(), &failureCalls)
+				request = request.WithContext(hosting.ContextWithScope(request.Context(), eventScope(recorder)))
+				h := buildEventErrorsHandler(tc, common.NewTestLogger(), &failureCalls, &issued)
 				h.request = request
 				h.response = httptest.NewRecorder()
 
 				handled, err := h.HandleRequest()
 
 				require.Equal(t, tc.wantHandled, handled, "handled")
-				require.Equal(t, tc.wantSignIns, signIns.Load(), "SignIn calls")
+				tc.requireSignIns(t, recorder, issued.Load())
 				require.Equal(t, tc.wantFailureCalls, failureCalls.Load(), "RemoteFailure calls")
 				if tc.wantErrIs == nil {
 					require.NoError(t, err)

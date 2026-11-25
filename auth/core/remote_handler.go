@@ -278,6 +278,9 @@ func (h *RemoteHandler[T]) HandleRequest() (bool, error) {
 		return false, err
 	}
 
+	// Sign in as ticketContext says: its Principal and Properties are what
+	// count. A ticket in ticketContext.Result only lets the sign-in proceed;
+	// its principal and properties are ignored.
 	if err := svc.SignIn(h.Request(), h.Response(), h.SignInScheme(), ticketContext.Principal, ticketContext.Properties); err != nil {
 		return false, err
 	}
