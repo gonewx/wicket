@@ -65,6 +65,19 @@ func (o accessDeniedOverride) HandleRemoteAuthenticate() (*auth.HandleRequestRes
 
 func (accessDeniedOverride) CreateEvents() any { return NewRemoteEvents[*RemoteOptions]() }
 
+// nilPrincipalOverride is an auth.RemoteHandlerOverride whose remote
+// authenticate step succeeds with a ticket carrying a nil principal.
+type nilPrincipalOverride struct{}
+
+func (nilPrincipalOverride) HandleRemoteAuthenticate() (*auth.HandleRequestResult, error) {
+	props := auth.NewProperties()
+	returnUrl := "/home"
+	props.SetRedirectUri(&returnUrl)
+	return auth.HandleRequestSuccess(auth.NewTicket(nil, "ext", props)), nil
+}
+
+func (nilPrincipalOverride) CreateEvents() any { return NewRemoteEvents[*RemoteOptions]() }
+
 // eventErrorsHandler is the remote handler under test, with a white-box
 // Initialize so the middleware drives the real HandleRequest.
 type eventErrorsHandler struct {
@@ -81,6 +94,7 @@ func (h *eventErrorsHandler) Initialize(r *http.Request, w http.ResponseWriter, 
 // eventErrorsCase describes one row of the remote event error matrix.
 type eventErrorsCase struct {
 	accessDenied     bool // drive the access_denied branch instead of a successful ticket
+	nilPrincipal     bool // the remote step's successful ticket carries a nil principal
 	accessDeniedPath string
 	failurePath      string // the middleware's external failure path
 	onRemoteFailure  func(*authevents.RemoteFailureContext[*RemoteOptions]) error
@@ -89,6 +103,7 @@ type eventErrorsCase struct {
 
 	wantHandled      bool
 	wantErrIs        error  // nil => HandleRequest returns no error
+	wantErrIsNot     error  // an error the returned error must not match; nil => not checked
 	wantOriginalErr  bool   // the error also carries the original remote failure ("access was denied")
 	wantErrText      string // substring of the returned error
 	wantInvalidState bool   // the error is the "Invalid return state" failure; false => it must not be
@@ -118,6 +133,8 @@ func buildEventErrorsHandler(tc eventErrorsCase, logger *slog.Logger, failureCal
 	}
 	if tc.accessDenied {
 		h.remoteOverride = accessDeniedOverride{h: h}
+	} else if tc.nilPrincipal {
+		h.remoteOverride = nilPrincipalOverride{}
 	} else {
 		h.remoteOverride = successOverride{returnUri: "/home"}
 	}
@@ -165,6 +182,7 @@ func TestRemoteEventErrors(t *testing.T) {
 	t.Parallel()
 
 	errEvent := errors.New("host event failed")
+	const errTextNilPrincipal = "No principal is available to sign in after the TicketReceived event. "
 	cases := map[string]eventErrorsCase{
 		"default events sign in and redirect": {
 			wantHandled: true, wantStatus: http.StatusFound, wantLocation: "/home", wantSignIns: 1,
@@ -395,6 +413,142 @@ func TestRemoteEventErrors(t *testing.T) {
 		"TicketReceived ticket result signs in and redirects": {
 			onTicketReceived: setTicketResult(auth.HandleRequestSuccess(auth.NewTicket(claims.NewClaimsPrincipal(), "ext", auth.NewProperties()))),
 			wantHandled:      true, wantStatus: http.StatusFound, wantLocation: "/home", wantSignIns: 1,
+		},
+		"TicketReceived nil principal without a result": {
+			onTicketReceived: func(ctx *authevents.TicketReceivedContext[*RemoteOptions]) error {
+				ctx.Principal = nil
+				return nil
+			},
+			wantHandled: false, wantErrIs: wicket.InvalidOperationException, wantErrText: errTextNilPrincipal,
+			wantStatus: http.StatusInternalServerError, wantBody: "External login failed.\n",
+		},
+		"TicketReceived nil principal without a result and an ExternalFailurePath": {
+			failurePath: "/account/external-failure",
+			onTicketReceived: func(ctx *authevents.TicketReceivedContext[*RemoteOptions]) error {
+				ctx.Principal = nil
+				return nil
+			},
+			wantHandled: false, wantErrIs: wicket.InvalidOperationException, wantErrText: errTextNilPrincipal,
+			wantStatus: http.StatusFound, wantLocation: "/account/external-failure?error=" + auth.ExternalLoginFailedError,
+		},
+		"TicketReceived nil principal with a success result": {
+			onTicketReceived: func(ctx *authevents.TicketReceivedContext[*RemoteOptions]) error {
+				ctx.Principal = nil
+				ctx.Success()
+				return nil
+			},
+			wantHandled: false, wantErrIs: wicket.InvalidOperationException, wantErrText: errTextNilPrincipal,
+			wantStatus: http.StatusInternalServerError, wantBody: "External login failed.\n",
+		},
+		"TicketReceived nil principal with a success result and an ExternalFailurePath": {
+			failurePath: "/account/external-failure",
+			onTicketReceived: func(ctx *authevents.TicketReceivedContext[*RemoteOptions]) error {
+				ctx.Principal = nil
+				ctx.Success()
+				return nil
+			},
+			wantHandled: false, wantErrIs: wicket.InvalidOperationException, wantErrText: errTextNilPrincipal,
+			wantStatus: http.StatusFound, wantLocation: "/account/external-failure?error=" + auth.ExternalLoginFailedError,
+		},
+		"TicketReceived nil principal with a ticket result": {
+			onTicketReceived: func(ctx *authevents.TicketReceivedContext[*RemoteOptions]) error {
+				ctx.Principal = nil
+				ctx.Result = auth.HandleRequestSuccess(auth.NewTicket(claims.NewClaimsPrincipal(), "ext", auth.NewProperties()))
+				return nil
+			},
+			wantHandled: false, wantErrIs: wicket.InvalidOperationException, wantErrText: errTextNilPrincipal,
+			wantStatus: http.StatusInternalServerError, wantBody: "External login failed.\n",
+		},
+		"TicketReceived nil principal with a ticket result and an ExternalFailurePath": {
+			failurePath: "/account/external-failure",
+			onTicketReceived: func(ctx *authevents.TicketReceivedContext[*RemoteOptions]) error {
+				ctx.Principal = nil
+				ctx.Result = auth.HandleRequestSuccess(auth.NewTicket(claims.NewClaimsPrincipal(), "ext", auth.NewProperties()))
+				return nil
+			},
+			wantHandled: false, wantErrIs: wicket.InvalidOperationException, wantErrText: errTextNilPrincipal,
+			wantStatus: http.StatusFound, wantLocation: "/account/external-failure?error=" + auth.ExternalLoginFailedError,
+		},
+		"TicketReceived nil principal from the remote step": {
+			nilPrincipal: true,
+			wantHandled:  false, wantErrIs: wicket.InvalidOperationException, wantErrText: errTextNilPrincipal,
+			wantStatus: http.StatusInternalServerError, wantBody: "External login failed.\n",
+		},
+		"TicketReceived nil principal from the remote step and an ExternalFailurePath": {
+			failurePath:  "/account/external-failure",
+			nilPrincipal: true,
+			wantHandled:  false, wantErrIs: wicket.InvalidOperationException, wantErrText: errTextNilPrincipal,
+			wantStatus: http.StatusFound, wantLocation: "/account/external-failure?error=" + auth.ExternalLoginFailedError,
+		},
+		"TicketReceived supplies the principal the remote step left nil": {
+			nilPrincipal: true,
+			onTicketReceived: func(ctx *authevents.TicketReceivedContext[*RemoteOptions]) error {
+				ctx.Principal = claims.NewClaimsPrincipal()
+				return nil
+			},
+			wantHandled: true, wantStatus: http.StatusFound, wantLocation: "/home", wantSignIns: 1,
+		},
+		"TicketReceived nil principal with a response": {
+			onTicketReceived: func(ctx *authevents.TicketReceivedContext[*RemoteOptions]) error {
+				ctx.Principal = nil
+				http.Error(ctx.Response, "account is disabled", http.StatusForbidden)
+				return nil
+			},
+			wantHandled: true, wantStatus: http.StatusForbidden, wantBody: "account is disabled\n",
+			wantWarn: "The TicketReceived event wrote a response without marking the result Handled",
+		},
+		"TicketReceived nil principal with a response and a success result": {
+			onTicketReceived: func(ctx *authevents.TicketReceivedContext[*RemoteOptions]) error {
+				ctx.Principal = nil
+				http.Error(ctx.Response, "account is disabled", http.StatusForbidden)
+				ctx.Success()
+				return nil
+			},
+			wantHandled: true, wantStatus: http.StatusForbidden, wantBody: "account is disabled\n",
+			wantWarn: "The TicketReceived event wrote a response without marking the result Handled",
+		},
+		"TicketReceived nil principal with Handled": {
+			onTicketReceived: func(ctx *authevents.TicketReceivedContext[*RemoteOptions]) error {
+				ctx.Principal = nil
+				http.Error(ctx.Response, "account is disabled", http.StatusForbidden)
+				ctx.HandleResponse()
+				return nil
+			},
+			wantHandled: true, wantStatus: http.StatusForbidden, wantBody: "account is disabled\n",
+		},
+		"TicketReceived nil principal with Skipped": {
+			onTicketReceived: func(ctx *authevents.TicketReceivedContext[*RemoteOptions]) error {
+				ctx.Principal = nil
+				ctx.SkipHandler()
+				return nil
+			},
+			wantHandled: false, wantStatus: http.StatusAccepted, wantNext: true,
+		},
+		"TicketReceived nil principal with Fail": {
+			onTicketReceived: func(ctx *authevents.TicketReceivedContext[*RemoteOptions]) error {
+				ctx.Principal = nil
+				ctx.Fail(errEvent)
+				return nil
+			},
+			wantHandled: false, wantErrIs: errEvent, wantErrIsNot: wicket.InvalidOperationException, wantErrText: "An error was returned from the TicketReceived event.",
+			wantStatus: http.StatusInternalServerError, wantBody: "External login failed.\n",
+		},
+		"TicketReceived nil principal with an event error": {
+			onTicketReceived: func(ctx *authevents.TicketReceivedContext[*RemoteOptions]) error {
+				ctx.Principal = nil
+				return errEvent
+			},
+			wantHandled: false, wantErrIs: errEvent, wantErrIsNot: wicket.InvalidOperationException, wantErrText: "An error was returned from the TicketReceived event.",
+			wantStatus: http.StatusInternalServerError, wantBody: "External login failed.\n",
+		},
+		"TicketReceived nil principal with a no result": {
+			onTicketReceived: func(ctx *authevents.TicketReceivedContext[*RemoteOptions]) error {
+				ctx.Principal = nil
+				ctx.Result = auth.HandleRequestNoResult()
+				return nil
+			},
+			wantHandled: false, wantErrIs: wicket.InvalidOperationException, wantErrText: "An error was returned from the TicketReceived event. The result is not Handled or Skipped and carries neither a failure nor a ticket",
+			wantStatus: http.StatusInternalServerError, wantBody: "External login failed.\n",
 		},
 		"AccessDenied error bypasses a skipping RemoteFailure": {
 			accessDenied: true,
@@ -660,6 +814,9 @@ func TestRemoteEventErrors(t *testing.T) {
 					return
 				}
 				require.ErrorIs(t, err, tc.wantErrIs)
+				if tc.wantErrIsNot != nil {
+					require.NotErrorIs(t, err, tc.wantErrIsNot)
+				}
 				if errors.Is(tc.wantErrIs, authevents.ErrFailWithoutError) {
 					require.ErrorIs(t, err, wicket.InvalidOperationException)
 				} else {
