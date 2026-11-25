@@ -16,6 +16,65 @@ jobs:
   gates:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    # tests/e2e 的测试归类名单，每个顶层测试须恰好出现一次（由步骤
+    # Check that every e2e test is listed exactly once 断言）。前三份是执行名单，
+    # 按名执行的三步直接引用，不另抄；E2E_EXCLUDED_TESTS 是依赖证据仓、不在 CI 执行的
+    # 排除名单。归类以全新克隆实跑 go test -count=1 -v ./tests/e2e/ 整包为准
+    # （WICKET_EVIDENCE_ROOT 未设，兄弟位置无证据仓）：通过的在执行名单，
+    # 因找不到证据仓而失败的在排除名单。
+    # 新增测试须按同样方法核对后补入其一，否则该断言失败。
+    # 折叠块内不能写注释；步骤引用时不加引号，以按空白分词。
+    env:
+      E2E_SLOG_TESTS: >-
+        TestSlogContainerAttributeGateE2E
+        TestSlogContainerAttributeGateDiscriminatesE2E
+      E2E_FROM_COMMENT_TESTS: >-
+        TestApacheFromCommentGateDetectsViolationsE2E
+      E2E_REMAINING_TESTS: >-
+        TestApacheNoticeProvenanceReferenceResolvesE2E
+        TestApacheOriginHeaderGateDetectsMissingHeaderE2E
+        TestApacheScopeExcludesIndependentSubsystemsE2E
+        TestApacheUpstreamHeaderReverseGateDetectsUnregisteredE2E
+        TestCollectRoutingMatrixLandingPaths
+        TestCommitMessagesSinceMissingBaseFailsE2E
+        TestCommitMessagesSinceReturnsOnlyCommitsAfterBaseE2E
+        TestCommitMessagesUseNeutralTerminologyE2E
+        TestFinalStatusCategoryConsistencyE2E
+        TestForbiddenCommitMessageTermE2E
+        TestGeneratedContainerIncludesPendingInterfacesE2E
+        TestGoSourcesAvoidExternalContactMarkersE2E
+        TestMitNoticeNoOutOfScopeArtifactsE2E
+        TestNeutralConfigurationOptionSurfaceE2E
+        TestNormalizeLandingPaths
+        TestPendingDependencyInterfacesResolveFromContainerE2E
+        TestPendingImplementationSkipDisciplineE2E
+        TestPendingInterfaceFilesAvoidSourceContactMarkersE2E
+        TestProjectFilesExcludesScratchPackagesE2E
+        TestReadWalkedProjectFileSkipsVanishedFilesE2E
+        TestRepositoryTrackedContentUsesNeutralTerminologyE2E
+        TestResolveEvidenceRootE2E
+        TestToolStateDirectoriesStayIgnoredE2E
+        TestTrackedPathsAndE2ENamesUseNeutralTerminologyE2E
+        TestTrademarkGateNoticeProvenanceLineAllowlistE2E
+        TestTrademarkStringsAreLimitedToAllowedE2E
+      E2E_EXCLUDED_TESTS: >-
+        TestApacheEvidenceReportsE2E
+        TestApacheFromCommentsAndForbiddenCodeE2E
+        TestApacheOriginFilesCarryUpstreamHeaderE2E
+        TestApacheProvenanceDeclarationE2E
+        TestApacheProvenanceTableMatchesReviewLedgerE2E
+        TestApacheReviewEvidenceChainE2E
+        TestApacheUpstreamHeaderFilesRegisteredE2E
+        TestBaseline144CompositeSnapshotE2E
+        TestBaseline144CompositeSnapshotModesE2E
+        TestBaselineDispositionReconciliationE2E
+        TestBaselineFinalViewClosureE2E
+        TestDependencyInterfaceLedgerE2E
+        TestMitNoticeScopeE2E
+        TestNeutralizationEvidenceRecordsE2E
+        TestProvenanceEvidenceRepositoryE2E
+        TestRegressionTestScopeE2E
+        TestSourceProvenanceLedgerE2E
     steps:
       - name: Check out the repository
         uses: actions/checkout@v7
@@ -77,6 +136,63 @@ jobs:
           go test $pkgs
           go test -race ./di/... ./dynamicscheme/... ./auth/core/...
 
+      # 断言 tests/e2e 的每个顶层测试恰属执行名单或排除名单之一（名单见 job 的 env）：
+      # 未归类、重复（同一名单内、执行步骤之间、执行与排除之间）、失效（包内已无此名）
+      # 全部检查完才退出，一并报告。-list 的输出另含 ok 行与基准测试，只取
+      # Test/Fuzz/Example；编译错误由 go 直接输出；列表为空则显式失败，防静默绿。
+      - name: Check that every e2e test is listed exactly once
+        working-directory: wicket
+        run: |
+          set -euo pipefail
+          if ! output="$(go test -list . ./tests/e2e/)"; then
+            printf '%s\n' "$output"
+            echo "go test -list failed for ./tests/e2e/"
+            exit 1
+          fi
+          mapfile -t found < <(sed -nE '/^(Test|Fuzz|Example)/p' <<<"$output")
+          if [ "${#found[@]}" -eq 0 ]; then
+            printf '%s\n' "$output"
+            echo "no tests listed in ./tests/e2e/; failing loudly"
+            exit 1
+          fi
+
+          declare -A in_package=() lists=() count=()
+          for name in "${found[@]}"; do
+            in_package[$name]=1
+          done
+          names=()
+          for list in E2E_SLOG_TESTS E2E_FROM_COMMENT_TESTS E2E_REMAINING_TESTS E2E_EXCLUDED_TESTS; do
+            for name in ${!list}; do
+              if [ -z "${count[$name]-}" ]; then
+                names+=("$name")
+              fi
+              count[$name]=$(( ${count[$name]-0} + 1 ))
+              lists[$name]+=" $list"
+            done
+          done
+
+          failed=0
+          for name in "${found[@]}"; do
+            if [ -z "${count[$name]-}" ]; then
+              echo "unlisted: $name (run it in a fresh clone without the evidence repository first: add it to an executed list if it passes there, to E2E_EXCLUDED_TESTS if it fails only for lack of the evidence repository)"
+              failed=1
+            fi
+          done
+          for name in "${names[@]}"; do
+            if [ "${count[$name]}" -gt 1 ]; then
+              echo "duplicate: $name (in:${lists[$name]})"
+              failed=1
+            fi
+            if [ -z "${in_package[$name]-}" ]; then
+              echo "stale: $name (not in ./tests/e2e/; in:${lists[$name]})"
+              failed=1
+            fi
+          done
+          if [ "$failed" -eq 0 ]; then
+            echo "all ${#found[@]} tests in ./tests/e2e/ are listed exactly once"
+          fi
+          exit "$failed"
+
       # 以下三步按名执行 tests/e2e 的测试，断言全部在 .github/scripts/run-named-tests.sh：
       # 名单内测试须存在、go test 须成功、逐名须有顶层 PASS 行，且日志不得有任何层级
       # （含子测试）的 SKIP 行。脚本的正向与负向行为由 tests/cigate 验证（随上面的全量测试执行）。
@@ -84,53 +200,23 @@ jobs:
       # slog 容器门禁只读取本仓文件与 go list 输出，不依赖证据档案，CI 单独执行。
       - name: Run slog container gate
         working-directory: wicket
-        run: bash .github/scripts/run-named-tests.sh ./tests/e2e/ TestSlogContainerAttributeGateE2E TestSlogContainerAttributeGateDiscriminatesE2E
+        run: bash .github/scripts/run-named-tests.sh ./tests/e2e/ $E2E_SLOG_TESTS
 
       # From 注释门禁的自证测试只用临时目录夹具，不依赖证据仓，CI 单独执行。
       - name: Run From comment gate self-check
         working-directory: wicket
-        run: bash .github/scripts/run-named-tests.sh ./tests/e2e/ TestApacheFromCommentGateDetectsViolationsE2E
+        run: bash .github/scripts/run-named-tests.sh ./tests/e2e/ $E2E_FROM_COMMENT_TESTS
 
-      # tests/e2e 其余无证据仓依赖的测试，CI 按名单独执行。名单由全新克隆实跑
-      # go test -count=1 -v ./tests/e2e/ 整包得出（WICKET_EVIDENCE_ROOT 未设，兄弟位置
-      # 无证据仓）：29 个通过，其中 3 个由前面的步骤执行，其余 26 个在此执行；
-      # 新增测试不会自动纳入，须按同样方法核对后补入名单。
+      # tests/e2e 其余无证据仓依赖的测试，CI 按名单独执行（名单来源与归类规则见 job 的 env）：
+      # 29 个中 3 个由前面的步骤执行，其余 26 个在此执行。新增测试不会自动执行，
+      # 但未归类时由上面的归类检查报告。
       # 其中仅 TestCommitMessagesUseNeutralTerminologyE2E 读取本仓 git 历史，依赖检出
       # 步骤的 fetch-depth: 0（浅克隆中基线提交不可达，失败而不跳过）；PR 合并提交检出
       # （HEAD 为 refs/pull/N/merge）下，完整历史使基线提交可从合并提交到达，测试可用，
       # 无一因此排除。
       - name: Run the remaining evidence-free e2e tests
         working-directory: wicket
-        run: |
-          tests=(
-            TestApacheNoticeProvenanceReferenceResolvesE2E
-            TestApacheOriginHeaderGateDetectsMissingHeaderE2E
-            TestApacheScopeExcludesIndependentSubsystemsE2E
-            TestApacheUpstreamHeaderReverseGateDetectsUnregisteredE2E
-            TestCollectRoutingMatrixLandingPaths
-            TestCommitMessagesSinceMissingBaseFailsE2E
-            TestCommitMessagesSinceReturnsOnlyCommitsAfterBaseE2E
-            TestCommitMessagesUseNeutralTerminologyE2E
-            TestFinalStatusCategoryConsistencyE2E
-            TestForbiddenCommitMessageTermE2E
-            TestGeneratedContainerIncludesPendingInterfacesE2E
-            TestGoSourcesAvoidExternalContactMarkersE2E
-            TestMitNoticeNoOutOfScopeArtifactsE2E
-            TestNeutralConfigurationOptionSurfaceE2E
-            TestNormalizeLandingPaths
-            TestPendingDependencyInterfacesResolveFromContainerE2E
-            TestPendingImplementationSkipDisciplineE2E
-            TestPendingInterfaceFilesAvoidSourceContactMarkersE2E
-            TestProjectFilesExcludesScratchPackagesE2E
-            TestReadWalkedProjectFileSkipsVanishedFilesE2E
-            TestRepositoryTrackedContentUsesNeutralTerminologyE2E
-            TestResolveEvidenceRootE2E
-            TestToolStateDirectoriesStayIgnoredE2E
-            TestTrackedPathsAndE2ENamesUseNeutralTerminologyE2E
-            TestTrademarkGateNoticeProvenanceLineAllowlistE2E
-            TestTrademarkStringsAreLimitedToAllowedE2E
-          )
-          bash .github/scripts/run-named-tests.sh ./tests/e2e/ "${tests[@]}"
+        run: bash .github/scripts/run-named-tests.sh ./tests/e2e/ $E2E_REMAINING_TESTS
 
       # tests/e2e 整包在本地发布窗口执行（依赖兄弟证据仓，凭据不进 CI），
       # CI 只按名执行上面三步的 29 个测试；对整包另保留编译级覆盖：
