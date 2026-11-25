@@ -4,12 +4,18 @@
 package server
 
 import (
+	"context"
 	"io"
 	"log/slog"
 	"reflect"
 	"testing"
 
 	"github.com/gonewx/godi"
+	"github.com/gonewx/wicket"
+	"github.com/gonewx/wicket/auth"
+	authcore "github.com/gonewx/wicket/auth/core"
+	config_options "github.com/gonewx/wicket/config/options"
+	dynamicschemes "github.com/gonewx/wicket/hosting/dynamic/schemes"
 	"github.com/stretchr/testify/require"
 )
 
@@ -116,4 +122,251 @@ func TestDefaultServerLogger(t *testing.T) {
 		require.NoError(t, err)
 		require.Same(t, explicitLogger, s.Logger)
 	})
+}
+
+// schemesProvider is a stub provider that resolves only the services
+// ValidateSchemes reads.
+type schemesProvider struct {
+	godi.Provider
+	options *config_options.WicketOptions
+	schemes auth.SchemeProvider
+}
+
+func (p schemesProvider) GetService(t reflect.Type) any {
+	switch t {
+	case reflect.TypeFor[*config_options.WicketOptions]():
+		return p.options
+	case reflect.TypeFor[auth.SchemeProvider]():
+		return p.schemes
+	}
+	return nil
+}
+
+// plainSchemes hides the optional methods of the embedded provider.
+type plainSchemes struct {
+	auth.SchemeProvider
+}
+
+type capturedRecord struct {
+	level   slog.Level
+	message string
+	attrs   map[string]string
+}
+
+type captureHandler struct {
+	records []capturedRecord
+}
+
+func (h *captureHandler) Enabled(context.Context, slog.Level) bool { return true }
+
+func (h *captureHandler) Handle(_ context.Context, r slog.Record) error {
+	attrs := map[string]string{}
+	r.Attrs(func(a slog.Attr) bool {
+		attrs[a.Key] = a.Value.String()
+		return true
+	})
+	h.records = append(h.records, capturedRecord{r.Level, r.Message, attrs})
+	return nil
+}
+
+func (h *captureHandler) WithAttrs([]slog.Attr) slog.Handler { return h }
+
+func (h *captureHandler) WithGroup(string) slog.Handler { return h }
+
+func TestServerValidateSchemes(t *testing.T) {
+	t.Parallel()
+
+	const (
+		noneMessage         = "No authentication scheme has been set. Setting either a default authentication scheme or a CookieAuthenticationScheme on WicketOptions is required."
+		unregisteredMessage = "The default authentication scheme is configured but not registered. Registering it, configuring a default that is registered, or setting a CookieAuthenticationScheme on WicketOptions is required."
+	)
+
+	noneWarn := capturedRecord{slog.LevelWarn, noneMessage, map[string]string{}}
+	unregisteredWarn := func(name string) capturedRecord {
+		return capturedRecord{slog.LevelWarn, unregisteredMessage, map[string]string{"scheme": name}}
+	}
+	debug := func(category, name string) capturedRecord {
+		return capturedRecord{slog.LevelDebug, "Using as default scheme for " + category, map[string]string{"scheme": name}}
+	}
+	// allDefaults gives every category its own scheme, so that no category
+	// falls back to another one.
+	allDefaults := func(edit func(*auth.Options)) auth.Options {
+		o := auth.Options{
+			DefaultAuthenticateScheme: "authn",
+			DefaultSignInScheme:       "signin",
+			DefaultSignOutScheme:      "signout",
+			DefaultChallengeScheme:    "challenge",
+			DefaultForbidScheme:       "forbid",
+		}
+		if edit != nil {
+			edit(&o)
+		}
+		return o
+	}
+	allSchemes := []string{"authn", "signin", "signout", "challenge", "forbid"}
+	sameDebugs := []capturedRecord{
+		debug("authentication", "main"),
+		debug("sign-in", "main"),
+		debug("sign-out", "main"),
+		debug("challenge", "main"),
+		debug("forbid", "main"),
+	}
+
+	// dynamicWrapper wraps the registry as the container does.
+	dynamicWrapper := func(p auth.SchemeProvider) auth.SchemeProvider {
+		return dynamicschemes.NewAuthSchemeProvider(
+			&wicket.Decorator[auth.SchemeProvider]{Instance: p}, nil, nil, discardLogger())
+	}
+
+	cases := map[string]struct {
+		options    auth.Options
+		registered []string
+		cookie     string
+		wrap       func(auth.SchemeProvider) auth.SchemeProvider
+		want       []capturedRecord
+	}{
+		"NONE": {
+			want: []capturedRecord{noneWarn},
+		},
+		"UNREGISTERED default scheme": {
+			options: auth.Options{DefaultScheme: "missing"},
+			want:    []capturedRecord{unregisteredWarn("missing")},
+		},
+		"UNREGISTERED default authenticate scheme": {
+			options:    auth.Options{DefaultScheme: "main", DefaultAuthenticateScheme: "missing"},
+			registered: []string{"main"},
+			want:       []capturedRecord{unregisteredWarn("missing")},
+		},
+		"NO_REPORTER": {
+			options: auth.Options{DefaultScheme: "missing"},
+			wrap:    func(p auth.SchemeProvider) auth.SchemeProvider { return plainSchemes{p} },
+			want:    []capturedRecord{noneWarn},
+		},
+		"UNREGISTERED through the dynamic wrapper": {
+			options: auth.Options{DefaultScheme: "missing"},
+			wrap:    dynamicWrapper,
+			want:    []capturedRecord{unregisteredWarn("missing")},
+		},
+		"REGISTERED through the dynamic wrapper": {
+			options:    auth.Options{DefaultScheme: "main"},
+			registered: []string{"main"},
+			wrap:       dynamicWrapper,
+			want:       sameDebugs,
+		},
+		"COOKIE_ONLY": {
+			cookie: "cookie",
+		},
+		"COOKIE_UNREGISTERED": {
+			options: auth.Options{DefaultScheme: "missing"},
+			cookie:  "cookie",
+		},
+		"REGISTERED": {
+			options:    auth.Options{DefaultScheme: "main"},
+			registered: []string{"main"},
+			want:       sameDebugs,
+		},
+		"REGISTERED with cookie": {
+			options:    auth.Options{DefaultScheme: "main"},
+			registered: []string{"main"},
+			cookie:     "cookie",
+			want:       sameDebugs,
+		},
+		"REGISTERED one scheme per category": {
+			options:    allDefaults(nil),
+			registered: allSchemes,
+			want: []capturedRecord{
+				debug("authentication", "authn"),
+				debug("sign-in", "signin"),
+				debug("sign-out", "signout"),
+				debug("challenge", "challenge"),
+				debug("forbid", "forbid"),
+			},
+		},
+		"AUTH_ONLY": {
+			options:    auth.Options{DefaultAuthenticateScheme: "authn"},
+			registered: []string{"authn"},
+			want:       []capturedRecord{debug("authentication", "authn")},
+		},
+		"authenticate unregistered with cookie": {
+			options:    allDefaults(func(o *auth.Options) { o.DefaultAuthenticateScheme = "missing" }),
+			registered: allSchemes,
+			cookie:     "cookie",
+			want: []capturedRecord{
+				debug("sign-in", "signin"),
+				debug("sign-out", "signout"),
+				debug("challenge", "challenge"),
+				debug("forbid", "forbid"),
+			},
+		},
+		"PARTIAL sign-in": {
+			options:    allDefaults(func(o *auth.Options) { o.DefaultSignInScheme = "missing" }),
+			registered: allSchemes,
+			want: []capturedRecord{
+				debug("authentication", "authn"),
+				debug("sign-out", "signout"),
+				debug("challenge", "challenge"),
+				debug("forbid", "forbid"),
+			},
+		},
+		"PARTIAL sign-out": {
+			options:    allDefaults(func(o *auth.Options) { o.DefaultSignOutScheme = "missing" }),
+			registered: allSchemes,
+			want: []capturedRecord{
+				debug("authentication", "authn"),
+				debug("sign-in", "signin"),
+				debug("challenge", "challenge"),
+				debug("forbid", "forbid"),
+			},
+		},
+		"PARTIAL challenge": {
+			options:    allDefaults(func(o *auth.Options) { o.DefaultChallengeScheme = "missing" }),
+			registered: allSchemes,
+			want: []capturedRecord{
+				debug("authentication", "authn"),
+				debug("sign-in", "signin"),
+				debug("sign-out", "signout"),
+				debug("forbid", "forbid"),
+			},
+		},
+		"PARTIAL forbid": {
+			options:    allDefaults(func(o *auth.Options) { o.DefaultForbidScheme = "missing" }),
+			registered: allSchemes,
+			want: []capturedRecord{
+				debug("authentication", "authn"),
+				debug("sign-in", "signin"),
+				debug("sign-out", "signout"),
+				debug("challenge", "challenge"),
+			},
+		},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			var schemes auth.SchemeProvider = authcore.NewSchemeProvider(&tc.options)
+			for _, scheme := range tc.registered {
+				require.NoError(t, schemes.AddScheme(&auth.Scheme{Name: scheme}))
+			}
+			if tc.wrap != nil {
+				schemes = tc.wrap(schemes)
+			}
+			opts := &config_options.WicketOptions{
+				Authentication: &config_options.AuthenticationOptions{
+					CookieAuthenticationScheme: tc.cookie,
+				},
+			}
+
+			handler := &captureHandler{}
+			s := &Server{
+				Logger:   discardLogger(),
+				provider: schemesProvider{options: opts, schemes: schemes},
+			}
+
+			require.NotPanics(t, func() {
+				require.NoError(t, s.ValidateSchemes(slog.New(handler)))
+			})
+			require.Equal(t, tc.want, handler.records)
+		})
+	}
 }

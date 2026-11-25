@@ -145,7 +145,22 @@ func (s *Server) ValidateSchemes(logger *slog.Logger) error {
 	opts := godi.GetRequired[*config_options.WicketOptions](s.provider)
 	schemes := godi.GetRequired[auth.SchemeProvider](s.provider)
 
-	if schemes.GetDefaultAuthenticateScheme() == nil && opts.Authentication.CookieAuthenticationScheme != "" {
+	authenticateScheme := schemes.GetDefaultAuthenticateScheme()
+
+	if authenticateScheme == nil && opts.Authentication.CookieAuthenticationScheme == "" {
+		// A provider that can report it names a default that is configured but
+		// known not to be registered; in every other case the general message
+		// is logged.
+		if reporter, ok := schemes.(interface {
+			UnregisteredDefaultAuthenticateScheme() string
+		}); ok {
+			if name := reporter.UnregisteredDefaultAuthenticateScheme(); name != "" {
+				logger.Warn("The default authentication scheme is configured but not registered. Registering it, configuring a default that is registered, or setting a CookieAuthenticationScheme on WicketOptions is required.", slog.String("scheme", name))
+
+				return nil
+			}
+		}
+
 		logger.Warn("No authentication scheme has been set. Setting either a default authentication scheme or a CookieAuthenticationScheme on WicketOptions is required.")
 
 		return nil
@@ -162,11 +177,21 @@ func (s *Server) ValidateSchemes(logger *slog.Logger) error {
 	// 	logger.Infof("Using the default authentication scheme", slog.String("scheme", opts.Authentication.CookieAuthenticationScheme))
 	// }
 
-	logger.Debug("Using as default scheme for authentication", slog.String("scheme", schemes.GetDefaultAuthenticateScheme().Name))
-	logger.Debug("Using as default scheme for sign-in", slog.String("scheme", schemes.GetDefaultSignInScheme().Name))
-	logger.Debug("Using as default scheme for sign-out", slog.String("scheme", schemes.GetDefaultSignOutScheme().Name))
-	logger.Debug("Using as default scheme for challenge", slog.String("scheme", schemes.GetDefaultChallengeScheme().Name))
-	logger.Debug("Using as default scheme for forbid", slog.String("scheme", schemes.GetDefaultForbidScheme().Name))
+	if authenticateScheme != nil {
+		logger.Debug("Using as default scheme for authentication", slog.String("scheme", authenticateScheme.Name))
+	}
+	if scheme := schemes.GetDefaultSignInScheme(); scheme != nil {
+		logger.Debug("Using as default scheme for sign-in", slog.String("scheme", scheme.Name))
+	}
+	if scheme := schemes.GetDefaultSignOutScheme(); scheme != nil {
+		logger.Debug("Using as default scheme for sign-out", slog.String("scheme", scheme.Name))
+	}
+	if scheme := schemes.GetDefaultChallengeScheme(); scheme != nil {
+		logger.Debug("Using as default scheme for challenge", slog.String("scheme", scheme.Name))
+	}
+	if scheme := schemes.GetDefaultForbidScheme(); scheme != nil {
+		logger.Debug("Using as default scheme for forbid", slog.String("scheme", scheme.Name))
+	}
 
 	return nil
 }
