@@ -7,9 +7,7 @@ package cigate_test
 
 import (
 	"errors"
-	"os"
 	"os/exec"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -211,36 +209,11 @@ func TestRunNamedTestsScript(t *testing.T) {
 func runNamedTests(t *testing.T, extra string, args []string) (string, bool) {
 	t.Helper()
 
-	for _, tool := range []string{"bash", "go"} {
-		if _, err := exec.LookPath(tool); err != nil {
-			t.Fatalf("%s is required: %v", tool, err)
-		}
-	}
-	script, err := filepath.Abs(filepath.Join("..", "..", ".github", "scripts", "run-named-tests.sh"))
-	if err != nil {
-		t.Fatalf("resolve script path: %v", err)
-	}
-	if _, err := os.Stat(script); err != nil {
-		t.Fatalf("script is required: %v", err)
-	}
-
-	dir := t.TempDir()
-	files := map[string]string{
-		"go.mod":          "module fixture\n\ngo 1.21\n",
-		"fixture_test.go": fixtureTests,
-	}
+	files := map[string]string{"fixture_test.go": fixtureTests}
 	if extra != "" {
 		files["extra_test.go"] = extra
 	}
-	for name, content := range files {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
-			t.Fatalf("write %s: %v", name, err)
-		}
-	}
-
-	cmd := exec.Command("bash", append([]string{script}, args...)...)
-	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "GOENV=off", "GOWORK=off", "GOFLAGS=", "GOTOOLCHAIN=local", "GOPROXY=off")
+	cmd := scriptCommand(t, "run-named-tests.sh", files, args)
 	output, err := cmd.CombinedOutput()
 	var exitErr *exec.ExitError
 	if err != nil && !errors.As(err, &exitErr) {

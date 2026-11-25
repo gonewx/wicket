@@ -91,8 +91,8 @@ GitHub Actions（`.github/workflows/ci.yml`）在每次 push 与 pull request �
 | 竞态测试 | `go test -race ./di/... ./dynamicscheme/... ./auth/core/...`（与全量测试同一步骤） |
 | 协议回归 | `tests/protocol`（协议/契约回归：CIBA、resource indicator、OIDC 外部令牌校验、存储/会话/密钥一致性套件、写语义、运维契约、日志契约、工具链守卫等）——不读证据仓，随全量测试在 CI 执行 |
 | 按名门禁 | `tests/e2e` 中 29 个无证据仓依赖的测试，分三步以 `-v -count=1 -run '^...$'` 精确执行：slog 容器门禁 `TestSlogContainerAttributeGateE2E`、`TestSlogContainerAttributeGateDiscriminatesE2E`；From 注释门禁自证 `TestApacheFromCommentGateDetectsViolationsE2E`（只在临时目录夹具上验证检测器，不扫描本仓）；其余 26 个（名单见 `ci.yml` 的 `E2E_REMAINING_TESTS`，其中仅 `TestCommitMessagesUseNeutralTerminologyE2E` 读取本仓完整 git 历史，依赖检出的 `fetch-depth: 0`）。三步都调用 `.github/scripts/run-named-tests.sh <package> <TestName>...`：执行前先逐名断言测试存在，执行后再逐名断言输出含该测试的顶层 `--- PASS:` 行，并断言输出没有任何层级的 `--- SKIP:` 行：名单为空、名字不存在、`go test` 失败，或名单内任一测试未执行、它或其任一子测试被跳过（`t.Skip`），均使该步失败；测试执行过后，一并列出缺 PASS 的测试名与被跳过的测试全名 |
-| 按名归类检查 | 三步之前断言 `go test -list . ./tests/e2e/` 列出的每个顶层测试（Test/Fuzz/Example）恰属执行名单（`ci.yml` 中 `gates` job 的 `E2E_SLOG_TESTS`、`E2E_FROM_COMMENT_TESTS`、`E2E_REMAINING_TESTS`，即三步实际引用的变量）或排除名单 `E2E_EXCLUDED_TESTS`（依赖证据仓的测试）之一；未归类、重复、失效的名字一次全部列出并失败，`go test -list` 失败或列表为空亦失败。新增测试须在无证据仓的全新克隆中实跑核对后补入其一 |
-| 门禁脚本验证 | `tests/cigate`（在临时模块夹具上执行 `run-named-tests.sh`，验证其接受与拒绝的各种情形；需要 `bash` 与 `go`，缺少即失败）——不读证据仓、不联网，随全量测试在 CI 执行 |
+| 按名归类检查 | 三步之前调用 `.github/scripts/check-test-lists.sh <package> <LIST_VARIABLE>...`（名单以环境变量名传入），断言 `go test -list . ./tests/e2e/` 列出的每个顶层测试（Test/Fuzz/Example）恰属执行名单（`ci.yml` 中 `gates` job 的 `E2E_SLOG_TESTS`、`E2E_FROM_COMMENT_TESTS`、`E2E_REMAINING_TESTS`，即三步实际引用的变量）或排除名单 `E2E_EXCLUDED_TESTS`（依赖证据仓的测试）之一；未归类、重复、失效的名字一次全部列出并失败，`go test -list` 失败或列表为空亦失败。新增测试须在无证据仓的全新克隆中实跑核对后补入其一 |
+| 门禁脚本验证 | `tests/cigate`（在临时模块夹具上执行 `run-named-tests.sh` 与 `check-test-lists.sh`，验证其接受与拒绝的各种情形；需要 `bash` 与 `go`，缺少即失败）——不读证据仓、不联网，随全量测试在 CI 执行 |
 | 编译覆盖 | `go vet ./tests/e2e/...`（不执行测试，无需证据仓） |
 | 血缘门禁 | `GOWORK=off mise exec -- go test ./tests/e2e/...`（整包，含溯源与命名卫生）——**整包在本地发布窗口执行，CI 对该包只执行上述按名门禁（及编译覆盖）** |
 
@@ -224,7 +224,7 @@ type(scope): description
 | 单元测试 | 各包 `*_test.go` | 直接构造 struct | 快速反馈 |
 | 集成测试 | `test/integration/` | `di.NewRoot()` + `t.Cleanup` | 完整容器 |
 | 协议回归 | `tests/protocol/` | 完整 HTTP 管道 / 一致性套件子进程 | 协议与契约回归（CI 执行） |
-| 门禁脚本验证 | `tests/cigate/` | 临时模块夹具 + 脚本子进程 | CI 按名门禁脚本的正向与负向验证（CI 执行） |
+| 门禁脚本验证 | `tests/cigate/` | 临时模块夹具 + 脚本子进程 | CI 按名门禁与归类检查脚本的正向与负向验证（CI 执行） |
 | 端到端 | `tests/e2e/` | 读本仓与证据仓 | 溯源与命名卫生（整包在本地发布窗口执行；CI 不运行整包，只按名执行其中 29 个无证据仓依赖的测试） |
 
 **规则：**

@@ -67,7 +67,7 @@ wicket/                  # Go 库根目录
 ├── dynamicscheme/       # 动态认证方案存储 + 解析
 ├── test/                # 集成测试 + 测试辅助
 ├── tests/protocol/      # 协议/契约回归（CI 执行）
-├── tests/cigate/        # CI 按名门禁脚本的验证（CI 执行）
+├── tests/cigate/        # CI 按名门禁与归类检查脚本的验证（CI 执行）
 ├── tests/e2e/           # 溯源与命名卫生门禁（整包本地发布窗口执行；CI 不运行整包，只按名执行其中 29 个无证据仓依赖的测试）
 └── docs/                # 项目文档（本目录）
 ```
