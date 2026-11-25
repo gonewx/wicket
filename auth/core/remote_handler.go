@@ -223,8 +223,9 @@ func (h *RemoteHandler[T]) HandleRequest() (bool, error) {
 
 	ticket.Properties.SetRedirectUri(nil)
 
-	// Mark which provider produced this identity so we can cross-check later in HandleAuthenticateAsync
-	ticket.Properties.Items[AuthSchemeKey] = h.Scheme.Name
+	// Mark which provider produced this identity so we can cross-check later in
+	// HandleAuthenticate; SetString allocates nil Items.
+	ticket.Properties.SetString(AuthSchemeKey, &h.Scheme.Name)
 
 	if eventErr := h.Events().TicketReceived(ticketContext); eventErr != nil {
 		return ticketTracker.committed, fmt.Errorf("An error was returned from the TicketReceived event. %w", eventErr)
