@@ -142,12 +142,11 @@ func (s *Server) Validate() {
 }
 
 func (s *Server) ValidateSchemes(logger *slog.Logger) error {
-	opts := godi.GetRequired[*config_options.WicketOptions](s.provider)
 	schemes := godi.GetRequired[auth.SchemeProvider](s.provider)
 
 	authenticateScheme := schemes.GetDefaultAuthenticateScheme()
 
-	if authenticateScheme == nil && opts.Authentication.CookieAuthenticationScheme == "" {
+	if authenticateScheme == nil {
 		// A provider that can report it names a default that is configured but
 		// known not to be registered; in every other case the general message
 		// is logged.
@@ -155,13 +154,13 @@ func (s *Server) ValidateSchemes(logger *slog.Logger) error {
 			UnregisteredDefaultAuthenticateScheme() string
 		}); ok {
 			if name := reporter.UnregisteredDefaultAuthenticateScheme(); name != "" {
-				logger.Warn("The default authentication scheme is configured but not registered. Registering it, configuring a default that is registered, or setting a CookieAuthenticationScheme on WicketOptions is required.", slog.String("scheme", name))
+				logger.Warn("The default authentication scheme is configured but not registered. Registering it or configuring a default authentication scheme that is registered is required.", slog.String("scheme", name))
 
 				return nil
 			}
 		}
 
-		logger.Warn("No authentication scheme has been set. Setting either a default authentication scheme or a CookieAuthenticationScheme on WicketOptions is required.")
+		logger.Warn("No authentication scheme has been set. Configuring a default authentication scheme that is registered is required.")
 
 		return nil
 	}

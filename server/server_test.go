@@ -124,8 +124,8 @@ func TestDefaultServerLogger(t *testing.T) {
 	})
 }
 
-// schemesProvider is a stub provider that resolves only the services
-// ValidateSchemes reads.
+// schemesProvider is a stub provider that resolves the scheme provider
+// ValidateSchemes reads, and the options, which must not affect its result.
 type schemesProvider struct {
 	godi.Provider
 	options *config_options.WicketOptions
@@ -177,8 +177,8 @@ func TestServerValidateSchemes(t *testing.T) {
 	t.Parallel()
 
 	const (
-		noneMessage         = "No authentication scheme has been set. Setting either a default authentication scheme or a CookieAuthenticationScheme on WicketOptions is required."
-		unregisteredMessage = "The default authentication scheme is configured but not registered. Registering it, configuring a default that is registered, or setting a CookieAuthenticationScheme on WicketOptions is required."
+		noneMessage         = "No authentication scheme has been set. Configuring a default authentication scheme that is registered is required."
+		unregisteredMessage = "The default authentication scheme is configured but not registered. Registering it or configuring a default authentication scheme that is registered is required."
 	)
 
 	noneWarn := capturedRecord{slog.LevelWarn, noneMessage, map[string]string{}}
@@ -255,10 +255,17 @@ func TestServerValidateSchemes(t *testing.T) {
 		},
 		"COOKIE_ONLY": {
 			cookie: "cookie",
+			want:   []capturedRecord{noneWarn},
 		},
 		"COOKIE_UNREGISTERED": {
 			options: auth.Options{DefaultScheme: "missing"},
 			cookie:  "cookie",
+			want:    []capturedRecord{unregisteredWarn("missing")},
+		},
+		"COOKIE_REGISTERED": {
+			registered: []string{"cookie"},
+			cookie:     "cookie",
+			want:       []capturedRecord{noneWarn},
 		},
 		"REGISTERED": {
 			options:    auth.Options{DefaultScheme: "main"},
@@ -287,16 +294,11 @@ func TestServerValidateSchemes(t *testing.T) {
 			registered: []string{"authn"},
 			want:       []capturedRecord{debug("authentication", "authn")},
 		},
-		"authenticate unregistered with cookie": {
+		"COOKIE_OTHERS": {
 			options:    allDefaults(func(o *auth.Options) { o.DefaultAuthenticateScheme = "missing" }),
 			registered: allSchemes,
 			cookie:     "cookie",
-			want: []capturedRecord{
-				debug("sign-in", "signin"),
-				debug("sign-out", "signout"),
-				debug("challenge", "challenge"),
-				debug("forbid", "forbid"),
-			},
+			want:       []capturedRecord{unregisteredWarn("missing")},
 		},
 		"PARTIAL sign-in": {
 			options:    allDefaults(func(o *auth.Options) { o.DefaultSignInScheme = "missing" }),
