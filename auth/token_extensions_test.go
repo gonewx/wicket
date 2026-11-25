@@ -6,6 +6,7 @@ package auth
 import (
 	"testing"
 
+	"github.com/gonewx/wicket"
 	"github.com/stretchr/testify/require"
 )
 
@@ -134,4 +135,43 @@ func TestStoreTokensRemovesOldTokens(t *testing.T) {
 
 		require.Equal(t, map[string]string{"other": "kept"}, properties.Items)
 	})
+}
+
+// TestStoreTokensInvalidTokensKeepOldTokens stores invalid token lists over
+// earlier tokens, which must be left as they were (DW-581).
+func TestStoreTokensInvalidTokensKeepOldTokens(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		tokens []*Token
+		msg    string
+	}{
+		{name: "empty name", tokens: []*Token{{Value: "token-x"}}, msg: "Token name cannot be null: "},
+		{name: "nil token", tokens: []*Token{nil}, msg: "Token cannot be null: "},
+		{name: "empty name after valid", tokens: []*Token{{Name: "c", Value: "token-c"}, {Value: "token-x"}}, msg: "Token name cannot be null: "},
+		{name: "nil token after valid", tokens: []*Token{{Name: "c", Value: "token-c"}, nil}, msg: "Token cannot be null: "},
+		{name: "empty name after stored name", tokens: []*Token{{Name: "a", Value: "new"}, {}}, msg: "Token name cannot be null: "},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			properties := &Properties{Items: map[string]string{"other": "kept"}}
+			require.NoError(t, StoreTokens(properties, []*Token{
+				{Name: "a", Value: "token-a"},
+				{Name: "b", Value: "token-b"},
+			}))
+
+			err := StoreTokens(properties, tt.tokens)
+			require.ErrorIs(t, err, wicket.ArgumentNullException)
+			require.EqualError(t, err, tt.msg+wicket.ArgumentNullException.Error())
+			require.Equal(t, map[string]string{
+				"other":              "kept",
+				TokenKeyPrefix + "a": "token-a",
+				TokenKeyPrefix + "b": "token-b",
+				TokenNamesKey:        "a;b",
+			}, properties.Items)
+		})
+	}
 }
