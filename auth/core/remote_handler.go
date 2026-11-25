@@ -106,10 +106,13 @@ func (h *RemoteHandler[T]) HandleRequest() (bool, error) {
 			err = fmt.Errorf("Invalid return state, unable to redirect. %w", wicket.InvalidOperationException)
 		}
 	} else {
+		// A host-built result may leave the embedded Result nil; unless Handled
+		// or Skipped it is a failure without a ticket.
+		inner := authResult.Result
 		if authResult.Handled {
 			return true, nil
 		} else {
-			if authResult.Skipped || authResult.None {
+			if authResult.Skipped || (inner != nil && inner.None) {
 				if authTracker.committed {
 					// The response is final: falling through would let the
 					// pipeline downstream write over it.
@@ -119,16 +122,20 @@ func (h *RemoteHandler[T]) HandleRequest() (bool, error) {
 				}
 				return false, nil
 			} else {
-				if !authResult.Succeeded() {
-					err = authResult.Failure
+				if !inner.Succeeded() {
+					if inner != nil {
+						err = inner.Failure
+						properties = inner.Properties
+					}
 					if err == nil {
 						err = fmt.Errorf("Invalid return state, unable to redirect. %w", wicket.InvalidOperationException)
 					}
-					properties = authResult.Properties
 				}
 			}
 		}
-		ticket = authResult.Ticket
+		if inner != nil {
+			ticket = inner.Ticket
+		}
 	}
 
 	if err != nil {
@@ -154,8 +161,8 @@ func (h *RemoteHandler[T]) HandleRequest() (bool, error) {
 			// The response is already written, so neither the middleware's
 			// failure write nor a fall-through downstream may follow: report it
 			// handled, keeping the failure for the caller's log.
-			if errorContext.Result != nil && errorContext.Result.Failure != nil {
-				err = fmt.Errorf("An error was returned from the RemoteFailure event. %w", errorContext.Result.Failure)
+			if result := errorContext.Result; result != nil && result.Result != nil && result.Failure != nil {
+				err = fmt.Errorf("An error was returned from the RemoteFailure event. %w", result.Failure)
 			}
 			if authTracker.committed {
 				h.Logger.Warn("The remote authenticate step wrote a response before failing; treating the request as handled.",
@@ -174,8 +181,10 @@ func (h *RemoteHandler[T]) HandleRequest() (bool, error) {
 				if errorContext.Result.Skipped {
 					return false, nil
 				} else {
-					if errorContext.Result.Failure != nil {
-						err = fmt.Errorf("An error was returned from the RemoteFailure event. %w", errorContext.Result.Failure)
+					// A nil embedded Result carries no failure of its own: the
+					// original failure is reported below.
+					if inner := errorContext.Result.Result; inner != nil && inner.Failure != nil {
+						err = fmt.Errorf("An error was returned from the RemoteFailure event. %w", inner.Failure)
 						return false, err
 					}
 				}
@@ -451,6 +460,9 @@ func (h *RemoteHandler[T]) ValidateCorrelationId(properties *auth.Properties) (b
 // unchanged or wrapped with %w, otherwise HandleRequest treats it as an
 // ordinary HandleRemoteAuthenticate failure (an invalid return state handed
 // to the RemoteFailure event).
+//
+// A non-nil result set by the AccessDenied event is returned as is, so its
+// embedded Result may be nil: check it before reading None, Failure or Ticket.
 func (h *RemoteHandler[T]) HandleAccessDeniedError(properties *auth.Properties) (*auth.HandleRequestResult, error) {
 	h.Logger.Info("Access was denied by the resource owner or by the remote server.")
 
@@ -479,8 +491,8 @@ func (h *RemoteHandler[T]) HandleAccessDeniedError(properties *auth.Properties) 
 		// response is final, so neither redirect to AccessDeniedPath nor fall
 		// through to RemoteFailure or downstream.
 		attrs := []any{slog.String("scheme", h.Scheme.Name)}
-		if ctx.Result != nil && ctx.Result.Failure != nil {
-			attrs = append(attrs, slog.String("failure", ctx.Result.Failure.Error()))
+		if result := ctx.Result; result != nil && result.Result != nil && result.Failure != nil {
+			attrs = append(attrs, slog.String("failure", result.Failure.Error()))
 		}
 		h.Logger.Warn("The AccessDenied event wrote a response without marking the result Handled; treating the request as handled.", attrs...)
 		return auth.Handle(), nil

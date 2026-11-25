@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/gonewx/wicket"
 	"github.com/gonewx/wicket/auth"
 	authevents "github.com/gonewx/wicket/auth/core/events"
 	"github.com/gonewx/wicket/claims"
@@ -54,13 +55,15 @@ func (s countingSignInService) SignIn(*http.Request, http.ResponseWriter, string
 // authentication middleware to a remote callback whose remote authenticate
 // step writes (or not) a response and then returns Skipped, None (DW-518) or
 // success (DW-519). A response the step committed must be the only one the
-// client receives; an uncommitted step keeps the ordinary behaviour.
+// client receives; an uncommitted step keeps the ordinary behaviour. Results
+// with a nil embedded Result are covered too: empty ones fail the leg (DW-553).
 func TestRemoteAuthenticateCommitPropagation(t *testing.T) {
 	t.Parallel()
 
 	const (
 		skipWarn    = "The remote authenticate step wrote a response before returning Skipped or None"
 		successWarn = "The remote authenticate step wrote a response before returning success"
+		failWarn    = "The remote authenticate step wrote a response before failing"
 		eventWarn   = "The TicketReceived event wrote a response"
 	)
 	errEvent := errors.New("ticket event failed")
@@ -71,6 +74,9 @@ func TestRemoteAuthenticateCommitPropagation(t *testing.T) {
 	write103 := func(w http.ResponseWriter) { w.WriteHeader(http.StatusEarlyHints) }
 	skipped := func() *auth.HandleRequestResult { return auth.SkipHandler() }
 	none := func() *auth.HandleRequestResult { return auth.HandleRequestNoResult() }
+	empty := func() *auth.HandleRequestResult { return &auth.HandleRequestResult{} }
+	bareHandled := func() *auth.HandleRequestResult { return &auth.HandleRequestResult{Handled: true} }
+	bareSkipped := func() *auth.HandleRequestResult { return &auth.HandleRequestResult{Skipped: true} }
 	success := func() *auth.HandleRequestResult {
 		result, _ := successOverride{returnUri: "/home"}.HandleRemoteAuthenticate()
 		return result
@@ -83,6 +89,8 @@ func TestRemoteAuthenticateCommitPropagation(t *testing.T) {
 
 		wantHandled  bool
 		wantErrIs    error
+		wantErrText  string
+		wantFailures int32 // RemoteFailure events
 		wantEvents   int32
 		wantSignIns  int32
 		wantNext     bool
@@ -157,12 +165,34 @@ func TestRemoteAuthenticateCommitPropagation(t *testing.T) {
 			},
 			wantHandled: true, wantEvents: 1, wantStatus: 409, wantBody: "event response\n", wantWarn: eventWarn, wantHeaders: 1,
 		},
+		"not written then empty": {
+			write: writeNothing, result: empty,
+			wantErrIs: wicket.InvalidOperationException, wantErrText: "Invalid return state", wantFailures: 1,
+			wantStatus: 500, wantBody: "External login failed.\n", wantHeaders: 1,
+		},
+		"written then empty": {
+			write: write400, result: empty,
+			wantHandled: true, wantErrIs: wicket.InvalidOperationException, wantErrText: "Invalid return state", wantFailures: 1,
+			wantStatus: 400, wantBody: "remote callback rejected\n", wantWarn: failWarn, wantHeaders: 1,
+		},
+		"written then bare handled": {
+			write: write400, result: bareHandled,
+			wantHandled: true, wantStatus: 400, wantBody: "remote callback rejected\n", wantHeaders: 1,
+		},
+		"written then bare skipped": {
+			write: write400, result: bareSkipped,
+			wantHandled: true, wantStatus: 400, wantBody: "remote callback rejected\n", wantWarn: skipWarn, wantHeaders: 1,
+		},
+		"not written then bare skipped": {
+			write: writeNothing, result: bareSkipped,
+			wantNext: true, wantStatus: 418, wantBody: "downstream", wantHeaders: 1,
+		},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			var calls, events, signIns, writeHeaders atomic.Int32
+			var calls, events, failures, signIns, writeHeaders atomic.Int32
 			var nextCalled atomic.Bool
 			var handled bool
 			var handleErr error
@@ -179,6 +209,9 @@ func TestRemoteAuthenticateCommitPropagation(t *testing.T) {
 					if tc.onTicket != nil {
 						return tc.onTicket(ctx)
 					}
+					return nil
+				}, OnRemoteFailure: func(*authevents.RemoteFailureContext[*RemoteOptions]) error {
+					failures.Add(1)
 					return nil
 				}}
 				h.remoteOverride = funcRemoteOverride(func() (*auth.HandleRequestResult, error) {
@@ -222,10 +255,12 @@ func TestRemoteAuthenticateCommitPropagation(t *testing.T) {
 			require.Equal(t, tc.wantHandled, handled, "handled")
 			if tc.wantErrIs != nil {
 				require.ErrorIs(t, handleErr, tc.wantErrIs)
+				require.Contains(t, handleErr.Error(), tc.wantErrText)
 			} else {
 				require.NoError(t, handleErr)
 			}
 			require.Equal(t, tc.wantEvents, events.Load(), "TicketReceived events")
+			require.Equal(t, tc.wantFailures, failures.Load(), "RemoteFailure events")
 			require.Equal(t, tc.wantSignIns, signIns.Load(), "sign-ins")
 			require.Equal(t, tc.wantNext, nextCalled.Load(), "downstream called")
 			require.Equal(t, tc.wantStatus, resp.StatusCode, "client status")
