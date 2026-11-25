@@ -209,11 +209,11 @@ func TestOptionsValidateBlankCallbackPathSingleMessage(t *testing.T) {
 
 // TestOptionsValidateCallbackPathShapeDelegation checks that Options.Validate
 // returns the auth/core error for a malformed CallbackPath unchanged, before its
-// own required field checks (DW-528, DW-541, DW-549).
+// own required field checks (DW-528, DW-541, DW-549, DW-550).
 func TestOptionsValidateCallbackPathShapeDelegation(t *testing.T) {
 	t.Parallel()
 
-	for _, callbackPath := range []string{" /cb", "/cb\n", "cb", "/cb?x=1", "/cb#f", "/a%20b", "/a\tb", "/cb;v", "/cb\xff"} {
+	for _, callbackPath := range []string{" /cb", "/cb\n", "cb", "/cb?x=1", "/cb#f", "/a%20b", "/a\tb", "/cb;v", "/cb\xff", "/a\\b", "/a/../cb"} {
 		o := oauthcore.NewOptions()
 		o.SetCallbackPath(callbackPath)
 
