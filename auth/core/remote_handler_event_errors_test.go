@@ -8,6 +8,7 @@ import (
 	"io"
 	"log"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -113,6 +114,16 @@ func (nilPrincipalOverride) HandleRemoteAuthenticate() (*auth.HandleRequestResul
 
 func (nilPrincipalOverride) CreateEvents() any { return NewRemoteEvents[*RemoteOptions]() }
 
+// nilItemsOverride is an auth.RemoteHandlerOverride whose remote authenticate
+// step succeeds with a ticket whose properties have nil Items.
+type nilItemsOverride struct{}
+
+func (nilItemsOverride) HandleRemoteAuthenticate() (*auth.HandleRequestResult, error) {
+	return auth.HandleRequestSuccess(auth.NewTicket(claims.NewClaimsPrincipal(), "ext", &auth.Properties{})), nil
+}
+
+func (nilItemsOverride) CreateEvents() any { return NewRemoteEvents[*RemoteOptions]() }
+
 // eventErrorsHandler is the remote handler under test, with a white-box
 // Initialize so the middleware drives the real HandleRequest.
 type eventErrorsHandler struct {
@@ -130,6 +141,7 @@ func (h *eventErrorsHandler) Initialize(r *http.Request, w http.ResponseWriter, 
 type eventErrorsCase struct {
 	accessDenied     bool // drive the access_denied branch instead of a successful ticket
 	nilPrincipal     bool // the remote step's successful ticket carries a nil principal
+	nilItems         bool // the remote step's successful ticket carries properties with nil Items
 	accessDeniedPath string
 	failurePath      string // the middleware's external failure path
 	onRemoteFailure  func(*authevents.RemoteFailureContext[*RemoteOptions]) error
@@ -199,6 +211,8 @@ func buildEventErrorsHandler(tc eventErrorsCase, logger *slog.Logger, failureCal
 		h.remoteOverride = accessDeniedOverride{h: h}
 	} else if tc.nilPrincipal {
 		h.remoteOverride = nilPrincipalOverride{}
+	} else if tc.nilItems {
+		h.remoteOverride = nilItemsOverride{}
 	} else {
 		h.remoteOverride = successOverride{returnUri: "/home"}
 	}
@@ -1292,6 +1306,86 @@ func TestRemoteHandlerMarksPropertiesSignedInWith(t *testing.T) {
 
 			provider, svc = newScope()
 			request = httptest.NewRequest(http.MethodGet, "http://example.com/home", nil)
+			request = request.WithContext(hosting.ContextWithScope(request.Context(), provider))
+			result, err := svc.Authenticate(request, httptest.NewRecorder(), "ext")
+			require.NoError(t, err)
+			require.True(t, result.Succeeded(), "authenticating with the remote scheme")
+			require.Equal(t, "ext", result.Ticket.Scheme)
+			require.Same(t, call.principal, result.Ticket.Principal)
+		})
+	}
+}
+
+// TestRemoteHandlerMarksPropertiesBeforeTicketReceived covers the marker written
+// before the TicketReceived event: the event sees it on the ticket's own
+// properties, whether or not the remote step left their Items nil, and the
+// identity signed in authenticates with the remote scheme in a second request.
+func TestRemoteHandlerMarksPropertiesBeforeTicketReceived(t *testing.T) {
+	t.Parallel()
+
+	cases := map[string]struct {
+		nilItems     bool
+		wantLocation string
+	}{
+		// nil Items cannot carry a redirect URI, so the redirect falls back to the default "/".
+		"nil Items":     {nilItems: true, wantLocation: "/"},
+		"non-nil Items": {wantLocation: "/home"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			wantItems := map[string]string{AuthSchemeKey: "ext"}
+			var failureCalls atomic.Int32
+			var issued, stored atomic.Pointer[signInCall]
+			var seen *auth.Properties       // the instance in the event's context
+			var seenItems map[string]string // its Items, copied during the event
+			row := eventErrorsCase{
+				nilItems: tc.nilItems,
+				onTicketReceived: func(ctx *authevents.TicketReceivedContext[*RemoteOptions]) error {
+					seen, seenItems = ctx.Properties, maps.Clone(ctx.Properties.Items)
+					return nil
+				},
+			}
+
+			// newScope is one request's scope, with its own handler cache.
+			newScope := func() (*keyedProvider, *Service) {
+				schemes := NewSchemeProvider(auth.NewOptions())
+				require.NoError(t, schemes.AddScheme(auth.NewScheme("cookies", "handler")))
+				require.NoError(t, schemes.AddScheme(auth.NewRequestHandlerScheme("ext", "handler")))
+				provider := eventScope(&signInRecorder{})
+				provider.factories["cookies"] = func() auth.Handler { return &storingSignInHandler{stored: &stored} }
+				provider.factories["ext"] = func() auth.Handler {
+					h := &eventErrorsHandler{RemoteHandler: buildEventErrorsHandler(row, common.NewTestLogger(), &failureCalls, &issued)}
+					h.HandlerOverride = h.RemoteHandler
+					return h
+				}
+				svc := NewService(schemes, NewHandlerProvider(schemes, provider))
+				provider.services[reflect.TypeFor[auth.Service]()] = auth.Service(svc)
+				return provider, svc
+			}
+
+			provider, svc := newScope()
+			request := httptest.NewRequest(http.MethodGet, "http://example.com/signin-ext", nil)
+			request = request.WithContext(hosting.ContextWithScope(request.Context(), provider))
+			response := httptest.NewRecorder()
+			handler, err := svc.handlers.GetHandler(request, response, "ext")
+			require.NoError(t, err)
+			handled, err := handler.(*eventErrorsHandler).HandleRequest()
+			require.NoError(t, err)
+			require.True(t, handled)
+			require.Zero(t, failureCalls.Load(), "RemoteFailure calls")
+			require.Same(t, issued.Load().properties, seen, "properties in the event")
+			require.Equal(t, wantItems, seenItems, "Items in the event")
+			call := stored.Load()
+			require.NotNil(t, call, "SignIn is called")
+			require.Same(t, seen, call.left, "SignIn properties")
+			require.Equal(t, wantItems, call.properties.Items, "Items signed in")
+			require.Equal(t, http.StatusFound, response.Code)
+			require.Equal(t, tc.wantLocation, response.Header().Get("Location"))
+
+			provider, svc = newScope()
+			request = httptest.NewRequest(http.MethodGet, "http://example.com/", nil)
 			request = request.WithContext(hosting.ContextWithScope(request.Context(), provider))
 			result, err := svc.Authenticate(request, httptest.NewRecorder(), "ext")
 			require.NoError(t, err)
