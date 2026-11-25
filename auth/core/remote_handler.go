@@ -273,6 +273,12 @@ func (h *RemoteHandler[T]) HandleRequest() (bool, error) {
 		return false, fmt.Errorf("No principal is available to sign in after the TicketReceived event. %w", wicket.InvalidOperationException)
 	}
 
+	// The event cleared the properties; a sign-in handler may dereference them,
+	// so reject instead of passing nil on.
+	if ticketContext.Properties == nil {
+		return false, fmt.Errorf("No properties are available to sign in with after the TicketReceived event. %w", wicket.InvalidOperationException)
+	}
+
 	svc, err := service(h.Request().Context())
 	if err != nil {
 		return false, err
