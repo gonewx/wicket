@@ -21,7 +21,10 @@ import (
 // scheme also establishes the user's server-side session (and writes the
 // session cookie) through UserSession.CreateSessionId once the inner sign-in
 // succeeded, so hosts that only call SignIn get a session id (the ID token
-// sid) and back-channel logout. Hosts that also call CreateSessionId
+// sid) and back-channel logout. When there is a scheme provider, an empty scheme
+// counts as the default sign-in scheme only when the provider resolves one:
+// otherwise the inner sign-in may return nil without signing anyone in, so no
+// session is established. Hosts that also call CreateSessionId
 // themselves keep a single session, since it is idempotent within a request.
 // Signing out of the default sign-out scheme also ends the user's server-side
 // session cookie, so a later request cannot pick the ended session up again.
@@ -104,16 +107,14 @@ func (s *WicketAuthenticationService) SignOut(request *http.Request, response ht
 
 // isDefaultSignInScheme reports whether scheme names the default sign-in
 // scheme; signing in with any other scheme (such as a temporary external
-// sign-in scheme) establishes no session.
+// sign-in scheme) establishes no session. An empty scheme names the default
+// only when one resolves; without a scheme provider it is taken as the default.
 func (s *WicketAuthenticationService) isDefaultSignInScheme(scheme string) bool {
-	if scheme == "" {
-		return true
-	}
 	if s.schemes == nil {
-		return false
+		return scheme == ""
 	}
 	def := s.schemes.GetDefaultSignInScheme()
-	return def != nil && def.Name == scheme
+	return def != nil && (scheme == "" || def.Name == scheme)
 }
 
 // isDefaultSignOutScheme reports whether scheme names the default sign-out
