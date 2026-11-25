@@ -16,11 +16,12 @@ func NewFeature() auth.Feature {
 	return &Feature{}
 }
 
-// The original path base.
+// OriginalPathBase returns the original path base; see auth.Feature for the form it must have.
 func (f *Feature) OriginalPathBase() string {
 	return f.originalPathBase
 }
 
+// SetOriginalPathBase sets the original path base; see auth.Feature for the form it must have.
 func (f *Feature) SetOriginalPathBase(value string) {
 	f.originalPathBase = value
 }

@@ -4,6 +4,7 @@
 package core
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -32,11 +33,10 @@ func setCookiePath(t *testing.T, rec *httptest.ResponseRecorder) string {
 }
 
 // TestCorrelationCookiePathIsEscaped checks that the correlation cookie is
-// written and deleted with the CallbackPath encoded by url.URL.EscapedPath,
-// while the path base and an explicit cookie Path stay as they are and the
-// stored value and the callback comparison keep using the decoded path (DW-549).
-// The encoded path is the one browsers request, except that they leave
-// ! ' ( ) * [ ] | as they are.
+// written and deleted with the CallbackPath encoded as browsers encode it in
+// the request path, so ! ' ( ) * [ ] | stay as they are (DW-562), while the
+// path base and an explicit cookie Path stay as they are and the stored value
+// and the callback comparison keep using the decoded path (DW-549).
 func TestCorrelationCookiePathIsEscaped(t *testing.T) {
 	t.Parallel()
 
@@ -44,7 +44,7 @@ func TestCorrelationCookiePathIsEscaped(t *testing.T) {
 		callbackPath string
 		pathBase     string
 		cookiePath   string // explicit correlation cookie Path, if not empty
-		escaped      string // the CallbackPath as EscapedPath encodes it
+		escaped      string // the CallbackPath as browsers encode it
 	}{
 		"google default":                     {callbackPath: "/signin-google", escaped: "/signin-google"},
 		"facebook default":                   {callbackPath: "/signin-facebook", escaped: "/signin-facebook"},
@@ -56,7 +56,23 @@ func TestCorrelationCookiePathIsEscaped(t *testing.T) {
 		"explicit cookie path":               {callbackPath: "/a b", pathBase: "/app", cookiePath: "/x%20y", escaped: "/a%20b"},
 		"nested path":                        {callbackPath: "/auth/cb", escaped: "/auth/cb"},
 		"unencoded punctuation":              {callbackPath: "/a,b$&+:=@", escaped: "/a,b$&+:=@"},
-		"punctuation browsers do not encode": {callbackPath: "/cb!'()*[]|", escaped: "/cb%21%27%28%29%2A%5B%5D%7C"},
+		"punctuation browsers do not encode": {callbackPath: "/cb!'()*[]|", escaped: "/cb!'()*[]|"},
+		"brackets":                           {callbackPath: "/cb[1]", escaped: "/cb[1]"},
+		"exclamation mark":                   {callbackPath: "/a!b", escaped: "/a!b"},
+		"apostrophe":                         {callbackPath: "/a'b", escaped: "/a'b"},
+		"left parenthesis":                   {callbackPath: "/a(b", escaped: "/a(b"},
+		"right parenthesis":                  {callbackPath: "/a)b", escaped: "/a)b"},
+		"asterisk":                           {callbackPath: "/a*b", escaped: "/a*b"},
+		"left bracket":                       {callbackPath: "/a[b", escaped: "/a[b"},
+		"right bracket":                      {callbackPath: "/a]b", escaped: "/a]b"},
+		"vertical bar":                       {callbackPath: "/a|b", escaped: "/a|b"},
+		"quotation mark":                     {callbackPath: "/a\"b", escaped: "/a%22b"},
+		"less-than sign":                     {callbackPath: "/a<b", escaped: "/a%3Cb"},
+		"greater-than sign":                  {callbackPath: "/a>b", escaped: "/a%3Eb"},
+		"circumflex":                         {callbackPath: "/a^b", escaped: "/a%5Eb"},
+		"backtick":                           {callbackPath: "/a`b", escaped: "/a%60b"},
+		"left brace":                         {callbackPath: "/a{b", escaped: "/a%7Bb"},
+		"right brace":                        {callbackPath: "/a}b", escaped: "/a%7Db"},
 	}
 
 	for name, tc := range tests {
@@ -116,5 +132,26 @@ func TestCorrelationCookiePathIsEscaped(t *testing.T) {
 				t.Fatalf("stored CallbackPath changed from %q to %q", tc.callbackPath, got)
 			}
 		})
+	}
+}
+
+// TestEncodeCallbackPath checks every byte value against the encoding rule,
+// including the bytes Validate rejects in a CallbackPath.
+func TestEncodeCallbackPath(t *testing.T) {
+	t.Parallel()
+
+	const kept = "!$&'()*+,-./0123456789:;=@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]_abcdefghijklmnopqrstuvwxyz|~"
+	for i := 0; i <= 0xFF; i++ {
+		in := string([]byte{byte(i)})
+		want := fmt.Sprintf("%%%02X", i)
+		if strings.Contains(kept, in) {
+			want = in
+		}
+		if got := EncodeCallbackPath(in); got != want {
+			t.Errorf("byte 0x%02X: expected %q, got %q", i, want, got)
+		}
+	}
+	if got := EncodeCallbackPath(""); got != "" {
+		t.Errorf("empty path: got %q", got)
 	}
 }

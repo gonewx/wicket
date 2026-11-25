@@ -217,7 +217,7 @@ func (h *Handler[T]) HandleRemoteAuthenticate() (*auth.HandleRequestResult, erro
 		return auth.HandleRequestFail(fmt.Errorf("Code was not found."), properties), nil
 	}
 
-	codeExchangeContext := NewCodeExchangeContext(properties, code, h.BuildRedirectUri(h.Options.CallbackPath()))
+	codeExchangeContext := NewCodeExchangeContext(properties, code, h.BuildRedirectUri(authcore.EncodeCallbackPath(h.Options.CallbackPath())))
 	tokens, err := h.override.ExchangeCode(codeExchangeContext)
 	if err != nil {
 		// A code exchange error (for example a backchannel transport failure)
@@ -390,7 +390,7 @@ func (h *Handler[T]) HandleChallenge(properties *auth.Properties) error {
 		return err
 	}
 
-	authorizationEndpoint, err := h.override.BuildChallengeUrl(properties, h.BuildRedirectUri(h.Options.CallbackPath()))
+	authorizationEndpoint, err := h.override.BuildChallengeUrl(properties, h.BuildRedirectUri(authcore.EncodeCallbackPath(h.Options.CallbackPath())))
 	if err != nil {
 		return err
 	}

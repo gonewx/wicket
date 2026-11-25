@@ -7,7 +7,6 @@ package core
 import (
 	"fmt"
 	"net/http"
-	"net/url"
 	"strings"
 	"time"
 	"unicode"
@@ -261,11 +260,33 @@ func newCorrelationCookieBuilder(opts *RemoteOptions) *correlationCookieBuilder 
 	return b
 }
 
-// AdditionalPath returns the CallbackPath percent-encoded, because user agents match a cookie Path against the
-// encoded request path. EscapedPath also encodes ! ' ( ) * [ ] |, which browsers leave as they are in the request
-// path, so the cookie Path does not match for a CallbackPath that contains one of them.
+// EncodeCallbackPath percent-encodes a decoded CallbackPath the way browsers encode a request path: it encodes, as
+// upper case %XX of each UTF-8 byte, the WHATWG URL path percent-encode set (C0 controls, space, " # < > ? ^ ` { }
+// and the bytes from 0x7F up) plus %, so that the result is unambiguous. All other bytes, including ! ' ( ) * [ ] |,
+// are left as they are. The path must not be encoded already. It is used for the correlation cookie Path and for the
+// redirect_uri of the OAuth handlers.
+func EncodeCallbackPath(path string) string {
+	const upperHex = "0123456789ABCDEF"
+
+	var b strings.Builder
+	b.Grow(len(path))
+	for i := 0; i < len(path); i++ {
+		c := path[i]
+		if c <= ' ' || c >= 0x7F || strings.IndexByte("\"#<>?^`{}%", c) >= 0 {
+			b.WriteByte('%')
+			b.WriteByte(upperHex[c>>4])
+			b.WriteByte(upperHex[c&0x0F])
+			continue
+		}
+		b.WriteByte(c)
+	}
+	return b.String()
+}
+
+// AdditionalPath returns the CallbackPath encoded by EncodeCallbackPath, because user agents match a cookie Path
+// against the encoded request path.
 func (ccb *correlationCookieBuilder) AdditionalPath() string {
-	return (&url.URL{Path: ccb.opts.callbackPath}).EscapedPath()
+	return EncodeCallbackPath(ccb.opts.callbackPath)
 }
 
 func (ccb *correlationCookieBuilder) Build(req *http.Request) *cookiespkg.Options {
