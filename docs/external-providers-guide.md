@@ -845,6 +845,22 @@ if err := godi.GetRequired[*authcore.SchemeProvider](root).AddScheme(
 
 Cookie 选项类型 `authcookies.AuthenticationOptions` 由默认装配注册（含数据保护的 PostConfigure），宿主的 Cookie Handler 可从选项体系读取。
 
+登录/登出地址与该选项的关系：
+
+- **启动期显式设置**：`WicketOptions.UserInteraction` 的 `LoginUrl`、`LoginReturnUrlParameter`、`LogoutUrl` 默认均为空，宿主应在 `cfg.Freeze()` 之前（`Freeze` 校验其中的 `LoginUrl`、`LogoutUrl`，之后改写不再校验）从根容器取 `*options.WicketOptions`（`config/options` 包，单例）显式设置这三项，且先于创建该 cookie 选项（`wicket` 方案的 `LoginPath`、`LogoutPath` 取自其中的本地地址）：
+
+  ```go
+  wicketOptions := godi.GetRequired[*options.WicketOptions](root)
+  wicketOptions.UserInteraction.LoginUrl = "/account/login"
+  wicketOptions.UserInteraction.LoginReturnUrlParameter = "returnUrl"
+  wicketOptions.UserInteraction.LogoutUrl = "/account/logout"
+  ```
+
+- **补值时机**：留空的项在按名创建补值方案的 cookie 选项时，才由该选项的 `LoginPath`、`ReturnUrlParameter`、`LogoutPath` 补写。补值方案名取 `WicketOptions.Authentication.CookieAuthenticationScheme`，空则取 `auth.Options.DefaultAuthenticateScheme`，再空则取 `DefaultScheme`（默认装配为 `wicket`）。在此之前的登录、登出重定向使用空值。默认配置下，`Options[*authcookies.AuthenticationOptions].Value()` 以空名创建，不触发补值。
+- **数据竞争**：补值无锁改写共享的 `WicketOptions.UserInteraction`，登录、登出重定向在请求期读取它；若补值发生在开始服务之后，则与并发请求的读取有数据竞争，并发的按名创建之间也有。三项都显式设为非空时不发生补写，也就没有此竞争。
+- **依赖补值时**：须在开始服务前（同样宜在 `cfg.Freeze()` 之前）从根容器取 `OptionsFactory[*authcookies.AuthenticationOptions]`（`di/options` 包），按补值方案名调用一次 `Create` 并处理其错误。工厂不缓存，每次 `Create` 都重跑 PostConfigure：预取后仍为空的项，之后每次创建仍会改写（来源值为空时也写），数据竞争依旧。
+- **默认装配须显式设置两个地址**：默认装配只给 `ReturnUrlParameter` 默认值（`returnUrl`），没有独立来源给 `LoginPath`、`LogoutPath` 赋值；`wicket` 方案的这两项反取自 `UserInteraction`，留空即为空。因此预取补不出 `LoginUrl`、`LogoutUrl`，只能显式设置。
+
 ---
 
 ## 完整集成示例
@@ -858,6 +874,7 @@ import (
     "net/http"
 
     "github.com/gonewx/godi"
+    "github.com/gonewx/wicket/config/options"
     "github.com/gonewx/wicket/di"
     "github.com/gonewx/wicket/server"
 )
@@ -878,6 +895,12 @@ func main() {
 
     // 外部认证失败路径
     cfg.SetExternalFailurePath("/account/external-failure")
+
+    // 登录/登出地址：默认为空，须在 Freeze 前显式设置
+    wicketOptions := godi.GetRequired[*options.WicketOptions](root)
+    wicketOptions.UserInteraction.LoginUrl = "/account/login"
+    wicketOptions.UserInteraction.LoginReturnUrlParameter = "returnUrl"
+    wicketOptions.UserInteraction.LogoutUrl = "/account/logout"
 
     cfg.AllowInMemoryFallback() // 仅开发环境：生产应注入全部必需 store 并去掉此调用
     cfg.Freeze()                // 执行启动期校验（store 注入、数据保护、高安全档位等），不满足即 panic；之后 ServerConfig 除 SetLogger 外的 setter 均 panic，SetLogger 也须在此前调用才能收到 Freeze 的告警
