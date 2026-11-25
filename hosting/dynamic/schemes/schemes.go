@@ -92,8 +92,7 @@ func (p AuthSchemeProvider) GetDefaultAuthenticateScheme() *auth.Scheme {
 // name the inner registry reports as unregistered, unless a dynamic provider
 // carries that name. It is "" when the inner registry cannot report one, and
 // when the dynamic lookup fails, since the name is then not known to be
-// unregistered. It uses resolver.Get because GetScheme hides resolver errors.
-// The dynamic scheme still does not become the default.
+// unregistered. The dynamic scheme still does not become the default.
 func (p AuthSchemeProvider) UnregisteredDefaultAuthenticateScheme() string {
 	reporter, ok := p.inner.(interface {
 		UnregisteredDefaultAuthenticateScheme() string
@@ -101,14 +100,31 @@ func (p AuthSchemeProvider) UnregisteredDefaultAuthenticateScheme() string {
 	if !ok {
 		return ""
 	}
-	name := reporter.UnregisteredDefaultAuthenticateScheme()
-	if name == "" || !p.dynamicEnabled() {
-		return name
-	}
-	if _, found, err := p.resolver.Get(name); err != nil || found {
-		return ""
-	}
-	return name
+	return p.notDynamic(reporter.UnregisteredDefaultAuthenticateScheme())
+}
+
+// UnregisteredDefaultChallengeScheme is the challenge counterpart of
+// UnregisteredDefaultAuthenticateScheme.
+func (p AuthSchemeProvider) UnregisteredDefaultChallengeScheme() string {
+	return p.innerUnregistered(verbDefaultReporter.UnregisteredDefaultChallengeScheme)
+}
+
+// UnregisteredDefaultForbidScheme is the forbid counterpart of
+// UnregisteredDefaultAuthenticateScheme.
+func (p AuthSchemeProvider) UnregisteredDefaultForbidScheme() string {
+	return p.innerUnregistered(verbDefaultReporter.UnregisteredDefaultForbidScheme)
+}
+
+// UnregisteredDefaultSignInScheme is the sign-in counterpart of
+// UnregisteredDefaultAuthenticateScheme.
+func (p AuthSchemeProvider) UnregisteredDefaultSignInScheme() string {
+	return p.innerUnregistered(verbDefaultReporter.UnregisteredDefaultSignInScheme)
+}
+
+// UnregisteredDefaultSignOutScheme is the sign-out counterpart of
+// UnregisteredDefaultAuthenticateScheme.
+func (p AuthSchemeProvider) UnregisteredDefaultSignOutScheme() string {
+	return p.innerUnregistered(verbDefaultReporter.UnregisteredDefaultSignOutScheme)
 }
 
 func (p AuthSchemeProvider) GetDefaultChallengeScheme() *auth.Scheme {
@@ -168,6 +184,37 @@ func (p AuthSchemeProvider) innerDefault(pick func(auth.SchemeProvider) *auth.Sc
 		return nil
 	}
 	return pick(p.inner)
+}
+
+// verbDefaultReporter is the optional inner registry contract behind the
+// challenge, forbid, sign-in and sign-out unregistered default names.
+type verbDefaultReporter interface {
+	UnregisteredDefaultChallengeScheme() string
+	UnregisteredDefaultForbidScheme() string
+	UnregisteredDefaultSignInScheme() string
+	UnregisteredDefaultSignOutScheme() string
+}
+
+// innerUnregistered returns the unregistered default name the inner registry
+// reports, filtered by notDynamic; "" when the inner registry cannot report one.
+func (p AuthSchemeProvider) innerUnregistered(pick func(verbDefaultReporter) string) string {
+	reporter, ok := p.inner.(verbDefaultReporter)
+	if !ok {
+		return ""
+	}
+	return p.notDynamic(pick(reporter))
+}
+
+// notDynamic returns name unless a dynamic provider carries it or the dynamic
+// lookup fails. It uses resolver.Get because GetScheme hides resolver errors.
+func (p AuthSchemeProvider) notDynamic(name string) string {
+	if name == "" || !p.dynamicEnabled() {
+		return name
+	}
+	if _, found, err := p.resolver.Get(name); err != nil || found {
+		return ""
+	}
+	return name
 }
 
 // logDynamicError records a resolver failure; the provider degrades to the

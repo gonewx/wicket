@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/gonewx/wicket"
 	"github.com/gonewx/wicket/accessor"
 	"github.com/gonewx/wicket/auth"
 	"github.com/gonewx/wicket/claims"
@@ -1002,4 +1003,143 @@ func TestServiceEmptySchemeVerbsResolveToDefault(t *testing.T) {
 		require.NoError(t, service.Forbid(r, w, "", auth.NewProperties()))
 		require.Equal(t, verbCaptureHandler{}, *spy, "no handler may be invoked")
 	})
+}
+
+// allVerbsHandler records every invoked operation by name.
+type allVerbsHandler struct {
+	plainHandler
+	calls []string
+}
+
+func (h *allVerbsHandler) record(verb string) error {
+	h.calls = append(h.calls, verb)
+	return nil
+}
+func (h *allVerbsHandler) Challenge(*auth.Properties) error { return h.record("challenge") }
+func (h *allVerbsHandler) Forbid(*auth.Properties) error    { return h.record("forbid") }
+func (h *allVerbsHandler) SignIn(*claims.ClaimsPrincipal, *auth.Properties) error {
+	return h.record("sign-in")
+}
+func (h *allVerbsHandler) SignOut(*auth.Properties) error { return h.record("sign-out") }
+
+// TestServiceUnregisteredDefaultScheme verifies that an operation with an empty
+// scheme fails when its default is configured but not registered, and that the
+// other unresolved cases stay a no-op.
+func TestServiceUnregisteredDefaultScheme(t *testing.T) {
+	t.Parallel()
+
+	verbs := map[string]func(*Service, string) error{
+		"challenge": func(s *Service, scheme string) error {
+			return s.Challenge(httptest.NewRequest(http.MethodGet, "/", nil), httptest.NewRecorder(), scheme, nil)
+		},
+		"forbid": func(s *Service, scheme string) error {
+			return s.Forbid(httptest.NewRequest(http.MethodGet, "/", nil), httptest.NewRecorder(), scheme, nil)
+		},
+		"sign-in": func(s *Service, scheme string) error {
+			return s.SignIn(httptest.NewRequest(http.MethodGet, "/", nil), httptest.NewRecorder(), scheme, claims.NewClaimsPrincipal(), nil)
+		},
+		"sign-out": func(s *Service, scheme string) error {
+			return s.SignOut(httptest.NewRequest(http.MethodGet, "/", nil), httptest.NewRecorder(), scheme, nil)
+		},
+	}
+	all := []string{"challenge", "forbid", "sign-in", "sign-out"}
+	dedicated := func(name string) auth.Options {
+		return auth.Options{
+			DefaultChallengeScheme: name + "-challenge",
+			DefaultForbidScheme:    name + "-forbid",
+			DefaultSignInScheme:    name + "-sign-in",
+			DefaultSignOutScheme:   name + "-sign-out",
+		}
+	}
+	everyVerb := func(name string) map[string]string {
+		want := map[string]string{}
+		for _, verb := range all {
+			want[verb] = name
+		}
+		return want
+	}
+	withDefault := func(options auth.Options, name string) auth.Options {
+		options.DefaultScheme = name
+		return options
+	}
+
+	cases := map[string]struct {
+		options auth.Options
+		scheme  string
+		custom  bool
+		// wantErr maps a verb to the scheme name its error must carry.
+		wantErr map[string]string
+		// wantCalled lists the verbs that must reach the handler.
+		wantCalled []string
+	}{
+		"dedicated defaults": {
+			options: dedicated("nope"),
+			wantErr: map[string]string{
+				"challenge": "nope-challenge", "forbid": "nope-forbid",
+				"sign-in": "nope-sign-in", "sign-out": "nope-sign-out",
+			},
+		},
+		"dedicated defaults win over a registered DefaultScheme": {
+			options: withDefault(dedicated("nope"), "known"),
+			wantErr: map[string]string{
+				"challenge": "nope-challenge", "forbid": "nope-forbid",
+				"sign-in": "nope-sign-in", "sign-out": "nope-sign-out",
+			},
+		},
+		"only DefaultScheme": {options: auth.Options{DefaultScheme: "nope"}, wantErr: everyVerb("nope")},
+		"forbid falls back to challenge": {
+			options: auth.Options{DefaultChallengeScheme: "nope"},
+			wantErr: map[string]string{"challenge": "nope", "forbid": "nope"},
+		},
+		"sign-out falls back to sign-in": {
+			options: auth.Options{DefaultSignInScheme: "nope"},
+			wantErr: map[string]string{"sign-in": "nope", "sign-out": "nope"},
+		},
+		"registered dedicated defaults override": {
+			options: auth.Options{
+				DefaultScheme:          "nope",
+				DefaultChallengeScheme: "known", DefaultForbidScheme: "known",
+				DefaultSignInScheme: "known", DefaultSignOutScheme: "known",
+			},
+			wantCalled: all,
+		},
+		"authenticate default does not count": {options: auth.Options{DefaultAuthenticateScheme: "nope"}},
+		"not configured":                      {},
+		"explicit unregistered name":          {options: withDefault(dedicated("nope"), "nope"), scheme: "nope"},
+		"custom provider":                     {options: withDefault(dedicated("nope"), "nope"), custom: true},
+	}
+	for name, tc := range cases {
+		for _, verb := range all {
+			t.Run(name+"/"+verb, func(t *testing.T) {
+				t.Parallel()
+
+				options := tc.options
+				registry := NewSchemeProvider(&options)
+				require.NoError(t, registry.AddScheme(auth.NewScheme("known", "handler")))
+				var schemes auth.SchemeProvider = registry
+				if tc.custom {
+					schemes = plainSchemeProvider{registry}
+				}
+				spy := &allVerbsHandler{}
+				provider := newKeyedProvider()
+				provider.factories["known"] = func() auth.Handler { return spy }
+				err := verbs[verb](NewService(schemes, NewHandlerProvider(schemes, provider)), tc.scheme)
+
+				if want := tc.wantErr[verb]; want != "" {
+					require.ErrorIs(t, err, wicket.InvalidOperationException)
+					require.ErrorContains(t, err, `"`+want+`"`)
+					require.ErrorContains(t, err, "default "+verb+" scheme")
+				} else {
+					require.NoError(t, err)
+				}
+				var wantCalls []string
+				for _, called := range tc.wantCalled {
+					if called == verb {
+						wantCalls = []string{verb}
+					}
+				}
+				require.Equal(t, wantCalls, spy.calls)
+			})
+		}
+	}
 }

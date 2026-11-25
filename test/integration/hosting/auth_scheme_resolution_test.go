@@ -18,6 +18,7 @@ import (
 	"github.com/gonewx/wicket"
 	"github.com/gonewx/wicket/auth"
 	authcore "github.com/gonewx/wicket/auth/core"
+	"github.com/gonewx/wicket/claims"
 	"github.com/gonewx/wicket/hosting"
 	"github.com/stretchr/testify/require"
 )
@@ -202,6 +203,45 @@ func TestMiddlewareUnregisteredDefaultWarnsThroughRoot(t *testing.T) {
 				` error="configured default authentication scheme is not registered"`
 			require.Equal(t, tc.want, strings.Count(logs, warning), "log: %s", logs)
 			require.Equal(t, tc.want, strings.Count(logs, "configured default authentication scheme is not registered"), "log: %s", logs)
+		})
+	}
+}
+
+// TestServiceUnregisteredDefaultErrorsThroughRoot verifies that the
+// auth.Service assembled by the container returns the unregistered-default
+// error of every operation called with an empty scheme.
+func TestServiceUnregisteredDefaultErrorsThroughRoot(t *testing.T) {
+	t.Parallel()
+
+	cases := map[string]func(auth.Service, *http.Request, http.ResponseWriter) error{
+		"challenge": func(s auth.Service, r *http.Request, w http.ResponseWriter) error {
+			return s.Challenge(r, w, "", auth.NewProperties())
+		},
+		"forbid": func(s auth.Service, r *http.Request, w http.ResponseWriter) error {
+			return s.Forbid(r, w, "", auth.NewProperties())
+		},
+		"sign-in": func(s auth.Service, r *http.Request, w http.ResponseWriter) error {
+			return s.SignIn(r, w, "", claims.NewClaimsPrincipal(), auth.NewProperties())
+		},
+		"sign-out": func(s auth.Service, r *http.Request, w http.ResponseWriter) error {
+			return s.SignOut(r, w, "", auth.NewProperties())
+		},
+	}
+	for verb, run := range cases {
+		t.Run(verb, func(t *testing.T) {
+			t.Parallel()
+
+			root := newAuthRoot(t)
+			scope := root.CreateScope()
+			defer scope.Close()
+			service := godi.GetRequired[auth.Service](scope)
+
+			request := httptest.NewRequest(http.MethodGet, "/", nil)
+			request = request.WithContext(hosting.ContextWithScope(request.Context(), scope))
+			err := run(service, request, httptest.NewRecorder())
+
+			require.ErrorIs(t, err, wicket.InvalidOperationException)
+			require.ErrorContains(t, err, `default `+verb+` scheme "`+wicket.DefaultCookieAuthenticationScheme+`"`)
 		})
 	}
 }
