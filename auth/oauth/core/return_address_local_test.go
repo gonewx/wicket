@@ -17,12 +17,14 @@ import (
 
 // TestOAuthDefaultReturnAddressIsLocal drives a challenge and its callback
 // through to the redirect after login: a default return address that is
-// neither empty nor local is replaced by "/" (DW-577).
+// neither empty nor local is replaced by "/" (DW-577), and so is one with a raw
+// backslash in its path (DW-580).
 func TestOAuthDefaultReturnAddressIsLocal(t *testing.T) {
 	t.Parallel()
 
 	type featureValues struct{ pathBase, path string }
 	external := "//other.example/x"
+	externalBackslash := `/./\other.example/x`
 	empty, blank := "", "  "
 
 	cases := map[string]struct {
@@ -43,6 +45,20 @@ func TestOAuthDefaultReturnAddressIsLocal(t *testing.T) {
 		"feature absolute URL":            {target: "/other", feature: &featureValues{"", "https://evil.example/x"}, want: "/"},
 		"feature without leading slash":   {target: "/other", feature: &featureValues{"", "plain"}, want: "/"},
 		"feature control character":       {target: "/other", feature: &featureValues{"", "/\t/evil.example/x"}, want: "/"},
+		// http.Redirect removes dot segments, which would leave "/\evil.example".
+		"feature dot segment backslash":            {target: "/other", feature: &featureValues{"", `/./\evil.example/x`}, want: "/"},
+		"feature dot segment backslash and query":  {target: "/other?a=1", feature: &featureValues{"", `/./\evil.example/x`}, want: "/"},
+		"feature dot segment backslash after base": {target: "/other", feature: &featureValues{"/app", `/../\evil.example`}, want: "/"},
+		"feature dot segment backslash in base":    {target: "/other", feature: &featureValues{`/./\evil.example`, "/x"}, want: "/"},
+		"feature inner backslash":                  {target: "/other", feature: &featureValues{"", `/a\b`}, want: "/"},
+		"feature backslash after dot base":         {target: "/other", feature: &featureValues{"/.", `/\evil.example`}, want: "/"},
+		"feature path with query and backslash":    {target: "/other", feature: &featureValues{"", `/a?x=\y`}, want: `/a?x=\y`},
+		// Without a feature the path is escaped.
+		"dot segment backslash":          {target: `/./\evil.example/x`, want: "/./%5Cevil.example/x", wantLocation: "/%5Cevil.example/x"},
+		"backslash in query":             {target: `/a?x=\y`, want: `/a?x=\y`},
+		"feature and backslash in query": {target: `/other?x=\y`, feature: &featureValues{"/app", "/plain"}, want: `/app/plain?x=\y`},
+		"encoded backslash":              {target: "/a%5Cb", want: "/a%5Cb"},
+		"feature encoded backslash":      {target: "/other", feature: &featureValues{"", "/a%5Cb"}, want: "/a%5Cb"},
 		// An empty ReturnUri is redirected to "/" by RemoteHandler.
 		"feature empty":           {target: "/other", feature: &featureValues{}, want: "", wantLocation: "/"},
 		"feature empty and query": {target: "/other?x=1", feature: &featureValues{}, want: "/"},
@@ -53,6 +69,9 @@ func TestOAuthDefaultReturnAddressIsLocal(t *testing.T) {
 		"empty RedirectUri":       {target: "//evil.example/x", redirectUri: &empty, want: "/"},
 		"blank RedirectUri":       {target: "//evil.example/x", redirectUri: &blank, want: "/"},
 		"RedirectUri set":         {target: "/other", redirectUri: &external, want: external},
+		"RedirectUri set, backslash": {
+			target: "/other", redirectUri: &externalBackslash, want: externalBackslash, wantLocation: `/\other.example/x`,
+		},
 		"RedirectUri set, double slash path": {
 			target: "//evil.example/x", redirectUri: &external, want: external,
 		},
