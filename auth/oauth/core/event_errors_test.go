@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gonewx/wicket"
 	"github.com/gonewx/wicket/auth"
 	authcore "github.com/gonewx/wicket/auth/core"
 	authevents "github.com/gonewx/wicket/auth/core/events"
@@ -90,6 +91,103 @@ func TestOAuthAccessDeniedEventError(t *testing.T) {
 	require.NotContains(t, err.Error(), "Invalid return state")
 	require.Zero(t, remoteFailureCalls.Load(), "RemoteFailure must not be raised")
 	require.Empty(t, response.Header().Get("Location"), "no redirect is written")
+}
+
+// TestOAuthAccessDeniedNilInnerResult drives an access_denied callback whose
+// AccessDenied event sets a result with a nil embedded Result (DW-553): an
+// empty one fails the leg through RemoteFailure, bare Handled and Skipped keep
+// their meaning, and a written response stays final.
+func TestOAuthAccessDeniedNilInnerResult(t *testing.T) {
+	t.Parallel()
+
+	cases := map[string]struct {
+		result       auth.HandleRequestResult
+		write        bool
+		wantHandled  bool
+		wantInvalid  bool
+		wantFailures int32
+	}{
+		"empty":            {wantInvalid: true, wantFailures: 1},
+		"empty, written":   {write: true, wantHandled: true},
+		"handled":          {result: auth.HandleRequestResult{Handled: true}, wantHandled: true},
+		"skipped":          {result: auth.HandleRequestResult{Skipped: true}},
+		"skipped, written": {result: auth.HandleRequestResult{Skipped: true}, write: true, wantHandled: true},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			props := auth.NewProperties()
+			props.Items[authcore.CorrelationProperty] = "cid"
+			var failures atomic.Int32
+			events := oauthcore.NewEvents[*oauthcore.Options]()
+			events.OnAccessDenied = func(ctx *authevents.AccessDeniedContext[*oauthcore.Options]) error {
+				if tc.write {
+					http.Error(ctx.Response, "denied", http.StatusForbidden)
+				}
+				result := tc.result
+				ctx.Result = &result
+				return nil
+			}
+			events.OnRemoteFailure = func(*authevents.RemoteFailureContext[*oauthcore.Options]) error {
+				failures.Add(1)
+				return nil
+			}
+
+			request := httptest.NewRequest(http.MethodGet, "http://example.com/signin-oauth?error=access_denied&state=state-token", nil)
+			response := httptest.NewRecorder()
+			h := newEventErrorsOAuthHandler(t, events, props, request, response)
+			h.Options.SetAccessDeniedPath("/account/denied")
+			request.AddCookie(&http.Cookie{Name: h.Options.CorrelationCookie().Name() + "cid", Value: authcore.CorrelationMarker})
+
+			handled, err := h.HandleRequest()
+
+			require.Equal(t, tc.wantHandled, handled, "handled")
+			require.Equal(t, tc.wantFailures, failures.Load(), "RemoteFailure calls")
+			require.Empty(t, response.Header().Get("Location"), "no redirect is written")
+			if tc.write {
+				require.Equal(t, http.StatusForbidden, response.Code)
+				require.Equal(t, "denied\n", response.Body.String())
+			}
+			if !tc.wantInvalid {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorIs(t, err, wicket.InvalidOperationException)
+			require.Contains(t, err.Error(), "Invalid return state")
+		})
+	}
+}
+
+// TestOAuthAccessDeniedWithoutResult verifies that an access_denied callback
+// whose AccessDenied event sets no result, without an AccessDeniedPath, fails
+// through RemoteFailure instead of falling through downstream.
+func TestOAuthAccessDeniedWithoutResult(t *testing.T) {
+	t.Parallel()
+
+	props := auth.NewProperties()
+	props.Items[authcore.CorrelationProperty] = "cid"
+	var failures atomic.Int32
+	var gotProperties *auth.Properties
+	events := oauthcore.NewEvents[*oauthcore.Options]()
+	events.OnRemoteFailure = func(ctx *authevents.RemoteFailureContext[*oauthcore.Options]) error {
+		failures.Add(1)
+		gotProperties = ctx.Properties
+		return nil
+	}
+
+	request := httptest.NewRequest(http.MethodGet, "http://example.com/signin-oauth?error=access_denied&state=state-token", nil)
+	response := httptest.NewRecorder()
+	h := newEventErrorsOAuthHandler(t, events, props, request, response)
+	h.Options.SetAccessDeniedPath("")
+	request.AddCookie(&http.Cookie{Name: h.Options.CorrelationCookie().Name() + "cid", Value: authcore.CorrelationMarker})
+
+	handled, err := h.HandleRequest()
+
+	require.False(t, handled)
+	require.ErrorContains(t, err, "Access was denied by the resource owner or by the remote server")
+	require.Equal(t, int32(1), failures.Load(), "RemoteFailure calls")
+	require.Same(t, props, gotProperties, "RemoteFailure gets the callback properties")
 }
 
 // TestOAuthRedirectToAuthorizationEndpointEventError verifies that a

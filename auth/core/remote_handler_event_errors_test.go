@@ -57,7 +57,7 @@ func (o accessDeniedOverride) HandleRemoteAuthenticate() (*auth.HandleRequestRes
 	if err != nil {
 		return nil, err
 	}
-	if !result.None {
+	if result.Result == nil || !result.None {
 		return result, nil
 	}
 	return auth.HandleRequestFail(errAccessDenied, props), nil
@@ -91,6 +91,7 @@ type eventErrorsCase struct {
 	wantErrIs        error  // nil => HandleRequest returns no error
 	wantOriginalErr  bool   // the error also carries the original remote failure ("access was denied")
 	wantErrText      string // substring of the returned error
+	wantInvalidState bool   // the error is the "Invalid return state" failure; false => it must not be
 	wantStatus       int
 	wantLocation     string // empty => no Location header
 	wantBody         string // exact client body; empty => not checked
@@ -434,6 +435,130 @@ func TestRemoteEventErrors(t *testing.T) {
 			wantHandled: true, wantStatus: http.StatusFound, wantLocation: "/custom",
 			wantWarn: "The AccessDenied event wrote a response without marking the result Handled",
 		},
+		"RemoteFailure failure result without a response": {
+			accessDenied: true,
+			onRemoteFailure: func(ctx *authevents.RemoteFailureContext[*RemoteOptions]) error {
+				ctx.Result = auth.HandleRequestFail(errEvent, nil)
+				return nil
+			},
+			wantHandled: false, wantErrIs: errEvent, wantErrText: "An error was returned from the RemoteFailure event",
+			wantStatus: http.StatusInternalServerError, wantBody: "External login failed.\n", wantFailureCalls: 1,
+		},
+		"AccessDenied response with a failure result": {
+			accessDenied: true, accessDeniedPath: "/account/denied",
+			onAccessDenied: func(ctx *authevents.AccessDeniedContext[*RemoteOptions]) error {
+				http.Error(ctx.Response, "account is disabled", http.StatusForbidden)
+				ctx.Result = auth.HandleRequestFail(errEvent, nil)
+				return nil
+			},
+			wantHandled: true, wantStatus: http.StatusForbidden, wantBody: "account is disabled\n",
+			wantWarn:        "The AccessDenied event wrote a response without marking the result Handled",
+			wantWarnFailure: errEvent,
+		},
+		"RemoteFailure empty result without a response": {
+			accessDenied: true,
+			onRemoteFailure: func(ctx *authevents.RemoteFailureContext[*RemoteOptions]) error {
+				ctx.Result = &auth.HandleRequestResult{}
+				return nil
+			},
+			wantHandled: false, wantErrIs: errAccessDenied, wantErrText: "An error was encountered while handling the remote login",
+			wantStatus: http.StatusInternalServerError, wantBody: "External login failed.\n", wantFailureCalls: 1,
+		},
+		"RemoteFailure empty result that clears the failure": {
+			accessDenied: true,
+			onRemoteFailure: func(ctx *authevents.RemoteFailureContext[*RemoteOptions]) error {
+				ctx.Failure = nil
+				ctx.Result = &auth.HandleRequestResult{}
+				return nil
+			},
+			wantHandled: false, wantErrIs: wicket.InvalidOperationException, wantOriginalErr: true, wantErrText: "No authentication ticket is available",
+			wantStatus: http.StatusInternalServerError, wantBody: "External login failed.\n", wantFailureCalls: 1,
+		},
+		"RemoteFailure response with an empty result": {
+			accessDenied: true,
+			onRemoteFailure: func(ctx *authevents.RemoteFailureContext[*RemoteOptions]) error {
+				http.Error(ctx.Response, "account is disabled", http.StatusForbidden)
+				ctx.Result = &auth.HandleRequestResult{}
+				return nil
+			},
+			wantHandled: true, wantErrIs: errAccessDenied,
+			wantStatus: http.StatusForbidden, wantBody: "account is disabled\n", wantFailureCalls: 1,
+			wantWarn: "The RemoteFailure event wrote a response without marking the result Handled",
+		},
+		"RemoteFailure response with a bare Skipped result": {
+			accessDenied: true,
+			onRemoteFailure: func(ctx *authevents.RemoteFailureContext[*RemoteOptions]) error {
+				http.Error(ctx.Response, "account is disabled", http.StatusForbidden)
+				ctx.Result = &auth.HandleRequestResult{Skipped: true}
+				return nil
+			},
+			wantHandled: true, wantErrIs: errAccessDenied,
+			wantStatus: http.StatusForbidden, wantBody: "account is disabled\n", wantFailureCalls: 1,
+			wantWarn: "The RemoteFailure event wrote a response without marking the result Handled",
+		},
+		"RemoteFailure bare Handled result": {
+			accessDenied: true,
+			onRemoteFailure: func(ctx *authevents.RemoteFailureContext[*RemoteOptions]) error {
+				http.Error(ctx.Response, "account is disabled", http.StatusForbidden)
+				ctx.Result = &auth.HandleRequestResult{Handled: true}
+				return nil
+			},
+			wantHandled: true, wantStatus: http.StatusForbidden, wantBody: "account is disabled\n", wantFailureCalls: 1,
+		},
+		"RemoteFailure bare Skipped result without a response": {
+			accessDenied: true,
+			onRemoteFailure: func(ctx *authevents.RemoteFailureContext[*RemoteOptions]) error {
+				ctx.Result = &auth.HandleRequestResult{Skipped: true}
+				return nil
+			},
+			wantHandled: false, wantStatus: http.StatusAccepted, wantNext: true, wantFailureCalls: 1,
+		},
+		"AccessDenied empty result without a response": {
+			accessDenied: true, accessDeniedPath: "/account/denied",
+			onAccessDenied: func(ctx *authevents.AccessDeniedContext[*RemoteOptions]) error {
+				ctx.Result = &auth.HandleRequestResult{}
+				return nil
+			},
+			wantHandled: false, wantErrIs: wicket.InvalidOperationException, wantInvalidState: true,
+			wantStatus: http.StatusInternalServerError, wantBody: "External login failed.\n", wantFailureCalls: 1,
+		},
+		"AccessDenied response with an empty result": {
+			accessDenied: true, accessDeniedPath: "/account/denied",
+			onAccessDenied: func(ctx *authevents.AccessDeniedContext[*RemoteOptions]) error {
+				http.Error(ctx.Response, "account is disabled", http.StatusForbidden)
+				ctx.Result = &auth.HandleRequestResult{}
+				return nil
+			},
+			wantHandled: true, wantStatus: http.StatusForbidden, wantBody: "account is disabled\n",
+			wantWarn: "The AccessDenied event wrote a response without marking the result Handled",
+		},
+		"AccessDenied response with a bare Skipped result": {
+			accessDenied: true, accessDeniedPath: "/account/denied",
+			onAccessDenied: func(ctx *authevents.AccessDeniedContext[*RemoteOptions]) error {
+				http.Error(ctx.Response, "account is disabled", http.StatusForbidden)
+				ctx.Result = &auth.HandleRequestResult{Skipped: true}
+				return nil
+			},
+			wantHandled: true, wantStatus: http.StatusForbidden, wantBody: "account is disabled\n",
+			wantWarn: "The AccessDenied event wrote a response without marking the result Handled",
+		},
+		"AccessDenied bare Handled result": {
+			accessDenied: true, accessDeniedPath: "/account/denied",
+			onAccessDenied: func(ctx *authevents.AccessDeniedContext[*RemoteOptions]) error {
+				http.Error(ctx.Response, "account is disabled", http.StatusForbidden)
+				ctx.Result = &auth.HandleRequestResult{Handled: true}
+				return nil
+			},
+			wantHandled: true, wantStatus: http.StatusForbidden, wantBody: "account is disabled\n",
+		},
+		"AccessDenied bare Skipped result without a response": {
+			accessDenied: true, accessDeniedPath: "/account/denied",
+			onAccessDenied: func(ctx *authevents.AccessDeniedContext[*RemoteOptions]) error {
+				ctx.Result = &auth.HandleRequestResult{Skipped: true}
+				return nil
+			},
+			wantHandled: false, wantStatus: http.StatusAccepted, wantNext: true,
+		},
 		"AccessDenied default redirects to AccessDeniedPath": {
 			accessDenied: true, accessDeniedPath: "/account/denied",
 			wantHandled: true, wantStatus: http.StatusFound,
@@ -543,7 +668,11 @@ func TestRemoteEventErrors(t *testing.T) {
 				if tc.wantOriginalErr {
 					require.ErrorIs(t, err, errAccessDenied, "the original remote failure stays in the chain")
 				}
-				require.NotContains(t, err.Error(), "Invalid return state", "event error must not be wrapped as an invalid return state")
+				if tc.wantInvalidState {
+					require.Contains(t, err.Error(), "Invalid return state")
+				} else {
+					require.NotContains(t, err.Error(), "Invalid return state", "event error must not be wrapped as an invalid return state")
+				}
 				if tc.wantErrText != "" {
 					require.Contains(t, err.Error(), tc.wantErrText)
 				}

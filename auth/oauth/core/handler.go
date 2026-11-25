@@ -185,7 +185,9 @@ func (h *Handler[T]) HandleRemoteAuthenticate() (*auth.HandleRequestResult, erro
 			if err != nil {
 				return nil, err
 			}
-			if !result.None {
+			// An event-built result may leave the embedded Result nil; HandleRequest
+			// judges it.
+			if result.Result == nil || !result.None {
 				return result, nil
 			}
 
