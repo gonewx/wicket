@@ -376,7 +376,8 @@ func (h *Handler[T]) CreateTicket(identity *claimspkg.ClaimsIdentity, properties
 // returnPath returns the path of the default return address after login, in
 // percent-encoded form: the feature's OriginalPath, as it is, when a feature is
 // set, otherwise the escaped request path. OriginalPath itself is not used as
-// it returns the decoded path without a feature.
+// it returns the decoded path without a feature. The result may be non-local
+// (such as "//host/x"); HandleChallenge checks the complete address.
 func (h *Handler[T]) returnPath() string {
 	if feature := authcore.FeatureFrom(h.Request().Context()); feature != nil {
 		return feature.OriginalPath()
@@ -389,6 +390,11 @@ func (h *Handler[T]) HandleChallenge(properties *auth.Properties) error {
 		redirectUri := h.OriginalPathBase() + h.returnPath()
 		if rawQuery := h.Request().URL.RawQuery; rawQuery != "" {
 			redirectUri += "?" + rawQuery
+		}
+		// A non-local address, such as the protocol-relative "//host/x", would
+		// make the redirect after login leave the site.
+		if redirectUri != "" && !utils.IsLocalUrl(redirectUri) {
+			redirectUri = "/"
 		}
 		properties.SetRedirectUri(&redirectUri)
 	}

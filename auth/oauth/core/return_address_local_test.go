@@ -1,0 +1,100 @@
+// Copyright 2026 Decker.
+// Licensed under the Apache License, Version 2.0.
+
+package core_test
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/gonewx/wicket/auth"
+	authcore "github.com/gonewx/wicket/auth/core"
+	"github.com/gonewx/wicket/hosting"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// TestOAuthDefaultReturnAddressIsLocal drives a challenge and its callback
+// through to the redirect after login: a default return address that is
+// neither empty nor local is replaced by "/" (DW-577).
+func TestOAuthDefaultReturnAddressIsLocal(t *testing.T) {
+	t.Parallel()
+
+	type featureValues struct{ pathBase, path string }
+	external := "//other.example/x"
+	empty, blank := "", "  "
+
+	cases := map[string]struct {
+		target       string // request target as sent by the browser
+		feature      *featureValues
+		redirectUri  *string
+		want         string // return address stored by the challenge
+		wantLocation string // Location after login, want when empty
+	}{
+		"double slash":                   {target: "//evil.example/x", want: "/"},
+		"double slash and query":         {target: "//evil.example/x?a=1", want: "/"},
+		"feature double slash":           {target: "/other", feature: &featureValues{"", "//evil.example/x"}, want: "/"},
+		"feature double slash and query": {target: "/other?a=1", feature: &featureValues{"", "//evil.example/x"}, want: "/"},
+		"feature slash backslash":        {target: "/other", feature: &featureValues{"", `/\evil.example/x`}, want: "/"},
+		// http.Redirect collapses the slashes of a same-origin path.
+		"feature double slash after base": {target: "/other", feature: &featureValues{"/app", "//evil.example/x"}, want: "/app//evil.example/x", wantLocation: "/app/evil.example/x"},
+		"feature non-local base":          {target: "/other", feature: &featureValues{"//evil.example", "/x"}, want: "/"},
+		"feature absolute URL":            {target: "/other", feature: &featureValues{"", "https://evil.example/x"}, want: "/"},
+		"feature without leading slash":   {target: "/other", feature: &featureValues{"", "plain"}, want: "/"},
+		"feature control character":       {target: "/other", feature: &featureValues{"", "/\t/evil.example/x"}, want: "/"},
+		// An empty ReturnUri is redirected to "/" by RemoteHandler.
+		"feature empty":           {target: "/other", feature: &featureValues{}, want: "", wantLocation: "/"},
+		"feature empty and query": {target: "/other?x=1", feature: &featureValues{}, want: "/"},
+		"plain path and query":    {target: "/a%3Fb?x=1", want: "/a%3Fb?x=1"},
+		"URL in query":            {target: "/a?next=https://other.example//x", want: "/a?next=https://other.example//x"},
+		"feature base and path":   {target: "/other?x=1", feature: &featureValues{"/app", "/plain"}, want: "/app/plain?x=1"},
+		"feature base is slash":   {target: "/other?x=1", feature: &featureValues{"/", "/plain"}, want: "/"},
+		"empty RedirectUri":       {target: "//evil.example/x", redirectUri: &empty, want: "/"},
+		"blank RedirectUri":       {target: "//evil.example/x", redirectUri: &blank, want: "/"},
+		"RedirectUri set":         {target: "/other", redirectUri: &external, want: external},
+		"RedirectUri set, double slash path": {
+			target: "//evil.example/x", redirectUri: &external, want: external,
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			challengeRequest := httptest.NewRequest(http.MethodGet, "https://example.com"+tc.target, nil)
+			if tc.feature != nil {
+				feature := authcore.NewFeature()
+				feature.SetOriginalPathBase(tc.feature.pathBase)
+				feature.SetOriginalPath(tc.feature.path)
+				challengeRequest = challengeRequest.WithContext(authcore.ContextWithFeature(challengeRequest.Context(), feature))
+			}
+			props := auth.NewProperties()
+			if tc.redirectUri != nil {
+				props.SetRedirectUri(tc.redirectUri)
+			}
+			challenge, challengeResponse := newReturnAddressHandler(t, props, challengeRequest)
+			require.NoError(t, challenge.HandleChallenge(props))
+			require.NotNil(t, props.RedirectUri())
+			assert.Equal(t, tc.want, *props.RedirectUri())
+			cookies := challengeResponse.Result().Cookies()
+			require.Len(t, cookies, 1)
+
+			request := httptest.NewRequest(http.MethodGet, "https://example.com/signin-oauth?code=auth-code&state=state-token", nil)
+			request = request.WithContext(hosting.ContextWithScope(request.Context(), signInScope{
+				authOptionsScope{opts: fixedAuthOptions{value: auth.NewOptions()}},
+			}))
+			request.AddCookie(&http.Cookie{Name: cookies[0].Name, Value: cookies[0].Value})
+			callback, response := newReturnAddressHandler(t, props, request)
+			handled, err := callback.HandleRequest()
+			require.NoError(t, err)
+			require.True(t, handled)
+
+			wantLocation := tc.wantLocation
+			if wantLocation == "" {
+				wantLocation = tc.want
+			}
+			assert.Equal(t, http.StatusFound, response.Code)
+			assert.Equal(t, wantLocation, response.Header().Get("Location"))
+		})
+	}
+}
