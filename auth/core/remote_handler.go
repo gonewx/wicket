@@ -207,6 +207,13 @@ func (h *RemoteHandler[T]) HandleRequest() (bool, error) {
 		return false, fmt.Errorf("No authentication ticket is available. %w", wicket.InvalidOperationException)
 	}
 
+	// A host-built ticket may leave Properties nil; default them as
+	// auth.NewTicket does, so the event, the marker and the sign-in share one
+	// instance.
+	if ticket.Properties == nil {
+		ticket.Properties = auth.NewProperties()
+	}
+
 	// We have a ticket if we get here. As for RemoteFailure, only the writer
 	// handed to the event is tracked; the sign-in and redirect below write to
 	// h.Response() directly. A response the remote authenticate step already

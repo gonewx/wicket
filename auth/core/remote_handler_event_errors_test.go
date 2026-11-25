@@ -124,6 +124,16 @@ func (nilItemsOverride) HandleRemoteAuthenticate() (*auth.HandleRequestResult, e
 
 func (nilItemsOverride) CreateEvents() any { return NewRemoteEvents[*RemoteOptions]() }
 
+// nilPropertiesOverride is an auth.RemoteHandlerOverride whose remote
+// authenticate step succeeds with a ticket literal whose Properties are nil.
+type nilPropertiesOverride struct{}
+
+func (nilPropertiesOverride) HandleRemoteAuthenticate() (*auth.HandleRequestResult, error) {
+	return auth.HandleRequestSuccess(&auth.Ticket{Scheme: "ext", Principal: claims.NewClaimsPrincipal()}), nil
+}
+
+func (nilPropertiesOverride) CreateEvents() any { return NewRemoteEvents[*RemoteOptions]() }
+
 // eventErrorsHandler is the remote handler under test, with a white-box
 // Initialize so the middleware drives the real HandleRequest.
 type eventErrorsHandler struct {
@@ -142,6 +152,7 @@ type eventErrorsCase struct {
 	accessDenied     bool // drive the access_denied branch instead of a successful ticket
 	nilPrincipal     bool // the remote step's successful ticket carries a nil principal
 	nilItems         bool // the remote step's successful ticket carries properties with nil Items
+	nilProperties    bool // the remote step's successful ticket carries nil properties
 	accessDeniedPath string
 	failurePath      string // the middleware's external failure path
 	onRemoteFailure  func(*authevents.RemoteFailureContext[*RemoteOptions]) error
@@ -213,6 +224,8 @@ func buildEventErrorsHandler(tc eventErrorsCase, logger *slog.Logger, failureCal
 		h.remoteOverride = nilPrincipalOverride{}
 	} else if tc.nilItems {
 		h.remoteOverride = nilItemsOverride{}
+	} else if tc.nilProperties {
+		h.remoteOverride = nilPropertiesOverride{}
 	} else {
 		h.remoteOverride = successOverride{returnUri: "/home"}
 	}
@@ -684,6 +697,15 @@ func TestRemoteEventErrors(t *testing.T) {
 			wantStatus: http.StatusInternalServerError, wantBody: "External login failed.\n",
 		},
 		"TicketReceived nil properties without a result": {
+			onTicketReceived: func(ctx *authevents.TicketReceivedContext[*RemoteOptions]) error {
+				ctx.Properties = nil
+				return nil
+			},
+			wantHandled: false, wantErrIs: wicket.InvalidOperationException, wantErrText: errTextNilProperties,
+			wantStatus: http.StatusInternalServerError, wantBody: "External login failed.\n",
+		},
+		"TicketReceived nil properties after a ticket with nil properties": {
+			nilProperties: true,
 			onTicketReceived: func(ctx *authevents.TicketReceivedContext[*RemoteOptions]) error {
 				ctx.Properties = nil
 				return nil
@@ -1318,18 +1340,22 @@ func TestRemoteHandlerMarksPropertiesSignedInWith(t *testing.T) {
 
 // TestRemoteHandlerMarksPropertiesBeforeTicketReceived covers the marker written
 // before the TicketReceived event: the event sees it on the ticket's own
-// properties, whether or not the remote step left their Items nil, and the
-// identity signed in authenticates with the remote scheme in a second request.
+// properties, whether or not the remote step left them or their Items nil, and
+// the identity signed in authenticates with the remote scheme in a second
+// request.
 func TestRemoteHandlerMarksPropertiesBeforeTicketReceived(t *testing.T) {
 	t.Parallel()
 
 	cases := map[string]struct {
-		nilItems     bool
-		wantLocation string
+		nilItems      bool
+		nilProperties bool
+		wantLocation  string
 	}{
 		// nil Items cannot carry a redirect URI, so the redirect falls back to the default "/".
-		"nil Items":     {nilItems: true, wantLocation: "/"},
-		"non-nil Items": {wantLocation: "/home"},
+		"nil Items": {nilItems: true, wantLocation: "/"},
+		// Nor can nil properties, which are defaulted before the event.
+		"nil Properties": {nilProperties: true, wantLocation: "/"},
+		"non-nil Items":  {wantLocation: "/home"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -1341,7 +1367,8 @@ func TestRemoteHandlerMarksPropertiesBeforeTicketReceived(t *testing.T) {
 			var seen *auth.Properties       // the instance in the event's context
 			var seenItems map[string]string // its Items, copied during the event
 			row := eventErrorsCase{
-				nilItems: tc.nilItems,
+				nilItems:      tc.nilItems,
+				nilProperties: tc.nilProperties,
 				onTicketReceived: func(ctx *authevents.TicketReceivedContext[*RemoteOptions]) error {
 					seen, seenItems = ctx.Properties, maps.Clone(ctx.Properties.Items)
 					return nil
@@ -1375,7 +1402,12 @@ func TestRemoteHandlerMarksPropertiesBeforeTicketReceived(t *testing.T) {
 			require.NoError(t, err)
 			require.True(t, handled)
 			require.Zero(t, failureCalls.Load(), "RemoteFailure calls")
-			require.Same(t, issued.Load().properties, seen, "properties in the event")
+			if tc.nilProperties {
+				require.Nil(t, issued.Load().properties, "properties the remote step yields")
+				require.NotNil(t, seen, "properties in the event")
+			} else {
+				require.Same(t, issued.Load().properties, seen, "properties in the event")
+			}
 			require.Equal(t, wantItems, seenItems, "Items in the event")
 			call := stored.Load()
 			require.NotNil(t, call, "SignIn is called")
