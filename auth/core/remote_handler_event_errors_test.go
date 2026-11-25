@@ -31,6 +31,9 @@ import (
 type signInCall struct {
 	principal  *claims.ClaimsPrincipal
 	properties *auth.Properties
+	// left is, for an issued identity, the properties the TicketReceived event
+	// left in its context; for a stored one, the instance SignIn received.
+	left *auth.Properties
 }
 
 // signInRecorder is an auth.Service test double recording SignIn calls; SignIn
@@ -145,7 +148,7 @@ type eventErrorsCase struct {
 	wantNext         bool   // the downstream handler runs (and answers 202)
 	wantSignIns      int32
 	wantPrincipal    *claims.ClaimsPrincipal // the instance signed in; nil => the remote step's
-	wantProperties   *auth.Properties        // the instance signed in with; nil => the remote step's
+	wantReplaced     bool                    // signs in with the instance the event left, not the remote step's
 	wantFailureCalls int32
 	wantWarn         string // substring of a handler WARN line; empty => none from the handler
 	wantWarnFailure  error  // error carried by that line's failure attribute; nil => no attribute
@@ -161,23 +164,25 @@ func (tc eventErrorsCase) requireSignIns(t *testing.T, recorder *signInRecorder,
 		return
 	}
 	require.NotNil(t, issued, "the remote step yields a ticket")
-	wantPrincipal, wantProperties := tc.wantPrincipal, tc.wantProperties
+	wantPrincipal, wantProperties := tc.wantPrincipal, issued.properties
 	if wantPrincipal == nil {
 		wantPrincipal = issued.principal
 	}
-	if wantProperties == nil {
-		wantProperties = issued.properties
+	if tc.wantReplaced {
+		wantProperties = issued.left
+		require.NotSame(t, issued.properties, wantProperties, "the event replaces the properties")
 	}
 	require.NotNil(t, wantPrincipal, "a case that signs in expects a principal")
 	for _, call := range calls {
 		require.Same(t, wantPrincipal, call.principal, "SignIn principal")
 		require.Same(t, wantProperties, call.properties, "SignIn properties")
+		require.Equal(t, "ext", call.properties.Items[AuthSchemeKey], "SignIn properties marker")
 	}
 }
 
 // buildEventErrorsHandler assembles the handler of a case, counting
-// RemoteFailure invocations, recording the remote step's ticket identity in
-// issued and logging to logger.
+// RemoteFailure invocations, recording the remote step's ticket identity and
+// the properties the TicketReceived event left in issued and logging to logger.
 func buildEventErrorsHandler(tc eventErrorsCase, logger *slog.Logger, failureCalls *atomic.Int32, issued *atomic.Pointer[signInCall]) *RemoteHandler[*RemoteOptions] {
 	opts := NewRemoteOptions()
 	opts.SetCallbackPath("/signin-ext")
@@ -198,6 +203,16 @@ func buildEventErrorsHandler(tc eventErrorsCase, logger *slog.Logger, failureCal
 		h.remoteOverride = successOverride{returnUri: "/home"}
 	}
 	h.remoteOverride = ticketRecorder{RemoteHandlerOverride: h.remoteOverride, issued: issued}
+	onTicketReceived := tc.onTicketReceived
+	if onTicketReceived != nil {
+		onTicketReceived = func(ctx *authevents.TicketReceivedContext[*RemoteOptions]) error {
+			err := tc.onTicketReceived(ctx)
+			if call := issued.Load(); call != nil {
+				issued.Store(&signInCall{principal: call.principal, properties: call.properties, left: ctx.Properties})
+			}
+			return err
+		}
+	}
 	h.Handler.Events = &RemoteEvents[*RemoteOptions]{
 		OnRemoteFailure: func(ctx *authevents.RemoteFailureContext[*RemoteOptions]) error {
 			failureCalls.Add(1)
@@ -206,7 +221,7 @@ func buildEventErrorsHandler(tc eventErrorsCase, logger *slog.Logger, failureCal
 			}
 			return nil
 		},
-		OnTicketReceived: tc.onTicketReceived,
+		OnTicketReceived: onTicketReceived,
 		OnAccessDenied:   tc.onAccessDenied,
 	}
 	return h
@@ -244,9 +259,10 @@ func TestRemoteEventErrors(t *testing.T) {
 	errEvent := errors.New("host event failed")
 	const errTextNilPrincipal = "No principal is available to sign in after the TicketReceived event. "
 	const errTextNilProperties = "No properties are available to sign in with after the TicketReceived event. "
-	// Compared by pointer only: the handler under test must not mutate them,
-	// as the rows run in parallel.
-	newPrincipal, newProperties := claims.NewClaimsPrincipal(), auth.NewProperties()
+	// Compared by pointer only: the handler under test must not mutate it, as
+	// the rows run in parallel. Properties are marked by the handler, so each
+	// event run builds its own.
+	newPrincipal := claims.NewClaimsPrincipal()
 	otherTicketResult := func() *auth.HandleRequestResult {
 		return auth.HandleRequestSuccess(auth.NewTicket(claims.NewClaimsPrincipal(), "ext", auth.NewProperties()))
 	}
@@ -509,12 +525,12 @@ func TestRemoteEventErrors(t *testing.T) {
 		},
 		"TicketReceived replaced properties with a ticket result": {
 			onTicketReceived: func(ctx *authevents.TicketReceivedContext[*RemoteOptions]) error {
-				ctx.Properties = newProperties
+				ctx.Properties = auth.NewProperties()
 				ctx.Result = otherTicketResult()
 				return nil
 			},
 			wantHandled: true, wantStatus: http.StatusFound, wantLocation: "/home", wantSignIns: 1,
-			wantProperties: newProperties,
+			wantReplaced: true,
 		},
 		"TicketReceived nil principal without a result": {
 			onTicketReceived: func(ctx *authevents.TicketReceivedContext[*RemoteOptions]) error {
@@ -781,11 +797,11 @@ func TestRemoteEventErrors(t *testing.T) {
 		},
 		"TicketReceived replaced properties without a result": {
 			onTicketReceived: func(ctx *authevents.TicketReceivedContext[*RemoteOptions]) error {
-				ctx.Properties = newProperties
+				ctx.Properties = auth.NewProperties()
 				return nil
 			},
 			wantHandled: true, wantStatus: http.StatusFound, wantLocation: "/home", wantSignIns: 1,
-			wantProperties: newProperties,
+			wantReplaced: true,
 		},
 		"AccessDenied error bypasses a skipping RemoteFailure": {
 			accessDenied: true,
@@ -1145,6 +1161,189 @@ func TestRemoteHandlerNilPropertiesNeverReachSignInHandler(t *testing.T) {
 			require.True(t, handled)
 			require.Equal(t, int32(1), signIns.Load(), "SignIn calls")
 			require.Equal(t, "/home", response.Header().Get("Location"))
+		})
+	}
+}
+
+// storingSignInHandler is a sign-in handler that keeps the identity it signs in
+// and authenticates it, as a cookie handler does across requests.
+type storingSignInHandler struct {
+	auth.Handler // nil: only the methods below are called
+	stored       *atomic.Pointer[signInCall]
+}
+
+func (*storingSignInHandler) Initialize(*http.Request, http.ResponseWriter, *auth.Scheme) error {
+	return nil
+}
+
+// SignIn stores a copy, so nothing written to properties afterwards counts.
+func (h *storingSignInHandler) SignIn(principal *claims.ClaimsPrincipal, properties *auth.Properties) error {
+	h.stored.Store(&signInCall{principal: principal, properties: properties.Clone(), left: properties})
+	return nil
+}
+
+func (h *storingSignInHandler) Authenticate() (*auth.Result, error) {
+	call := h.stored.Load()
+	if call == nil {
+		return auth.NoResult(), nil
+	}
+	return auth.Success(auth.NewTicket(call.principal, "cookies", call.properties)), nil
+}
+
+// TestRemoteHandlerMarksPropertiesSignedInWith drives the callback and then, in
+// a second request, authenticates with the remote scheme, both through the real
+// Service: whatever properties the TicketReceived event leaves, the identity
+// signed in must be recognised as issued by the remote scheme.
+func TestRemoteHandlerMarksPropertiesSignedInWith(t *testing.T) {
+	t.Parallel()
+
+	cases := map[string]struct {
+		newProperties func() *auth.Properties  // the event replaces the properties
+		edit          func(p *auth.Properties) // the event edits the properties in place
+		wantItems     map[string]string
+	}{
+		"not replaced": {
+			wantItems: map[string]string{AuthSchemeKey: "ext"},
+		},
+		"nil Items": {
+			newProperties: func() *auth.Properties { return &auth.Properties{} },
+			wantItems:     map[string]string{AuthSchemeKey: "ext"},
+		},
+		"no marker": {
+			newProperties: func() *auth.Properties {
+				properties := auth.NewProperties()
+				properties.Items["tenant"] = "a"
+				return properties
+			},
+			wantItems: map[string]string{AuthSchemeKey: "ext", "tenant": "a"},
+		},
+		"marker of another scheme": {
+			newProperties: func() *auth.Properties {
+				properties := auth.NewProperties()
+				properties.Items[AuthSchemeKey] = "other"
+				return properties
+			},
+			wantItems: map[string]string{AuthSchemeKey: "ext"},
+		},
+		"nil Items in place": {
+			edit:      func(p *auth.Properties) { p.Items = nil },
+			wantItems: map[string]string{AuthSchemeKey: "ext"},
+		},
+		"marker of another scheme in place": {
+			edit:      func(p *auth.Properties) { p.Items[AuthSchemeKey] = "other" },
+			wantItems: map[string]string{AuthSchemeKey: "ext"},
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			var failureCalls atomic.Int32
+			var issued, stored atomic.Pointer[signInCall]
+			var row eventErrorsCase
+			if tc.newProperties != nil {
+				row.onTicketReceived = func(ctx *authevents.TicketReceivedContext[*RemoteOptions]) error {
+					ctx.Properties = tc.newProperties()
+					return nil
+				}
+			} else if tc.edit != nil {
+				row.onTicketReceived = func(ctx *authevents.TicketReceivedContext[*RemoteOptions]) error {
+					tc.edit(ctx.Properties)
+					return nil
+				}
+			}
+
+			// newScope is one request's scope, with its own handler cache.
+			newScope := func() (*keyedProvider, *Service) {
+				schemes := NewSchemeProvider(auth.NewOptions())
+				require.NoError(t, schemes.AddScheme(auth.NewScheme("cookies", "handler")))
+				require.NoError(t, schemes.AddScheme(auth.NewRequestHandlerScheme("ext", "handler")))
+				provider := eventScope(&signInRecorder{})
+				provider.factories["cookies"] = func() auth.Handler { return &storingSignInHandler{stored: &stored} }
+				provider.factories["ext"] = func() auth.Handler {
+					h := &eventErrorsHandler{RemoteHandler: buildEventErrorsHandler(row, common.NewTestLogger(), &failureCalls, &issued)}
+					h.HandlerOverride = h.RemoteHandler
+					return h
+				}
+				svc := NewService(schemes, NewHandlerProvider(schemes, provider))
+				provider.services[reflect.TypeFor[auth.Service]()] = auth.Service(svc)
+				return provider, svc
+			}
+
+			provider, svc := newScope()
+			request := httptest.NewRequest(http.MethodGet, "http://example.com/signin-ext", nil)
+			request = request.WithContext(hosting.ContextWithScope(request.Context(), provider))
+			response := httptest.NewRecorder()
+			handler, err := svc.handlers.GetHandler(request, response, "ext")
+			require.NoError(t, err)
+			handled, err := handler.(*eventErrorsHandler).HandleRequest()
+			require.NoError(t, err)
+			require.True(t, handled)
+			require.Equal(t, http.StatusFound, response.Code)
+			require.Equal(t, "/home", response.Header().Get("Location"))
+			call := stored.Load()
+			require.NotNil(t, call, "SignIn is called")
+			require.Equal(t, tc.wantItems, call.properties.Items)
+			want := issued.Load().properties
+			if tc.newProperties != nil {
+				want = issued.Load().left
+			}
+			require.Same(t, want, call.left, "SignIn properties")
+
+			provider, svc = newScope()
+			request = httptest.NewRequest(http.MethodGet, "http://example.com/home", nil)
+			request = request.WithContext(hosting.ContextWithScope(request.Context(), provider))
+			result, err := svc.Authenticate(request, httptest.NewRecorder(), "ext")
+			require.NoError(t, err)
+			require.True(t, result.Succeeded(), "authenticating with the remote scheme")
+			require.Equal(t, "ext", result.Ticket.Scheme)
+			require.Same(t, call.principal, result.Ticket.Principal)
+		})
+	}
+}
+
+// TestRemoteHandlerLeavesPropertiesUnmarkedWithoutSignIn covers the outcomes
+// that do not sign in: a replacement instance is left as the event made it.
+func TestRemoteHandlerLeavesPropertiesUnmarkedWithoutSignIn(t *testing.T) {
+	t.Parallel()
+
+	errEvent := errors.New("host event failed")
+	type ticketContext = authevents.TicketReceivedContext[*RemoteOptions]
+	cases := map[string]func(ctx *ticketContext) error{
+		"event error":   func(*ticketContext) error { return errEvent },
+		"nil principal": func(ctx *ticketContext) error { ctx.Principal = nil; return nil },
+		"Handled":       func(ctx *ticketContext) error { ctx.HandleResponse(); return nil },
+		"Skipped":       func(ctx *ticketContext) error { ctx.SkipHandler(); return nil },
+		"Failure":       func(ctx *ticketContext) error { ctx.Fail(errEvent); return nil },
+		"empty result":  func(ctx *ticketContext) error { ctx.Result = auth.HandleRequestNoResult(); return nil },
+		"committed response": func(ctx *ticketContext) error {
+			customRedirect(ctx.Response, ctx.Request)
+			return nil
+		},
+	}
+	for name, event := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			var failureCalls atomic.Int32
+			var issued atomic.Pointer[signInCall]
+			replacement := &auth.Properties{}
+			recorder := &signInRecorder{}
+			h := buildEventErrorsHandler(eventErrorsCase{
+				onTicketReceived: func(ctx *ticketContext) error {
+					ctx.Properties = replacement
+					return event(ctx)
+				},
+			}, common.NewTestLogger(), &failureCalls, &issued)
+			request := httptest.NewRequest(http.MethodGet, "http://example.com/signin-ext", nil)
+			h.request = request.WithContext(hosting.ContextWithScope(request.Context(), eventScope(recorder)))
+			h.response = httptest.NewRecorder()
+
+			_, _ = h.HandleRequest()
+
+			require.Same(t, replacement, issued.Load().left, "the event runs")
+			require.Empty(t, recorder.recorded(), "SignIn calls")
+			require.Nil(t, replacement.Items)
 		})
 	}
 }
