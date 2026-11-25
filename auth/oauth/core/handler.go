@@ -392,8 +392,11 @@ func (h *Handler[T]) HandleChallenge(properties *auth.Properties) error {
 			redirectUri += "?" + rawQuery
 		}
 		// A non-local address, such as the protocol-relative "//host/x", would
-		// make the redirect after login leave the site.
-		if redirectUri != "" && !utils.IsLocalUrl(redirectUri) {
+		// make the redirect after login leave the site. So would a raw backslash
+		// in the path: http.Redirect removes dot segments, which turns
+		// "/./\host" into "/\host", and browsers read that as "//host".
+		path, _, _ := strings.Cut(redirectUri, "?")
+		if redirectUri != "" && (!utils.IsLocalUrl(redirectUri) || strings.Contains(path, `\`)) {
 			redirectUri = "/"
 		}
 		properties.SetRedirectUri(&redirectUri)

@@ -45,8 +45,8 @@ Wicket 支持多种外部身份提供者（IdP），允许用户通过第三方�
 - **精确匹配**：handler 把 `CallbackPath` 与其收到的请求的解码后路径（`r.URL.Path`）逐字符比较，区分大小写与尾部斜杠：`/cb` 不匹配 `/CB` 或 `/cb/`。`OriginalPathBase` 不参与比较。
 - **路径互不相同**：同时启用的各方案（包括同一提供者的多个方案）须使用互不相同的 `CallbackPath`；`Validate` 不检查跨方案冲突。
 - **避免连续斜杠**：如 `//cb` 或 `/a//cb`；`Validate` 不检查，而请求路径若在途中被改写，就不再匹配。
-- **`OriginalPathBase`**：宿主经 `auth.Feature` 的 `SetOriginalPathBase` 设置的值须为浏览器请求路径的百分号编码形式（如 `/my%20app`，而非 `/my app`），且不得含 `;`。该值不经校验或编码，原样进入关联 cookie 的 Path 与 `redirect_uri`，也是 `AccessDeniedPath` 跳转与登录后默认返回地址的前缀（默认返回地址整体非本地时被 `/` 替换，见下条）。末尾不要带 `/`，否则与 `CallbackPath` 拼接后出现连续斜杠；值为 `/` 时默认返回地址还会以 `//` 开头，从而被换成 `/`。
-- **`OriginalPath`**：宿主经 `auth.Feature` 的 `SetOriginalPath` 设置的值须为浏览器请求路径的百分号编码形式（如 `/a%3Fb`，而非 `/a?b`；取 `r.URL.EscapedPath()`，而非 `r.URL.Path`），不含路径基与查询串。该值（含空串）不经编码，原样接在 `OriginalPathBase` 之后，作为登录后默认返回地址的路径；须同时设置它与 `OriginalPathBase`，只设后者时路径为空。未设置 feature 时用请求的编码路径（`r.URL.EscapedPath()`）。查询串总取自请求；拼出的完整默认返回地址（路径基、路径与查询串，无论是否设置 feature）若非空且不是本地地址（`utils.IsLocalUrl`，如路径基为空时的 `//host/x`，或只有查询串的 `?x=1`），则整体（含查询串）换成 `/`。challenge 已设置 `RedirectUri` 时不使用默认返回地址，也不做该检查。
+- **`OriginalPathBase`**：宿主经 `auth.Feature` 的 `SetOriginalPathBase` 设置的值须为浏览器请求路径的百分号编码形式（如 `/my%20app`，而非 `/my app`），且不得含 `;`。该值不经校验或编码，原样进入关联 cookie 的 Path 与 `redirect_uri`，也是 `AccessDeniedPath` 跳转与登录后默认返回地址的前缀（默认返回地址整体非本地，或其路径部分含原始反斜杠时，被 `/` 替换，见下条）。末尾不要带 `/`，否则与 `CallbackPath` 拼接后出现连续斜杠；值为 `/` 时默认返回地址还会以 `//` 开头，从而被换成 `/`。
+- **`OriginalPath`**：宿主经 `auth.Feature` 的 `SetOriginalPath` 设置的值须为浏览器请求路径的百分号编码形式（如 `/a%3Fb`，而非 `/a?b`；取 `r.URL.EscapedPath()`，而非 `r.URL.Path`），不含路径基与查询串。该值（含空串）不经编码，原样接在 `OriginalPathBase` 之后，作为登录后默认返回地址的路径；须同时设置它与 `OriginalPathBase`，只设后者时路径为空。未设置 feature 时用请求的编码路径（`r.URL.EscapedPath()`）。查询串总取自请求；拼出的完整默认返回地址（路径基、路径与查询串，无论是否设置 feature）若非空且不是本地地址（`utils.IsLocalUrl`，如路径基为空时的 `//host/x`，或只有查询串的 `?x=1`），或其路径部分（首个 `?` 之前）含原始反斜杠（如 `/./\host/x`；查询串中的反斜杠与路径中的 `%5C` 不算），则整体（含查询串）换成 `/`。challenge 已设置 `RedirectUri` 时不使用默认返回地址，也不做该检查。
 
 ---
 
