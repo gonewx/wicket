@@ -37,7 +37,7 @@ func SetSessionIdAuthenticationProperties(properties *auth.Properties, sessionId
 		return
 	}
 
-	properties.Items[SessionIdKey] = sessionId
+	properties.SetString(SessionIdKey, &sessionId)
 }
 
 // GetClientListAuthenticationProperties Gets the list of client ids the user has signed into during their session.
@@ -72,7 +72,7 @@ func SetClientListAuthenticationProperties(properties *auth.Properties, clientId
 	if value == "" {
 		delete(properties.Items, ClientListKey)
 	} else {
-		properties.Items[ClientListKey] = value
+		properties.SetString(ClientListKey, &value)
 	}
 }
 
