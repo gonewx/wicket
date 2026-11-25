@@ -156,15 +156,17 @@ func (m *MessageCookie[T]) clearByCookieName(name string) {
 	http.SetCookie(w, &c)
 }
 
-func (m *MessageCookie[T]) cookieRank(name string) (rank int64) {
+// cookieRank reads the named cookie and returns its rank; cleared reports that
+// the cookie was unreadable, in which case reading it has already cleared it.
+func (m *MessageCookie[T]) cookieRank(name string) (rank int64, cleared bool) {
 	// empty and invalid cookies are considered to be the oldest:
 	message := m.readByCookieName(name)
 	if message == nil {
-		return
+		return 0, true
 	}
 
 	// valid cookies are ranked based on their creation time:
-	return message.Created
+	return message.Created, false
 }
 
 func (m *MessageCookie[T]) clearOverflow(writing string) {
@@ -178,13 +180,27 @@ func (m *MessageCookie[T]) clearOverflow(writing string) {
 	if len(names) < toKeep {
 		return
 	}
+
+	// reading an unreadable cookie logs and clears it, so each name is read
+	// once here rather than on every comparison of the sort:
+	ranks := make(map[string]int64, len(names))
+	cleared := make(map[string]bool)
+	for _, name := range names {
+		rank, wasCleared := m.cookieRank(name)
+		ranks[name] = rank
+		if wasCleared {
+			cleared[name] = true
+		}
+	}
 	rankedCookieNames := utils.OrderByKeyDescMust(names, func(n string) int64 {
-		rank := m.cookieRank(n)
-		return rank
+		return ranks[n]
 	})
 
 	purge := utils.Skip(rankedCookieNames, max(0, toKeep-1))
 	for _, name := range purge {
+		if cleared[name] {
+			continue
+		}
 		m.logger.Debug("Purging stale cookie:", slog.String("cookieName", name))
 		m.clearByCookieName(name)
 	}

@@ -4,6 +4,7 @@
 package infrastructure
 
 import (
+	"context"
 	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
@@ -11,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"testing"
 	"time"
 
@@ -407,7 +409,8 @@ func TestMessageCookie_WriteAfterPurgeOfSameName(t *testing.T) {
 }
 
 // A name the request repeats counts once, and the overflow purge clears it once
-// (DW-539). The values here are readable: ranking an unreadable one clears it too.
+// (DW-539). The values here are readable; for unreadable ones see
+// TestMessageCookie_WriteReadsEachNameOnce.
 func TestMessageCookie_WritePurgeCountsRepeatedNameOnce(t *testing.T) {
 	cases := []struct {
 		name      string
@@ -482,6 +485,192 @@ func TestMessageCookie_WritePurgeCountsRepeatedNameOnce(t *testing.T) {
 
 			require.Equal(t, fullNames(m, c.purged...), expiredCookieNames(recorder))
 			require.Equal(t, fullNames(m, c.surviving...), survivingCookieNames(requestNames, recorder))
+		})
+	}
+}
+
+// errorCounter is a slog.Handler counting the Error records it receives.
+type errorCounter struct{ count int }
+
+func (*errorCounter) Enabled(context.Context, slog.Level) bool { return true }
+func (h *errorCounter) Handle(_ context.Context, record slog.Record) error {
+	if record.Level == slog.LevelError {
+		h.count++
+	}
+	return nil
+}
+func (h *errorCounter) WithAttrs([]slog.Attr) slog.Handler { return h }
+func (h *errorCounter) WithGroup(string) slog.Handler      { return h }
+
+// readCounter is an encodingProtector counting its Unprotect calls.
+type readCounter struct {
+	encodingProtector
+	count int
+}
+
+func (p *readCounter) Unprotect(b []byte) ([]byte, error) {
+	p.count++
+	return p.encodingProtector.Unprotect(b)
+}
+
+// Writing a message reads each other name at most once: an unreadable cookie is
+// logged and cleared once, whether or not the overflow purge covers it, and
+// valid cookies are still ranked by their Created time (DW-546).
+func TestMessageCookie_WriteReadsEachNameOnce(t *testing.T) {
+	// corrupt cookies have an unprotectable value; the others are valid.
+	type sent struct {
+		id      string
+		created int64
+		corrupt bool
+	}
+	type testCase struct {
+		name      string
+		threshold int
+		// cookies are sent in this order.
+		cookies   []sent
+		cleared   []string
+		surviving []string
+		errors    int
+		reads     int
+	}
+	corruptCookies := func(n int) (cookies []sent, ids []string) {
+		for i := range n {
+			id := "c" + strconv.Itoa(i)
+			cookies = append(cookies, sent{id: id, corrupt: true})
+			ids = append(ids, id)
+		}
+		return cookies, ids
+	}
+
+	cases := []testCase{
+		{
+			name:      "corrupt and valid",
+			threshold: 2,
+			cookies:   []sent{{id: "a", created: 100}, {id: "x", corrupt: true}, {id: "b", created: 200}, {id: "y", corrupt: true}},
+			cleared:   []string{"a", "x", "y"},
+			surviving: []string{"b", "fresh"},
+			errors:    2,
+			reads:     4,
+		},
+		{
+			name:      "corrupt within the kept ones",
+			threshold: 3,
+			cookies:   []sent{{id: "a", created: 100}, {id: "x", corrupt: true}, {id: "y", corrupt: true}},
+			cleared:   []string{"x", "y"},
+			surviving: []string{"a", "fresh"},
+			errors:    2,
+			reads:     3,
+		},
+		{
+			name:      "corrupt repeated",
+			threshold: 2,
+			cookies:   []sent{{id: "x", corrupt: true}, {id: "a", created: 100}, {id: "x", corrupt: true}},
+			cleared:   []string{"x"},
+			surviving: []string{"a", "fresh"},
+			errors:    1,
+			reads:     2,
+		},
+		{
+			name:      "valid out of order",
+			threshold: 4,
+			cookies: []sent{
+				{id: "c", created: 300}, {id: "a", created: 100}, {id: "f", created: 600},
+				{id: "b", created: 200}, {id: "e", created: 500}, {id: "d", created: 400},
+			},
+			cleared:   []string{"a", "b", "c"},
+			surviving: []string{"d", "e", "f", "fresh"},
+			reads:     6,
+		},
+		{
+			name:      "lone corrupt, threshold one",
+			threshold: 1,
+			cookies:   []sent{{id: "x", corrupt: true}},
+			cleared:   []string{"x"},
+			surviving: []string{"fresh"},
+			errors:    1,
+			reads:     1,
+		},
+		{
+			name:      "lone corrupt, threshold zero",
+			threshold: 0,
+			cookies:   []sent{{id: "x", corrupt: true}},
+			cleared:   []string{"x"},
+			surviving: []string{"fresh"},
+			errors:    1,
+			reads:     1,
+		},
+		{
+			name:      "valid created at zero",
+			threshold: 2,
+			cookies:   []sent{{id: "z", created: 0}, {id: "a", created: 100}},
+			cleared:   []string{"z"},
+			surviving: []string{"a", "fresh"},
+			reads:     2,
+		},
+		{
+			// the corrupt cookie ties with the valid ones, whichever is first.
+			name:      "corrupt between valid created at zero",
+			threshold: 1,
+			cookies:   []sent{{id: "y", created: 0}, {id: "x", corrupt: true}, {id: "z", created: 0}},
+			cleared:   []string{"x", "y", "z"},
+			surviving: []string{"fresh"},
+			errors:    1,
+			reads:     3,
+		},
+		{
+			name:      "corrupt written name",
+			threshold: 2,
+			cookies:   []sent{{id: "fresh", corrupt: true}, {id: "a", created: 100}, {id: "b", created: 200}},
+			cleared:   []string{"a"},
+			surviving: []string{"b", "fresh"},
+			reads:     2,
+		},
+	}
+	for _, n := range []int{2, 5, 20, 100} {
+		cookies, ids := corruptCookies(n)
+		cases = append(cases, testCase{
+			name:      "corrupt " + strconv.Itoa(n),
+			threshold: n,
+			cookies:   cookies,
+			cleared:   ids,
+			surviving: []string{"fresh"},
+			errors:    n,
+			reads:     n,
+		})
+	}
+	below, belowIDs := corruptCookies(4)
+	cases = append(cases, testCase{
+		name:      "corrupt below threshold",
+		threshold: 5,
+		cookies:   below,
+		surviving: append(belowIDs, "fresh"),
+	})
+
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			m, recorder := newTestMessageCookie(t, c.threshold, nil)
+			logged := &errorCounter{}
+			m.logger = slog.New(logged)
+			protector := &readCounter{}
+			m.protector = protector
+			for _, cookie := range c.cookies {
+				value := "!"
+				if !cookie.corrupt {
+					data, err := m.protect(models_messages.NewMessageWithCreated("payload-"+cookie.id, cookie.created))
+					require.NoError(t, err)
+					value = string(data)
+				}
+				m.request.AddCookie(&http.Cookie{Name: m.cookieFullName(cookie.id), Value: value})
+			}
+			requestNames := m.cookieNames()
+			require.Len(t, requestNames, len(c.cookies))
+
+			require.NoError(t, m.Write("fresh", models_messages.NewMessageWithCreated("payload-fresh", 1000)))
+
+			require.Equal(t, fullNames(m, c.cleared...), expiredCookieNames(recorder))
+			require.Equal(t, fullNames(m, c.surviving...), survivingCookieNames(requestNames, recorder))
+			require.Equal(t, c.errors, logged.count)
+			require.Equal(t, c.reads, protector.count)
 		})
 	}
 }
