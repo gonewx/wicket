@@ -7,9 +7,11 @@ package core
 import (
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/gonewx/wicket"
 	cookiespkg "github.com/gonewx/wicket/cookies"
@@ -114,7 +116,8 @@ func (ro *RemoteOptions) ValidateByScheme(scheme string) error {
 // A CallbackPath with leading or trailing white space (as defined by strings.TrimSpace), one that does not
 // start with "/", or one that contains '?', '#', '%' or a control character (as defined by unicode.IsControl), is
 // rejected with an error wrapping wicket.ArgumentException: the value is compared as is with the decoded request
-// path, so it would not match an ordinary callback request. The stored value is not changed.
+// path, so it would not match an ordinary callback request. One that contains ';' or is not valid UTF-8 is also
+// rejected with an error wrapping wicket.ArgumentException. The stored value is not changed.
 func (ro *RemoteOptions) Validate() error {
 	if err := ro.SchemeOptions.Validate(); err != nil {
 		return err
@@ -135,6 +138,14 @@ func (ro *RemoteOptions) Validate() error {
 
 	if strings.ContainsAny(ro.callbackPath, "?#%") || strings.ContainsFunc(ro.callbackPath, unicode.IsControl) {
 		return fmt.Errorf("The CallbackPath option must not contain '?', '#', '%%' or control characters. %w", wicket.ArgumentException)
+	}
+
+	if strings.Contains(ro.callbackPath, ";") {
+		return fmt.Errorf("The CallbackPath option must not contain ';'. %w", wicket.ArgumentException)
+	}
+
+	if !utf8.ValidString(ro.callbackPath) {
+		return fmt.Errorf("The CallbackPath option must be valid UTF-8. %w", wicket.ArgumentException)
 	}
 
 	return nil
@@ -238,8 +249,11 @@ func newCorrelationCookieBuilder(opts *RemoteOptions) *correlationCookieBuilder 
 	return b
 }
 
+// AdditionalPath returns the CallbackPath percent-encoded, because user agents match a cookie Path against the
+// encoded request path. EscapedPath also encodes ! ' ( ) * [ ] |, which browsers leave as they are in the request
+// path, so the cookie Path does not match for a CallbackPath that contains one of them.
 func (ccb *correlationCookieBuilder) AdditionalPath() string {
-	return ccb.opts.callbackPath
+	return (&url.URL{Path: ccb.opts.callbackPath}).EscapedPath()
 }
 
 func (ccb *correlationCookieBuilder) Build(req *http.Request) *cookiespkg.Options {

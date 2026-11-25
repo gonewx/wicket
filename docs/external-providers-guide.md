@@ -60,7 +60,7 @@ Wicket 支持多种外部身份提供者（IdP），允许用户通过第三方�
 |------|------|
 | `ClientId` | Google Cloud Console 分配的 Client ID |
 | `ClientSecret` | 对应的 Client Secret |
-| `CallbackPath` | 回调路径（默认 `/signin-google`）；须以 `/` 开头且首尾不带空白，且不得含 `?`、`#`、`%` 或控制字符 |
+| `CallbackPath` | 回调路径（默认 `/signin-google`）；须以 `/` 开头且首尾不带空白，且不得含 `?`、`#`、`%`、`;` 或控制字符，并须为合法 UTF-8。填写未编码的路径；关联 cookie 的 Path 使用其百分号编码形式（如 `/a b` 对应 `/a%20b`）。应避免使用 `!`、`'`、`(`、`)`、`*`、`[`、`]`、`\|`：它们在 cookie Path 中会被编码，而浏览器在请求路径中保留原样，两者不匹配，浏览器可能不回传关联 cookie，导致登录失败 |
 | `Scope` | 请求的权限列表 |
 | `UsePkce` | 是否启用 PKCE |
 

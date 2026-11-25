@@ -57,10 +57,11 @@ func TestRemoteOptionsValidateAcceptsCallbackPath(t *testing.T) {
 	}
 }
 
-// TestRemoteOptionsValidateCallbackPathShape checks that a CallbackPath with
-// surrounding white space, without a leading "/" (DW-528), or containing '?',
-// '#', '%' or a control character (DW-541) is rejected with an error wrapping
-// wicket.ArgumentException, and that Validate leaves the stored value unchanged.
+// TestRemoteOptionsValidateCallbackPathShape checks that Validate rejects, with an
+// error wrapping wicket.ArgumentException, a CallbackPath that has surrounding
+// white space or no leading "/" (DW-528), contains '?', '#', '%' or a control
+// character (DW-541), or contains ';' or is not valid UTF-8 (DW-549), and that it
+// leaves the stored value unchanged.
 func TestRemoteOptionsValidateCallbackPathShape(t *testing.T) {
 	t.Parallel()
 
@@ -68,6 +69,8 @@ func TestRemoteOptionsValidateCallbackPathShape(t *testing.T) {
 		whitespaceErr = "The CallbackPath option must not have leading or trailing white space. argument_exception"
 		prefixErr     = "The CallbackPath option must start with '/'. argument_exception"
 		reservedErr   = "The CallbackPath option must not contain '?', '#', '%' or control characters. argument_exception"
+		semicolonErr  = "The CallbackPath option must not contain ';'. argument_exception"
+		utf8Err       = "The CallbackPath option must be valid UTF-8. argument_exception"
 	)
 
 	tests := map[string]struct {
@@ -95,6 +98,18 @@ func TestRemoteOptionsValidateCallbackPathShape(t *testing.T) {
 		"rejects C1 control":                  {callbackPath: "/a\u0085b", wantErr: reservedErr},
 		"missing slash precedes query":        {callbackPath: "cb?x=1", wantErr: prefixErr},
 		"trailing white space precedes query": {callbackPath: "/cb?x=1 ", wantErr: whitespaceErr},
+		"rejects semicolon":                   {callbackPath: "/cb;v", wantErr: semicolonErr},
+		"rejects invalid UTF-8":               {callbackPath: "/cb\xff", wantErr: utf8Err},
+		"rejects truncated UTF-8":             {callbackPath: "/cb\xe5\x9b", wantErr: utf8Err},
+		"accepts U+FFFD":                      {callbackPath: "/cb\uFFFD"},
+		"white space precedes semicolon":      {callbackPath: "/cb;v ", wantErr: whitespaceErr},
+		"missing slash precedes semicolon":    {callbackPath: "cb;v", wantErr: prefixErr},
+		"query precedes semicolon":            {callbackPath: "/cb;v?x=1", wantErr: reservedErr},
+		"control precedes semicolon":          {callbackPath: "/cb;\tv", wantErr: reservedErr},
+		"white space precedes invalid UTF-8":  {callbackPath: " /cb\xff", wantErr: whitespaceErr},
+		"missing slash precedes invalid UTF8": {callbackPath: "cb\xff", wantErr: prefixErr},
+		"percent precedes invalid UTF-8":      {callbackPath: "/cb\xff%", wantErr: reservedErr},
+		"semicolon precedes invalid UTF-8":    {callbackPath: "/cb\xff;v", wantErr: semicolonErr},
 	}
 
 	for name, tc := range tests {
