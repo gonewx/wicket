@@ -80,19 +80,49 @@ jobs:
       # slog 容器门禁只读取本仓文件与 go list 输出，不依赖证据档案，CI 单独执行。
       - name: Run slog container gate
         working-directory: wicket
-        # 先断言测试存在，防改名后静默绿（-run 无匹配时退出码仍为 0）。
+        # 先断言测试存在，防改名后静默绿（-run 无匹配时退出码仍为 0）；执行后再逐名断言
+        # 顶层 PASS 行，防 t.Skip 静默绿（跳过时退出码同样为 0）。pipefail 保证 go test
+        # 的失败不被 tee 吞掉。
         run: |
+          set -o pipefail
           go test -list '^TestSlogContainerAttributeGateE2E$' ./tests/e2e/ | grep -x 'TestSlogContainerAttributeGateE2E'
           go test -list '^TestSlogContainerAttributeGateDiscriminatesE2E$' ./tests/e2e/ | grep -x 'TestSlogContainerAttributeGateDiscriminatesE2E'
-          go test -count=1 -run '^TestSlogContainerAttributeGate(Discriminates)?E2E$' ./tests/e2e/
+          log="$(mktemp)"
+          go test -v -count=1 -run '^TestSlogContainerAttributeGate(Discriminates)?E2E$' ./tests/e2e/ 2>&1 | tee "$log"
+          missing=()
+          for name in TestSlogContainerAttributeGateE2E TestSlogContainerAttributeGateDiscriminatesE2E; do
+            if ! grep -q "^--- PASS: ${name} (" "$log"; then
+              missing+=("$name")
+            fi
+          done
+          if [ "${#missing[@]}" -ne 0 ]; then
+            echo "tests did not PASS (skipped or not run):"
+            printf '  %s\n' "${missing[@]}"
+            exit 1
+          fi
 
       # From 注释门禁的自证测试只用临时目录夹具，不依赖证据仓，CI 单独执行。
       - name: Run From comment gate self-check
         working-directory: wicket
-        # 先断言测试存在，防改名后静默绿（-run 无匹配时退出码仍为 0）。
+        # 先断言测试存在，防改名后静默绿（-run 无匹配时退出码仍为 0）；执行后再逐名断言
+        # 顶层 PASS 行，防 t.Skip 静默绿（跳过时退出码同样为 0）。pipefail 保证 go test
+        # 的失败不被 tee 吞掉。
         run: |
+          set -o pipefail
           go test -list '^TestApacheFromCommentGateDetectsViolationsE2E$' ./tests/e2e/ | grep -x 'TestApacheFromCommentGateDetectsViolationsE2E'
-          go test -count=1 -run '^TestApacheFromCommentGateDetectsViolationsE2E$' ./tests/e2e/
+          log="$(mktemp)"
+          go test -v -count=1 -run '^TestApacheFromCommentGateDetectsViolationsE2E$' ./tests/e2e/ 2>&1 | tee "$log"
+          missing=()
+          for name in TestApacheFromCommentGateDetectsViolationsE2E; do
+            if ! grep -q "^--- PASS: ${name} (" "$log"; then
+              missing+=("$name")
+            fi
+          done
+          if [ "${#missing[@]}" -ne 0 ]; then
+            echo "tests did not PASS (skipped or not run):"
+            printf '  %s\n' "${missing[@]}"
+            exit 1
+          fi
 
       # tests/e2e 其余无证据仓依赖的测试，CI 按名单独执行。名单由全新克隆实跑
       # go test -count=1 -v ./tests/e2e/ 整包得出（WICKET_EVIDENCE_ROOT 未设，兄弟位置
@@ -104,8 +134,11 @@ jobs:
       # 无一因此排除。
       - name: Run the remaining evidence-free e2e tests
         working-directory: wicket
-        # 先逐名断言测试存在，防改名后静默绿（-run 无匹配时退出码仍为 0）。
+        # 先逐名断言测试存在，防改名后静默绿（-run 无匹配时退出码仍为 0）；执行后再逐名断言
+        # 顶层 PASS 行，防 t.Skip 静默绿（跳过时退出码同样为 0）。pipefail 保证 go test
+        # 的失败不被 tee 吞掉。
         run: |
+          set -o pipefail
           tests=(
             TestApacheNoticeProvenanceReferenceResolvesE2E
             TestApacheOriginHeaderGateDetectsMissingHeaderE2E
@@ -141,7 +174,19 @@ jobs:
             fi
           done
           pattern="$(IFS='|'; echo "${tests[*]}")"
-          go test -count=1 -run "^(${pattern})\$" ./tests/e2e/
+          log="$(mktemp)"
+          go test -v -count=1 -run "^(${pattern})\$" ./tests/e2e/ 2>&1 | tee "$log"
+          missing=()
+          for name in "${tests[@]}"; do
+            if ! grep -q "^--- PASS: ${name} (" "$log"; then
+              missing+=("$name")
+            fi
+          done
+          if [ "${#missing[@]}" -ne 0 ]; then
+            echo "tests did not PASS (skipped or not run):"
+            printf '  %s\n' "${missing[@]}"
+            exit 1
+          fi
 
       # tests/e2e 整包在本地发布窗口执行（依赖兄弟证据仓，凭据不进 CI），
       # CI 只按名执行上面三步的 29 个测试；对整包另保留编译级覆盖：
