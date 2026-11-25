@@ -117,7 +117,9 @@ func (ro *RemoteOptions) ValidateByScheme(scheme string) error {
 // start with "/", or one that contains '?', '#', '%' or a control character (as defined by unicode.IsControl), is
 // rejected with an error wrapping wicket.ArgumentException: the value is compared as is with the decoded request
 // path, so it would not match an ordinary callback request. One that contains ';' or is not valid UTF-8 is also
-// rejected with an error wrapping wicket.ArgumentException. The stored value is not changed.
+// rejected with an error wrapping wicket.ArgumentException, and so is one that contains '\' or has "." or ".." as a
+// complete path segment: clients and routers may rewrite such a path, so it may not match an ordinary callback
+// request. The stored value is not changed.
 func (ro *RemoteOptions) Validate() error {
 	if err := ro.SchemeOptions.Validate(); err != nil {
 		return err
@@ -146,6 +148,16 @@ func (ro *RemoteOptions) Validate() error {
 
 	if !utf8.ValidString(ro.callbackPath) {
 		return fmt.Errorf("The CallbackPath option must be valid UTF-8. %w", wicket.ArgumentException)
+	}
+
+	if strings.Contains(ro.callbackPath, `\`) {
+		return fmt.Errorf("The CallbackPath option must not contain '\\'. %w", wicket.ArgumentException)
+	}
+
+	for _, segment := range strings.Split(ro.callbackPath, "/") {
+		if segment == "." || segment == ".." {
+			return fmt.Errorf("The CallbackPath option must not contain a '.' or '..' path segment. %w", wicket.ArgumentException)
+		}
 	}
 
 	return nil
