@@ -8,14 +8,20 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"testing"
+	"time"
 
+	"github.com/gonewx/godi"
 	"github.com/stretchr/testify/require"
 
 	"github.com/gonewx/wicket"
 	"github.com/gonewx/wicket/auth"
+	authcore "github.com/gonewx/wicket/auth/core"
 	"github.com/gonewx/wicket/claims"
 	config_options "github.com/gonewx/wicket/config/options"
+	"github.com/gonewx/wicket/dynamicscheme"
+	dynamicschemes "github.com/gonewx/wicket/hosting/dynamic/schemes"
 	"github.com/gonewx/wicket/services"
 	"github.com/gonewx/wicket/services/mock"
 )
@@ -139,14 +145,16 @@ func TestSignInEstablishesTheSessionOnlyWhenEnabledForTheDefaultScheme(t *testin
 		options     *config_options.WicketOptions
 		wantCreated bool
 	}{
-		"enabled, named scheme, no scheme provider":        {scheme: "cookies", noSchemes: true, options: serverSideSessions(true), wantCreated: false},
-		"enabled, named scheme, no default sign-in scheme": {scheme: "cookies", schemes: noDefaultSignInScheme{}, options: serverSideSessions(true), wantCreated: false},
-		"enabled, unnamed scheme":                          {scheme: "", options: serverSideSessions(true), wantCreated: true},
-		"enabled, default sign-in scheme":                  {scheme: "cookies", options: serverSideSessions(true), wantCreated: true},
-		"enabled, external scheme":                         {scheme: "external", options: serverSideSessions(true), wantCreated: false},
-		"disabled":                                         {scheme: "", options: serverSideSessions(false), wantCreated: false},
-		"no server-side session options":                   {scheme: "", options: &config_options.WicketOptions{}, wantCreated: false},
-		"no options":                                       {scheme: "", options: nil, wantCreated: false},
+		"enabled, named scheme, no scheme provider":          {scheme: "cookies", noSchemes: true, options: serverSideSessions(true), wantCreated: false},
+		"enabled, named scheme, no default sign-in scheme":   {scheme: "cookies", schemes: noDefaultSignInScheme{}, options: serverSideSessions(true), wantCreated: false},
+		"enabled, unnamed scheme, no scheme provider":        {scheme: "", noSchemes: true, options: serverSideSessions(true), wantCreated: true},
+		"enabled, unnamed scheme, no default sign-in scheme": {scheme: "", schemes: noDefaultSignInScheme{}, options: serverSideSessions(true), wantCreated: false},
+		"enabled, unnamed scheme":                            {scheme: "", options: serverSideSessions(true), wantCreated: true},
+		"enabled, default sign-in scheme":                    {scheme: "cookies", options: serverSideSessions(true), wantCreated: true},
+		"enabled, external scheme":                           {scheme: "external", options: serverSideSessions(true), wantCreated: false},
+		"disabled":                                           {scheme: "", options: serverSideSessions(false), wantCreated: false},
+		"no server-side session options":                     {scheme: "", options: &config_options.WicketOptions{}, wantCreated: false},
+		"no options":                                         {scheme: "", options: nil, wantCreated: false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			inner := &signInRecordingAuthService{}
@@ -219,4 +227,108 @@ func TestSignInWithoutAnInnerServiceDoesNothing(t *testing.T) {
 
 	require.NoError(t, err)
 	require.False(t, session.CreateSessionIdWasCalled)
+}
+
+// failingProviderStore fails every dynamic provider lookup.
+type failingProviderStore struct{ dynamicscheme.ProviderStore }
+
+func (failingProviderStore) GetProvider(string) (*dynamicscheme.Provider, error) {
+	return nil, errors.New("store failure")
+}
+
+func (failingProviderStore) AllProviders() ([]*dynamicscheme.Provider, error) {
+	return nil, errors.New("store failure")
+}
+
+// signInCountingHandler counts the sign-ins that reach a handler.
+type signInCountingHandler struct {
+	auth.Handler
+	signIns int
+}
+
+func (h *signInCountingHandler) Initialize(*http.Request, http.ResponseWriter, *auth.Scheme) error {
+	return nil
+}
+
+func (h *signInCountingHandler) SignIn(*claims.ClaimsPrincipal, *auth.Properties) error {
+	h.signIns++
+	return nil
+}
+
+func (h *signInCountingHandler) SignOut(*auth.Properties) error { return nil }
+
+// keyedHandlers serves handler under every key.
+type keyedHandlers struct {
+	godi.Provider
+	handler auth.Handler
+}
+
+func (p keyedHandlers) GetKeyedService(t reflect.Type, _ any) any {
+	if t != reflect.TypeFor[auth.Handler]() {
+		return nil
+	}
+	return p.handler
+}
+
+// TestSignInWithAnEmptySchemeEstablishesTheSessionOnlyWhenTheDefaultResolves
+// runs the real inner service and scheme providers.
+func TestSignInWithAnEmptySchemeEstablishesTheSessionOnlyWhenTheDefaultResolves(t *testing.T) {
+	for name, tc := range map[string]struct {
+		defaultName string
+		registered  []string
+		dynamic     []string
+		storeFails  bool
+		wantCreated bool
+	}{
+		"no default configured":            {registered: []string{"cookies"}},
+		"dynamic provider holds the name":  {defaultName: "ext", registered: []string{"cookies"}, dynamic: []string{"ext"}},
+		"dynamic lookup fails":             {defaultName: "ext", registered: []string{"cookies"}, storeFails: true},
+		"default statically registered":    {defaultName: "cookies", registered: []string{"cookies"}, wantCreated: true},
+		"default registered, lookup fails": {defaultName: "cookies", registered: []string{"cookies"}, storeFails: true, wantCreated: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			options := auth.NewOptions()
+			options.DefaultSignInScheme = tc.defaultName
+			registry := authcore.NewSchemeProvider(options)
+			for _, scheme := range tc.registered {
+				require.NoError(t, registry.AddScheme(auth.NewScheme(scheme, "handler")))
+			}
+			var store dynamicscheme.ProviderStore = dynamicscheme.NewMemoryStore()
+			for _, scheme := range tc.dynamic {
+				require.NoError(t, store.PutProvider(&dynamicscheme.Provider{Scheme: scheme, Enabled: true, Protocol: "oidc"}))
+			}
+			if tc.storeFails {
+				store = failingProviderStore{}
+			}
+			schemes := dynamicschemes.NewAuthSchemeProvider(
+				wicket.NewDecorator[auth.SchemeProvider](registry),
+				&config_options.DynamicProviderOptions{Enabled: true},
+				dynamicscheme.NewResolver(store, nil, true, time.Minute),
+				discardLogger(),
+			)
+			handler := &signInCountingHandler{}
+			inner := authcore.NewService(schemes, authcore.NewHandlerProvider(schemes, keyedHandlers{handler: handler}))
+			userSession := mock.NewMockUserSession()
+			session := &removalRecordingSession{UserSession: userSession}
+			service := NewWicketAuthenticationService(
+				wicket.NewDecorator[auth.Service](inner),
+				schemes, nil, session, discardLogger(), serverSideSessions(true),
+			)
+			request := httptest.NewRequest(http.MethodGet, "/", nil)
+
+			require.NoError(t, service.SignIn(request, httptest.NewRecorder(), "", claims.NewClaimsPrincipal(), nil))
+
+			wantSignIns := 0
+			if tc.wantCreated {
+				wantSignIns = 1
+			}
+			require.Equal(t, wantSignIns, handler.signIns)
+			require.Equal(t, tc.wantCreated, userSession.CreateSessionIdWasCalled)
+			require.Zero(t, session.removed)
+
+			// Signing out still ends the session cookie, resolved or not.
+			require.NoError(t, service.SignOut(request, httptest.NewRecorder(), "", nil))
+			require.Equal(t, 1, session.removed)
+		})
+	}
 }
