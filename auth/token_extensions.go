@@ -26,7 +26,18 @@ func StoreTokens(properties *Properties, tokens []*Token) error {
 		return wicket.ArgumentNullException
 	}
 
-	// Clear old tokens first
+	// Validate every token before changing properties, so that a failure leaves
+	// the old tokens in place
+	for _, token := range tokens {
+		if token == nil {
+			return fmt.Errorf("Token cannot be null: %w", wicket.ArgumentNullException)
+		}
+		if token.Name == "" {
+			return fmt.Errorf("Token name cannot be null: %w", wicket.ArgumentNullException)
+		}
+	}
+
+	// Clear old tokens before writing the new ones
 	oldTokens := properties.GetTokens()
 	for _, t := range oldTokens {
 		delete(properties.Items, TokenKeyPrefix+t.Name)
@@ -35,10 +46,6 @@ func StoreTokens(properties *Properties, tokens []*Token) error {
 
 	tokenNames := make([]string, 0)
 	for _, token := range tokens {
-		if token.Name == "" {
-			return fmt.Errorf("Token name cannot be null: %w", wicket.ArgumentNullException)
-		}
-
 		// REVIEW: should probably check that there are no ; in the token name and throw or encode
 		tokenNames = append(tokenNames, token.Name)
 		properties.SetString(TokenKeyPrefix+token.Name, &token.Value)
