@@ -90,7 +90,7 @@ GitHub Actions（`.github/workflows/ci.yml`）在每次 push 与 pull request �
 | 全量测试 | `go test $pkgs`，`$pkgs` 为 `go list ./...` 排除 `tests/e2e` 整包后的包列表（为空即失败），见下；不带 `-tags=integration`，带该标签的测试不在 CI 运行 |
 | 竞态测试 | `go test -race ./di/... ./dynamicscheme/... ./auth/core/...`（与全量测试同一步骤） |
 | 协议回归 | `tests/protocol`（协议/契约回归：CIBA、resource indicator、OIDC 外部令牌校验、存储/会话/密钥一致性套件、写语义、运维契约、日志契约、工具链守卫等）——不读证据仓，随全量测试在 CI 执行 |
-| 按名门禁 | `tests/e2e` 中 29 个无证据仓依赖的测试，分三步以 `-count=1 -run '^...$'` 精确执行：slog 容器门禁 `TestSlogContainerAttributeGateE2E`、`TestSlogContainerAttributeGateDiscriminatesE2E`；From 注释门禁自证 `TestApacheFromCommentGateDetectsViolationsE2E`（只在临时目录夹具上验证检测器，不扫描本仓）；其余 26 个（名单见 `ci.yml` 的 `Run the remaining evidence-free e2e tests` 步骤，其中仅 `TestCommitMessagesUseNeutralTerminologyE2E` 读取本仓完整 git 历史，依赖检出的 `fetch-depth: 0`）。各步执行前先逐名断言测试存在 |
+| 按名门禁 | `tests/e2e` 中 29 个无证据仓依赖的测试，分三步以 `-v -count=1 -run '^...$'` 精确执行：slog 容器门禁 `TestSlogContainerAttributeGateE2E`、`TestSlogContainerAttributeGateDiscriminatesE2E`；From 注释门禁自证 `TestApacheFromCommentGateDetectsViolationsE2E`（只在临时目录夹具上验证检测器，不扫描本仓）；其余 26 个（名单见 `ci.yml` 的 `Run the remaining evidence-free e2e tests` 步骤，其中仅 `TestCommitMessagesUseNeutralTerminologyE2E` 读取本仓完整 git 历史，依赖检出的 `fetch-depth: 0`）。各步执行前先逐名断言测试存在，执行后再逐名断言输出含该测试的顶层 `--- PASS:` 行：`go test` 失败，或名单内任一测试被跳过（`t.Skip`）或未执行，均使该步失败，后者列出缺 PASS 的测试名 |
 | 编译覆盖 | `go vet ./tests/e2e/...`（不执行测试，无需证据仓） |
 | 血缘门禁 | `GOWORK=off mise exec -- go test ./tests/e2e/...`（整包，含溯源与命名卫生）——**整包在本地发布窗口执行，CI 对该包只执行上述按名门禁（及编译覆盖）** |
 
