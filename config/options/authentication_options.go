@@ -22,10 +22,14 @@ type AuthenticationOptions struct {
 	// configure the default authentication scheme (auth.Options.DefaultAuthenticateScheme or DefaultScheme).
 	CookieAuthenticationScheme string
 
-	//  Sets the cookie lifetime (only effective if the built-in cookie handler is used)
+	// CookieLifetime is the cookie lifetime, written to ExpireTimeSpan of the cookie options named
+	// wicket.DefaultCookieAuthenticationScheme when they are created. Wicket has no built-in cookie handler: the value
+	// takes effect only if the host's cookie handler reads it from those options.
 	CookieLifetime time.Duration
 
-	//  Specified if the cookie should be sliding or not (only effective if the built-in cookie middleware is used)
+	// CookieSlidingExpiration tells whether the cookie expiration is sliding, written to SlidingExpiration of the cookie
+	// options named wicket.DefaultCookieAuthenticationScheme when they are created. Wicket has no built-in cookie
+	// handler: the value takes effect only if the host's cookie handler reads it from those options.
 	CookieSlidingExpiration bool
 
 	//  Specifies the SameSite mode for the internal authentication and temp cookie
