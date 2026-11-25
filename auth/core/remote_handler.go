@@ -284,6 +284,11 @@ func (h *RemoteHandler[T]) HandleRequest() (bool, error) {
 		return false, err
 	}
 
+	// The event may have replaced or edited the properties so that they lack the
+	// provider marker or carry another scheme's, which HandleAuthenticate would
+	// reject; SetString allocates nil Items.
+	ticketContext.Properties.SetString(AuthSchemeKey, &h.Scheme.Name)
+
 	// Sign in as ticketContext says: its Principal and Properties are what
 	// count. A ticket in ticketContext.Result only lets the sign-in proceed;
 	// its principal and properties are ignored.
