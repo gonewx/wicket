@@ -37,9 +37,15 @@ Wicket 支持多种外部身份提供者（IdP），允许用户通过第三方�
 
 `auth/core` 的 `RemoteOptions.Validate` 强制以下约束：`CallbackPath` 不得为空或仅含空白，须以 `/` 开头且首尾不带空白，且不得含 `?`、`#`、`%`、`;`、`\` 或控制字符，不得以 `.` 或 `..` 作为完整路径段（如 `/a/../cb`），并须为合法 UTF-8。
 
-填写未编码的路径；关联 cookie 的 Path 使用其百分号编码形式（如 `/a b` 对应 `/a%20b`）。
+填写未编码的路径。关联 cookie 的 Path（在 cookie builder 上显式设置的 Path 除外，原样使用）与 `redirect_uri`（授权请求与 code 兑换取值相同）使用同一百分号编码形式（`auth/core` 的 `EncodeCallbackPath`）：空格、`"`、`<`、`>`、`^`、`` ` ``、`{`、`}` 与非 ASCII 字符按 UTF-8 字节编码为大写 `%XX`，其余允许的字符（包括 `!`、`'`、`(`、`)`、`*`、`[`、`]`、`|`）保留原样。例如 `/a b` 对应 `/a%20b`，`/signin-回调` 对应 `/signin-%E5%9B%9E%E8%B0%83`，`/signin-google` 不变。`[`、`]`、`|` 严格按 RFC 3986 不属于 path 字符，含它们的 `redirect_uri` 不是严格合法的 URI。
 
-应避免使用 `!`、`'`、`(`、`)`、`*`、`[`、`]`、`|`：它们在 cookie Path 中会被编码，而浏览器在请求路径中保留原样，两者不匹配，浏览器可能不回传关联 cookie，导致登录失败。
+配置与部署时还须注意：
+
+- **登记**：自定义 `CallbackPath` 后，须在提供者后台同步登记完整的回调 URL（协议、主机、路径基与回调路径），路径用上述编码形式（如 `https://example.com/a%20b`）。
+- **精确匹配**：handler 把 `CallbackPath` 与其收到的请求的解码后路径（`r.URL.Path`）逐字符比较，区分大小写与尾部斜杠：`/cb` 不匹配 `/CB` 或 `/cb/`。`OriginalPathBase` 不参与比较。
+- **路径互不相同**：同时启用的各方案（包括同一提供者的多个方案）须使用互不相同的 `CallbackPath`；`Validate` 不检查跨方案冲突。
+- **避免连续斜杠**：如 `//cb` 或 `/a//cb`；`Validate` 不检查，而请求路径若在途中被改写，就不再匹配。
+- **`OriginalPathBase`**：宿主经 `auth.Feature` 的 `SetOriginalPathBase` 设置的值须为浏览器请求路径的百分号编码形式（如 `/my%20app`，而非 `/my app`），且不得含 `;`。该值不经校验或编码，原样进入关联 cookie 的 Path 与 `redirect_uri`，也是 `AccessDeniedPath` 跳转与登录后默认返回地址的前缀。末尾不要带 `/`，否则与 `CallbackPath` 拼接后出现连续斜杠。
 
 ---
 
