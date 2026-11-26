@@ -157,7 +157,7 @@ GitHub Actions（`.github/workflows/ci.yml`）在每次 push 与 pull request �
 
 1. **锁定待打 tag 的提交：** 该提交即 `origin/main` 的当前提交——`git fetch origin` 后 `git rev-parse HEAD` 等于 `git rev-parse origin/main`，且该提交的 CI 已绿。以下各项均在该提交上执行，核对通过后直接在其上打 tag；核对期间若出现新提交，须从本项重来。
 2. **工作树干净：** `git status --porcelain` 为空。
-3. **CHANGELOG 已定版：** `CHANGELOG.md` 的 `[Unreleased]` 已改为 `[X.Y.Z] - 日期` 条目（含底部链接 `[X.Y.Z]: https://github.com/gonewx/wicket/releases/tag/vX.Y.Z`），并已随该提交合入。
+3. **CHANGELOG 已定版：** `CHANGELOG.md` 的 `[Unreleased]` 已改为 `[X.Y.Z] - 日期` 条目（含底部链接 `[X.Y.Z]: https://github.com/gonewx/wicket/releases/tag/vX.Y.Z`），在新的 `[X.Y.Z] - 日期` 条目上方重新加一个空的 `## [Unreleased]` 标题，并把 `[Unreleased]:` 定义（位于最新 `[X.Y.Z]:` 定义行正上方）的比较基点由上一版本改为 `vX.Y.Z`，即 `[Unreleased]: https://github.com/gonewx/wicket/compare/vX.Y.Z...HEAD`；以上已随该提交合入。
 4. **生成零漂移：** 执行 `GOWORK=off mise exec -- go generate ./...` 后 `git status --porcelain` 仍为空（同「提交前门禁」的漂移门禁）。生成器必须是 `go.mod` 中 `tool github.com/gonewx/godi/cmd/godi-gen` 指令锁定的版本——`di/root.go` 的 `//go:generate` 经 `go tool godi-gen` 调用即为该版本；不得改用 PATH 上另行安装的 godi-gen 手工生成，否则会以漂移产物发布。
 5. **构建与测试全绿：** `GOWORK=off mise exec -- go build ./...`、`GOWORK=off mise exec -- go test ./...`、`GOWORK=off mise exec -- go test -tags=integration ./...`（带 `//go:build integration` 的集成测试不在 `go test ./...` 与 CI 中运行）；工具链变更后的首轮验证遵守「缓存纪律」。
 6. **血缘门禁：** 在发布窗口本地执行 `GOWORK=off mise exec -- go test ./tests/e2e/...`（前提与干净 worktree 做法见「持续集成」）。
