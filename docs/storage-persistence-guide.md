@@ -522,7 +522,7 @@ FR33 的单 issuer 裁决维持不变；本批新端口按以下约束设计，�
 
 ## 当前状态与前置条件
 
-本文所述形态的落地依赖一条不可颠倒的顺序链（AD-8）；wicket 首版 `v0.1.0` 已发布，链上其余前置环节均已解除；适配器仓 `github.com/gonewx/wicket-pg` 已发布 `v0.2.1`（面向 wicket v0.8.0）并完成 `require wicket` 接入（见上文「PostgreSQL 适配器」节）。
+本文所述形态的落地依赖一条不可颠倒的顺序链（AD-8）；wicket 首版 `v0.1.0` 已发布，链上其余前置环节均已解除；适配器仓 `github.com/gonewx/wicket-pg` 已发布 `v0.2.1`（面向 wicket v0.8.0）并完成 `require wicket` 接入（见上文「PostgreSQL 适配器」节）；它未实现契约套件 4.0.0、5.0.0 的接口变化，不能与 wicket v0.10.0 及以后版本（含 v0.13.0）组合（见下文）。
 
 ```
 godi 建远端托管 → godi 发版 → 进 wicket go.mod → 清 go.work 遗留
@@ -537,7 +537,7 @@ godi 建远端托管 → godi 发版 → 进 wicket go.mod → 清 go.work 遗�
 - `go.mod` 已切 `go 1.27` 无 rc directive；首个 tag 不携带 rc。
 - Go 1.27 正式版已发布，`mise.toml` 工具链 pin 已由 release candidate 切至正式版 `1.27.0`。
 
-**PostgreSQL 适配器已实现并发布。** `github.com/gonewx/wicket-pg`（module `github.com/gonewx/wicket-pg`）为 PostgreSQL 适配器仓，九个 store 实现、schema 与迁移均已落地，表所有权归该仓；`v0.2.x`（当前 `v0.2.1`）面向 wicket v0.8.0，`ConformsTo()` 返回契约套件 3.0.0，`v0.1.x` 只适用于 wicket v0.1.x。快速开始见上文「PostgreSQL 适配器」节与适配器仓 README。
+**PostgreSQL 适配器已实现并发布。** `github.com/gonewx/wicket-pg`（module `github.com/gonewx/wicket-pg`）为 PostgreSQL 适配器仓，九个 store 实现、schema 与迁移均已落地，表所有权归该仓；`v0.2.x`（当前 `v0.2.1`）面向 wicket v0.8.0，`ConformsTo()` 返回契约套件 3.0.0。它未实现 wicket v0.10.0 起契约套件 4.0.0 新增的 `RefreshTokenStore.RemoveOnlineRefreshTokensBySession`，也未跟进 v0.13.0 起契约套件 5.0.0 的签名变化，因此不能与 wicket v0.10.0 及以后版本组合，与宿主是否检查 `ConformsTo()` 无关；按相等比较 `ConformsTo()` 与 `SuiteVersion` 的宿主还会另外拒绝它的 `3.0.0` 凭证。使用 wicket-pg `v0.2.x` 的宿主须留在契约套件仍为 3.0.0 的 wicket 版本（v0.8.0 至 v0.9.1），或等适配器仓发布面向新套件的版本，见「[升级到契约套件 5.0.0（v0.13.0）](#升级到契约套件-500v0130)」与「[升级到契约套件 4.0.0（v0.10.0）](#升级到契约套件-400v0100)」。`v0.1.x` 只适用于 wicket v0.1.x。快速开始见上文「PostgreSQL 适配器」节与适配器仓 README。
 
 ## 重放登记适配器
 
