@@ -206,7 +206,9 @@ func TestOAuthDefaultReturnAddressIsLocal(t *testing.T) {
 // by the TicketReceived event (DW-582), and of a relative one without a scheme
 // and authority (DW-583). For a ReturnUri url.Parse rejects that starts with
 // "/" or "\", it also encodes the ASCII control bytes before the first "?",
-// which browsers would strip from the Location (DW-588).
+// which browsers would strip from the Location (DW-588), and the same holds when
+// that "/" or "\" follows leading C0 control bytes or spaces, which are encoded
+// too (DW-589).
 func TestOAuthTicketReceivedReturnAddressBackslash(t *testing.T) {
 	t.Parallel()
 
@@ -218,6 +220,8 @@ func TestOAuthTicketReceivedReturnAddressBackslash(t *testing.T) {
 		"lf backslash":      {returnUri: "/\n\\other.example", wantLocation: "/%0A%5Cother.example"},
 		"tab slash":         {returnUri: "/\t/other.example", wantLocation: "/%09/other.example"},
 		"leading backslash": {returnUri: "\\\t\\other.example", wantLocation: "/%5C%09%5Cother.example"},
+		"leading tab":       {returnUri: "\t/\\other.example", wantLocation: "/%09/%5Cother.example"},
+		"leading space tab": {returnUri: " /\t\\other.example", wantLocation: "/%20/%09%5Cother.example"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
