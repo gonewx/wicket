@@ -160,20 +160,39 @@ func (v *BackchannelAuthenticationRequestIdValidator) Validate(ctx context.Conte
 		return nil
 	}
 	request, err := v.store.FindBackchannelAuthenticationRequest(ctx, validation.RequestId)
-	if err != nil {
-		if errors.Is(err, storage.ErrNotFound) {
-			validation.Result = validators_models.NewBackchannelAuthenticationRequestIdValidationError(validation.Request, wicket.TokenErrorsInvalidGrant, "")
-			return nil
-		}
+	conflict, err := v.answer(ctx, validation, request, err, true)
+	if err != nil || !conflict {
 		return err
+	}
+	// The poll's write-back lost to another writer: either the host settled
+	// the request or another poll recorded its time. Read the request once
+	// more and answer from that state without writing again.
+	request, err = v.store.FindBackchannelAuthenticationRequest(ctx, validation.RequestId)
+	_, err = v.answer(ctx, validation, request, err, false)
+	return err
+}
+
+// answer sets validation.Result from the request a find returned (request and
+// findErr). A pending request is throttled on a copy, so the record the store
+// handed out is never modified; with write set, the copy is written back
+// guarded by the version that was read. The returned bool reports that this
+// write-back failed with storage.ErrVersionConflict, in which case no result
+// is set and the caller must read the request again.
+func (v *BackchannelAuthenticationRequestIdValidator) answer(ctx context.Context, validation *validators_models.BackchannelAuthenticationRequestIdValidationContext, request *storage_models.BackchannelAuthenticationRequest, findErr error, write bool) (bool, error) {
+	if findErr != nil {
+		if errors.Is(findErr, storage.ErrNotFound) {
+			validation.Result = validators_models.NewBackchannelAuthenticationRequestIdValidationError(validation.Request, wicket.TokenErrorsInvalidGrant, "")
+			return false, nil
+		}
+		return false, findErr
 	}
 	if request == nil || request.ClientId != validation.Request.Client.ClientId {
 		validation.Result = validators_models.NewBackchannelAuthenticationRequestIdValidationError(validation.Request, wicket.TokenErrorsInvalidGrant, "")
-		return nil
+		return false, nil
 	}
 	if !request.ExpirationTime.IsZero() && request.ExpirationTime.Before(v.clock.Now()) {
 		validation.Result = validators_models.NewBackchannelAuthenticationRequestIdValidationError(validation.Request, wicket.TokenErrorsExpiredToken, "")
-		return nil
+		return false, nil
 	}
 	switch request.Status {
 	case storage_models.BackchannelAuthenticationRequestStatusApproved:
@@ -185,12 +204,18 @@ func (v *BackchannelAuthenticationRequestIdValidator) Validate(ctx context.Conte
 	case storage_models.BackchannelAuthenticationRequestStatusConsumed:
 		validation.Result = validators_models.NewBackchannelAuthenticationRequestIdValidationError(validation.Request, wicket.TokenErrorsInvalidGrant, "")
 	default:
-		slowDown, err := v.throttler.ShouldSlowDown(validation.RequestId, request)
+		polled := *request
+		slowDown, err := v.throttler.ShouldSlowDown(validation.RequestId, &polled)
 		if err != nil {
-			return err
+			return false, err
 		}
-		if err := v.store.UpdateBackchannelAuthenticationRequest(ctx, validation.RequestId, request); err != nil {
-			return err
+		if write {
+			if err := v.store.UpdateBackchannelAuthenticationRequest(ctx, validation.RequestId, &polled, request.Version); err != nil {
+				if errors.Is(err, storage.ErrVersionConflict) {
+					return true, nil
+				}
+				return false, err
+			}
 		}
 		if slowDown {
 			validation.Result = validators_models.NewBackchannelAuthenticationRequestIdValidationError(validation.Request, wicket.TokenErrorsSlowDown, "")
@@ -198,7 +223,7 @@ func (v *BackchannelAuthenticationRequestIdValidator) Validate(ctx context.Conte
 			validation.Result = validators_models.NewBackchannelAuthenticationRequestIdValidationError(validation.Request, wicket.TokenErrorsAuthorizationPending, "")
 		}
 	}
-	return nil
+	return false, nil
 }
 
 type BackchannelAuthenticationUserValidator struct{}

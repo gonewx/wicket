@@ -76,6 +76,10 @@ func flawedDevices(newStore func() storage.DeviceFlowStore) func(t *testing.T) {
 	return func(t *testing.T) { RunDeviceFlowStoreSuite(t, newStore) }
 }
 
+func flawedBackchannel(newStore func() storage.BackchannelAuthenticationRequestStore) func(t *testing.T) {
+	return func(t *testing.T) { RunBackchannelAuthenticationRequestStoreSuite(t, newStore) }
+}
+
 func flawedPersistedGrants(newStore func() storage.PersistedGrantStore) func(t *testing.T) {
 	return func(t *testing.T) { RunPersistedGrantStoreSuite(t, newStore) }
 }
@@ -106,6 +110,9 @@ var suiteDoubles = []suiteDouble{
 	}},
 	{name: "reference-device-flow-with-may", run: func(t *testing.T) {
 		RunDeviceFlowStoreSuite(t, func() storage.DeviceFlowStore { return newFakeDeviceFlowStore() }, WithMay(true))
+	}},
+	{name: "reference-backchannel", run: func(t *testing.T) {
+		RunBackchannelAuthenticationRequestStoreSuite(t, func() storage.BackchannelAuthenticationRequestStore { return newFakeBackchannelStore() })
 	}},
 	{name: "reference-persisted-grant", run: func(t *testing.T) {
 		RunPersistedGrantStoreSuite(t, func() storage.PersistedGrantStore { return newFakePersistedGrantStore() })
@@ -203,6 +210,14 @@ var suiteDoubles = []suiteDouble{
 	{name: "device-take-find-then-remove", run: flawedDevices(func() storage.DeviceFlowStore {
 		return &findThenRemoveDeviceFlowStore{fakeDeviceFlowStore: newFakeDeviceFlowStore()}
 	}), rejectedBy: []string{"TakeExactlyOnceUnderConcurrency"}},
+
+	// CIBA request doubles whose update guard is wrong.
+	{name: "backchannel-update-ignores-version", run: flawedBackchannel(func() storage.BackchannelAuthenticationRequestStore {
+		return &versionBlindBackchannelStore{fakeBackchannelStore: newFakeBackchannelStore()}
+	}), rejectedBy: []string{"UpdateVersionGuarded", "ConcurrentUpdatesExactlyOnce"}},
+	{name: "backchannel-update-check-then-write", run: flawedBackchannel(func() storage.BackchannelAuthenticationRequestStore {
+		return &checkThenWriteBackchannelStore{fakeBackchannelStore: newFakeBackchannelStore()}
+	}), rejectedBy: []string{"ConcurrentUpdatesExactlyOnce"}},
 
 	// Persisted grant doubles whose filtered removal is wrong.
 	{name: "persisted-grant-removal-ignores-client-id", run: flawedPersistedGrants(func() storage.PersistedGrantStore {
@@ -559,6 +574,51 @@ func (s *checkThenWriteDeviceFlowStore) UpdateByUserCode(ctx context.Context, us
 	defer s.mu.Unlock()
 	data.Version = expectedVersion + 1
 	row.data = *data
+	return nil
+}
+
+// versionBlindBackchannelStore replaces the request whatever version the
+// caller expects, still moving the stored version one step forward.
+type versionBlindBackchannelStore struct {
+	*fakeBackchannelStore
+}
+
+func (s *versionBlindBackchannelStore) UpdateBackchannelAuthenticationRequest(ctx context.Context, requestID string, data *models.BackchannelAuthenticationRequest, expectedVersion int) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	row, ok := s.rows[requestID]
+	if !ok {
+		return storage.ErrNotFound
+	}
+	data.Version = row.Version + 1
+	s.rows[requestID] = *data
+	return nil
+}
+
+// checkThenWriteBackchannelStore compares the version and writes the request
+// under two separate lock holds, yielding in between, so concurrent updates
+// under the same expected version can all see it match.
+type checkThenWriteBackchannelStore struct {
+	*fakeBackchannelStore
+}
+
+func (s *checkThenWriteBackchannelStore) UpdateBackchannelAuthenticationRequest(ctx context.Context, requestID string, data *models.BackchannelAuthenticationRequest, expectedVersion int) error {
+	s.mu.Lock()
+	row, ok := s.rows[requestID]
+	s.mu.Unlock()
+
+	runtime.Gosched()
+
+	if !ok {
+		return storage.ErrNotFound
+	}
+	if row.Version != expectedVersion {
+		return storage.ErrVersionConflict
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	data.Version = expectedVersion + 1
+	s.rows[requestID] = *data
 	return nil
 }
 

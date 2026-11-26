@@ -41,11 +41,11 @@ type failingRequestStore struct {
 	failing atomic.Bool
 }
 
-func (s *failingRequestStore) UpdateBackchannelAuthenticationRequest(ctx context.Context, requestID string, data *storage_models.BackchannelAuthenticationRequest) error {
+func (s *failingRequestStore) UpdateBackchannelAuthenticationRequest(ctx context.Context, requestID string, data *storage_models.BackchannelAuthenticationRequest, expectedVersion int) error {
 	if s.failing.Load() {
 		return errRequestStoreUnavailable
 	}
-	return s.BackchannelAuthenticationRequestStore.UpdateBackchannelAuthenticationRequest(ctx, requestID, data)
+	return s.BackchannelAuthenticationRequestStore.UpdateBackchannelAuthenticationRequest(ctx, requestID, data, expectedVersion)
 }
 
 // countingRefreshStore counts the refresh tokens stored into it.
@@ -141,7 +141,7 @@ func (f *redemptionFixture) approved(t *testing.T, scope string) string {
 	stored := f.stored(t, id)
 	approved := *stored
 	approved.Status = storage_models.BackchannelAuthenticationRequestStatusApproved
-	require.NoError(t, f.requests.BackchannelAuthenticationRequestStore.UpdateBackchannelAuthenticationRequest(context.Background(), id, &approved))
+	require.NoError(t, f.requests.BackchannelAuthenticationRequestStore.UpdateBackchannelAuthenticationRequest(context.Background(), id, &approved, stored.Version))
 	return id
 }
 

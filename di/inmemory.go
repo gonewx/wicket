@@ -162,8 +162,8 @@ func (s *lazyBackchannelAuthenticationRequestStore) FindBackchannelAuthenticatio
 	return s.store().FindBackchannelAuthenticationRequest(ctx, requestID)
 }
 
-func (s *lazyBackchannelAuthenticationRequestStore) UpdateBackchannelAuthenticationRequest(ctx context.Context, requestID string, data *storage_models.BackchannelAuthenticationRequest) error {
-	return s.store().UpdateBackchannelAuthenticationRequest(ctx, requestID, data)
+func (s *lazyBackchannelAuthenticationRequestStore) UpdateBackchannelAuthenticationRequest(ctx context.Context, requestID string, data *storage_models.BackchannelAuthenticationRequest, expectedVersion int) error {
+	return s.store().UpdateBackchannelAuthenticationRequest(ctx, requestID, data, expectedVersion)
 }
 
 func (s *lazyBackchannelAuthenticationRequestStore) RemoveBackchannelAuthenticationRequest(ctx context.Context, requestID string) error {

@@ -273,13 +273,15 @@ func NewMemoryBackchannelAuthenticationRequestStore() *MemoryBackchannelAuthenti
 // StoreBackchannelAuthenticationRequest writes a record under the
 // caller-supplied request id. The write is insert-only: a request id that
 // already exists fails with ErrDuplicateHandle, matching the interface
-// contract.
+// contract. The stored record carries version 1, written back to the caller's
+// data.Version.
 func (s *MemoryBackchannelAuthenticationRequestStore) StoreBackchannelAuthenticationRequest(ctx context.Context, requestID string, data *models.BackchannelAuthenticationRequest) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if _, ok := s.requests[requestID]; ok {
 		return storage.ErrDuplicateHandle
 	}
+	data.Version = 1
 	s.requests[requestID] = data
 	return nil
 }
@@ -294,9 +296,25 @@ func (s *MemoryBackchannelAuthenticationRequestStore) FindBackchannelAuthenticat
 	return data, nil
 }
 
-func (s *MemoryBackchannelAuthenticationRequestStore) UpdateBackchannelAuthenticationRequest(ctx context.Context, requestID string, data *models.BackchannelAuthenticationRequest) error {
+// UpdateBackchannelAuthenticationRequest replaces the record stored under
+// requestID. A request id that is not stored fails with ErrNotFound. The
+// update is version-guarded: a stored version other than expectedVersion
+// fails with ErrVersionConflict and leaves the stored record untouched; on
+// success the new record carries expectedVersion+1, written back to
+// data.Version. The stored record is replaced by the caller's pointer, never
+// modified in place, so a record previously returned by a find is not changed
+// by a later update.
+func (s *MemoryBackchannelAuthenticationRequestStore) UpdateBackchannelAuthenticationRequest(ctx context.Context, requestID string, data *models.BackchannelAuthenticationRequest, expectedVersion int) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	current, ok := s.requests[requestID]
+	if !ok {
+		return storage.ErrNotFound
+	}
+	if current.Version != expectedVersion {
+		return storage.ErrVersionConflict
+	}
+	data.Version = expectedVersion + 1
 	s.requests[requestID] = data
 	return nil
 }
