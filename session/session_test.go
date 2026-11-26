@@ -181,26 +181,53 @@ func TestMemoryStoreGetSessionNotFound(t *testing.T) {
 	}
 }
 
-func TestMemoryStoreLazyExpiry(t *testing.T) {
+// TestMemoryStoreReturnsExpiredRecords pins that the memory store does not
+// judge expiry on read: an expired record is returned and listed as stored, a
+// read does not reclaim it, and a nil clock changes nothing because the store
+// never reads its clock.
+func TestMemoryStoreReturnsExpiredRecords(t *testing.T) {
 	t.Parallel()
 
-	clock := newTestClock()
-	store := NewMemoryStore(clock)
+	for name, tt := range map[string]struct {
+		clock Clock
+	}{
+		"clock advanced past expiry": {clock: &testClock{now: newTestClock().Now().Add(2 * time.Hour)}},
+		"nil clock":                  {clock: nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 
-	rec := &Record{
-		SessionID: "s1",
-		SubjectID: "u1",
-		Expires:   clock.Now().Add(time.Hour),
-	}
-	if err := store.CreateSession(context.Background(), rec); err != nil {
-		t.Fatal(err)
-	}
+			store := NewMemoryStore(tt.clock)
+			expires := newTestClock().Now().Add(time.Hour)
+			if tt.clock == nil {
+				expires = time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)
+			}
+			if err := store.CreateSession(context.Background(), &Record{SessionID: "s1", SubjectID: "u1", Expires: expires, ClientIDs: []string{"c1"}}); err != nil {
+				t.Fatal(err)
+			}
 
-	clock.Advance(2 * time.Hour)
+			for round := range 2 {
+				got, err := store.GetSession(context.Background(), "s1")
+				if err != nil || got == nil {
+					t.Fatalf("read %d: GetSession(expired) = (%v, %v), want the record", round+1, got, err)
+				}
+				if !got.Expires.Equal(expires) || len(got.ClientIDs) != 1 || got.ClientIDs[0] != "c1" {
+					t.Fatalf("read %d: GetSession(expired) = %+v, want the stored record", round+1, got)
+				}
+				list, err := store.GetSessionsBySubjectID(context.Background(), "u1")
+				if err != nil || len(list) != 1 || list[0].SessionID != "s1" {
+					t.Fatalf("read %d: GetSessionsBySubjectID = (%v, %v), want the expired record listed", round+1, list, err)
+				}
+			}
 
-	got, err := store.GetSession(context.Background(), "s1")
-	if got != nil || !errors.Is(err, ErrSessionNotFound) {
-		t.Fatalf("expected (nil, ErrSessionNotFound) for expired session, got (%v, %v)", got, err)
+			// The returned copies must not alias the stored record.
+			got, _ := store.GetSession(context.Background(), "s1")
+			got.ClientIDs[0] = "mutated"
+			again, _ := store.GetSession(context.Background(), "s1")
+			if again.ClientIDs[0] != "c1" {
+				t.Fatalf("stored ClientIDs = %v, a caller mutation leaked into the store", again.ClientIDs)
+			}
+		})
 	}
 }
 
@@ -240,48 +267,6 @@ func TestMemoryStoreSubjectQueries(t *testing.T) {
 	sessions2, _ := store.GetSessionsBySubjectID(context.Background(), "u1")
 	if len(sessions2) != 0 {
 		t.Fatalf("after delete, got %d sessions", len(sessions2))
-	}
-}
-
-// TestMemoryStoreDeleteIfExpiredSkipsRenewed guards the TOCTOU fix: a session
-// flagged expired during an unlocked subject scan must survive if it is renewed
-// (its Expires pushed into the future) before the deferred cleanup runs. The
-// re-check under the write lock is what prevents deleting a just-renewed session.
-func TestMemoryStoreDeleteIfExpiredSkipsRenewed(t *testing.T) {
-	t.Parallel()
-
-	clock := newTestClock()
-	store := NewMemoryStore(clock)
-
-	rec := &Record{
-		SessionID: "s1",
-		SubjectID: "u1",
-		Expires:   clock.Now().Add(time.Hour),
-	}
-	if err := store.CreateSession(context.Background(), rec); err != nil {
-		t.Fatal(err)
-	}
-
-	// Move past expiry so the record is currently expired.
-	clock.Advance(2 * time.Hour)
-
-	// Simulate a concurrent renewal landing before the deferred cleanup:
-	// the stored record's Expires is pushed back into the future.
-	renewed := *rec
-	renewed.Expires = clock.Now().Add(time.Hour)
-	if err := store.UpdateSession(context.Background(), &renewed); err != nil {
-		t.Fatal(err)
-	}
-
-	// deleteIfExpired must observe the renewed (non-expired) record and leave it.
-	store.deleteIfExpired("s1")
-
-	got, err := store.GetSession(context.Background(), "s1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got == nil {
-		t.Fatal("renewed session was deleted; deleteIfExpired must re-check expiry under the lock")
 	}
 }
 
@@ -546,41 +531,30 @@ func TestMemoryStoreAddClientID(t *testing.T) {
 	}
 }
 
-func TestMemoryStoreAddClientIDExpiredIsNoOp(t *testing.T) {
+// TestMemoryStoreAddClientIDExpiredAppends pins that AddClientID does not
+// judge expiry: a client id is appended (deduplicated) to an expired record,
+// because expiry judgement belongs to the core caller.
+func TestMemoryStoreAddClientIDExpiredAppends(t *testing.T) {
 	t.Parallel()
 
 	clock := newTestClock()
 	store := NewMemoryStore(clock)
-	_ = store.CreateSession(context.Background(), &Record{SessionID: "s1", SubjectID: "u1", Expires: clock.Now().Add(time.Hour)})
-	clock.Advance(2 * time.Hour)
-
-	if err := store.AddClientID(context.Background(), "s1", "c1"); err != nil {
-		t.Fatalf("AddClientID on expired: %v", err)
-	}
-	// Session is lazily reaped on next read; the client add must not have resurrected it.
-	if got, _ := store.GetSession(context.Background(), "s1"); got != nil {
-		t.Fatal("expired session should not be revived by AddClientID")
-	}
-}
-
-func TestMemoryStoreNilClockNeverExpires(t *testing.T) {
-	t.Parallel()
-
-	store := NewMemoryStore(nil)
-	rec := &Record{SessionID: "s1", SubjectID: "u1", Expires: time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)}
-	if err := store.CreateSession(context.Background(), rec); err != nil {
+	if err := store.CreateSession(context.Background(), &Record{SessionID: "s1", SubjectID: "u1", Expires: clock.Now().Add(time.Hour)}); err != nil {
 		t.Fatal(err)
 	}
+	clock.Advance(2 * time.Hour)
 
-	// With no clock, expiry cannot be evaluated: GetSession and the subject
-	// query must not panic and must return the record.
-	got, err := store.GetSession(context.Background(), "s1")
-	if err != nil || got == nil {
-		t.Fatalf("GetSession with nil clock: got=%v err=%v", got, err)
+	for _, clientID := range []string{"c1", "c1", "c2"} {
+		if err := store.AddClientID(context.Background(), "s1", clientID); err != nil {
+			t.Fatalf("AddClientID(%s) on expired: %v", clientID, err)
+		}
 	}
-	list, err := store.GetSessionsBySubjectID(context.Background(), "u1")
-	if err != nil || len(list) != 1 {
-		t.Fatalf("GetSessionsBySubjectID with nil clock: len=%d err=%v", len(list), err)
+	got, err := store.GetSession(context.Background(), "s1")
+	if err != nil {
+		t.Fatalf("GetSession after adds: %v", err)
+	}
+	if len(got.ClientIDs) != 2 || got.ClientIDs[0] != "c1" || got.ClientIDs[1] != "c2" {
+		t.Fatalf("ClientIDs = %v, want [c1 c2]", got.ClientIDs)
 	}
 }
 

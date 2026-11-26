@@ -241,6 +241,60 @@ func RunSessionStoreSuite(t *testing.T, newStore func() session.Store, opts ...O
 		}
 		expectSessionNotFound(t, err)
 	})
+	// Expiry judgement lives in the core, not in the store: a read returns an
+	// expired record as stored and does not reclaim it, so the core can still
+	// act on it (for example revoke what the session issued). Reclamation is
+	// DeleteExpired's job alone.
+	mustCase(t, "ExpiredRecordStillReadable", func(t *testing.T) {
+		t.Parallel()
+		store := newStore()
+		rec := newSessionRecord("s1", "u1")
+		rec.Expires = fixedPast
+		rec.ClientIDs = []string{"c1"}
+		if err := store.CreateSession(context.Background(), rec); err != nil {
+			t.Fatalf("create: %v", err)
+		}
+		for round := range 2 {
+			got, err := store.GetSession(context.Background(), "s1")
+			if err != nil {
+				t.Fatalf("read %d of expired session error = %v, want the record", round+1, err)
+			}
+			if got.SessionID != "s1" || got.SubjectID != "u1" || !got.Expires.Equal(fixedPast) {
+				t.Fatalf("read %d of expired session = %+v, want the stored record", round+1, got)
+			}
+			if len(got.ClientIDs) != 1 || got.ClientIDs[0] != "c1" {
+				t.Fatalf("read %d ClientIDs = %v, want [c1]", round+1, got.ClientIDs)
+			}
+		}
+	})
+	mustCase(t, "ExpiredRecordStillListedBySubject", func(t *testing.T) {
+		t.Parallel()
+		store := newStore()
+		expired := newSessionRecord("expired", "u1")
+		expired.Expires = fixedPast
+		alive := newSessionRecord("alive", "u1")
+		for _, rec := range []*session.Record{expired, alive} {
+			if err := store.CreateSession(context.Background(), rec); err != nil {
+				t.Fatalf("create %s: %v", rec.SessionID, err)
+			}
+		}
+		for round := range 2 {
+			listed, err := store.GetSessionsBySubjectID(context.Background(), "u1")
+			if err != nil {
+				t.Fatalf("subject query %d: %v", round+1, err)
+			}
+			seen := make(map[string]bool, len(listed))
+			for _, rec := range listed {
+				seen[rec.SessionID] = true
+			}
+			if len(listed) != 2 || !seen["expired"] || !seen["alive"] {
+				t.Fatalf("subject query %d listed %v, want both the expired and the live session", round+1, listed)
+			}
+		}
+		if _, err := store.GetSession(context.Background(), "expired"); err != nil {
+			t.Fatalf("expired session reclaimed by the subject query: %v", err)
+		}
+	})
 	// Expiry judgement lives in the core-side coordinator, not in the store:
 	// an expired record is reported invalid and removed, a live record is
 	// reported valid with its renewal stamped from the injected clock.
@@ -285,9 +339,6 @@ func RunSessionStoreSuite(t *testing.T, newStore func() session.Store, opts ...O
 			t.Fatalf("Renewed = %v, want injected clock value %v", got.Renewed, fixedNow)
 		}
 	})
-	// Lazy reclamation is an optimization of the suite's own memory store:
-	// a read of an expired record reports the sentinel and reclaims the
-	// record. External adapters may opt in or skip this behavior.
 	mustCase(t, "NoBackgroundGoroutines", func(t *testing.T) {
 		assertNoBackgroundGoroutines(t, newStore, func(store session.Store) {
 			_ = store.CreateSession(context.Background(), newSessionRecord("s1", "u1"))
@@ -295,26 +346,6 @@ func RunSessionStoreSuite(t *testing.T, newStore func() session.Store, opts ...O
 			_, _ = store.DeleteExpired(context.Background(), fixedNow)
 			_ = store.DeleteSession(context.Background(), "s1")
 		})
-	})
-	cfg.mayCase(t, "LazyExpiryReclaimsOnRead", func(t *testing.T) {
-		t.Parallel()
-		store := newStore()
-		rec := newSessionRecord("s1", "u1")
-		rec.Expires = fixedPast
-		if err := store.CreateSession(context.Background(), rec); err != nil {
-			t.Fatalf("create: %v", err)
-		}
-		got, err := store.GetSession(context.Background(), "s1")
-		if got != nil || !errors.Is(err, session.ErrSessionNotFound) {
-			t.Fatalf("expired session read = (%v, %v), want (nil, sentinel)", got, err)
-		}
-		left, err := store.GetSessionsBySubjectID(context.Background(), "u1")
-		if err != nil {
-			t.Fatalf("subject query: %v", err)
-		}
-		if len(left) != 0 {
-			t.Fatalf("reclaimed session still listed: %v", left)
-		}
 	})
 	cfg.mayCase(t, "ConcurrentAddClientIDAllCollected", func(t *testing.T) {
 		t.Parallel()

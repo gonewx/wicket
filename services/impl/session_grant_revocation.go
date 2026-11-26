@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
-	"time"
 
 	"github.com/gonewx/wicket/models/contexts"
 	"github.com/gonewx/wicket/services"
@@ -219,10 +218,11 @@ func sessionSubjectChanged(record *sessionpkg.Record, newSubject string) bool {
 	return record != nil && record.SubjectID != "" && newSubject != "" && record.SubjectID != newSubject
 }
 
-// sessionContinues reports whether signing in newSubject at now continues the
-// session of record instead of starting a new one: the record names a
-// subject, it is newSubject, and the record has not expired. An expired
-// record still counts for sessionSubjectChanged, but is never continued.
-func sessionContinues(record *sessionpkg.Record, newSubject string, now time.Time) bool {
-	return record != nil && record.SubjectID != "" && record.SubjectID == newSubject && !record.IsExpired(now)
+// sessionContinues reports whether signing in newSubject continues the session
+// of record instead of starting a new one: the record names a subject and it
+// is newSubject. Whether the record has expired does not matter: the sign-in
+// renews it, so the grants bound to the session stay with it and are still
+// revoked when another subject later signs in on it.
+func sessionContinues(record *sessionpkg.Record, newSubject string) bool {
+	return record != nil && record.SubjectID != "" && record.SubjectID == newSubject
 }

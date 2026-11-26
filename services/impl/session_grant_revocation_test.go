@@ -431,16 +431,6 @@ func TestUserSessionSignInRevokesTheFormerSubjectsGrants(t *testing.T) {
 			subject: "bob",
 			revoked: true,
 		},
-		"the same subject's former session has expired": {
-			setup: revocationSetup{record: &sessionpkg.Record{
-				SessionID: formerSessionId,
-				SubjectID: "alice",
-				Created:   clock.Now().Add(-2 * time.Hour),
-				Renewed:   clock.Now().Add(-2 * time.Hour),
-				Expires:   clock.Now().Add(-time.Second),
-			}},
-			subject: "alice",
-		},
 		"the former session names no subject": {
 			setup:   revocationSetup{record: &sessionpkg.Record{SessionID: formerSessionId, Expires: clock.Now().Add(time.Hour)}},
 			subject: "bob",
@@ -665,6 +655,54 @@ func TestUserSessionSameSubjectSignInRenewsTheFormerSession(t *testing.T) {
 	require.Equal(t, []string{"client-a"}, clients, "the clients of the session carry over")
 }
 
+// The default session store returns an expired record as stored, so a sign-in
+// on an expired session still sees whose it was: the same subject continues
+// and renews it, another subject revokes its grants and gets a new session.
+func TestUserSessionSignInOnAnExpiredFormerSession(t *testing.T) {
+	t.Parallel()
+	cases := map[string]struct {
+		subject   string
+		continued bool
+	}{
+		"the same subject signs in again": {subject: "alice", continued: true},
+		"another subject signs in":        {subject: "bob"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newRevocationFixture(t, revocationSetup{})
+			before, err := f.memory.GetSession(context.Background(), formerSessionId)
+			require.NoError(t, err)
+			f.clock.now = f.clock.now.Add(2 * time.Hour)
+			require.True(t, before.IsExpired(f.clock.now), "the former session has expired")
+
+			f.signInOn(t, tc.subject, tc.continued)
+
+			require.Equal(t, 1, f.sessions.reads, "the former session is read once")
+			after, err := f.memory.GetSession(context.Background(), formerSessionId)
+			require.NoError(t, err, "the former session record is kept")
+			if !tc.continued {
+				require.Equal(t, allRemovals(formerSessionId), f.stores.calls, "the former subject's grants are revoked")
+				require.Equal(t, before.Expires, after.Expires, "the former session is not renewed")
+				return
+			}
+			require.Empty(t, f.stores.calls, "signing the same subject in again revokes nothing")
+			require.Equal(t, f.clock.now, after.Renewed)
+			require.Equal(t, f.clock.now.Add(24*time.Hour), after.Expires)
+			require.Equal(t, before.Created, after.Created)
+			require.Equal(t, before.SubjectID, after.SubjectID)
+			require.Equal(t, before.ClientIDs, after.ClientIDs)
+			cookie := f.writtenSessionCookie()
+			require.Equal(t, int((24 * time.Hour).Seconds()), cookie.MaxAge, "the session cookie is renewed")
+			require.Equal(t, formerSessionId, f.cookieSessionId(t, cookie))
+			require.Equal(t, formerSessionId, f.session.GetSessionId())
+			clients, err := f.session.GetClientList()
+			require.NoError(t, err)
+			require.Equal(t, []string{"client-a"}, clients, "the clients of the session carry over")
+		})
+	}
+}
+
 // updateCountingSessionStore counts the session record updates.
 type updateCountingSessionStore struct {
 	sessionpkg.Store
@@ -772,6 +810,25 @@ func TestUserSessionSignInFailsWhenTheSessionCannotBeRenewed(t *testing.T) {
 	require.Equal(t, f.clock.now.Add(time.Hour), shared.Expires, "the stored record is not renewed")
 }
 
+func TestUserSessionSignInFailsWhenTheExpiredSessionCannotBeRenewed(t *testing.T) {
+	t.Parallel()
+	f := newRevocationFixture(t, revocationSetup{})
+	f.clock.now = f.clock.now.Add(2 * time.Hour)
+	f.sessions.Store = failingUpdateSessionStore{Store: f.sessions.Store}
+
+	created, err := f.session.CreateSessionId(context.Background(), principalWithSubject("alice"), nil)
+	require.ErrorContains(t, err, "session store read-only")
+	require.Empty(t, created, "no new session id is handed out instead")
+
+	require.Empty(t, f.session.GetSessionId())
+	require.Nil(t, f.session.GetUser())
+	require.Nil(t, f.writtenSessionCookie(), "no session cookie is written")
+	require.Empty(t, f.stores.calls)
+	sessions, err := f.memory.GetSessionsBySubjectID(context.Background(), "alice")
+	require.NoError(t, err)
+	require.Len(t, sessions, 1, "no new session is created")
+}
+
 // sharingSessionStore hands out its own record instead of a copy.
 type sharingSessionStore struct {
 	sessionpkg.Store
@@ -796,7 +853,7 @@ func TestSessionContinues(t *testing.T) {
 		"the same subject":                                     {record: &sessionpkg.Record{SubjectID: "alice", Expires: now.Add(time.Minute)}, subject: "alice", want: true},
 		"a session without expiry":                             {record: &sessionpkg.Record{SubjectID: "alice"}, subject: "alice", want: true},
 		"another subject":                                      {record: &sessionpkg.Record{SubjectID: "alice", Expires: now.Add(time.Minute)}, subject: "bob"},
-		"an expired session":                                   {record: &sessionpkg.Record{SubjectID: "alice", Expires: now.Add(-time.Second)}, subject: "alice"},
+		"an expired session":                                   {record: &sessionpkg.Record{SubjectID: "alice", Expires: now.Add(-time.Second)}, subject: "alice", want: true},
 		"a session without a subject":                          {record: &sessionpkg.Record{Expires: now.Add(time.Minute)}, subject: ""},
 		"a session without a subject and a subject signing in": {record: &sessionpkg.Record{Expires: now.Add(time.Minute)}, subject: "alice"},
 		"no record":                                            {subject: "alice"},
@@ -804,7 +861,7 @@ func TestSessionContinues(t *testing.T) {
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			require.Equal(t, tc.want, sessionContinues(tc.record, tc.subject, now))
+			require.Equal(t, tc.want, sessionContinues(tc.record, tc.subject))
 		})
 	}
 }

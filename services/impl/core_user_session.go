@@ -387,12 +387,14 @@ func (s *UserSession) revokeOnSubjectChange(ctx context.Context, sessionID strin
 
 // revokeBeforeSignIn applies revokeOnSubjectChange to the session the
 // request's session cookie names, before principal signs in. An expired
-// record still counts: its grants may outlive it. A missing record or a
-// store failure revokes nothing; the failure is logged.
+// record still counts: its grants may outlive it, and the session store
+// returns expired records as stored. A missing record or a store failure
+// revokes nothing; the failure is logged.
 //
 // It returns the session id the cookie names and the record read for it, so
 // that the caller can decide on the same read whether the sign-in continues
-// that session. The record is nil when nothing was read: the revocation is
+// that session, which it does for the same subject whether or not the record
+// has expired. The record is nil when nothing was read: the revocation is
 // off, server-side sessions are off, the request carries no session cookie,
 // the record is missing or the read failed.
 func (s *UserSession) revokeBeforeSignIn(ctx context.Context, principal *claims.ClaimsPrincipal) (string, *sessionpkg.Record) {
@@ -421,7 +423,7 @@ func (s *UserSession) revokeBeforeSignIn(ctx context.Context, principal *claims.
 // While the grants of a browser session are revoked when another subject
 // signs in on it (SetSessionGrantRevoker) and server-side sessions are
 // enabled, a sign-in continues the session the session cookie names when its
-// record exists, has not expired and belongs to the subject signing in: the
+// record exists and belongs to the subject signing in, expired or not: the
 // session id is kept, the record is renewed (Renewed and Expires move forward
 // by one session lifetime, nothing else changes), the cookie is written again
 // for the same session id and the clients recorded for the session become this
@@ -452,7 +454,7 @@ func (s *UserSession) CreateSessionId(ctx context.Context, principal *claims.Cla
 
 	if former != nil && s.clock != nil {
 		now := s.clock.Now()
-		if sessionContinues(former, subjectID, now) {
+		if sessionContinues(former, subjectID) {
 			id, err := s.renewSession(ctx, formerID, former, now)
 			if err == nil {
 				s.signedInSubject = subjectID
@@ -560,6 +562,10 @@ func (s *UserSession) GetUser() *claims.ClaimsPrincipal {
 	return result.Principal
 }
 
+// AddClientId records clientId for the session of this instance. It writes to
+// the session store only for a session this instance judged valid: one
+// restore or EnsureSessionIdCookie adopted after checking its expiry, or one
+// CreateSessionId just created or renewed. The store does not judge expiry.
 func (s *UserSession) AddClientId(ctx context.Context, clientId string) error {
 	s.restore()
 	if !utils.Contains(s.clients, clientId) {

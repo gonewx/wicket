@@ -13,8 +13,7 @@ import (
 
 // coordinatorStubStore is a deterministic store stub: GetSession returns a
 // fixed record (or a fixed error) so the coordinator's write branches are
-// reachable regardless of the production store's lazy expiry behavior, and
-// each write method fails on demand.
+// reachable without a backing store, and each write method fails on demand.
 type coordinatorStubStore struct {
 	rec              *Record
 	getErr           error

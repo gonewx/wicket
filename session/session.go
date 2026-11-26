@@ -38,15 +38,20 @@ func (r *Record) AddClientID(clientID string) bool {
 
 type Store interface {
 	// GetSession returns the session record, or ErrSessionNotFound when it is
-	// absent.
+	// absent. An expired record is returned as stored: expiry judgement lives
+	// in the core, and the read does not reclaim it.
 	GetSession(ctx context.Context, sessionID string) (*Record, error)
 	CreateSession(ctx context.Context, session *Record) error
 	UpdateSession(ctx context.Context, session *Record) error
 	DeleteSession(ctx context.Context, sessionID string) error
+	// GetSessionsBySubjectID lists the subject's session records, expired ones
+	// included: expiry judgement lives in the core, and the read does not
+	// reclaim them.
 	GetSessionsBySubjectID(ctx context.Context, subjectID string) ([]*Record, error)
 	DeleteSessionsBySubjectID(ctx context.Context, subjectID string) (int, error)
 	// AddClientID atomically appends a client id to the session record,
-	// deduplicating within the store lock. A missing session is a no-op.
+	// deduplicating within the store lock. A missing session is a no-op. It
+	// does not judge expiry: callers judge it before writing.
 	AddClientID(ctx context.Context, sessionID, clientID string) error
 	// DeleteExpired removes sessions whose Expires is set and precedes cutoff,
 	// returning how many were removed. It reclaims space only; expiry judgement

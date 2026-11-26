@@ -141,16 +141,17 @@ func (s *DeviceFlowInteractionService) Deny(ctx context.Context, userCode string
 // is and the session store is not consulted. A session that is missing,
 // expired or held by another subject yields "": the approval proceeds without
 // a session id rather than carrying one its client is not recorded in. The
-// read and the add are not atomic: a session that ends or expires in between
-// turns the add into a no-op and sessionId is still returned, a window
-// accepted as on the authorize endpoint path.
+// read and the add are not atomic: a session that ends in between turns the
+// add into a no-op and sessionId is still returned, a window accepted as on
+// the authorize endpoint path.
 func (s *DeviceFlowInteractionService) recordSessionClient(ctx context.Context, sessionId, subjectId, clientId string) (string, error) {
 	if s.sessions == nil || sessionId == "" {
 		return sessionId, nil
 	}
 
-	// AddClientID is a silent no-op for a missing or expired session, so the
-	// session is read first to decide whether the session id can be kept.
+	// AddClientID is a silent no-op for a missing session and does not judge
+	// expiry, so the session is read first and its expiry judged here to
+	// decide whether the session id can be kept and the client recorded.
 	session, err := s.sessions.GetSession(ctx, sessionId)
 	if err != nil {
 		if errors.Is(err, sessionpkg.ErrSessionNotFound) {
