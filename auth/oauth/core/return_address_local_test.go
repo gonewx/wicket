@@ -23,7 +23,9 @@ import (
 // backslash in its path (DW-580). A RedirectUri set by the caller is stored as
 // it is, and the redirect encodes the raw backslashes in the path of a local
 // one (DW-582) or of a relative reference without a scheme and authority, which
-// http.Redirect resolves against the callback path and cleans (DW-583).
+// http.Redirect resolves against the callback path and cleans (DW-583). A
+// non-local one url.Parse rejects, such as "//\other.example", has its raw
+// backslashes before the first "?" encoded too (DW-588).
 func TestOAuthDefaultReturnAddressIsLocal(t *testing.T) {
 	t.Parallel()
 
@@ -145,11 +147,14 @@ func TestOAuthDefaultReturnAddressIsLocal(t *testing.T) {
 			target: "/other", redirectUri: &slashBackslash, want: slashBackslash, wantLocation: "/%5Cother.example/x",
 		},
 		// Addresses with a scheme or a non-empty authority are the caller's
-		// choice, and so are non-local values url.Parse rejects: http.Redirect
-		// sends them without cleaning.
+		// choice: http.Redirect sends them without cleaning.
 		"RedirectUri set, absolute URL with backslash": {target: "/other", redirectUri: &absoluteBackslash, want: absoluteBackslash},
 		"RedirectUri set, double slash with backslash": {target: "/other", redirectUri: &doubleSlashBackslash, want: doubleSlashBackslash},
-		"RedirectUri set, slash double backslash":      {target: "/other", redirectUri: &slashDoubleBackslash, want: slashDoubleBackslash},
+		// A value url.Parse rejects that starts with "/" or "\" has its raw
+		// backslashes before the first "?" encoded (DW-588).
+		"RedirectUri set, slash double backslash": {
+			target: "/other", redirectUri: &slashDoubleBackslash, want: slashDoubleBackslash, wantLocation: "//%5Cother.example",
+		},
 		"RedirectUri set, double slash path": {
 			target: "//evil.example/x", redirectUri: &external, want: external,
 		},
@@ -199,13 +204,20 @@ func TestOAuthDefaultReturnAddressIsLocal(t *testing.T) {
 // TestOAuthTicketReceivedReturnAddressBackslash checks that the redirect after
 // login also encodes the raw backslashes in the path of a local ReturnUri set
 // by the TicketReceived event (DW-582), and of a relative one without a scheme
-// and authority (DW-583).
+// and authority (DW-583). For a ReturnUri url.Parse rejects that starts with
+// "/" or "\", it also encodes the ASCII control bytes before the first "?",
+// which browsers would strip from the Location (DW-588).
 func TestOAuthTicketReceivedReturnAddressBackslash(t *testing.T) {
 	t.Parallel()
 
 	cases := map[string]struct{ returnUri, wantLocation string }{
-		"local":    {returnUri: `/./\other.example/x`, wantLocation: "/%5Cother.example/x"},
-		"relative": {returnUri: `x/../\other.example`, wantLocation: "/%5Cother.example"},
+		"local":             {returnUri: `/./\other.example/x`, wantLocation: "/%5Cother.example/x"},
+		"relative":          {returnUri: `x/../\other.example`, wantLocation: "/%5Cother.example"},
+		"tab backslash":     {returnUri: "/\t\\other.example", wantLocation: "/%09%5Cother.example"},
+		"cr backslash":      {returnUri: "/\r\\other.example", wantLocation: "/%0D%5Cother.example"},
+		"lf backslash":      {returnUri: "/\n\\other.example", wantLocation: "/%0A%5Cother.example"},
+		"tab slash":         {returnUri: "/\t/other.example", wantLocation: "/%09/other.example"},
+		"leading backslash": {returnUri: "\\\t\\other.example", wantLocation: "/%5C%09%5Cother.example"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
