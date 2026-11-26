@@ -49,6 +49,12 @@ func CleanUrlPath(value string) string {
 // control check is limited to ASCII control bytes (C1 characters U+0080 to
 // U+009F are not rejected), and the value is not trimmed: its first byte must
 // be "/" or "~".
+//
+// A value that passes this check is not necessarily safe to hand to
+// http.Redirect as is: http.Redirect removes dot segments, so a local
+// "/./\host" or "~/../\host" may be sent as "/\host", which browsers resolve
+// to another site. Before redirecting, replace every raw backslash before the
+// first "?" with "%5C".
 func IsLocalUrl(value string) bool {
 	if value == "" || containsControlChar(value) {
 		return false
