@@ -22,7 +22,10 @@ import (
 // -512); symmetric signatures and keys are refused, and discovery advertises
 // only those algorithms. A CIBA request object must also carry aud, iss,
 // exp, iat, nbf and jti, and its parameters replace the form parameters
-// (CIBA Core section 7.1.1). It must be called before Freeze. A repeated
+// (CIBA Core section 7.1.1), and it is accepted only from a client that
+// registered its header algorithm as
+// BackchannelAuthenticationRequestSigningAlgorithm (CIBA Core section 4).
+// It must be called before Freeze. A repeated
 // call has no further effect.
 func (c *ServerConfig) RequireAsymmetricRequestObjects() {
 	c.mustBeMutable("RequireAsymmetricRequestObjects")
@@ -63,6 +66,23 @@ func (c *ServerConfig) PrivateKeyJwtSigningAlgorithms() []string {
 		return nil
 	}
 	return slices.Clone(c.PrivateKeyJwtOptions().SigningAlgorithms)
+}
+
+// BackchannelAuthenticationRequestSigningAlgorithms returns a copy of the
+// algorithms the server accepts for signed CIBA authentication requests, or
+// nil while request objects do not require an asymmetric signature: PS256
+// and ES256 under the high security profile, the nine asymmetric algorithms
+// otherwise. Discovery advertises the same set under
+// backchannel_authentication_request_signing_alg_values_supported, and
+// client configuration validation reads it.
+func (c *ServerConfig) BackchannelAuthenticationRequestSigningAlgorithms() []string {
+	if !c.AsymmetricRequestObjectsRequired() {
+		return nil
+	}
+	if c.HighSecurityProfileEnabled() {
+		return validators_impl.HighSecurityProfileSigningAlgorithms()
+	}
+	return validators_impl.AsymmetricRequestObjectSigningAlgorithms()
 }
 
 // withClientCredentialsAuthentication wraps the token endpoint's client

@@ -86,6 +86,10 @@ func (v ClientConfigurationValidator) Validate(context *validators_contexts.Clie
 		context.SetError(message)
 		return
 	}
+	if message := validateBackchannelAuthenticationRequestSigningAlgorithm(v.features, context.Client); message != "" {
+		context.SetError(message)
+		return
+	}
 	if message := validateThirdPartyLoginMetadata(context.Client); message != "" {
 		context.SetError(message)
 		return

@@ -160,10 +160,11 @@ func (s *cibaObjectScene) symmetricSecret() *storage_models.Secret {
 }
 
 // client registers the RSA public key and the symmetric key unless
-// symmetricOnly is set.
+// symmetricOnly is set, and RS256 as its request signing algorithm.
 func (s *cibaObjectScene) client(symmetricOnly bool) *storage_models.Client {
 	client := newCIBAClient(s.t)
 	client.ClientId = cibaObjectClientId
+	client.BackchannelAuthenticationRequestSigningAlgorithm = "RS256"
 	client.AllowedScopes = []string{wicket.StandardScopesOpenId, "api", "other"}
 	client.ClientSecrets = []*storage_models.Secret{s.symmetricSecret()}
 	if !symmetricOnly {

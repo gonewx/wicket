@@ -20,8 +20,9 @@ import (
 
 // Client metadata member names (RFC 7591 section 2, RFC 8705 sections 2.1.2
 // and 3.4, RFC 9449 section 5.2, RFC 9126 section 6, OpenID Connect Dynamic
-// Client Registration 1.0 section 2 and OpenID Connect Back-Channel Logout
-// 1.0 section 2.2).
+// Client Registration 1.0 section 2, OpenID Connect Back-Channel Logout 1.0
+// section 2.2 and OpenID Connect Client-Initiated Backchannel Authentication
+// Flow - Core 1.0 section 4).
 const (
 	memberRedirectUris                          = "redirect_uris"
 	memberTokenEndpointAuthMethod               = "token_endpoint_auth_method"
@@ -46,6 +47,7 @@ const (
 	memberInitiateLoginUri                      = "initiate_login_uri"
 	memberBackchannelLogoutUri                  = "backchannel_logout_uri"
 	memberBackchannelLogoutSessionRequired      = "backchannel_logout_session_required"
+	memberBackchannelAuthRequestSigningAlg      = "backchannel_authentication_request_signing_alg"
 )
 
 // Members of the client information response (RFC 7591 section 3.2.1 and
@@ -481,6 +483,7 @@ func mapStrings(request metadataRequest, client *models.Client) *registrationErr
 		{memberTlsClientAuthSanEmail, &client.TlsClientAuthSanEmail},
 		{memberInitiateLoginUri, &client.InitiateLoginUri},
 		{memberBackchannelLogoutUri, &client.BackChannelLogoutUri},
+		{memberBackchannelAuthRequestSigningAlg, &client.BackchannelAuthenticationRequestSigningAlgorithm},
 	}
 	for _, member := range targets {
 		value, _, err := request.string(member.name)
@@ -581,17 +584,18 @@ func clientMetadata(client *models.Client) map[string]any {
 		document[memberTokenEndpointAuthSigningAlg] = client.TokenEndpointAuthSigningAlgorithms[0]
 	}
 	for name, value := range map[string]string{
-		memberClientName:             client.ClientName,
-		memberClientUri:              client.ClientUri,
-		memberLogoUri:                client.LogoUri,
-		memberJwksUri:                client.JwksUri,
-		memberTlsClientAuthSubjectDn: client.TlsClientAuthSubjectDn,
-		memberTlsClientAuthSanDns:    client.TlsClientAuthSanDns,
-		memberTlsClientAuthSanUri:    client.TlsClientAuthSanUri,
-		memberTlsClientAuthSanIp:     client.TlsClientAuthSanIp,
-		memberTlsClientAuthSanEmail:  client.TlsClientAuthSanEmail,
-		memberInitiateLoginUri:       client.InitiateLoginUri,
-		memberBackchannelLogoutUri:   client.BackChannelLogoutUri,
+		memberClientName:                       client.ClientName,
+		memberClientUri:                        client.ClientUri,
+		memberLogoUri:                          client.LogoUri,
+		memberJwksUri:                          client.JwksUri,
+		memberTlsClientAuthSubjectDn:           client.TlsClientAuthSubjectDn,
+		memberTlsClientAuthSanDns:              client.TlsClientAuthSanDns,
+		memberTlsClientAuthSanUri:              client.TlsClientAuthSanUri,
+		memberTlsClientAuthSanIp:               client.TlsClientAuthSanIp,
+		memberTlsClientAuthSanEmail:            client.TlsClientAuthSanEmail,
+		memberInitiateLoginUri:                 client.InitiateLoginUri,
+		memberBackchannelLogoutUri:             client.BackChannelLogoutUri,
+		memberBackchannelAuthRequestSigningAlg: client.BackchannelAuthenticationRequestSigningAlgorithm,
 	} {
 		if value != "" {
 			document[name] = value

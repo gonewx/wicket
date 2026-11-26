@@ -340,8 +340,9 @@ func RunClientRegistrationStoreSuite(t *testing.T, newStore func() storage.Clien
 }
 
 // newClientRegistration builds a deterministic registration with the client
-// fields a round trip has to keep, the allowed grant types, RequireDPoP and
-// InitiateLoginUri among them.
+// fields a round trip has to keep, the allowed grant types, RequireDPoP,
+// InitiateLoginUri and BackchannelAuthenticationRequestSigningAlgorithm
+// among them.
 func newClientRegistration(clientId string) *models.ClientRegistration {
 	client := models.NewClient()
 	client.ClientId = clientId
@@ -364,6 +365,9 @@ func newClientRegistration(clientId string) *models.ClientRegistration {
 	// is the endpoint third-party initiated login is sent to.
 	client.RequireDPoP = true
 	client.InitiateLoginUri = "https://" + clientId + ".example/login"
+	// Losing BackchannelAuthenticationRequestSigningAlgorithm fails closed
+	// instead: every signed CIBA request of the client is then refused.
+	client.BackchannelAuthenticationRequestSigningAlgorithm = "ES256"
 	if err := client.SetAllowedGrantTypes([]string{wicket.GrantTypeAuthorizationCode, wicket.GrantTypeClientCredentials}); err != nil {
 		panic(err)
 	}
