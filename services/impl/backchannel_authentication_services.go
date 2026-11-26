@@ -5,6 +5,7 @@ package impl
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -74,7 +75,7 @@ func NewBackchannelAuthenticationNotificationService(client *http.Client) *Backc
 	return &BackchannelAuthenticationNotificationService{client: client}
 }
 
-func (s *BackchannelAuthenticationNotificationService) Notify(request *storage_models.BackchannelAuthenticationRequest) error {
+func (s *BackchannelAuthenticationNotificationService) Notify(ctx context.Context, request *storage_models.BackchannelAuthenticationRequest) error {
 	if request == nil || request.ClientNotificationEndpoint == "" {
 		return nil
 	}
@@ -82,7 +83,7 @@ func (s *BackchannelAuthenticationNotificationService) Notify(request *storage_m
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequest(http.MethodPost, request.ClientNotificationEndpoint, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, request.ClientNotificationEndpoint, bytes.NewReader(body))
 	if err != nil {
 		return err
 	}

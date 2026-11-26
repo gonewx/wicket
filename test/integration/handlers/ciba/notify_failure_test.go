@@ -47,7 +47,7 @@ type failingNotificationService struct {
 	requestID string
 }
 
-func (s *failingNotificationService) Notify(request *storage_models.BackchannelAuthenticationRequest) error {
+func (s *failingNotificationService) Notify(_ context.Context, request *storage_models.BackchannelAuthenticationRequest) error {
 	s.requestID = request.RequestId
 	return fmt.Errorf("notify: %w", &url.Error{
 		Op:  "Post",

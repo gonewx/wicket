@@ -483,7 +483,11 @@ func (h *Handler[T]) BuildChallengeUrl(properties *auth.Properties, redirectUri 
 		parameters[oauth.CodeChallengeMethodKey] = []string{oauth.CodeChallengeMethodS256}
 	}
 
-	parameters["state"] = []string{h.Options.StateDataFormat().Protect(properties)}
+	state, err := h.Options.StateDataFormat().Protect(properties)
+	if err != nil {
+		return "", fmt.Errorf("oauth: protecting state: %w", err)
+	}
+	parameters["state"] = []string{state}
 
 	ep.RawQuery = parameters.Encode()
 

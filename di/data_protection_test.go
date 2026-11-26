@@ -429,7 +429,10 @@ func TestDataProtectionProtectsExternalLoginState(t *testing.T) {
 	}
 	properties := auth.NewProperties()
 	properties.Items["marker"] = "external-login-state"
-	state := options.StateDataFormat().Protect(properties)
+	state, err := options.StateDataFormat().Protect(properties)
+	if err != nil {
+		t.Fatal(err)
+	}
 	protected, err := base64.StdEncoding.DecodeString(state) // the format's own transport encoding
 	if err != nil {
 		t.Fatal(err)

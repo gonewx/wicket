@@ -27,15 +27,17 @@ const (
 )
 
 // hookedNotificationService runs fail for each notified request and keeps
-// the last one.
+// the last one together with the context it was notified with.
 type hookedNotificationService struct {
 	calls   int
+	ctx     context.Context
 	request *storage_models.BackchannelAuthenticationRequest
 	fail    func(*storage_models.BackchannelAuthenticationRequest) error
 }
 
-func (s *hookedNotificationService) Notify(request *storage_models.BackchannelAuthenticationRequest) error {
+func (s *hookedNotificationService) Notify(ctx context.Context, request *storage_models.BackchannelAuthenticationRequest) error {
 	s.calls++
+	s.ctx = ctx
 	s.request = request
 	if s.fail == nil {
 		return nil
@@ -234,6 +236,40 @@ func TestBackchannelAuthenticationNotifySuccessKeepsRequest(t *testing.T) {
 	}
 	if notifications.calls != 1 || store.removals != 0 || logs.Len() != 0 {
 		t.Fatalf("notify calls = %d, removals = %d, log = %q", notifications.calls, store.removals, logs.String())
+	}
+}
+
+// notifyContextKey tags the context Validate is called with.
+type notifyContextKey struct{}
+
+// The ping notification is sent with the context of the request being
+// validated, so that canceling the request aborts the notification (DW-537).
+func TestBackchannelAuthenticationNotifyReceivesRequestContext(t *testing.T) {
+	t.Parallel()
+
+	options := config_options.NewWicketOptions()
+	options.BackchannelAuthentication.AllowedDeliveryModes = []string{wicket.BackchannelTokenDeliveryModesPing}
+	memoryStore := memory.NewMemoryBackchannelAuthenticationRequestStore()
+	validator := newCIBARequestValidator(t, options, memoryStore)
+	notifications := &hookedNotificationService{}
+	validator.notifications = notifications
+
+	ctx, cancel := context.WithCancel(context.WithValue(context.Background(), notifyContextKey{}, "request-context"))
+	defer cancel()
+	result := validator.Validate(ctx, notifyFailureValues(), notifyFailureClient(t))
+	cancel()
+
+	if result.Error != nil || result.Request == nil {
+		t.Fatalf("result = %v, %+v; want success", result.Error, result.Request)
+	}
+	if notifications.calls != 1 || notifications.ctx == nil {
+		t.Fatalf("notify calls = %d, ctx = %v; want one call with a context", notifications.calls, notifications.ctx)
+	}
+	if got := notifications.ctx.Value(notifyContextKey{}); got != "request-context" {
+		t.Fatalf("notify context value = %v, want the request context's", got)
+	}
+	if err := notifications.ctx.Err(); !errors.Is(err, context.Canceled) {
+		t.Fatalf("notify context error after canceling the request = %v, want context.Canceled", err)
 	}
 }
 
