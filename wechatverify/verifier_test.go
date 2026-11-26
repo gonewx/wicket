@@ -988,7 +988,7 @@ func TestVerifyToleratesErrcodeDrift(t *testing.T) {
 			wantMsg:        "system error",
 		},
 		"another field drifts type": {
-			body:           `{"errcode":40029,"expires_in":"7200","errmsg":"invalid code"}`,
+			body:           `{"errcode":40029,"scope":7200,"errmsg":"invalid code"}`,
 			wantErr:        ErrInvalidCredential,
 			wantVendorCode: 40029,
 			wantMsg:        "invalid code",
@@ -1007,11 +1007,11 @@ func TestVerifyToleratesErrcodeDrift(t *testing.T) {
 			wantMsg:        "",
 		},
 		"success with a field drifting type": {
-			body:    `{"openid":"X","expires_in":"7200"}`,
+			body:    `{"openid":"X","scope":7200}`,
 			wantErr: ErrMalformedResponse,
 		},
 		"errcode zero with a field drifting type": {
-			body:    `{"errcode":0,"openid":"X","expires_in":"7200"}`,
+			body:    `{"errcode":0,"openid":"X","scope":7200}`,
 			wantErr: ErrMalformedResponse,
 		},
 		"errcode null is absent": {
@@ -1223,7 +1223,7 @@ func TestVerifyRedactsCodeEchoedInErrmsg(t *testing.T) {
 
 	for name, body := range map[string]string{
 		"primary decode":  `{"errcode":40029,"errmsg":` + string(quoted) + `}`,
-		"fallback decode": `{"errcode":40029,"expires_in":"7200","errmsg":` + string(quoted) + `}`,
+		"fallback decode": `{"errcode":40029,"scope":7200,"errmsg":` + string(quoted) + `}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

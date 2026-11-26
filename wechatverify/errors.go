@@ -56,6 +56,12 @@ const (
 	codeCodeAlreadyUsed  = 40163
 	codeMissingCode      = 41008
 	codeRateLimited      = 45011
+
+	// Codes the token renewal and profile calls answer with.
+	codeInvalidOpenID       = 40003
+	codeInvalidRefreshToken = 40030
+	codeAccessTokenExpired  = 42001
+	codeRefreshTokenExpired = 42002
 )
 
 // VendorError carries the provider's raw return code and message alongside its
@@ -99,6 +105,11 @@ func classifyVendorCode(code int) []error {
 		return []error{ErrMisconfigured, ErrInvalidCredential}
 	case codeInvalidCode, codeCodeAlreadyUsed, codeMissingCode:
 		return []error{ErrInvalidCredential}
+	case codeInvalidOpenID, codeInvalidRefreshToken, codeAccessTokenExpired, codeRefreshTokenExpired:
+		// A token or identifier the caller holds was refused: an expired
+		// access token calls for Refresh, an expired or invalid refresh
+		// token for a new authorization.
+		return []error{ErrInvalidCredential}
 	default:
 		return []error{ErrInvalidCredential}
 	}
@@ -126,7 +137,13 @@ const redactionPlaceholder = "[REDACTED]"
 // the secret's boundary bytes, and comparing outputs would then confirm the
 // guess one character at a time. With overlaps discarded, where the secret's
 // placeholder falls never depends on the code. A code match lying wholly
-// inside the secret is covered by the secret's placeholder anyway.
+// inside the secret is covered by the secret's placeholder anyway. That
+// reasoning is specific to Verify, whose code comes from an untrusted end
+// user. Refresh and UserInfo build theirs with newProtectedRedactor instead:
+// the token they protect is one the application already holds, not a value an
+// outside party chooses, so merging it with the secret confirms nothing the
+// caller does not know. Do not reuse that constructor for a value an untrusted
+// party supplies alongside the secret.
 //
 // Every surviving match is located in the original text first, matches that
 // overlap or touch are merged into one span, and the text is then written out
@@ -146,6 +163,24 @@ func newRedactor(secret string, others ...string) redactor {
 		protected: redactionPatterns(secret),
 		others:    redactionPatterns(others...),
 	}
+}
+
+// newProtectedRedactor builds a redactor whose every value is protected:
+// each match is kept unconditionally, and matches of different values that
+// overlap or touch are merged into one placeholder. Tokens are protected
+// rather than merely stripped, because a stripped match that overlaps a
+// protected one is discarded and the part of it outside the protected span
+// would then be left in clear text. Empty values are ignored.
+func newProtectedRedactor(values ...string) redactor {
+	return redactor{protected: redactionPatterns(values...)}
+}
+
+// withProtected returns a copy of r that also protects values. Empty values
+// are ignored.
+func (r redactor) withProtected(values ...string) redactor {
+	protected := append(slices.Clone(r.protected), redactionPatterns(values...)...)
+	slices.Sort(protected)
+	return redactor{protected: slices.Compact(protected), others: r.others}
 }
 
 // redactionPatterns returns the supplied and query-encoded forms of values,
