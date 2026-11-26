@@ -19,9 +19,8 @@
 //
 // Cases are graded MUST or MAY. MUST cases run unconditionally; an adapter
 // that skips or fails a MUST case cannot claim compliance. MAY cases cover
-// enhanced behavior — the suite's own memory-store optimizations such as lazy
-// reclamation, plus optional parallel stress — and are skipped by default;
-// pass WithMay(true) to run them.
+// enhanced behavior such as optional parallel stress and are skipped by
+// default; pass WithMay(true) to run them.
 //
 // # Compliance credential
 //
@@ -46,8 +45,8 @@
 // no side effects, while Update/Delete/AddClientID on a missing session are
 // no-ops; (5) the port carries no read-modify-write version surface, so
 // concurrency safety is expressed as MAY-grade parallel stress; (6) expiry
-// judgement lives in the core-side Coordinator.ValidateSession with an
-// injected clock, while a store's own lazy reclamation is an opt-in MAY
-// behavior. Outer logout semantics follow OpenID Connect Session Management
+// judgement lives in the core (Coordinator.ValidateSession with an injected
+// clock among others): adapter read methods return expired records as stored
+// and never reclaim on read. Outer logout semantics follow OpenID Connect Session Management
 // and Back-Channel Logout; per-case derivation URLs accompany each case.
 package sessiontest

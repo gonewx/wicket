@@ -560,9 +560,9 @@ func TestDeviceFlowInteractionApproveDropsUnusableSession(t *testing.T) {
 			sessionId: "session-1",
 			subject:   "alice",
 			arrange: func(t *testing.T, store *recordingSessionStore) {
-				// The store judges expiry with its own clock; a store that
-				// still returns the record leaves the judgement to the service.
-				store.MemoryStore = sessionpkg.NewMemoryStore(fixedInteractionClock{now: interactionNow.Add(-2 * time.Hour)})
+				// The store returns the expired record as stored; the
+				// service judges expiry with its own clock.
+				store.MemoryStore = sessionpkg.NewMemoryStore(fixedInteractionClock{now: interactionNow})
 				if err := store.CreateSession(context.Background(), &sessionpkg.Record{
 					SessionID: "session-1",
 					SubjectID: "alice",

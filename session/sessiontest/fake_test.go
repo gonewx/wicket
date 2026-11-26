@@ -18,13 +18,12 @@ import (
 // as an independent reference. It implements the port contract without
 // sharing code with the production store: misses return ErrSessionNotFound,
 // CreateSession is insert-only, missing writes are no-ops, DeleteExpired
-// reclaims strictly before the cutoff, and reads lazily reclaim expired
-// records when a clock is injected.
+// reclaims strictly before the cutoff, and reads return expired records as
+// stored: the fake neither judges expiry nor reclaims on read.
 type fakeSessionStore struct {
 	mu       sync.Mutex
 	sessions map[string]*session.Record
 	subjects map[string]map[string]struct{}
-	clock    session.Clock
 }
 
 func newFakeSessionStore() *fakeSessionStore {
@@ -39,11 +38,6 @@ func (s *fakeSessionStore) GetSession(_ context.Context, sessionID string) (*ses
 	defer s.mu.Unlock()
 	rec, ok := s.sessions[sessionID]
 	if !ok {
-		return nil, session.ErrSessionNotFound
-	}
-	if s.clock != nil && rec.IsExpired(s.clock.Now()) {
-		s.unindex(rec.SubjectID, sessionID)
-		delete(s.sessions, sessionID)
 		return nil, session.ErrSessionNotFound
 	}
 	cp := *rec
@@ -109,9 +103,6 @@ func (s *fakeSessionStore) GetSessionsBySubjectID(_ context.Context, subjectID s
 		if !ok {
 			continue
 		}
-		if s.clock != nil && rec.IsExpired(s.clock.Now()) {
-			continue
-		}
 		cp := *rec
 		cp.ClientIDs = append([]string(nil), rec.ClientIDs...)
 		out = append(out, &cp)
@@ -142,9 +133,6 @@ func (s *fakeSessionStore) AddClientID(_ context.Context, sessionID, clientID st
 	defer s.mu.Unlock()
 	rec, ok := s.sessions[sessionID]
 	if !ok {
-		return nil
-	}
-	if s.clock != nil && rec.IsExpired(s.clock.Now()) {
 		return nil
 	}
 	rec.AddClientID(clientID)
@@ -189,21 +177,13 @@ func (s *fakeSessionStore) unindex(subjectID, sessionID string) {
 	}
 }
 
-type fakeSessionClock struct {
-	at time.Time
-}
-
-func (c fakeSessionClock) Now() time.Time { return c.at }
-
 // TestFakeSessionStoreConformanceE2E runs the full suite against an
-// independent minimal adapter with a fixed clock, MUST and MAY alike. This
+// independent minimal adapter, MUST and MAY alike. This
 // is the reference run the discriminative rounds below must stay green on.
 func TestFakeSessionStoreConformanceE2E(t *testing.T) {
 	t.Parallel()
 	RunSessionStoreSuite(t, func() session.Store {
-		store := newFakeSessionStore()
-		store.clock = fakeSessionClock{at: fixedNow}
-		return store
+		return newFakeSessionStore()
 	}, WithMay(true))
 }
 

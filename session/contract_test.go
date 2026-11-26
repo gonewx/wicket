@@ -82,10 +82,10 @@ func TestGetSessionMissReturnsSentinel(t *testing.T) {
 	}
 }
 
-// TestLazyExpiryStillReturnsSentinel pins the retained lazy-expiry behavior: an
-// expired session is deleted and reported as missing via the sentinel, using the
-// store's own injected clock.
-func TestLazyExpiryStillReturnsSentinel(t *testing.T) {
+// TestExpiredReadReturnsRecord pins that the store leaves expiry judgement to
+// the core: once the clock passes a record's expiry, GetSession still returns
+// the record and the read does not reclaim it; only DeleteExpired does.
+func TestExpiredReadReturnsRecord(t *testing.T) {
 	t.Parallel()
 
 	clock := &fixedTestClock{now: time.Date(2026, 8, 1, 0, 0, 0, 0, time.UTC)}
@@ -96,7 +96,14 @@ func TestLazyExpiryStillReturnsSentinel(t *testing.T) {
 	clock.now = clock.now.Add(2 * time.Hour)
 
 	got, err := store.GetSession(context.Background(), "s1")
-	if got != nil || !errors.Is(err, ErrSessionNotFound) {
-		t.Fatalf("expired session = (%v, %v), want (nil, ErrSessionNotFound)", got, err)
+	if err != nil || got == nil || got.SessionID != "s1" {
+		t.Fatalf("expired session = (%v, %v), want the stored record", got, err)
+	}
+	count, err := store.DeleteExpired(context.Background(), clock.now)
+	if err != nil || count != 1 {
+		t.Fatalf("DeleteExpired = (%d, %v), want (1, nil): the read must not have reclaimed the record", count, err)
+	}
+	if _, err := store.GetSession(context.Background(), "s1"); !errors.Is(err, ErrSessionNotFound) {
+		t.Fatalf("GetSession after DeleteExpired error = %v, want ErrSessionNotFound", err)
 	}
 }

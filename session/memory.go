@@ -10,56 +10,36 @@ import (
 	"time"
 )
 
+// MemoryStore is the built-in in-memory session store. Its read methods return
+// expired records as stored and never reclaim on read: expiry judgement lives
+// in the core, and space is reclaimed only through DeleteExpired.
 type MemoryStore struct {
 	mu       sync.RWMutex
 	sessions map[string]*Record
 	subjects map[string]map[string]struct{}
-	clock    Clock
 }
 
+// NewMemoryStore builds an empty in-memory session store. The clock parameter
+// is kept for signature compatibility and is not read: the store does not
+// judge expiry.
 func NewMemoryStore(clock Clock) *MemoryStore {
 	return &MemoryStore{
 		sessions: make(map[string]*Record),
 		subjects: make(map[string]map[string]struct{}),
-		clock:    clock,
 	}
 }
 
-// now returns the current time from the injected clock, or the zero time when
-// no clock is configured. A zero time never triggers expiry (Record.IsExpired
-// treats a zero Expires and a zero comparison time as non-expired), so a nil
-// clock degrades to "never expire" instead of panicking.
-func (s *MemoryStore) now() (t timeValue) {
-	if s.clock != nil {
-		t.set = true
-		t.at = s.clock.Now()
-	}
-	return t
-}
-
+// GetSession returns a copy of the stored record, expired or not, or
+// ErrSessionNotFound when it is absent.
 func (s *MemoryStore) GetSession(ctx context.Context, sessionID string) (*Record, error) {
 	s.mu.RLock()
+	defer s.mu.RUnlock()
+
 	rec, ok := s.sessions[sessionID]
 	if !ok {
-		s.mu.RUnlock()
 		return nil, ErrSessionNotFound
 	}
-
-	now := s.now()
-	expired := now.set && rec.IsExpired(now.at)
-	var cp *Record
-	if !expired {
-		c := *rec
-		c.ClientIDs = append([]string(nil), rec.ClientIDs...)
-		cp = &c
-	}
-	s.mu.RUnlock()
-
-	if expired {
-		s.deleteIfExpired(sessionID)
-		return nil, ErrSessionNotFound
-	}
-	return cp, nil
+	return copyRecord(rec), nil
 }
 
 func (s *MemoryStore) CreateSession(ctx context.Context, session *Record) error {
@@ -108,18 +88,15 @@ func (s *MemoryStore) UpdateSession(ctx context.Context, session *Record) error 
 }
 
 // AddClientID atomically appends a client id to the stored session's client
-// list, deduplicating. It is a no-op (nil error) when the session is absent or
-// expired, so a caller racing with logout/expiry does not resurrect the record.
+// list, deduplicating. It is a no-op (nil error) when the session is absent, so
+// a caller racing with logout does not resurrect the record. It does not judge
+// expiry: callers judge it before writing.
 func (s *MemoryStore) AddClientID(ctx context.Context, sessionID, clientID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	rec, ok := s.sessions[sessionID]
 	if !ok {
-		return nil
-	}
-	now := s.now()
-	if now.set && rec.IsExpired(now.at) {
 		return nil
 	}
 	rec.AddClientID(clientID)
@@ -140,57 +117,26 @@ func (s *MemoryStore) DeleteSession(ctx context.Context, sessionID string) error
 	return nil
 }
 
+// GetSessionsBySubjectID lists copies of the subject's records, expired ones
+// included.
 func (s *MemoryStore) GetSessionsBySubjectID(ctx context.Context, subjectID string) ([]*Record, error) {
 	s.mu.RLock()
+	defer s.mu.RUnlock()
+
 	ids, ok := s.subjects[subjectID]
 	if !ok {
-		s.mu.RUnlock()
 		return nil, nil
 	}
 
-	now := s.now()
 	result := make([]*Record, 0, len(ids))
-	var expired []string
 	for id := range ids {
 		rec := s.sessions[id]
 		if rec == nil {
 			continue
 		}
-		if now.set && rec.IsExpired(now.at) {
-			expired = append(expired, id)
-			continue
-		}
-		cp := *rec
-		cp.ClientIDs = append([]string(nil), rec.ClientIDs...)
-		result = append(result, &cp)
+		result = append(result, copyRecord(rec))
 	}
-	s.mu.RUnlock()
-
-	for _, id := range expired {
-		s.deleteIfExpired(id)
-	}
-
 	return result, nil
-}
-
-// deleteIfExpired removes a session only if it is still expired under the write
-// lock. This closes the TOCTOU window between an unlocked expiry observation and
-// the delete: a concurrent ValidateSession may have renewed the record after it
-// was flagged expired, and that renewed session must survive.
-func (s *MemoryStore) deleteIfExpired(sessionID string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	rec, ok := s.sessions[sessionID]
-	if !ok {
-		return
-	}
-	now := s.now()
-	if !now.set || !rec.IsExpired(now.at) {
-		return
-	}
-	s.unindexSubject(rec.SubjectID, sessionID)
-	delete(s.sessions, sessionID)
 }
 
 func (s *MemoryStore) DeleteSessionsBySubjectID(ctx context.Context, subjectID string) (int, error) {
@@ -264,9 +210,10 @@ func (s *MemoryStore) unindexSubject(subjectID, sessionID string) {
 	}
 }
 
-// timeValue carries a clock reading plus whether a clock was present, so expiry
-// logic can distinguish "clock says now" from "no clock configured".
-type timeValue struct {
-	at  time.Time
-	set bool
+// copyRecord returns a copy of rec that shares no client-id backing array with
+// the stored record. Caller must hold at least the read lock.
+func copyRecord(rec *Record) *Record {
+	cp := *rec
+	cp.ClientIDs = append([]string(nil), rec.ClientIDs...)
+	return &cp
 }

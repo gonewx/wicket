@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking**: `session.MemoryStore` no longer judges expiry on read: `GetSession` returns an expired record as stored instead of deleting it and answering `ErrSessionNotFound`, and `GetSessionsBySubjectID` lists expired records instead of skipping and deleting them. Expiry is judged by the core (session restore, `EnsureSessionIdCookie`, logout delivery and logout revocation, device flow approval, `Coordinator.ValidateSession`); space is reclaimed only by `DeleteExpired`, which is unchanged. `NewMemoryStore(clock)` keeps its signature but no longer reads the clock. The `session.Store` comments now state that read methods return expired records.
+- **Breaking**: `session.MemoryStore.AddClientID` no longer judges expiry: it appends the client id (deduplicated) to an expired record too, and stays a no-op for a missing record. The `session.Store.AddClientID` contract leaves the expiry judgement to the caller; the core callers judge it before writing.
+- **Breaking**: `session/sessiontest` adds two MUST cases, `ExpiredRecordStillReadable` and `ExpiredRecordStillListedBySubject` (an adapter's read methods return expired records and do not reclaim them on read), and removes the MAY case `LazyExpiryReclaimsOnRead`, which contradicts them. These count toward suite version 5.0.0; `SuiteVersion` stays `4.0.0` until that release.
+- While grants are revoked on session subject change and server-side sessions are enabled, signing the same subject in again on a session whose record has expired now continues that session (same session id, `Renewed` and `Expires` moved forward by one session lifetime, the recorded clients carried over) instead of starting a new one, so the grants of the session are still revoked when another subject later signs in on it. A failure to renew fails the sign-in. This holds only while the record is still in the session store and the browser still carries the session cookie (see the residual limits in `docs/api-contracts.md`).
+- Another subject signing in on an expired session now revokes its grants with the default in-memory session store too; previously that store had already deleted the expired record on read, so nothing was revoked. This too requires the record to still be in the session store and the browser to still carry the session cookie (see the residual limits in `docs/api-contracts.md`).
+
 ## [0.12.0] - 2026-11-25
 
 ### Added

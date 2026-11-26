@@ -576,7 +576,7 @@ cfg.Freeze()
 
 ### 何时判定为主体变化
 
-请求带着会话 cookie，会话存储中该记录存在（已过期的记录也算——前提是会话存储仍返回过期记录；内置内存会话存储读到过期记录即删除并答"不存在"，此时不撤销），记录的主体非空，而新主体非空且与之不同。判定发生在两处，用同一判定：
+请求带着会话 cookie，会话存储中该记录存在（已过期的记录也算：会话存储的读方法须照常返回过期记录、过期由核心判定，见 `sessiontest` MUST `ExpiredRecordStillReadable`、`ExpiredRecordStillListedBySubject`，内置内存会话存储即如此；若所用存储读时回收过期记录，过期会话视同不存在，不撤销也不沿用），记录的主体非空，而新主体非空且与之不同。判定发生在两处，用同一判定：
 
 - 登录：`UserSession.CreateSessionId` 在生成并写入新会话（或沿用原会话，见下文）之前，以新登录的主体判定 cookie 指向的原会话。撤销不依赖新会话创建成功。
 - 恢复：请求的已认证主体与会话 cookie 的记录主体不符时，先判定、撤销，再照旧清除会话 cookie。原会话已过期时只清 cookie，不判定；匿名请求不撤销。
@@ -585,14 +585,14 @@ cfg.Freeze()
 
 ### 同一主体重新登录沿用会话
 
-开关开启且 server-side sessions 开启时，`UserSession.CreateSessionId` 用撤销判定读出的同一条原记录（每次登录只读一次会话存储）判定是否沿用：会话 cookie 指向的记录存在、未过期，且记录主体非空并等于本次登录的主体，即沿用原会话标识，不生成新会话：
+开关开启且 server-side sessions 开启时，`UserSession.CreateSessionId` 用撤销判定读出的同一条原记录（每次登录只读一次会话存储）判定是否沿用：会话 cookie 指向的记录存在（过期与否不论），且记录主体非空并等于本次登录的主体，即沿用原会话标识，不生成新会话：
 
 - 返回的会话标识（进入 id_token 与 logout token 的 `sid`）不变；cookie 重新写出（同一会话标识的受保护句柄，字节是否相同取决于宿主 provider），以刷新 `Max-Age`。会话标识不随重登轮换。
-- 经 `session.Store.UpdateSession` 续期原记录：`Renewed` 置为当前时刻，`Expires` 置为当前时刻加一个会话寿命（`ServerSideSessions.SessionLifetime`）；其他字段保持读出时的值，不删除、不撤销任何东西。
+- 经 `session.Store.UpdateSession` 续期原记录（已过期的记录同样续期）：`Renewed` 置为当前时刻，`Expires` 置为当前时刻加一个会话寿命（`ServerSideSessions.SessionLifetime`）；其他字段保持读出时的值，不删除、不撤销任何东西。
 - 原记录的 `ClientIDs` 成为本次请求的 client 列表，登出通知（front-channel 与 back-channel）覆盖首次登录及此后加入该会话的全部 client。
 - 续期失败时 `CreateSessionId` 返回错误，登录失败（不退回生成新标识）。
 
-因此 A 登录、A 重新登录（例如 `prompt=login`、`max_age` 或强制重新认证）、B 再在同一浏览器登录时，A 此前各次登录取得的授权都随该会话撤销。记录不存在、已过期、主体为空或主体不同，以及读取原记录失败（非 `ErrSessionNotFound` 时只记 Warn，只含错误类型）时，照常生成新会话标识。
+因此 A 登录、A 重新登录（例如 `prompt=login`、`max_age` 或强制重新认证）、B 再在同一浏览器登录时，A 此前各次登录取得的授权都随该会话撤销。记录不存在、主体为空或主体不同，以及读取原记录失败（非 `ErrSessionNotFound` 时只记 Warn，只含错误类型）时，照常生成新会话标识。
 
 沿用只为撤销服务：开关关闭时每次登录照旧生成新会话标识，登录不读会话存储；server-side sessions 关闭时没有会话 cookie 与记录可读，行为不变。
 
@@ -600,7 +600,9 @@ cfg.Freeze()
 
 **残余限制：**
 
-- 会话记录过期后（而其 refresh token 仍有效），同一主体重新登录生成新会话；此后另一用户登录只撤销这个新会话，过期会话绑定的授权不在撤销范围内。
+- 撤销与沿用只覆盖会话存储中仍存在的记录（过期与否不论）。记录被回收后不再覆盖：宿主调用 `DeleteExpired`；access token 带 `sid` 校验时 `Coordinator.ValidateSession` 判定会话过期并删除记录；已认证请求恢复会话时发现记录过期而清除会话 cookie（此后该浏览器重登无 cookie 可循，生成新会话）。此后另一用户登录不撤销被回收会话绑定的授权。宿主若要撤销覆盖过期会话，传给 `DeleteExpired` 的 `cutoff` 应早于当前时刻至少一个 refresh token 寿命。
+- 会话 cookie 的 `Max-Age` 等于会话寿命，且只在登录时写出（`CreateSessionId` 新建或续期时；`Coordinator.ValidateSession` 只推进 `Renewed`，不写 cookie）。记录自然过期时浏览器通常同时丢弃了 cookie，重登无 cookie 可循，生成新会话；沿用过期会话只发生在 cookie 比记录活得更久时。
+- 核心判定过期以注入的时钟为前提：DI 装配总是注入 `SystemClock`；直接构造 `UserSession` 而不给时钟的宿主，会话恢复与 `EnsureSessionIdCookie` 不判过期，可能采用过期记录。`session.Store.AddClientID` 不判过期（由调用方先判），判定与写入之间刚过期的记录仍可能被追加一个 client（已删除的记录不会复活）。
 - 续期以整条记录替换（`UpdateSession`），与同一会话上并发的 `AddClientID` 之间存在窄窗口，可能丢失一个 client id。
 - 原记录在读出后、续期前被并发删除时，`UpdateSession` 为 no-op，沿用的标识没有记录；下一请求恢复会话时清除 cookie。
 

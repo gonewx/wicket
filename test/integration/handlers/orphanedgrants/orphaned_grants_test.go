@@ -492,28 +492,54 @@ func TestTheSameUserSigningInAgainKeepsAndRenewsTheSession(t *testing.T) {
 	require.Equal(t, record.Created, renewed.Created)
 }
 
-func TestSigningInStartsANewSessionUnlessTheSameUserContinuesIt(t *testing.T) {
-	for name, tc := range map[string]struct {
-		expire  bool
-		subject string
-	}{
-		"the former session has expired": {expire: true, subject: alice},
-		"another user signs in":          {subject: bob},
-	} {
-		t.Run(name, func(t *testing.T) {
-			f := newFixture(t, setup{revoke: true})
-			f.login(t, 0, alice)
-			former := f.sessionId(t, 0)
-			if tc.expire {
-				f.expireSession(t, former)
-			}
+func TestAnotherUserSigningInStartsANewSession(t *testing.T) {
+	f := newFixture(t, setup{revoke: true})
+	f.login(t, 0, alice)
+	former := f.sessionId(t, 0)
 
-			f.login(t, 0, tc.subject)
+	f.login(t, 0, bob)
 
-			require.NotEqual(t, former, f.sessionId(t, 0), "the sign-in starts a new session")
-			require.Equal(t, tc.subject, f.sessionRecord(t, f.sessionId(t, 0)).SubjectID)
-		})
-	}
+	require.NotEqual(t, former, f.sessionId(t, 0), "the sign-in starts a new session")
+	require.Equal(t, bob, f.sessionRecord(t, f.sessionId(t, 0)).SubjectID)
+}
+
+func TestTheSameUserSigningInOnAnExpiredSessionContinuesIt(t *testing.T) {
+	f := newFixture(t, setup{revoke: true})
+	f.login(t, 0, alice)
+	former := f.sessionId(t, 0)
+	first := f.refreshToken(t, 0)
+	f.expireSession(t, former)
+	expired := f.sessionRecord(t, former)
+	signedIn := godi.GetRequired[services.SystemClock](f.Root).Now()
+
+	f.login(t, 0, alice)
+
+	require.Equal(t, former, f.sessionId(t, 0), "the session cookie keeps naming the session")
+	renewed := f.sessionRecord(t, former)
+	require.Equal(t, alice, renewed.SubjectID)
+	require.Equal(t, expired.Created, renewed.Created)
+	require.True(t, renewed.Expires.After(expired.Expires), "the session expiry moves forward")
+	require.False(t, renewed.Expires.Before(signedIn.Add(f.sessionLifetime())), "the session expires one lifetime after the sign-in")
+
+	f.login(t, 0, bob)
+
+	require.NotEqual(t, former, f.sessionId(t, 0), "bob signs in on a new session")
+	f.requireInvalidGrant(t, redeemRefresh(first))
+	requireBobSignedIn(t, f)
+}
+
+func TestAnotherUserSigningInOnAnExpiredSessionRevokesItsGrants(t *testing.T) {
+	f := newFixture(t, setup{revoke: true})
+	f.login(t, 0, alice)
+	former := f.sessionId(t, 0)
+	first := f.refreshToken(t, 0)
+	f.expireSession(t, former)
+
+	f.login(t, 0, bob)
+
+	require.NotEqual(t, former, f.sessionId(t, 0), "bob signs in on a new session")
+	f.requireInvalidGrant(t, redeemRefresh(first))
+	requireBobSignedIn(t, f)
 }
 
 // signedIn redeems a fresh code of browser and returns the refresh token
