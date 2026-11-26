@@ -352,7 +352,8 @@ type RefreshTokenStore interface {
 	// equals expectedVersion, and the new stored copy carries version
 	// expectedVersion+1, written back to the caller's token.Version. A
 	// mismatch fails with ErrVersionConflict and the stored record is left
-	// unchanged.
+	// unchanged. A handle that does not exist fails with ErrNotFound and no
+	// record is created.
 	UpdateRefreshToken(ctx context.Context, handle string, token *models.RefreshToken, expectedVersion int) error
 	// RemoveRefreshToken deletes the token stored under handle. Removing a
 	// handle that does not exist returns nil.

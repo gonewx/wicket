@@ -238,6 +238,33 @@ func RunPersistedGrantStoreSuite(t *testing.T, newStore func() storage.Persisted
 			[]*models.PersistedGrant{target1, target2, otherSubjectClient},
 			[]*models.PersistedGrant{otherSession, noSession})
 	})
+	// Derived from: https://www.rfc-editor.org/rfc/rfc7009 (revocation). The
+	// host revokes every grant of a user through
+	// PersistedGrantService.RemoveAllGrantsAsync(ctx, subjectId, "", ""),
+	// which reaches the store as a filter that sets only SubjectId. Every
+	// grant of that subject goes, whatever its client, session or type; the
+	// grants of another subject stay, even under the same client and session.
+	mustCase(t, "RemoveAllBySubjectOnly", func(t *testing.T) {
+		t.Parallel()
+		store := newStore()
+		target1 := newPersistedGrant("target-1", "subject-1")
+		target1.ClientId = "client-a"
+		target1.SessionId = "session-a"
+		target2 := newPersistedGrant("target-2", "subject-1")
+		target2.ClientId = "client-b"
+		target2.Type = "authorization_code"
+		target3 := newPersistedGrant("target-3", "subject-1")
+		target3.ClientId = "client-a"
+		otherSubjectSame := newPersistedGrant("keep-other-subject-same-client-session", "subject-2")
+		otherSubjectSame.ClientId = "client-a"
+		otherSubjectSame.SessionId = "session-a"
+		otherSubjectClient := newPersistedGrant("keep-other-subject-other-client", "subject-2")
+		otherSubjectClient.ClientId = "client-c"
+		assertRemoveAllExactly(t, store,
+			&storage.PersistedGrantFilter{SubjectId: "subject-1"},
+			[]*models.PersistedGrant{target1, target2, target3},
+			[]*models.PersistedGrant{otherSubjectSame, otherSubjectClient})
+	})
 	cfg.mayCase(t, "CombinedFilter", func(t *testing.T) {
 		t.Parallel()
 		store := newStore()
