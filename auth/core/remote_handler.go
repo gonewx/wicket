@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -309,18 +310,26 @@ func (h *RemoteHandler[T]) HandleRequest() (bool, error) {
 		ticketContext.ReturnUri = "/"
 	}
 
-	http.Redirect(h.Response(), h.Request(), escapeLocalPathBackslashes(ticketContext.ReturnUri), ExternalRedirectStatusCode(h.Request().Context()))
+	http.Redirect(h.Response(), h.Request(), escapeRedirectPathBackslashes(ticketContext.ReturnUri), ExternalRedirectStatusCode(h.Request().Context()))
 	return true, nil
 }
 
-// escapeLocalPathBackslashes returns returnUri with every raw backslash before
-// the first "?" replaced by "%5C" when returnUri is local according to
-// utils.IsLocalUrl, and returnUri itself otherwise. http.Redirect removes dot
-// segments from a local path, so a local "/./\other.example" would be sent as
-// "/\other.example", which browsers resolve to another site. A fragment before
-// the first "?" is escaped too: http.Redirect cleans it as part of the path.
-func escapeLocalPathBackslashes(returnUri string) string {
-	if !utils.IsLocalUrl(returnUri) {
+// escapeRedirectPathBackslashes returns returnUri with every raw backslash
+// before the first "?" replaced by "%5C" when returnUri is local according to
+// utils.IsLocalUrl, or when http.Redirect treats it as a relative reference
+// (url.Parse succeeds and both Scheme and Host are empty); it returns returnUri
+// itself otherwise. http.Redirect joins a relative reference to the request's
+// directory and removes dot segments, so "/./\other.example",
+// "./\other.example", "x/../\other.example" or "///\other.example" would be
+// sent as "/\other.example", which browsers resolve to another site. A fragment
+// before the first "?" is escaped too: http.Redirect cleans it as part of the
+// path. The query string and existing "%5C" sequences are kept as they are.
+// Addresses with a scheme ("https://other.example/a\b") or a non-empty
+// authority ("//other.example/a\b"), and non-local values url.Parse rejects
+// ("//\other.example"), are left unchanged: http.Redirect sends them without
+// cleaning.
+func escapeRedirectPathBackslashes(returnUri string) string {
+	if !utils.IsLocalUrl(returnUri) && !isRelativeRedirectReference(returnUri) {
 		return returnUri
 	}
 	path, query := returnUri, ""
@@ -328,6 +337,14 @@ func escapeLocalPathBackslashes(returnUri string) string {
 		path, query = returnUri[:i], returnUri[i:]
 	}
 	return strings.ReplaceAll(path, `\`, "%5C") + query
+}
+
+// isRelativeRedirectReference reports whether http.Redirect handles value as a
+// relative reference, that is url.Parse succeeds and yields neither a scheme
+// nor a host.
+func isRelativeRedirectReference(value string) bool {
+	u, err := url.Parse(value)
+	return err == nil && u.Scheme == "" && u.Host == ""
 }
 
 // handleRemoteAuthenticateTracked calls the remote authenticate step with

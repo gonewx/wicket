@@ -46,7 +46,7 @@ Wicket 支持多种外部身份提供者（IdP），允许用户通过第三方�
 - **路径互不相同**：同时启用的各方案（包括同一提供者的多个方案）须使用互不相同的 `CallbackPath`；`Validate` 不检查跨方案冲突。
 - **避免连续斜杠**：如 `//cb` 或 `/a//cb`；`Validate` 不检查，而请求路径若在途中被改写，就不再匹配。
 - **`OriginalPathBase`**：宿主经 `auth.Feature` 的 `SetOriginalPathBase` 设置的值须为浏览器请求路径的百分号编码形式（如 `/my%20app`，而非 `/my app`），且不得含 `;`。该值不经校验或编码，原样进入关联 cookie 的 Path 与 `redirect_uri`，也是 `AccessDeniedPath` 跳转与登录后默认返回地址的前缀（默认返回地址整体非本地，或其路径部分含原始反斜杠时，被 `/` 替换，见下条）。末尾不要带 `/`，否则与 `CallbackPath` 拼接后出现连续斜杠；值为 `/` 时默认返回地址还会以 `//` 开头，从而被换成 `/`。
-- **`OriginalPath`**：宿主经 `auth.Feature` 的 `SetOriginalPath` 设置的值须为浏览器请求路径的百分号编码形式（如 `/a%3Fb`，而非 `/a?b`；取 `r.URL.EscapedPath()`，而非 `r.URL.Path`），不含路径基与查询串。该值（含空串）不经编码，原样接在 `OriginalPathBase` 之后，作为登录后默认返回地址的路径；须同时设置它与 `OriginalPathBase`，只设后者时路径为空。未设置 feature 时用请求的编码路径（`r.URL.EscapedPath()`）。查询串总取自请求；拼出的完整默认返回地址（路径基、路径与查询串，无论是否设置 feature）若非空且不是本地地址（`utils.IsLocalUrl`，如路径基为空时的 `//host/x`，或只有查询串的 `?x=1`），或其路径部分（首个 `?` 之前）含原始反斜杠（如 `/./\host/x`；查询串中的反斜杠与路径中的 `%5C` 不算），则整体（含查询串）换成 `/`。challenge 已设置 `RedirectUri` 时不使用默认返回地址，也不做该检查；但登录后跳转时，若最终的 `ReturnUri`（来自 `RedirectUri` 或由 `OnTicketReceived` 改写）是本地地址，首个 `?` 之前的每个原始反斜杠在 `Location` 中编码为 `%5C`（如 `/./\host/x` 跳到 `/%5Chost/x`），存入 state 的值不变。查询串、已编码的 `%5C` 与非本地地址（绝对地址、`//host`、`/\host` 等）不受影响。
+- **`OriginalPath`**：宿主经 `auth.Feature` 的 `SetOriginalPath` 设置的值须为浏览器请求路径的百分号编码形式（如 `/a%3Fb`，而非 `/a?b`；取 `r.URL.EscapedPath()`，而非 `r.URL.Path`），不含路径基与查询串。该值（含空串）不经编码，原样接在 `OriginalPathBase` 之后，作为登录后默认返回地址的路径；须同时设置它与 `OriginalPathBase`，只设后者时路径为空。未设置 feature 时用请求的编码路径（`r.URL.EscapedPath()`）。查询串总取自请求；拼出的完整默认返回地址（路径基、路径与查询串，无论是否设置 feature）若非空且不是本地地址（`utils.IsLocalUrl`，如路径基为空时的 `//host/x`，或只有查询串的 `?x=1`），或其路径部分（首个 `?` 之前）含原始反斜杠（如 `/./\host/x`；查询串中的反斜杠与路径中的 `%5C` 不算），则整体（含查询串）换成 `/`。challenge 已设置 `RedirectUri` 时不使用默认返回地址，也不做该检查；但登录后跳转时，若最终的 `ReturnUri`（来自 `RedirectUri` 或由 `OnTicketReceived` 改写）是本地地址（`utils.IsLocalUrl`），或是 `http.Redirect` 会当作相对地址处理的引用（`url.Parse` 成功且无 scheme 与 host，如 `./\host`、`x/../\host`、`/\host`、`\\host`、`///\host`；`http.Redirect` 会把它拼到回调目录并清理点段），首个 `?` 之前的每个原始反斜杠在 `Location` 中编码为 `%5C`（如 `/./\host/x` 跳到 `/%5Chost/x`，`x/../\host` 跳到 `/%5Chost`），存入 state 的值不变。查询串、已编码的 `%5C`、带 scheme 的绝对地址（如 `https://host/a\b`）、带非空 authority 的 `//host/a\b`，以及 `url.Parse` 解析失败的非本地值（如 `//\host`，`http.Redirect` 原样发送）不受影响。
 
 ---
 
@@ -799,7 +799,7 @@ cfg.SetExternalLoginSeeOtherRedirects(true)
 
 - 默认关闭，下列跳转均为 302 Found；开启后均为 303 See Other，`Location` 不变。
 - 覆盖的四个跳转：
-  - 外部登录回调成功后跳回 `ReturnUri`（本地地址首个 `?` 之前的原始反斜杠编码为 `%5C`，查询串与非本地地址不受影响；与本开关无关）；
+  - 外部登录回调成功后跳回 `ReturnUri`（本地地址及无 scheme、无 authority 的相对引用，首个 `?` 之前的原始反斜杠编码为 `%5C`；查询串、绝对地址与 `//host` 等带 authority 的地址，以及 `url.Parse` 解析失败的非本地值不受影响；与本开关无关）；
   - 上游返回 `access_denied` 时跳到 `AccessDeniedPath`；
   - 中间件把失败的外部登录跳到 `ExternalFailurePath`；
   - OAuth 质询默认事件 `OnRedirectToAuthorizationEndpoint` 跳到上游授权端点。
