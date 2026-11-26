@@ -308,6 +308,12 @@ func newScene(t *testing.T, o options) *scene {
 	}
 	_ = flaggedCiba.SetAllowedGrantTypes(wicket.GrantTypesBackchannelAuthentication)
 	flaggedCiba.AllowedScopes = []string{"openid", "profile", scopeName}
+	// The CIBA clients sign their requests with RS256; the algorithm can
+	// only be registered while signed requests are enabled.
+	if o.asymmetricRequestObjects {
+		ciba.BackchannelAuthenticationRequestSigningAlgorithm = "RS256"
+		flaggedCiba.BackchannelAuthenticationRequestSigningAlgorithm = "RS256"
+	}
 
 	s.pipeline.Clients = []*storage_models.Client{
 		requestObject, symmetricOnly, public, confidential, tls, wrongMethod, ciba, flaggedCiba,

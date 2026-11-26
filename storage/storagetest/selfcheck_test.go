@@ -178,6 +178,9 @@ var suiteDoubles = []suiteDouble{
 	{name: "client-drops-require-dpop", run: flawedClient(func(client *models.Client) {
 		client.RequireDPoP = false
 	}), rejectedBy: clientRoundTripCases},
+	{name: "client-drops-backchannel-authentication-request-signing-algorithm", run: flawedClient(func(client *models.Client) {
+		client.BackchannelAuthenticationRequestSigningAlgorithm = ""
+	}), rejectedBy: clientRoundTripCases},
 
 	// Device-flow doubles whose removal by session is wrong.
 	{name: "device-session-removal-removes-nothing", run: flawedDevices(func() storage.DeviceFlowStore {

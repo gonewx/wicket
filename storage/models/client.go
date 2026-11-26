@@ -76,6 +76,8 @@ type Client struct {
 	ClientPushedAuthorizationMetadata
 	ClientDPoPMetadata
 	ClientThirdPartyLoginMetadata
+	// CIBA Core 1.0 section 4 backchannel_authentication_request_signing_alg; empty means none is registered.
+	BackchannelAuthenticationRequestSigningAlgorithm string
 }
 
 func NewClient() *Client {

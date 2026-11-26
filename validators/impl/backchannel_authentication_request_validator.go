@@ -263,6 +263,15 @@ func (v *BackchannelAuthenticationRequestValidator) removeUnnotifiedRequest(ctx 
 // ignored. A request without a request object is refused when the client
 // sets RequireRequestObject, and handed over unchanged otherwise.
 //
+// A client that sends a request object must have registered the algorithm
+// it signs with (BackchannelAuthenticationRequestSigningAlgorithm, CIBA Core
+// section 4): an object of a client that registered none, or whose header
+// alg is not exactly the registered one, is refused before it is verified,
+// so its jti is not consumed. The object is then verified with the client's
+// keys that name no algorithm other than the registered one, since a key
+// that names its own algorithm is used with it whatever the header says;
+// the wrapped validator still sees the client as it is.
+//
 // Once a replay registry is set (SetReplayRegistry), the jti of a verified
 // object is registered under the client id before the wrapped validator sees
 // the request, so the same jti is accepted once per client until its record
@@ -347,9 +356,15 @@ func (v *BackchannelAuthenticationRequestObjectValidator) Validate(ctx context.C
 	if v.requestObjects == nil {
 		return invalid()
 	}
+	registered := client.BackchannelAuthenticationRequestSigningAlgorithm
+	if registered == "" || !acceptedHeaderAlgorithm(requestObject, []string{registered}) {
+		return invalid()
+	}
+	verifying := *client
+	verifying.ClientSecrets = withoutForeignAlgorithmKeys(client.ClientSecrets, []string{registered})
 	strict := false
 	validation, err := v.requestObjects.Validate(&validators_contexts.JwtRequestValidationContext{
-		Client:              client,
+		Client:              &verifying,
 		JwtTokenString:      requestObject,
 		StrictJarValidation: &strict,
 		IncludeJti:          true,

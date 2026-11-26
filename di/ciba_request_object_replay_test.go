@@ -232,6 +232,7 @@ func TestCIBARequestObjectReplayFailureLoggedToContainerLogger(t *testing.T) {
 	}
 	client.AllowedScopes = []string{wicket.StandardScopesOpenId, "api"}
 	client.ClientSecrets = []*storage_models.Secret{cibaPublicKeySecret(t, key, kid)}
+	client.BackchannelAuthenticationRequestSigningAlgorithm = "RS256"
 
 	now := time.Now()
 	requestObject := cibaSignedRequestObject(t, key, kid, map[string]any{
