@@ -184,8 +184,14 @@ func TestBackchannelAuthenticationRequestIdValidatorTable(t *testing.T) {
 			if !errors.Is(validation.Result.Error, tt.wantErr) {
 				t.Fatalf("error = %v, want %v", validation.Result.Error, tt.wantErr)
 			}
-			if tt.wantInterval > 0 && tt.request.PollInterval != tt.wantInterval {
-				t.Fatalf("poll interval = %d, want %d", tt.request.PollInterval, tt.wantInterval)
+			if tt.wantInterval > 0 {
+				stored, err := store.FindBackchannelAuthenticationRequest(context.Background(), tt.request.RequestId)
+				if err != nil {
+					t.Fatalf("find stored request: %v", err)
+				}
+				if stored.PollInterval != tt.wantInterval {
+					t.Fatalf("stored poll interval = %d, want %d", stored.PollInterval, tt.wantInterval)
+				}
 			}
 		})
 	}

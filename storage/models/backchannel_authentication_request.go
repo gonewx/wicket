@@ -31,6 +31,7 @@ type BackchannelAuthenticationRequest struct {
 	RequestedExpiry            int
 	RequestObject              string
 	Status                     BackchannelAuthenticationRequestStatus
+	Version                    int // Version guards concurrent updates; the store sets it.
 	CreationTime               time.Time
 	ExpirationTime             time.Time
 	PollInterval               int

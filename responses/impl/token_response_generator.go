@@ -307,7 +307,10 @@ func (g *TokenResponseGenerator) handleBackchannelAuthenticationRequest(ctx cont
 	if state != nil && g.backchannelRequests != nil {
 		consumed := *state
 		consumed.Status = storage_models.BackchannelAuthenticationRequestStatusConsumed
-		if err := g.backchannelRequests.UpdateBackchannelAuthenticationRequest(ctx, state.RequestId, &consumed); err != nil {
+		if err := g.backchannelRequests.UpdateBackchannelAuthenticationRequest(ctx, state.RequestId, &consumed, state.Version); err != nil {
+			if errors.Is(err, storage.ErrVersionConflict) {
+				return nil, fmt.Errorf("%w: %w", wicket.TokenErrorsInvalidGrant, err)
+			}
 			return nil, err
 		}
 	}

@@ -234,14 +234,27 @@ type BackchannelAuthenticationRequestStore interface {
 	// StoreBackchannelAuthenticationRequest writes a record under the
 	// caller-supplied request id. The write is insert-only: a request id that
 	// already exists fails with ErrDuplicateHandle and the stored record is
-	// left unchanged.
+	// left unchanged. The stored record carries version 1, and the caller's
+	// data.Version is written back with the same value.
 	StoreBackchannelAuthenticationRequest(ctx context.Context, requestID string, data *models.BackchannelAuthenticationRequest) error
 	FindBackchannelAuthenticationRequest(ctx context.Context, requestID string) (*models.BackchannelAuthenticationRequest, error)
-	// UpdateBackchannelAuthenticationRequest replaces the record for a state
-	// migration (for example marking the request consumed). It is not
-	// version-guarded: the one-shot semantics of the flow are enforced by
-	// state fields and removal, not by an optimistic-concurrency marker.
-	UpdateBackchannelAuthenticationRequest(ctx context.Context, requestID string, data *models.BackchannelAuthenticationRequest) error
+	// UpdateBackchannelAuthenticationRequest replaces the record stored under
+	// requestID for a state migration (for example recording the user's
+	// decision, a poll, or marking the request consumed) under an optimistic
+	// concurrency check: the update succeeds only when the stored version
+	// equals expectedVersion, and the new stored record carries version
+	// expectedVersion+1, written back to the caller's data.Version;
+	// FindBackchannelAuthenticationRequest then returns the new record. A
+	// mismatch fails with ErrVersionConflict and the stored record is left
+	// unchanged. A request id that does not exist fails with ErrNotFound and
+	// no record is created.
+	//
+	// A host recording an approval or denial must write with the Version it
+	// read. Polls of a pending request advance the version too, so a host
+	// that receives ErrVersionConflict reloads the record and decides again:
+	// a request still pending is written again with the reloaded version,
+	// any other state means the request has already been settled.
+	UpdateBackchannelAuthenticationRequest(ctx context.Context, requestID string, data *models.BackchannelAuthenticationRequest, expectedVersion int) error
 	// RemoveBackchannelAuthenticationRequest deletes the request stored under
 	// requestID. Removing a request id that does not exist returns nil.
 	RemoveBackchannelAuthenticationRequest(ctx context.Context, requestID string) error

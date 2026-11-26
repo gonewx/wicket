@@ -61,12 +61,12 @@ type orderRequestStore struct {
 	failUpdate bool
 }
 
-func (s *orderRequestStore) UpdateBackchannelAuthenticationRequest(ctx context.Context, requestID string, data *storage_models.BackchannelAuthenticationRequest) error {
+func (s *orderRequestStore) UpdateBackchannelAuthenticationRequest(ctx context.Context, requestID string, data *storage_models.BackchannelAuthenticationRequest, expectedVersion int) error {
 	s.log.add(callUpdateRequest)
 	if s.failUpdate {
 		return errOrderRequestUpdate
 	}
-	return s.BackchannelAuthenticationRequestStore.UpdateBackchannelAuthenticationRequest(ctx, requestID, data)
+	return s.BackchannelAuthenticationRequestStore.UpdateBackchannelAuthenticationRequest(ctx, requestID, data, expectedVersion)
 }
 
 // orderTokenService records its calls and fails identity token creation or

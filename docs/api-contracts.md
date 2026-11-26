@@ -1081,9 +1081,11 @@ grant_type=urn:openid:params:grant-type:ciba
 
 - `auth_req_id` 一次性：请求被批准前兑换答 `authorization_pending` / `slow_down`，被拒答 `access_denied`，过期答 `expired_token`；批准后第一次兑换成功，此后在请求过期前再兑换答 400 `invalid_grant`（过期检查先于状态检查，过期后答 `expired_token`）。
 - 先消费后签发：兑换时先把请求以 Consumed 状态写回 `BackchannelAuthenticationRequestStore`，再依次签发 access token、`id_token`（见下），最后创建并保存 refresh token。
-  - 写回 Consumed 失败 → 500 固定体，不签发也不保存任何令牌，请求仍为 Approved，store 恢复后同一 `auth_req_id` 可再兑换一次。
+  - 写回 Consumed 因 store 故障失败（非版本冲突）→ 500 固定体，不签发也不保存任何令牌，请求仍为 Approved，store 恢复后同一 `auth_req_id` 可再兑换一次。
   - 写回成功之后的签发失败（如签名凭据不可用）→ 500 固定体，不保存 refresh token，`auth_req_id` 已用掉，过期前重试答 `invalid_grant`（过期后答 `expired_token`），client 须重新发起 CIBA 请求。Reference access token 在此之前已入库的记录不回滚，其句柄从未交出。
-  - 写回不带版本校验，两次并发兑换可能都通过校验（已知限制）。
+  - 写回 Consumed 以校验时读到的记录版本做带守卫的写入（`UpdateBackchannelAuthenticationRequest` 的 `expectedVersion`）：同一已批准 `auth_req_id` 的多次并发兑换即使都已通过校验，也恰有一次成功签发；其余答 400 `invalid_grant`，不签发也不保存任何令牌。
+- 轮询写回带守卫：请求仍为 pending 时，每次轮询把轮询时刻与节流间隔以读到的版本写回。写回与宿主的批准或拒绝（或另一次轮询）并发而冲突时，该轮询不再写入，重读一次记录并按最新状态作答（已批准则本次兑换签发令牌，已拒绝答 `access_denied`，仍为 pending 则按节流判定答 `slow_down` 或 `authorization_pending`），不会把批准或拒绝覆盖回 pending。
+- 宿主批准或拒绝：`FindBackchannelAuthenticationRequest` 读出记录 → 复制 → 把副本的 `Status` 改为 Approved 或 Denied → 以读到的 `Version` 调 `UpdateBackchannelAuthenticationRequest(ctx, id, &copy, read.Version)`。轮询会推进版本，因此得 `storage.ErrVersionConflict` 时须重读：仍为 pending 则以重读到的版本重新写入，否则请求已被处理（已批准、已拒绝或已兑换），不再写入。request id 不存在时得 `storage.ErrNotFound`，不会新建记录。
 - `id_token` 仅在 CIBA 请求的 scope 含 `openid` 时签发（否则响应中 `id_token` 为空）：`iss` 为签发者，`aud` 为 client id，`sub` 及其余声明原样取自随 CIBA 请求保存的主体（即宿主 `BackchannelAuthenticationUserValidator` 给出的主体），复制该主体的全部声明，不按请求的 scope 过滤（`iss`、`aud`、`exp`、`iat`、`nbf` 由服务端设置，覆盖主体中的同名声明）；`at_hash` 按 `id_token` 的签名算法对返回的 access token 计算；不含 `nonce`（CIBA 请求没有 nonce）。
 - refresh token 仅在请求含 `offline_access` 且 client 允许离线访问时签发。
 
