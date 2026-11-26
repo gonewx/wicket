@@ -182,15 +182,31 @@ type DeviceFlowStore interface {
 	// StoreDeviceAuthorization writes a record under the caller-supplied
 	// device and user codes. The write is insert-only: either code already
 	// being present fails with ErrDuplicateHandle and the stored records are
-	// left unchanged.
+	// left unchanged. The stored record carries version 1, and the caller's
+	// data.Version is written back with the same value.
 	StoreDeviceAuthorization(ctx context.Context, deviceCode string, userCode string, data *models.DeviceCode) error
 	FindByUserCode(ctx context.Context, userCode string) (*models.DeviceCode, error)
 	FindByDeviceCode(ctx context.Context, deviceCode string) (*models.DeviceCode, error)
-	// UpdateByUserCode replaces the record for a state migration (for example
-	// marking the flow consumed). It is not version-guarded: the one-shot
-	// semantics of the flow are enforced by state fields and removal, not by
-	// an optimistic-concurrency marker.
-	UpdateByUserCode(ctx context.Context, userCode string, data *models.DeviceCode) error
+	// UpdateByUserCode replaces the record stored under userCode for a state
+	// migration (for example recording the user's decision) under an
+	// optimistic concurrency check: the update succeeds only when the stored
+	// version equals expectedVersion, and the new stored record carries
+	// version expectedVersion+1, written back to the caller's data.Version;
+	// both FindByUserCode and FindByDeviceCode then return the new record. A
+	// mismatch fails with ErrVersionConflict and the stored record is left
+	// unchanged. A user code that does not exist fails with ErrNotFound and
+	// no record is created.
+	UpdateByUserCode(ctx context.Context, userCode string, data *models.DeviceCode, expectedVersion int) error
+	// TakeByDeviceCode atomically removes the record stored under deviceCode,
+	// together with its user code, and returns it. A miss returns (nil,
+	// ErrNotFound). Of any number of concurrent takes of the same device
+	// code, exactly one succeeds; every other caller observes ErrNotFound.
+	// After a take both FindByDeviceCode and FindByUserCode miss with
+	// ErrNotFound. The store does not judge expiry: an expired record is
+	// taken like any other. Redemption must use this method instead of a
+	// Find followed by a Remove. The caller's cancellation and deadline
+	// propagate to the adapter as for every other method.
+	TakeByDeviceCode(ctx context.Context, deviceCode string) (*models.DeviceCode, error)
 	// RemoveByDeviceCode deletes the record stored under deviceCode together
 	// with its user code. Removing a device code that does not exist returns
 	// nil.

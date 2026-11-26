@@ -61,8 +61,12 @@ func (s *fakeDeviceFlowCodeService) FindByDeviceCode(ctx context.Context, device
 	return nil, storage.ErrNotFound
 }
 
-func (s *fakeDeviceFlowCodeService) UpdateByUserCode(ctx context.Context, userCode string, data *storage_models.DeviceCode) error {
+func (s *fakeDeviceFlowCodeService) UpdateByUserCode(ctx context.Context, userCode string, data *storage_models.DeviceCode, expectedVersion int) error {
 	return nil
+}
+
+func (s *fakeDeviceFlowCodeService) TakeByDeviceCode(ctx context.Context, deviceCode string) (*storage_models.DeviceCode, error) {
+	return nil, storage.ErrNotFound
 }
 
 func (s *fakeDeviceFlowCodeService) RemoveByDeviceCode(ctx context.Context, deviceCode string) error {

@@ -210,7 +210,7 @@ func TestCtxCancellationPropagatesIntoStore(t *testing.T) {
 func TestMemoryDeviceFlowStoreUpdateOfUnknownUserCode(t *testing.T) {
 	store := NewMemoryDeviceFlowStore()
 
-	err := store.UpdateByUserCode(context.Background(), "missing", &models.DeviceCode{ClientId: "client-a"})
+	err := store.UpdateByUserCode(context.Background(), "missing", &models.DeviceCode{ClientId: "client-a"}, 1)
 	if !errors.Is(err, storage.ErrNotFound) {
 		t.Fatalf("UpdateByUserCode(missing) = %v, want ErrNotFound", err)
 	}

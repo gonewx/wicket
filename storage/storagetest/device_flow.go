@@ -6,6 +6,8 @@ package storagetest
 import (
 	"context"
 	"errors"
+	"strconv"
+	"sync"
 	"testing"
 	"time"
 
@@ -182,10 +184,14 @@ func RunDeviceFlowStoreSuite(t *testing.T, newStore func() storage.DeviceFlowSto
 		if err := store.StoreDeviceAuthorization(context.Background(), "device-1", "user-1", initial); err != nil {
 			t.Fatalf("store: %v", err)
 		}
+		pending, err := store.FindByUserCode(context.Background(), "user-1")
+		if err != nil {
+			t.Fatalf("FindByUserCode before update: %v", err)
+		}
 		authorized := newDeviceCode("client-a")
 		authorized.IsAuthorized = true
 		authorized.AuthorizedScopes = []string{"openid"}
-		if err := store.UpdateByUserCode(context.Background(), "user-1", authorized); err != nil {
+		if err := store.UpdateByUserCode(context.Background(), "user-1", authorized, pending.Version); err != nil {
 			t.Fatalf("update: %v", err)
 		}
 		got, err := store.FindByUserCode(context.Background(), "user-1")
@@ -216,7 +222,11 @@ func RunDeviceFlowStoreSuite(t *testing.T, newStore func() storage.DeviceFlowSto
 			claims.WithAuthenticationType("test"),
 			claims.WithClaims([]*claims.Claim{claims.NewClaim(claims.WithClaimType("sub"), claims.WithClaimValue("subject-1"))}),
 		)))
-		if err := store.UpdateByUserCode(context.Background(), "user-1", updated); err != nil {
+		pending, err := store.FindByUserCode(context.Background(), "user-1")
+		if err != nil {
+			t.Fatalf("FindByUserCode before update: %v", err)
+		}
+		if err := store.UpdateByUserCode(context.Background(), "user-1", updated, pending.Version); err != nil {
 			t.Fatalf("update: %v", err)
 		}
 		byUser, err := store.FindByUserCode(context.Background(), "user-1")
@@ -247,6 +257,195 @@ func RunDeviceFlowStoreSuite(t *testing.T, newStore func() storage.DeviceFlowSto
 				t.Fatalf("%s: subject sub = %v, want subject-1", name, sub)
 			}
 		}
+	})
+	// Derived from: https://www.rfc-editor.org/rfc/rfc8628#section-3.3 and
+	// #section-3.4. The user approves or denies the request once, and the
+	// device's poll must see that single decision. Two decisions that both
+	// read the record as pending must not both be written, so the port guards
+	// the replacement with the version the writer read (the optimistic
+	// concurrency rule the storage package documents for read-modify-write
+	// updates): a store writes version 1, each successful update moves it one
+	// step forward and is written back to the caller, a stale version is
+	// refused with ErrVersionConflict without touching the record, and a user
+	// code that is not stored is refused with ErrNotFound without creating
+	// one.
+	mustCase(t, "UpdateVersionGuarded", func(t *testing.T) {
+		t.Parallel()
+		store := newStore()
+		initial := newDeviceCode("client-a")
+		initial.Version = 7
+		if err := store.StoreDeviceAuthorization(context.Background(), "device-1", "user-1", initial); err != nil {
+			t.Fatalf("store: %v", err)
+		}
+		if initial.Version != 1 {
+			t.Fatalf("caller's Version after store = %d, want 1 written back", initial.Version)
+		}
+		expectDeviceRecord(t, store, "device-1", "user-1", "", 1)
+
+		first := newDeviceCode("client-a")
+		first.Description = "first decision"
+		first.IsAuthorized = true
+		if err := store.UpdateByUserCode(context.Background(), "user-1", first, 1); err != nil {
+			t.Fatalf("update with the stored version: %v", err)
+		}
+		if first.Version != 2 {
+			t.Fatalf("caller's Version after update = %d, want 2 written back", first.Version)
+		}
+		expectDeviceRecord(t, store, "device-1", "user-1", "first decision", 2)
+
+		stale := newDeviceCode("client-a")
+		stale.Description = "stale decision"
+		stale.IsAuthorized = true
+		err := store.UpdateByUserCode(context.Background(), "user-1", stale, 1)
+		if !errors.Is(err, storage.ErrVersionConflict) {
+			t.Fatalf("update with a stale version = %v, want ErrVersionConflict", err)
+		}
+		expectDeviceRecord(t, store, "device-1", "user-1", "first decision", 2)
+
+		err = store.UpdateByUserCode(context.Background(), "missing", newDeviceCode("client-a"), 1)
+		if !errors.Is(err, storage.ErrNotFound) {
+			t.Fatalf("update of a missing user code = %v, want ErrNotFound", err)
+		}
+		if _, err := store.FindByUserCode(context.Background(), "missing"); !errors.Is(err, storage.ErrNotFound) {
+			t.Fatalf("FindByUserCode(missing) after update = %v, want ErrNotFound", err)
+		}
+	})
+	// Derived from: https://www.rfc-editor.org/rfc/rfc8628#section-3.3 and
+	// #section-3.4. Concurrent decisions on one user code that all carry the
+	// version they read must resolve to exactly one write: the rest fail
+	// with ErrVersionConflict and the stored record is the winner's. Each
+	// round releases all writers at once from a closed channel; a store that
+	// compares the version and writes in separate steps lets more than one
+	// through.
+	mustCase(t, "ConcurrentUpdatesExactlyOnce", func(t *testing.T) {
+		t.Parallel()
+		for round := 0; round < takeRounds; round++ {
+			store := newStore()
+			if err := store.StoreDeviceAuthorization(context.Background(), "device-1", "user-1", newDeviceCode("client-a")); err != nil {
+				t.Fatalf("round %d store: %v", round, err)
+			}
+			pending, err := store.FindByUserCode(context.Background(), "user-1")
+			if err != nil {
+				t.Fatalf("round %d find: %v", round, err)
+			}
+			expected := pending.Version
+			start := make(chan struct{})
+			errs := make([]error, takeConcurrency)
+			var wg sync.WaitGroup
+			for i := 0; i < takeConcurrency; i++ {
+				decision := newDeviceCode("client-a")
+				decision.IsAuthorized = true
+				decision.Description = "decision-" + strconv.Itoa(i)
+				wg.Add(1)
+				go func(i int, decision *models.DeviceCode) {
+					defer wg.Done()
+					<-start
+					errs[i] = store.UpdateByUserCode(context.Background(), "user-1", decision, expected)
+				}(i, decision)
+			}
+			close(start)
+			wg.Wait()
+			winner := -1
+			for i, err := range errs {
+				switch {
+				case err == nil:
+					if winner >= 0 {
+						t.Fatalf("round %d: writers %d and %d both updated with version %d, want exactly one", round, winner, i, expected)
+					}
+					winner = i
+				case errors.Is(err, storage.ErrVersionConflict):
+				default:
+					t.Fatalf("round %d writer %d: update error = %v, want nil or ErrVersionConflict", round, i, err)
+				}
+			}
+			if winner < 0 {
+				t.Fatalf("round %d: none of %d concurrent updates succeeded, want exactly one", round, takeConcurrency)
+			}
+			expectDeviceRecord(t, store, "device-1", "user-1", "decision-"+strconv.Itoa(winner), expected+1)
+		}
+	})
+	// Derived from: https://www.rfc-editor.org/rfc/rfc8628#section-3.4 and
+	// #section-3.5. A device code is exchanged for tokens once; the codes
+	// are discarded on that exchange. The exchange is therefore an atomic
+	// take: of many simultaneous takes of one device code exactly one
+	// obtains the record, the rest miss with ErrNotFound, and afterwards
+	// both codes miss. Each round releases all takers at once from a closed
+	// channel; a store whose take is a lookup followed by a separate delete
+	// lets more than one through. A take of a device code that is not stored
+	// misses with (nil, ErrNotFound).
+	mustCase(t, "TakeExactlyOnceUnderConcurrency", func(t *testing.T) {
+		t.Parallel()
+		for round := 0; round < takeRounds; round++ {
+			store := newStore()
+			if err := store.StoreDeviceAuthorization(context.Background(), "device-1", "user-1", newDeviceCode("client-a")); err != nil {
+				t.Fatalf("round %d store: %v", round, err)
+			}
+			if err := store.StoreDeviceAuthorization(context.Background(), "device-other", "user-other", newDeviceCode("client-b")); err != nil {
+				t.Fatalf("round %d store other: %v", round, err)
+			}
+			start := make(chan struct{})
+			type outcome struct {
+				record *models.DeviceCode
+				err    error
+			}
+			results := make([]outcome, takeConcurrency)
+			var wg sync.WaitGroup
+			for i := 0; i < takeConcurrency; i++ {
+				wg.Add(1)
+				go func(i int) {
+					defer wg.Done()
+					<-start
+					record, err := store.TakeByDeviceCode(context.Background(), "device-1")
+					results[i] = outcome{record: record, err: err}
+				}(i)
+			}
+			close(start)
+			wg.Wait()
+			winners := 0
+			for i, r := range results {
+				switch {
+				case r.err == nil:
+					if r.record == nil || r.record.ClientId != "client-a" {
+						t.Fatalf("round %d taker %d: Take returned %v with nil error, want the stored record", round, i, r.record)
+					}
+					winners++
+				case errors.Is(r.err, storage.ErrNotFound):
+					if r.record != nil {
+						t.Fatalf("round %d taker %d: Take returned a record alongside ErrNotFound", round, i)
+					}
+				default:
+					t.Fatalf("round %d taker %d: Take error = %v, want nil or ErrNotFound", round, i, r.err)
+				}
+			}
+			if winners != 1 {
+				t.Fatalf("round %d: %d of %d concurrent takes obtained the record, want exactly 1", round, winners, takeConcurrency)
+			}
+			if _, err := store.FindByDeviceCode(context.Background(), "device-1"); !errors.Is(err, storage.ErrNotFound) {
+				t.Fatalf("round %d: FindByDeviceCode after take = %v, want ErrNotFound", round, err)
+			}
+			if _, err := store.FindByUserCode(context.Background(), "user-1"); !errors.Is(err, storage.ErrNotFound) {
+				t.Fatalf("round %d: FindByUserCode after take = %v, want ErrNotFound", round, err)
+			}
+			for name, find := range map[string]func() (*models.DeviceCode, error){
+				"FindByDeviceCode": func() (*models.DeviceCode, error) {
+					return store.FindByDeviceCode(context.Background(), "device-other")
+				},
+				"FindByUserCode": func() (*models.DeviceCode, error) {
+					return store.FindByUserCode(context.Background(), "user-other")
+				},
+			} {
+				other, err := find()
+				if err != nil || other == nil || other.ClientId != "client-b" {
+					t.Fatalf("round %d: %s of the untaken record = %v, %v; want the client-b record", round, name, other, err)
+				}
+			}
+		}
+		store := newStore()
+		got, err := store.TakeByDeviceCode(context.Background(), "missing")
+		if got != nil {
+			t.Fatalf("TakeByDeviceCode(missing) = %v, want nil record with sentinel", got)
+		}
+		expectNotFound(t, err)
 	})
 	mustCase(t, "NoBackgroundGoroutines", func(t *testing.T) {
 		runNoBackgroundGoroutinesCase(t, newStore, func(store storage.DeviceFlowStore) {
@@ -291,7 +490,11 @@ func RunDeviceFlowStoreSuite(t *testing.T, newStore func() storage.DeviceFlowSto
 		approved.IsAuthorized = true
 		approved.AuthorizedScopes = []string{"openid"}
 		approved.SessionId = "session-1"
-		if err := store.UpdateByUserCode(context.Background(), "user-s1-approved", approved); err != nil {
+		pending, err := store.FindByUserCode(context.Background(), "user-s1-approved")
+		if err != nil {
+			t.Fatalf("find user-s1-approved: %v", err)
+		}
+		if err := store.UpdateByUserCode(context.Background(), "user-s1-approved", approved, pending.Version); err != nil {
 			t.Fatalf("approve user-s1-approved: %v", err)
 		}
 		other := newDeviceCode("client-a")
@@ -358,5 +561,30 @@ func newDeviceCode(clientId string) *models.DeviceCode {
 		Lifetime:        300,
 		ClientId:        clientId,
 		RequestedScopes: []string{"openid", "profile"},
+	}
+}
+
+// expectDeviceRecord asserts that both lookups return a record carrying
+// description and version.
+func expectDeviceRecord(t *testing.T, store storage.DeviceFlowStore, deviceCode, userCode, description string, version int) {
+	t.Helper()
+	byUser, err := store.FindByUserCode(context.Background(), userCode)
+	if err != nil {
+		t.Fatalf("FindByUserCode(%s): %v", userCode, err)
+	}
+	byDevice, err := store.FindByDeviceCode(context.Background(), deviceCode)
+	if err != nil {
+		t.Fatalf("FindByDeviceCode(%s): %v", deviceCode, err)
+	}
+	for name, got := range map[string]*models.DeviceCode{"FindByUserCode": byUser, "FindByDeviceCode": byDevice} {
+		if got == nil {
+			t.Fatalf("%s: no record", name)
+		}
+		if got.Description != description {
+			t.Fatalf("%s: Description = %q, want %q", name, got.Description, description)
+		}
+		if got.Version != version {
+			t.Fatalf("%s: Version = %d, want %d", name, got.Version, version)
+		}
 	}
 }

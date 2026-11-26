@@ -121,7 +121,7 @@ func (v *DeviceCodeValidator) Validate(ctx context.Context, validation *validato
 	validation.Request.SessionId = deviceCode.SessionId
 
 	validation.Result = validators_models.NewTokenRequestValidationResult(validation.Request)
-	err = v.devices.RemoveByDeviceCode(ctx, validation.DeviceCode)
+	_, err = v.devices.TakeByDeviceCode(ctx, validation.DeviceCode)
 	if err != nil {
 		v.logger.Error("Error removing device code", slog.String("err", err.Error()))
 		validation.Result = validators_models.NewTokenRequestValidationResult(

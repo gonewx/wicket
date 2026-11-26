@@ -505,7 +505,7 @@ func expireDeviceAuthorization(t *testing.T, pipeline *integration_common.Wicket
 	require.Equal(t, device.json("expires_in").Int(), int64(record.Lifetime), "stored lifetime must match the advertised expires_in")
 	expired := *record
 	expired.CreationTime = record.CreationTime.Add(-time.Duration(record.Lifetime)*time.Second - time.Minute)
-	require.NoError(t, store.UpdateByUserCode(context.Background(), userCode, &expired))
+	require.NoError(t, store.UpdateByUserCode(context.Background(), userCode, &expired, record.Version))
 }
 
 func discoveryDocument(t *testing.T, pipeline *integration_common.WicketPipeline) string {

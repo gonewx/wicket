@@ -115,8 +115,12 @@ func (s *lazyDeviceFlowStore) FindByDeviceCode(ctx context.Context, deviceCode s
 	return s.store().FindByDeviceCode(ctx, deviceCode)
 }
 
-func (s *lazyDeviceFlowStore) UpdateByUserCode(ctx context.Context, userCode string, data *storage_models.DeviceCode) error {
-	return s.store().UpdateByUserCode(ctx, userCode, data)
+func (s *lazyDeviceFlowStore) UpdateByUserCode(ctx context.Context, userCode string, data *storage_models.DeviceCode, expectedVersion int) error {
+	return s.store().UpdateByUserCode(ctx, userCode, data, expectedVersion)
+}
+
+func (s *lazyDeviceFlowStore) TakeByDeviceCode(ctx context.Context, deviceCode string) (*storage_models.DeviceCode, error) {
+	return s.store().TakeByDeviceCode(ctx, deviceCode)
 }
 
 func (s *lazyDeviceFlowStore) RemoveByDeviceCode(ctx context.Context, deviceCode string) error {

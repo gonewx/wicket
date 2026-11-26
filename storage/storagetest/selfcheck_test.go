@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -188,6 +189,17 @@ var suiteDoubles = []suiteDouble{
 	{name: "device-session-removal-ignores-approval-session", run: flawedDevices(func() storage.DeviceFlowStore {
 		return newStoredSessionDeviceFlowStore()
 	}), rejectedBy: []string{"RemoveBySessionIsolated"}},
+
+	// Device-flow doubles whose update guard or take is wrong.
+	{name: "device-update-ignores-version", run: flawedDevices(func() storage.DeviceFlowStore {
+		return &versionBlindDeviceFlowStore{fakeDeviceFlowStore: newFakeDeviceFlowStore()}
+	}), rejectedBy: []string{"UpdateVersionGuarded", "ConcurrentUpdatesExactlyOnce"}},
+	{name: "device-update-check-then-write", run: flawedDevices(func() storage.DeviceFlowStore {
+		return &checkThenWriteDeviceFlowStore{fakeDeviceFlowStore: newFakeDeviceFlowStore()}
+	}), rejectedBy: []string{"ConcurrentUpdatesExactlyOnce"}},
+	{name: "device-take-find-then-remove", run: flawedDevices(func() storage.DeviceFlowStore {
+		return &findThenRemoveDeviceFlowStore{fakeDeviceFlowStore: newFakeDeviceFlowStore()}
+	}), rejectedBy: []string{"TakeExactlyOnceUnderConcurrency"}},
 
 	// Persisted grant doubles whose filtered removal is wrong.
 	{name: "persisted-grant-removal-ignores-client-id", run: flawedPersistedGrants(func() storage.PersistedGrantStore {
@@ -496,6 +508,73 @@ func (s *removeAllDeviceFlowStore) RemoveDeviceCodesBySession(ctx context.Contex
 	count := len(s.rows)
 	clear(s.rows)
 	return count, nil
+}
+
+// versionBlindDeviceFlowStore replaces the record whatever version the caller
+// expects, still moving the stored version one step forward.
+type versionBlindDeviceFlowStore struct {
+	*fakeDeviceFlowStore
+}
+
+func (s *versionBlindDeviceFlowStore) UpdateByUserCode(ctx context.Context, userCode string, data *models.DeviceCode, expectedVersion int) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, row := s.byUserCode(userCode)
+	if row == nil {
+		return storage.ErrNotFound
+	}
+	data.Version = row.data.Version + 1
+	row.data = *data
+	return nil
+}
+
+// checkThenWriteDeviceFlowStore compares the version and writes the record
+// under two separate lock holds, yielding in between, so concurrent updates
+// under the same expected version can all see it match.
+type checkThenWriteDeviceFlowStore struct {
+	*fakeDeviceFlowStore
+}
+
+func (s *checkThenWriteDeviceFlowStore) UpdateByUserCode(ctx context.Context, userCode string, data *models.DeviceCode, expectedVersion int) error {
+	s.mu.Lock()
+	_, row := s.byUserCode(userCode)
+	version := 0
+	if row != nil {
+		version = row.data.Version
+	}
+	s.mu.Unlock()
+
+	runtime.Gosched()
+
+	if row == nil {
+		return storage.ErrNotFound
+	}
+	if version != expectedVersion {
+		return storage.ErrVersionConflict
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	data.Version = expectedVersion + 1
+	row.data = *data
+	return nil
+}
+
+// findThenRemoveDeviceFlowStore takes a record as a find followed, after a
+// yield, by a separate removal, so concurrent takes can all find it.
+type findThenRemoveDeviceFlowStore struct {
+	*fakeDeviceFlowStore
+}
+
+func (s *findThenRemoveDeviceFlowStore) TakeByDeviceCode(ctx context.Context, deviceCode string) (*models.DeviceCode, error) {
+	data, err := s.FindByDeviceCode(ctx, deviceCode)
+	if err != nil {
+		return nil, err
+	}
+	runtime.Gosched()
+	if err := s.RemoveByDeviceCode(ctx, deviceCode); err != nil {
+		return nil, err
+	}
+	return data, nil
 }
 
 // storedSessionDeviceFlowStore indexes the session a record carries when it

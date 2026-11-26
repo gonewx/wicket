@@ -49,8 +49,11 @@ func (s *DeviceFlowCodeService) FindByUserCode(ctx context.Context, userCode str
 func (s *DeviceFlowCodeService) FindByDeviceCode(ctx context.Context, deviceCode string) (*storage_models.DeviceCode, error) {
 	return s.store.FindByDeviceCode(ctx, deviceCode)
 }
-func (s *DeviceFlowCodeService) UpdateByUserCode(ctx context.Context, userCode string, data *storage_models.DeviceCode) error {
-	return s.store.UpdateByUserCode(ctx, userCode, data)
+func (s *DeviceFlowCodeService) UpdateByUserCode(ctx context.Context, userCode string, data *storage_models.DeviceCode, expectedVersion int) error {
+	return s.store.UpdateByUserCode(ctx, userCode, data, expectedVersion)
+}
+func (s *DeviceFlowCodeService) TakeByDeviceCode(ctx context.Context, deviceCode string) (*storage_models.DeviceCode, error) {
+	return s.store.TakeByDeviceCode(ctx, deviceCode)
 }
 func (s *DeviceFlowCodeService) RemoveByDeviceCode(ctx context.Context, deviceCode string) error {
 	return s.store.RemoveByDeviceCode(ctx, deviceCode)
