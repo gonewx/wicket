@@ -37,7 +37,7 @@ func (c *resourceClock) Now() time.Time {
 	return c.now
 }
 
-func TestNo_resource_indicator_on_code_exchange_should_succeed(t *testing.T) {
+func TestCodeExchangeWithoutResourceParameter(t *testing.T) {
 	t.Parallel()
 
 	result := validateCodeExchange(t, nil, "")
@@ -64,7 +64,7 @@ func TestNo_token_endpoint_resource_indicator_on_code_exchange_should_succeed(t 
 	}
 }
 
-func TestResource_indicator_on_code_exchange_should_succeed(t *testing.T) {
+func TestCodeExchangeKeepsRequestedResource(t *testing.T) {
 	t.Parallel()
 
 	result := validateCodeExchange(t, []string{resourceOrders}, resourceOrders)
@@ -76,7 +76,7 @@ func TestResource_indicator_on_code_exchange_should_succeed(t *testing.T) {
 	}
 }
 
-func TestResource_indicator_on_refresh_token_exchange_should_succeed(t *testing.T) {
+func TestRefreshExchangeNarrowsToRequestedResource(t *testing.T) {
 	t.Parallel()
 
 	result := validateRefreshExchange(t, []string{resourceOrders, resourcePayments}, resourcePayments)
@@ -88,7 +88,7 @@ func TestResource_indicator_on_refresh_token_exchange_should_succeed(t *testing.
 	}
 }
 
-func TestNo_resource_indicator_on_refresh_token_exchange_should_succeed(t *testing.T) {
+func TestRefreshExchangeWithoutResourceParameter(t *testing.T) {
 	t.Parallel()
 
 	result := validateRefreshExchange(t, []string{resourceOrders}, "")
@@ -97,7 +97,7 @@ func TestNo_resource_indicator_on_refresh_token_exchange_should_succeed(t *testi
 	}
 }
 
-func TestResource_indicator_without_offline_access_should_succeed(t *testing.T) {
+func TestCodeExchangeResourceWithoutOfflineAccess(t *testing.T) {
 	t.Parallel()
 
 	result := validateCodeExchange(t, []string{resourceOrders}, resourceOrders)
@@ -106,7 +106,7 @@ func TestResource_indicator_without_offline_access_should_succeed(t *testing.T) 
 	}
 }
 
-func TestIplicit_flow_with_resource_indicator_should_fail(t *testing.T) {
+func TestImplicitAuthorizeRejectsResourceParameter(t *testing.T) {
 	t.Parallel()
 
 	result := validateAuthorize(t, wicket.ResponseTypesToken, []string{resourceOrders})
