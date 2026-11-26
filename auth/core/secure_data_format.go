@@ -7,6 +7,7 @@ package core
 import (
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"strings"
 
 	"github.com/gonewx/wicket/dp"
@@ -15,9 +16,11 @@ import (
 // SecureDataFormat A contract for securing data.
 type SecureDataFormat[T any] interface {
 	// Protects the specified <paramref name="data"/>.
-	Protect(data *T) string
+	// It returns an error when data cannot be serialized.
+	Protect(data *T) (string, error)
 	// Protects the specified data for the specified purpose.
-	ProtectWithPurpose(data *T, purpose string) string
+	// It returns an error when data cannot be serialized.
+	ProtectWithPurpose(data *T, purpose string) (string, error)
 	// Unprotects the specified protectedText.
 	Unprotect(protectedText string) *T
 	// Unprotects the specified protectedText> using the specified purpose.
@@ -39,17 +42,16 @@ func NewSecureDataFormat[T any](
 	}
 }
 
-func (f *secureDataFormat[T]) Protect(data *T) string {
+func (f *secureDataFormat[T]) Protect(data *T) (string, error) {
 	return f.ProtectWithPurpose(data, "")
 }
 
-func (f *secureDataFormat[T]) ProtectWithPurpose(data *T, purpose string) string {
+func (f *secureDataFormat[T]) ProtectWithPurpose(data *T, purpose string) (string, error) {
 	// TODO: just support json serializer for now
 	// userData := f.serializer.Serialize(data)
 	userData, err := json.Marshal(data)
 	if err != nil {
-		// TODO: return error
-		panic(err)
+		return "", fmt.Errorf("serializing data: %w", err)
 	}
 
 	protector := f.protector
@@ -59,7 +61,7 @@ func (f *secureDataFormat[T]) ProtectWithPurpose(data *T, purpose string) string
 
 	protectedData := protector.Protect(userData)
 
-	return base64.StdEncoding.EncodeToString(protectedData)
+	return base64.StdEncoding.EncodeToString(protectedData), nil
 }
 
 func (f *secureDataFormat[T]) Unprotect(protectedText string) *T {

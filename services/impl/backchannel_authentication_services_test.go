@@ -4,6 +4,7 @@
 package impl
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,6 +14,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -83,7 +85,7 @@ func TestBackchannelAuthenticationNotificationServiceTable(t *testing.T) {
 			}))
 			defer server.Close()
 
-			err := NewBackchannelAuthenticationNotificationService(server.Client()).Notify(tt.request(server.URL))
+			err := NewBackchannelAuthenticationNotificationService(server.Client()).Notify(t.Context(), tt.request(server.URL))
 			if tt.wantErr && err == nil {
 				t.Fatal("error = nil, want error")
 			}
@@ -200,7 +202,7 @@ func TestBackchannelAuthenticationNotificationServiceDefaultClientRedirects(t *t
 			t.Parallel()
 
 			endpoint, received := newRedirectingNotificationServer(t, tt.statusCode)
-			err := NewBackchannelAuthenticationNotificationService(nil).Notify(&models.BackchannelAuthenticationRequest{
+			err := NewBackchannelAuthenticationNotificationService(nil).Notify(t.Context(), &models.BackchannelAuthenticationRequest{
 				RequestId:                  "auth-request-id",
 				ClientNotificationEndpoint: endpoint,
 				ClientNotificationToken:    "notification-token",
@@ -225,7 +227,7 @@ func TestBackchannelAuthenticationNotificationServiceInjectedClientFollowsRedire
 	t.Parallel()
 
 	endpoint, received := newRedirectingNotificationServer(t, http.StatusTemporaryRedirect)
-	err := NewBackchannelAuthenticationNotificationService(&http.Client{Timeout: time.Minute}).Notify(&models.BackchannelAuthenticationRequest{
+	err := NewBackchannelAuthenticationNotificationService(&http.Client{Timeout: time.Minute}).Notify(t.Context(), &models.BackchannelAuthenticationRequest{
 		RequestId:                  "auth-request-id",
 		ClientNotificationEndpoint: endpoint,
 		ClientNotificationToken:    "notification-token",
@@ -282,7 +284,7 @@ func TestBackchannelAuthenticationNotificationServiceDefaultClientTimesOut(t *te
 		defer transport.CloseIdleConnections()
 
 		start := time.Now()
-		err := service.Notify(&models.BackchannelAuthenticationRequest{
+		err := service.Notify(context.Background(), &models.BackchannelAuthenticationRequest{
 			RequestId:                  "auth-request-id",
 			ClientNotificationEndpoint: "http://client.example/notify",
 			ClientNotificationToken:    "notification-token",
@@ -298,6 +300,118 @@ func TestBackchannelAuthenticationNotificationServiceDefaultClientTimesOut(t *te
 		}
 		if n := <-received; n == 0 {
 			t.Fatal("endpoint received no request")
+		}
+	})
+}
+
+// pipeTransport returns a transport whose connections go to an in-memory
+// endpoint run by serve, and a counter of the connections it dialed.
+func pipeTransport(serve func(net.Conn)) (*http.Transport, *atomic.Int32) {
+	dials := new(atomic.Int32)
+	return &http.Transport{
+		DialContext: func(context.Context, string, string) (net.Conn, error) {
+			dials.Add(1)
+			clientConn, serverConn := net.Pipe()
+			go func() {
+				defer serverConn.Close()
+				serve(serverConn)
+			}()
+			return clientConn, nil
+		},
+	}, dials
+}
+
+// An injected client without a timeout does not keep a notification alive
+// past its context: canceling it while the endpoint hangs ends Notify with
+// context.Canceled (DW-537). Inside the bubble a Notify that ignored the
+// context would leave every goroutine durably blocked, which fails the test
+// at once instead of hanging it.
+func TestBackchannelAuthenticationNotificationServiceCanceledInFlight(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		received := make(chan string, 1)
+		transport, _ := pipeTransport(func(conn net.Conn) {
+			r, err := http.ReadRequest(bufio.NewReader(conn))
+			if err != nil {
+				received <- "read request: " + err.Error()
+				return
+			}
+			body, _ := io.ReadAll(r.Body)
+			received <- string(body)
+			// The whole request has been read: cancel the notification and
+			// hang until the client gives up the connection.
+			cancel()
+			_, _ = io.Copy(io.Discard, conn)
+		})
+		defer transport.CloseIdleConnections()
+		service := NewBackchannelAuthenticationNotificationService(&http.Client{Transport: transport})
+
+		err := service.Notify(ctx, &models.BackchannelAuthenticationRequest{
+			RequestId:                  "auth-request-id",
+			ClientNotificationEndpoint: "http://client.example/notify",
+			ClientNotificationToken:    "notification-token",
+		})
+
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("error = %v, want context.Canceled", err)
+		}
+		if got := <-received; got != `{"auth_req_id":"auth-request-id"}` {
+			t.Fatalf("endpoint received %q, want the notification body", got)
+		}
+	})
+}
+
+// A context that is already canceled sends no notification at all.
+func TestBackchannelAuthenticationNotificationServiceCanceledBeforeSend(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		var served atomic.Int32
+		transport, dials := pipeTransport(func(conn net.Conn) {
+			served.Add(1)
+			_, _ = io.Copy(io.Discard, conn)
+		})
+		defer transport.CloseIdleConnections()
+		service := NewBackchannelAuthenticationNotificationService(&http.Client{Transport: transport})
+
+		err := service.Notify(ctx, &models.BackchannelAuthenticationRequest{
+			RequestId:                  "auth-request-id",
+			ClientNotificationEndpoint: "http://client.example/notify",
+			ClientNotificationToken:    "notification-token",
+		})
+		synctest.Wait()
+
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("error = %v, want context.Canceled", err)
+		}
+		if dials.Load() != 0 || served.Load() != 0 {
+			t.Fatalf("dials = %d, served = %d; want no request sent", dials.Load(), served.Load())
+		}
+	})
+}
+
+// A nil request sends no notification and is not an error.
+func TestBackchannelAuthenticationNotificationServiceNilRequest(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		transport, dials := pipeTransport(func(conn net.Conn) {
+			_, _ = io.Copy(io.Discard, conn)
+		})
+		defer transport.CloseIdleConnections()
+		service := NewBackchannelAuthenticationNotificationService(&http.Client{Transport: transport})
+
+		if err := service.Notify(t.Context(), nil); err != nil {
+			t.Fatalf("notify: %v", err)
+		}
+		synctest.Wait()
+		if n := dials.Load(); n != 0 {
+			t.Fatalf("dials = %d, want no request sent", n)
 		}
 	})
 }

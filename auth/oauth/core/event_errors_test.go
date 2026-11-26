@@ -21,13 +21,24 @@ import (
 )
 
 // fixedStateFormat is a SecureDataFormat test double: every state value
-// unprotects to the same properties, and Protect returns a fixed token.
+// unprotects to the same properties, and Protect returns a fixed token, or
+// protectErr when it is set.
 type fixedStateFormat struct {
-	props *auth.Properties
+	props      *auth.Properties
+	protectErr error
 }
 
-func (f fixedStateFormat) Protect(*auth.Properties) string                      { return "state-token" }
-func (f fixedStateFormat) ProtectWithPurpose(*auth.Properties, string) string   { return "state-token" }
+func (f fixedStateFormat) Protect(p *auth.Properties) (string, error) {
+	return f.ProtectWithPurpose(p, "")
+}
+
+func (f fixedStateFormat) ProtectWithPurpose(*auth.Properties, string) (string, error) {
+	if f.protectErr != nil {
+		return "", f.protectErr
+	}
+	return "state-token", nil
+}
+
 func (f fixedStateFormat) Unprotect(string) *auth.Properties                    { return f.props }
 func (f fixedStateFormat) UnprotectWithPurpose(string, string) *auth.Properties { return f.props }
 

@@ -227,7 +227,7 @@ func (v *BackchannelAuthenticationRequestValidator) Validate(ctx context.Context
 		return validators_models.NewBackchannelAuthenticationRequestValidationError(wicket.AuthorizeErrorsServerError, "")
 	}
 	if mode == wicket.BackchannelTokenDeliveryModesPing {
-		if err := v.notifications.Notify(request); err != nil {
+		if err := v.notifications.Notify(ctx, request); err != nil {
 			logBackchannelAuthenticationRequestFailure(v.logger, backchannelAuthenticationRequestNotificationFailureMessage, client.ClientId, redactBackchannelAuthenticationRequestError(err, request))
 			v.removeUnnotifiedRequest(ctx, request)
 			return validators_models.NewBackchannelAuthenticationRequestValidationError(wicket.AuthorizeErrorsServerError, "")

@@ -461,6 +461,36 @@ func TestGoogleBuildChallengeUrlErrors(t *testing.T) {
 	}
 }
 
+// failingStateFormat is a SecureDataFormat whose Protect always fails with err.
+type failingStateFormat struct {
+	err error
+}
+
+func (f failingStateFormat) Protect(*auth.Properties) (string, error) { return "", f.err }
+func (f failingStateFormat) ProtectWithPurpose(*auth.Properties, string) (string, error) {
+	return "", f.err
+}
+func (failingStateFormat) Unprotect(string) *auth.Properties                    { return nil }
+func (failingStateFormat) UnprotectWithPurpose(string, string) *auth.Properties { return nil }
+
+// TestGoogleBuildChallengeUrlStateProtectError makes the state data format
+// fail: BuildChallengeUrl returns no URL and an error wrapping the format's
+// error, rather than a challenge without state (DW-192).
+func TestGoogleBuildChallengeUrlStateProtectError(t *testing.T) {
+	t.Parallel()
+
+	protectErr := errors.New("test: state cannot be protected")
+	opts := newTestOptions(nil)
+	opts.SetStateDataFormat(failingStateFormat{err: protectErr})
+	h := newTestHandler(opts)
+	initHandler(t, h)
+
+	challengeUrl, err := h.BuildChallengeUrl(auth.NewProperties(), "http://testhost/signin-google")
+	require.ErrorIs(t, err, protectErr)
+	assert.Empty(t, challengeUrl)
+	assert.True(t, strings.HasPrefix(err.Error(), "google: protecting state: "), "error %q lacks google prefix", err.Error())
+}
+
 func TestGoogleBuildChallengeUrlNilParameterFallsBack(t *testing.T) {
 	t.Parallel()
 
@@ -1100,7 +1130,8 @@ func TestGoogleCallbackCreateTicketFailureRoutesToRemoteFailure(t *testing.T) {
 			props := auth.NewProperties()
 			props.Items[authcore.CorrelationProperty] = correlationId
 			props.Items["custom-item"] = "custom-value"
-			state := opts.StateDataFormat().Protect(props)
+			state, err := opts.StateDataFormat().Protect(props)
+			require.NoError(t, err)
 
 			query := url.Values{}
 			query.Set("state", state)

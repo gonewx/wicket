@@ -33,7 +33,7 @@ func (failingBackchannelRequestStore) StoreBackchannelAuthenticationRequest(cont
 // countingNotificationService records how often Notify is called.
 type countingNotificationService struct{ calls int }
 
-func (s *countingNotificationService) Notify(*storage_models.BackchannelAuthenticationRequest) error {
+func (s *countingNotificationService) Notify(context.Context, *storage_models.BackchannelAuthenticationRequest) error {
 	s.calls++
 	return nil
 }

@@ -5,6 +5,7 @@ package core
 
 import (
 	"encoding/base64"
+	"errors"
 	"testing"
 
 	"github.com/gonewx/wicket/auth"
@@ -53,7 +54,10 @@ func TestSecureDataFormatRoundTrip(t *testing.T) {
 	sdf := NewSecureDataFormat[testData](nil, protector)
 
 	original := &testData{Name: "hello", Value: 42}
-	protected := sdf.Protect(original)
+	protected, err := sdf.Protect(original)
+	if err != nil {
+		t.Fatalf("Protect: %v", err)
+	}
 
 	if protected == "" {
 		t.Fatal("expected non-empty protected text")
@@ -75,8 +79,14 @@ func TestSecureDataFormatWithPurpose(t *testing.T) {
 	sdf := NewSecureDataFormat[testData](nil, protector)
 
 	original := &testData{Name: "purpose-test", Value: 7}
-	p1 := sdf.ProtectWithPurpose(original, "signing")
-	p2 := sdf.ProtectWithPurpose(original, "encryption")
+	p1, err := sdf.ProtectWithPurpose(original, "signing")
+	if err != nil {
+		t.Fatalf("ProtectWithPurpose(signing): %v", err)
+	}
+	p2, err := sdf.ProtectWithPurpose(original, "encryption")
+	if err != nil {
+		t.Fatalf("ProtectWithPurpose(encryption): %v", err)
+	}
 
 	if p1 == p2 {
 		t.Fatal("expected different protected values for different purposes")
@@ -85,6 +95,62 @@ func TestSecureDataFormatWithPurpose(t *testing.T) {
 	r1 := sdf.UnprotectWithPurpose(p1, "signing")
 	if r1 == nil || r1.Name != "purpose-test" {
 		t.Fatal("expected successful unprotect with matching purpose")
+	}
+}
+
+var errUnmarshalable = errors.New("test: value cannot be marshaled")
+
+// unmarshalableData always fails JSON serialization with errUnmarshalable.
+type unmarshalableData struct{}
+
+func (unmarshalableData) MarshalJSON() ([]byte, error) { return nil, errUnmarshalable }
+
+// countingProtector records how often Protect is called, including on the
+// protectors it creates for a purpose.
+type countingProtector struct {
+	calls *int
+}
+
+func (p countingProtector) Create(string) dp.DataProtector { return p }
+
+func (p countingProtector) Protect(data []byte) []byte {
+	*p.calls++
+	return data
+}
+
+func (p countingProtector) Unprotect(data []byte) ([]byte, error) { return data, nil }
+
+func TestSecureDataFormatProtectReturnsSerializationError(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name    string
+		protect func(SecureDataFormat[unmarshalableData], *unmarshalableData) (string, error)
+	}{
+		{"Protect", func(f SecureDataFormat[unmarshalableData], d *unmarshalableData) (string, error) {
+			return f.Protect(d)
+		}},
+		{"ProtectWithPurpose", func(f SecureDataFormat[unmarshalableData], d *unmarshalableData) (string, error) {
+			return f.ProtectWithPurpose(d, "p")
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			calls := 0
+			sdf := NewSecureDataFormat[unmarshalableData](nil, countingProtector{calls: &calls})
+
+			protected, err := tc.protect(sdf, &unmarshalableData{})
+			if !errors.Is(err, errUnmarshalable) {
+				t.Fatalf("expected error wrapping errUnmarshalable, got %v", err)
+			}
+			if protected != "" {
+				t.Fatalf("expected empty protected text, got %q", protected)
+			}
+			if calls != 0 {
+				t.Fatalf("expected protector not to be called, got %d calls", calls)
+			}
+		})
 	}
 }
 
