@@ -1,6 +1,6 @@
 # 存储持久化接入指南
 
-> 状态：**目标形态已落地**。本文对应 wicket `v0.12.0`（契约套件与 `v0.10.0` 相同），契约套件 `storagetest` / `sessiontest` / `keymgmttest` 为 `4.0.0`（`replaytest` 单独计版本，为 `1.0.0`；`v0.8.0` 至 `v0.9.1` 为 `3.0.0`）；从 `3.0.0` 升级见「升级到契约套件 4.0.0（v0.10.0）」，从 `2.0.0` 升级见「升级到契约套件 3.0.0（v0.8.0）」，更早的 `1.1.0` 升级见「升级到契约套件 2.0.0（v0.5.0）」。使用 Go 1.27 工具链时适配器仓即可直接 `require github.com/gonewx/wicket`。
+> 状态：**目标形态已落地**。本文对应 wicket `v0.13.0`，契约套件 `storagetest` / `sessiontest` / `keymgmttest` 为 `5.0.0`（`replaytest` 单独计版本，为 `1.0.0`；`v0.10.0` 至 `v0.12.0` 为 `4.0.0`，`v0.8.0` 至 `v0.9.1` 为 `3.0.0`）；从 `4.0.0` 升级见「升级到契约套件 5.0.0（v0.13.0）」，从 `3.0.0` 升级见「升级到契约套件 4.0.0（v0.10.0）」，从 `2.0.0` 升级见「升级到契约套件 3.0.0（v0.8.0）」，更早的 `1.1.0` 升级见「升级到契约套件 2.0.0（v0.5.0）」。使用 Go 1.27 工具链时适配器仓即可直接 `require github.com/gonewx/wicket`。
 > 权威约束见 ARCHITECTURE-SPINE（AD-2 至 AD-22；该文档位于开发工作区 `_bmad-output/` 下，不随发布产物分发，适配器作者如需查阅请自开发仓库获取）。
 
 ## 概述
@@ -396,7 +396,7 @@ PAR 存储的契约套件入口为 `storagetest.RunPushedAuthorizationRequestSto
 
 **写入默认 insert-only。** 句柄碰撞返回 `ErrDuplicateHandle`。refresh token 轮换的重放防线依赖这个语义——若某个适配器实现成 upsert（如 Redis 的 `SET` 天然覆盖），防线会静默失效。
 
-**并发更新需要版本号。** 读-改-写类更新携带 `expectedVersion`，冲突返回 `ErrVersionConflict`。宿主侧一般由 wicket 核心处理重试，不需要自己写循环。
+**并发更新需要版本号。** 读-改-写类更新携带 `expectedVersion`，冲突返回 `ErrVersionConflict`。宿主侧一般由 wicket 核心处理重试，不需要自己写循环；例外是宿主自己写入 CIBA 批准或拒绝，须自行处理版本冲突（见「升级到契约套件 5.0.0（v0.13.0）」的宿主侧）。
 
 **超时由调用方决定。** 每个 store 方法首参为 `context.Context`，适配器不得自设超时覆盖。你在 HTTP handler 里设的 deadline 会一路传到数据库查询。
 
@@ -423,6 +423,29 @@ PAR 存储的契约套件入口为 `storagetest.RunPushedAuthorizationRequestSto
 声明了登出时撤销在线 refresh token（`ServerConfig.SetRevokeOnlineRefreshTokensOnLogout`，或开启高安全档位，见 [API 契约 · 登出时撤销在线 refresh token](./api-contracts.md#登出时撤销在线-refresh-token)）时，核心在浏览器加载 end-session 回调时调用 `RefreshTokenStore.RemoveOnlineRefreshTokensBySession`。它只删 `AuthorizedScopes` 不含精确元素 `offline_access` 的记录：含 `offline_access` 的保留，`offline_access_extended` 这类只含该文本的 scope 不算离线，须按数组元素精确比较，不得做子串匹配（如 SQL 的 `LIKE '%offline_access%'`）。
 
 删零条返回 `(0, nil)`，不算错误；参数为空串时不匹配任何记录、返回 `(0, nil)`，不得清掉"字段为空"的记录。不支持事务的介质可以部分完成，但必须返回错误。适配器须把 `client_id` 与会话标识存成可见、可索引的列，不得只藏在序列化载荷里——否则批量删除只能全表扫描并逐条反序列化。`PersistedGrantStore` 继续用 `RemoveAll` 的 `ClientId` / `SessionId` 过滤。
+
+## 升级到契约套件 5.0.0（v0.13.0）
+
+本版本做端口契约的第四次统一升版：`storagetest`、`sessiontest`、`keymgmttest` 三套 lockstep 由 `4.0.0` 升至 `5.0.0`。判定依据是本批改了既有接口的签名（`DeviceFlowStore.UpdateByUserCode` 与 `BackchannelAuthenticationRequestStore.UpdateBackchannelAuthenticationRequest` 增加 `expectedVersion` 参数，`DeviceFlowStore` 新增 `TakeByDeviceCode`），`storagetest` 与 `sessiontest` 也新增或改写了 MUST 用例，属大版本；`keymgmttest` 没有用例变化，只因 lockstep 同步，宿主仍只比一个数。wicket 本身不检查 `ConformsTo()`；按相等比较 `ConformsTo()` 与 `SuiteVersion` 的宿主，会在自己的装配校验中拒绝仍返回 `4.0.0` 的适配器。
+
+适配器逐项清单：
+
+1. **`DeviceFlowStore`：版本守卫与原子取出。** `models.DeviceCode` 新增 `Version int`，适配器须持久化它；`StoreDeviceAuthorization` 写入版本 1 并回写调用方的 `data.Version`。`UpdateByUserCode(ctx, userCode, data, expectedVersion)` 只在存储的版本等于 `expectedVersion` 时替换记录，新记录版本为 `expectedVersion+1` 并回写调用方的 `data.Version`；版本不符返回 `ErrVersionConflict` 且记录不变，user code 不存在返回 `ErrNotFound` 且不新建记录（见「存储契约要点」的「并发更新需要版本号」）。新增 `TakeByDeviceCode(ctx, deviceCode)`：原子地取出 device code 下的记录并连同其 user code 一并删除，返回该记录；未命中返回 `(nil, ErrNotFound)`，同一 device code 的并发取出恰一个成功、其余均得 `ErrNotFound`，取出后经 `FindByDeviceCode` 与 `FindByUserCode` 均查不到；取出不判过期。须在单条原子操作内完成，不得拆成先读后删两步（做法同「一次性兑换靠原子取出」）。`RemoveByDeviceCode` 不变。MUST 用例 `UpdateVersionGuarded`、`ConcurrentUpdatesExactlyOnce`、`TakeExactlyOnceUnderConcurrency` 检查以上语义，既有的设备流用例改为带读到的版本调用 `UpdateByUserCode`。
+2. **`BackchannelAuthenticationRequestStore`：版本守卫。** `models.BackchannelAuthenticationRequest` 新增 `Version int`，适配器须持久化它；`StoreBackchannelAuthenticationRequest` 写入版本 1 并回写调用方的 `data.Version`。`UpdateBackchannelAuthenticationRequest(ctx, requestID, data, expectedVersion)` 与上一项同一形态：版本相等才替换、成功时版本加一并回写，不符返回 `ErrVersionConflict` 且记录不变，request id 不存在返回 `ErrNotFound` 且不新建记录。MUST 用例 `UpdateVersionGuarded`、`ConcurrentUpdatesExactlyOnce` 检查以上语义；`StateMigrationUpdatesReadBack` 改为对读到的记录副本、带读到的版本更新。
+3. **`PersistedGrantStore.RemoveAll`：只按主体删除。** 只设 `SubjectId` 的过滤器（`PersistedGrantService.RemoveAllGrantsAsync(ctx, subjectId, "", "")` 使用的形态）删除该主体的全部授权，不论其 client、会话与类型，不动其他主体的授权；未设的过滤字段不得按空值绑定参与匹配。MUST 用例 `RemoveAllBySubjectOnly` 检查该语义（按 client、按会话的过滤形态见「按 client、按会话批量删除」）。
+4. **`RefreshTokenStore.UpdateRefreshToken`：句柄不存在即失败。** 对不存在或已删除的句柄返回包装 `ErrNotFound` 的错误，且不新建记录，不得实现成 upsert。MUST 用例 `UpdateMissingHandleNotFound` 检查该语义；`AccessTokenAndProofBindingRoundTrip` 另查 refresh token 内嵌的每个 access token 模型的 `IncludeJwtId` 经存储与更新后不变。
+5. **client 存储与 client 注册存储：新字段往返。** `models.Client` 新增 `BackchannelAuthenticationRequestSigningAlgorithm`，读回的 client 须保留它（丢失时该 client 的签名 CIBA 请求一律被拒）。client 注册套件的夹具已设该字段，既有 client 往返 MUST 用例（如 `RegisterRoundTrip`）据此检查。按 `storage.EncodeClient` / `DecodeClient` 存取不透明字节的适配器无须改动；自行逐字段映射 client 的实现须补上该字段。
+6. **`session.Store`：读路径不判过期。** `GetSession` 照常返回过期记录，`GetSessionsBySubjectID` 照常列出过期记录，读路径不回收；过期判定在核心侧。MUST 用例 `ExpiredRecordStillReadable`、`ExpiredRecordStillListedBySubject` 检查该语义；与之矛盾的 MAY 用例 `LazyExpiryReclaimsOnRead` 已删除。`AddClientID` 不判过期：对过期记录同样（去重）追加 client id，对不存在的记录仍为空操作。过期记录只经 `DeleteExpired` 回收。
+7. **`keymgmt`：无用例变化。** `keymgmttest` 只随 lockstep 升至 `5.0.0`，`RecordStore` 实现无须改动。
+8. **`ConformsTo()` 改返回 `5.0.0`。** 通过 5.0.0 套件后，每个 `storage` / `session` / `keymgmt` store 类型都改返回 `5.0.0`。
+9. **`replaytest` 不变。** 重放登记适配器继续返回 `replaytest.SuiteVersion`（`1.0.0`），宿主对它单独比较。
+
+宿主侧（不涉及适配器）：
+
+- 按相等比较 `ConformsTo()` 的宿主，比较值随 `storagetest.SuiteVersion` 变为 `5.0.0`；在适配器仓发布对应版本前，须暂留在与其凭证相符的 wicket 版本。**wicket-pg `v0.2.x` 的 `ConformsTo()` 仍报 `3.0.0`**，不能与本版本组合，须等适配器仓发布面向 5.0.0 的版本。
+- 直接调用 `services.DeviceFlowCodeService` 的宿主随端口改签名：`UpdateByUserCode` 增加 `expectedVersion int`，新增 `TakeByDeviceCode`。
+- 自行写入 CIBA 批准或拒绝的宿主须处理版本守卫：读出请求，在副本上改 `Status`，带读到的 `Version` 调用 `UpdateBackchannelAuthenticationRequest`；轮询也会推进版本，遇到 `ErrVersionConflict` 时重读请求，仍为 pending 才再写一次，否则视为已处理（见 [API 契约 · CIBA 令牌兑换](./api-contracts.md#ciba-令牌兑换)）。
+- 其余公开 API 变化只列名称，细节与迁移方法见 `CHANGELOG.md` 的 `[0.13.0]`：`auth/core.SecureDataFormat[T]` 的 `Protect` / `ProtectWithPurpose` 返回 error；`services.BackchannelAuthenticationNotificationService.Notify(ctx, request)`；`services/impl.NewInteractionService` 去掉两个未用参数；声明 `RequireAsymmetricRequestObjects()` 或开启高安全档位时，签名 CIBA 请求须 client 登记 `BackchannelAuthenticationRequestSigningAlgorithm`；默认 `validators/impl.ClientConfigurationValidator` 拒绝该字段配置不当的 client；会话过期后同一主体重新登录沿用会话的语义（见 [API 契约 · 会话主体变化时撤销原会话授权](./api-contracts.md#会话主体变化时撤销原会话授权)）。
 
 ## 升级到契约套件 4.0.0（v0.10.0）
 
