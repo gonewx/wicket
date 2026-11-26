@@ -151,6 +151,32 @@ var suiteDoubles = []suiteDouble{
 	{name: "refresh-drops-proof-binding-on-update", run: flawedRefresh(func(token *models.RefreshToken) {
 		token.DPoPKeyThumbprint = ""
 	}, false), rejectedBy: refreshRoundTripCases},
+	{name: "refresh-drops-access-token-include-jwt-id", run: flawedRefresh(func(token *models.RefreshToken) {
+		for _, access := range token.AccessTokens {
+			access.IncludeJwtId = false
+		}
+	}, true), rejectedBy: refreshRoundTripCases},
+	{name: "refresh-drops-access-token-include-jwt-id-on-update", run: flawedRefresh(func(token *models.RefreshToken) {
+		for _, access := range token.AccessTokens {
+			access.IncludeJwtId = false
+		}
+	}, false), rejectedBy: refreshRoundTripCases},
+	// Refresh token doubles whose update of a missing handle is wrong.
+	{name: "refresh-update-upserts-missing-handle", run: func(t *testing.T) {
+		RunRefreshTokenStoreSuite(t, func() storage.RefreshTokenStore {
+			return &upsertingRefreshTokenStore{fakeRefreshTokenStore: newFakeRefreshTokenStore()}
+		})
+	}, rejectedBy: []string{"UpdateMissingHandleNotFound"}},
+	{name: "refresh-update-missing-returns-opaque-error", run: func(t *testing.T) {
+		RunRefreshTokenStoreSuite(t, func() storage.RefreshTokenStore {
+			return &opaqueMissingRefreshTokenStore{fakeRefreshTokenStore: newFakeRefreshTokenStore()}
+		})
+	}, rejectedBy: []string{"UpdateMissingHandleNotFound"}},
+	{name: "refresh-update-missing-returns-version-conflict", run: func(t *testing.T) {
+		RunRefreshTokenStoreSuite(t, func() storage.RefreshTokenStore {
+			return &conflictMissingRefreshTokenStore{fakeRefreshTokenStore: newFakeRefreshTokenStore()}
+		})
+	}, rejectedBy: []string{"UpdateMissingHandleNotFound"}},
 	// A refresh token double that checks the version and writes in two steps.
 	{name: "refresh-check-then-write", run: func(t *testing.T) {
 		RunRefreshTokenStoreSuite(t, func() storage.RefreshTokenStore {
@@ -232,13 +258,21 @@ var suiteDoubles = []suiteDouble{
 	}), rejectedBy: []string{"RemoveAllBySessionOnly"}},
 	{name: "persisted-grant-removal-binds-unset-session-id-as-empty", run: flawedPersistedGrants(func() storage.PersistedGrantStore {
 		return &emptySessionBindingPersistedGrantStore{fakePersistedGrantStore: newFakePersistedGrantStore()}
-	}), rejectedBy: []string{"RemoveAllRevokesByFilter", "RemoveAllByClientOnly"}},
+	}), rejectedBy: []string{"RemoveAllRevokesByFilter", "RemoveAllByClientOnly", "RemoveAllBySubjectOnly"}},
 	{name: "persisted-grant-removal-validates-like-before-0-8-0", run: flawedPersistedGrants(func() storage.PersistedGrantStore {
 		return &legacyValidatePersistedGrantStore{fakePersistedGrantStore: newFakePersistedGrantStore()}
 	}), rejectedBy: []string{"RemoveAllByClientOnly"}},
 	{name: "persisted-grant-removal-removes-everything", run: flawedPersistedGrants(func() storage.PersistedGrantStore {
 		return &removeEverythingPersistedGrantStore{fakePersistedGrantStore: newFakePersistedGrantStore()}
-	}), rejectedBy: []string{"RemoveAllRevokesByFilter", "RemoveAllByClientOnly", "RemoveAllBySessionOnly"}},
+	}), rejectedBy: []string{"RemoveAllRevokesByFilter", "RemoveAllByClientOnly", "RemoveAllBySessionOnly", "RemoveAllBySubjectOnly"}},
+	{name: "persisted-grant-removal-ignores-subject-id", run: flawedPersistedGrants(func() storage.PersistedGrantStore {
+		return &ignoringFilterPersistedGrantStore{fakePersistedGrantStore: newFakePersistedGrantStore(), ignore: func(f *storage.PersistedGrantFilter) {
+			f.SubjectId = ""
+		}}
+	}), rejectedBy: []string{"RemoveAllBySubjectOnly"}},
+	{name: "persisted-grant-removal-binds-unset-client-id-as-empty", run: flawedPersistedGrants(func() storage.PersistedGrantStore {
+		return &emptyClientBindingPersistedGrantStore{fakePersistedGrantStore: newFakePersistedGrantStore()}
+	}), rejectedBy: []string{"RemoveAllBySessionOnly", "RemoveAllBySubjectOnly"}},
 }
 
 // TestDoubleRunsSuite is the child entry. Run normally it does nothing; with
@@ -753,4 +787,79 @@ func (s *removeEverythingPersistedGrantStore) RemoveAll(ctx context.Context, fil
 	defer s.mu.Unlock()
 	clear(s.rows)
 	return nil
+}
+
+// emptyClientBindingPersistedGrantStore binds an unset ClientId of the
+// removal filter as a required empty client, the way a query that always
+// carries client_id = $n would, so it removes no grant that has a client
+// unless the filter names that client. A filter that lists ClientIds is
+// bound as a list and matched as the fake matches it.
+type emptyClientBindingPersistedGrantStore struct {
+	*fakePersistedGrantStore
+}
+
+func (s *emptyClientBindingPersistedGrantStore) RemoveAll(ctx context.Context, filter *storage.PersistedGrantFilter) error {
+	if err := filter.Validate(); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	bindsEmptyClient := filter.ClientId == "" && len(filter.ClientIds) == 0
+	for key, row := range s.rows {
+		if fakeGrantMatches(filter, &row) && (!bindsEmptyClient || row.ClientId == "") {
+			delete(s.rows, key)
+		}
+	}
+	return nil
+}
+
+// upsertingRefreshTokenStore creates the record when the handle to update
+// does not exist, with version expectedVersion+1, the way an upsert would,
+// and reports success.
+type upsertingRefreshTokenStore struct {
+	*fakeRefreshTokenStore
+}
+
+func (s *upsertingRefreshTokenStore) UpdateRefreshToken(ctx context.Context, handle string, token *models.RefreshToken, expectedVersion int) error {
+	err := s.fakeRefreshTokenStore.UpdateRefreshToken(ctx, handle, token, expectedVersion)
+	if !errors.Is(err, storage.ErrNotFound) {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	stored := *token
+	stored.Version = expectedVersion + 1
+	s.items[handle] = &stored
+	token.Version = stored.Version
+	return nil
+}
+
+// opaqueMissingRefreshTokenStore reports an update of a handle that does
+// not exist with an error that does not wrap ErrNotFound, the way an adapter
+// that only counts affected rows would.
+type opaqueMissingRefreshTokenStore struct {
+	*fakeRefreshTokenStore
+}
+
+func (s *opaqueMissingRefreshTokenStore) UpdateRefreshToken(ctx context.Context, handle string, token *models.RefreshToken, expectedVersion int) error {
+	err := s.fakeRefreshTokenStore.UpdateRefreshToken(ctx, handle, token, expectedVersion)
+	if errors.Is(err, storage.ErrNotFound) {
+		return errors.New("no rows affected")
+	}
+	return err
+}
+
+// conflictMissingRefreshTokenStore reports an update of a handle that does
+// not exist as ErrVersionConflict, the way an adapter that runs
+// UPDATE ... WHERE version = $n and judges only the affected rows would.
+type conflictMissingRefreshTokenStore struct {
+	*fakeRefreshTokenStore
+}
+
+func (s *conflictMissingRefreshTokenStore) UpdateRefreshToken(ctx context.Context, handle string, token *models.RefreshToken, expectedVersion int) error {
+	err := s.fakeRefreshTokenStore.UpdateRefreshToken(ctx, handle, token, expectedVersion)
+	if errors.Is(err, storage.ErrNotFound) {
+		return storage.ErrVersionConflict
+	}
+	return err
 }
