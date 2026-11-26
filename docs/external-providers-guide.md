@@ -481,9 +481,13 @@ wicket 提供两类「后端直调验证能力」，机制不同，适用场景�
 | 项 | 值 |
 |------|------|
 | 包路径 | `github.com/gonewx/wicket/wechatverify` |
-| 端点 | `GET https://api.weixin.qq.com/sns/oauth2/access_token`（`DefaultEndpoint`） |
+| 交换端点 | `GET https://api.weixin.qq.com/sns/oauth2/access_token`（`DefaultEndpoint`） |
+| 续期端点 | `GET https://api.weixin.qq.com/sns/oauth2/refresh_token`（`DefaultRefreshEndpoint`） |
+| 用户资料端点 | `GET https://api.weixin.qq.com/sns/userinfo`（`DefaultUserInfoEndpoint`） |
 | 依赖 | 零第三方依赖（仅 Go 标准库：`net/http`、`net/url`、`encoding/json`、`context`、`io`、`errors` 等） |
-| 接口 | `Verifier.Verify(ctx, code) (*VerifiedIdentity, error)` |
+| 接口 | `Verifier.Verify(ctx, code) (*VerifiedIdentity, error)`（`NewVerifier`）；`Client` 嵌入 `Verifier` 并增加 `Refresh(ctx, refreshToken) (*RefreshedToken, error)` 与 `UserInfo(ctx, accessToken, openid) (*UserProfile, error)`（`NewClient`） |
+
+`NewVerifier` 与 `NewClient` 做同一套校验、返回同一具体类型，`NewVerifier` 的返回值也满足 `Client`（可做类型断言）。`Verifier` 接口本身不加方法，调用方自写的实现与测试替身无需改动。
 
 > 该端点属于**移动应用**微信登录。小程序的 `code2Session` 是另一套产品与响应形状，本能力不使用它。
 
@@ -491,11 +495,15 @@ wicket 提供两类「后端直调验证能力」，机制不同，适用场景�
 
 | 字段 | 类型 | 说明 |
 |------|------|------|
-| `AppID` | `string` | 移动应用标识。**必填**，缺失时 `NewVerifier` 返回 `ErrUnavailable` |
-| `AppSecret` | `string` | 应用密钥。**必填**，同上；且长度**不少于 16 字节**，过短时 `NewVerifier` 返回 `ErrUnavailable`（错误文本不含密钥）。过短的密钥会让脱敏把无关错误文本撕碎，被替换的位置本身也构成反推密钥的侧信道 |
-| `Endpoint` | `string` | 覆盖默认端点；留空取 `DefaultEndpoint` |
+| `AppID` | `string` | 移动应用标识。**必填**，缺失时 `NewVerifier` / `NewClient` 返回 `ErrUnavailable` |
+| `AppSecret` | `string` | 应用密钥。**必填**，同上；且长度**不少于 16 字节**，过短时 `NewVerifier` / `NewClient` 返回 `ErrUnavailable`（错误文本不含密钥）。过短的密钥会让脱敏把无关错误文本撕碎，被替换的位置本身也构成反推密钥的侧信道 |
+| `Endpoint` | `string` | 覆盖默认交换端点；留空取 `DefaultEndpoint` |
+| `RefreshEndpoint` | `string` | 覆盖默认续期端点；留空取 `DefaultRefreshEndpoint` |
+| `UserInfoEndpoint` | `string` | 覆盖默认用户资料端点；留空取 `DefaultUserInfoEndpoint` |
 | `HTTPClient` | `*http.Client` | 覆盖内建客户端；留空时按 `Timeout` 构造 |
 | `Timeout` | `time.Duration` | 内建客户端超时（默认 10 秒），提供 `HTTPClient` 时忽略 |
+
+三个端点都在构造期校验（须为 `http`/`https`、带主机、不带 query），任一非法即返回 `ErrUnavailable`。三个调用共用同一个 HTTP 客户端（内建客户端不跟随重定向）。
 
 ### 身份投影与降级标注
 
@@ -506,8 +514,13 @@ type VerifiedIdentity struct {
     UnionID       string        // 原始值，可能为空
     OpenID        string        // 原始值，成功时必非空
     Scope         string        // 授权 scope，原样透传
+    AccessToken   string        // 交换得到的 access_token，调用 UserInfo 时使用；厂商未返回时为空（Verify 不因此判失败）
+    RefreshToken  string        // 用于 Refresh 续期
+    ExpiresAt     time.Time     // access_token 的绝对过期时间
 }
 ```
+
+`ExpiresAt` = 收到响应的时刻 + `expires_in` 秒。`expires_in` 接受 JSON 整数或内容为严格十进制整数的字符串（如 `"7200"`），只采纳 1..`math.MaxInt32`；缺失、`null`、小数、`0`、负数、补零、对象、越界等一律视为未知，`ExpiresAt` 取零值（`ExpiresAt.IsZero()`），**不判失败**。
 
 `UnionID` 仅在该应用已获得用户信息授权、且账号已绑定开放平台账号时返回，**缺失属正常场景而非错误**。此时 `Subject` 回落到 `OpenID`，`SubjectSource` 标注为 `SubjectFromOpenID`——这是一个**降级标识**：该标识只在本应用内稳定，跨应用不可用。消费方应据此决定是否接受该次登录、或引导用户完成绑定。
 
@@ -525,7 +538,9 @@ type VerifiedIdentity struct {
 
 `*VendorError` 的 `Unwrap` 签名为 `Unwrap() []error`：配置类码同时展开为 `ErrMisconfigured` 与 `ErrInvalidCredential`。因此 `errors.Unwrap(vendorErr)` 返回 `nil`，判别请一律用 `errors.Is` / `errors.As`。
 
-**返回码形态容忍**：`errcode` 接受 JSON 整数与内容为严格十进制整数的 JSON 字符串（如 `"40029"`），`null` 视同缺省；小数、指数、溢出值、空串、带符号或补零的零、对象、数组等一律使响应判为 `ErrMalformedResponse`——只有精确的 `0` 或 `"0"` 才会进入成功路径。响应中其他字段类型漂移（如 `"expires_in":"7200"`）导致整体解码失败时，会再单独读取 `errcode` / `errmsg`：读出非零码仍按厂商码分类返回 `*VendorError`（`errmsg` 不是字符串时 `Msg` 为空），否则判 `ErrMalformedResponse`，**不会签发身份**。
+**返回码形态容忍**：`errcode` 接受 JSON 整数与内容为严格十进制整数的 JSON 字符串（如 `"40029"`），`null` 视同缺省；小数、指数、溢出值、空串、带符号或补零的零、对象、数组等一律使响应判为 `ErrMalformedResponse`——只有精确的 `0` 或 `"0"` 才会进入成功路径。`expires_in`（见上文「身份投影」）与 `sex`（见下文「续期与用户资料」）这类仅作信息用途的整数字段已被容忍，读不懂时取 0 而不会使解码失败；其他字段类型漂移（如 `"openid":42`、`"scope":7200`）导致整体解码失败时，会再单独读取 `errcode` / `errmsg`：读出非零码仍按厂商码分类返回 `*VendorError`（`errmsg` 不是字符串时 `Msg` 为空），否则判 `ErrMalformedResponse`，**不会签发身份**。
+
+`Refresh` 与 `UserInfo` 的分类与 `Verify` 完全一致（同一套状态分类、返回码形态容忍、回退读取与 `context` sentinel 保留）。与令牌相关的返回码 40003（openid 无效）、40030（refresh_token 无效）、42001（access_token 过期）、42002（refresh_token 过期）均归入 `ErrInvalidCredential`。
 
 `ErrRetryable` 另覆盖 HTTP 429 / 408——网关级限流与超时与厂商侧 45011 / -1 是同一类瞬时条件。
 
@@ -544,6 +559,19 @@ code 不做长度校验：极短的 code 只会撕碎该次请求自身的错误
 本包**不写任何日志**。消费方在调用侧记日志时请注意：拿不到密钥的是**错误值**，而持有 `Config` 的是你自己——记录 `Config` 本身是安全的（已脱敏），但把 `AppSecret` 字段单独取出来打印不在本包的保护范围内。
 
 **厂商错误消息（`VendorError.Msg`）同样经过脱敏后才保留**——厂商预期不会回显密钥，但该文本会到达调用方，包内所有此类路径一律脱敏而非信任。
+
+**令牌同样不外泄**：`Refresh` 的错误文本（含 `VendorError.Msg`）会把传入的 refresh_token 与密钥替换为 `[REDACTED]`，`UserInfo` 则替换传入的 access_token 与密钥；同样匹配原文与 query 编码形态，先脱敏后截断。令牌与密钥一样属于**受保护值**：其匹配区间无条件保留，与其他受保护值重叠或相邻时合并为一个占位符，不会因重叠被丢弃而让一部分以明文留下。
+
+响应体无法解码、需要在错误中回显时，若响应体含子串 `access_token` 或 `refresh_token`，**不回显响应体**，只给固定说明 `response body withheld: it may carry a token`——解码失败时读不出令牌值，无法按值脱敏，按键名整体不回显是唯一确定不漏的做法；否则照旧回显脱敏后截断到 256 字节的响应体。三个调用一致。
+
+`VerifiedIdentity` 与 `RefreshedToken` 实现了 `String()`、`GoString()`、`LogValue()` 与 `fmt.Formatter`：令牌字段非空时显示 `[REDACTED]`、为空时显示空串。**直接**格式化或记录这两个类型的值时（`%v` / `%+v` / `%#v` / `%s` 及其他动词、指向它们的指针、切片中的元素，或作为 `slog` 属性值），输出不含令牌原文。**`json.Marshal` 刻意未覆盖、输出令牌原文**——JSON 是调用方保管令牌的通道。
+
+这一保护不覆盖嵌套在调用方自己结构体中的情形，请注意：
+
+- `slog` 的 JSON handler 对调用方结构体做 JSON 编码，嵌入或作为字段的 `VerifiedIdentity` / `RefreshedToken` 会以令牌原文输出（`MarshalJSON` 未覆盖）；
+- `fmt` 通过反射打印调用方结构体的**未导出字段**时不调用 `Format` / `String`，其中的令牌同样以原文输出。
+
+记录这类外层结构体之前请自行剔除令牌字段。
 
 ### 集成示例
 
@@ -577,15 +605,60 @@ default:
 }
 ```
 
+### 续期与用户资料
+
+```go
+client, err := wechatverify.NewClient(cfg) // 校验同 NewVerifier
+
+token, err := client.Refresh(ctx, identity.RefreshToken)
+// openid 用调用方从 Verify 保存下来的值：RefreshedToken.OpenID 可能为空
+profile, err := client.UserInfo(ctx, token.AccessToken, identity.OpenID)
+```
+
+- `Refresh(ctx, refreshToken)` 以 `appid`、`grant_type=refresh_token`、`refresh_token` 调续期端点（**不发送密钥**）。`refreshToken` 为空时不发请求，直接返回 `ErrInvalidCredential`；返回码为 0 但缺少 access_token 时返回 `ErrMalformedResponse`。
+- `UserInfo(ctx, accessToken, openid)` 以 `access_token`、`openid` 调用户资料端点。任一入参为空时不发请求，返回 `ErrInvalidCredential`；响应缺少 `openid` 或与请求值不同，返回 `ErrMalformedResponse`——资料只归属于所请求的用户。
+
+```go
+type RefreshedToken struct {
+    AccessToken  string    // 续期后的 access_token，成功时必非空
+    RefreshToken string    // 下次续期用的 refresh_token；非空时替换手中旧值，为空（厂商未返回）时保留旧值
+    ExpiresAt    time.Time // 语义同 VerifiedIdentity.ExpiresAt
+    OpenID       string    // Refresh 不要求该字段，可能为空
+    Scope        string
+}
+
+type UserProfile struct {
+    OpenID     string   // 必等于请求的 openid
+    UnionID    string   // 未绑定开放平台时为空
+    Nickname   string
+    Sex        int      // 按文档 1 男、2 女、0 未知；数字或整数字符串皆可，读不懂取 0
+    Province   string
+    City       string
+    Country    string
+    HeadImgURL string
+    Privilege  []string
+}
+```
+
+**续期流程**：
+
+1. 用 `VerifiedIdentity.ExpiresAt`（或 `RefreshedToken.ExpiresAt`）判断 access_token 是否将要过期；`UserInfo` 返回 42001（access_token 过期，`ErrInvalidCredential`）也是信号。
+2. 调 `Refresh` 换取新的 access_token；返回的 `RefreshToken` 非空时用它替换旧值，为空时保留旧值，否则会失去续期能力。
+3. `Refresh` 返回 `ErrInvalidCredential`（如 42002 refresh_token 过期、40030 refresh_token 无效）时，续期已不可能，应引导用户**重新授权**并重新走 `Verify`。
+
+**令牌由调用方保管**：本包不存储、不缓存、不持久化令牌，也**不做自动续期**，不写任何日志。令牌的存放位置、加密与生命周期由消费方决定；`json.Marshal` 输出的是令牌原文，正是为此准备的通道。
+
+> 续期与用户资料的字段按微信公开文档的已知形态编写，**真实响应形态待 DW-244 的 M0 联调确认**。
+
 ### DI 装配
 
-容器只注册 `*wechatverify.Config` 作为配置扩展点，**不注册 `Verifier` 单例**——空配置构造必然失败。消费方在自己的组合根用实配置调 `NewVerifier`。
+容器只注册 `*wechatverify.Config` 作为配置扩展点，**不注册 `Verifier` 单例**——空配置构造必然失败。消费方在自己的组合根用实配置调 `NewVerifier`；需要 `Refresh` / `UserInfo` 时改调 `NewClient`。两个构造函数做同一套校验，校验不通过时同样返回 `ErrUnavailable`。
 
 该扩展点是发给所有 scope 的**同一个共享指针**，且是**启动期扩展点**：请在容器装配阶段、任何 scope 开始服务之前写入。请求在途时写入会与每一个读取方竞争；此时把某个凭据置空，会让下一次构造转为 `ErrUnavailable`——能力被静默关闭，而链路上没有任何失败可供解释。
 
 ### 资质状态
 
-微信开放平台真实凭据尚未申请到位，当前验证覆盖到 stub 对拍与「未配置凭据即不可用」语义；真实链路联调另行安排。
+微信开放平台真实凭据尚未申请到位，当前验证覆盖到 stub 对拍与「未配置凭据即不可用」语义；交换、续期与用户资料三个调用的真实响应形态留待 DW-244 的 M0 联调确认。
 
 > 若你的凭据是签名 ID Token 而非授权 code，应改用[本地验签](#自定义-oidc-提供者)；两类机制的对照见[本地验签 vs 服务端交换](#本地验签-vs-服务端交换)。
 
