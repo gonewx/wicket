@@ -24,7 +24,11 @@ var (
 	// lifetime.
 	ErrDeviceFlowUserCodeExpired = errors.New("device flow user code expired")
 	// ErrDeviceFlowUserCodeAlreadyHandled reports a device authorization that
-	// was already approved or denied; a user code is handled once.
+	// was already approved or denied; a user code is handled once. It is
+	// also what the losing side of concurrent decisions on one user code
+	// receives: of decisions that all read the record as pending, the store's
+	// version guard lets exactly one write, and every other one fails with
+	// this error.
 	ErrDeviceFlowUserCodeAlreadyHandled = errors.New("device flow user code already handled")
 	// ErrDeviceFlowInvalidApproval reports an approval without an
 	// authenticated subject, without scopes, with a scope that was not
@@ -60,9 +64,13 @@ type DeviceFlowInteractionService interface {
 	// or held by another subject, the session id is dropped (the identity
 	// token carries no sid) and the approval still succeeds. A session store
 	// failure other than session.ErrSessionNotFound fails the approval with a
-	// wrapped error and the device code is not written.
+	// wrapped error and the device code is not written. Of concurrent
+	// decisions on one user code exactly one is written; an approval that
+	// loses fails with ErrDeviceFlowUserCodeAlreadyHandled.
 	Approve(ctx context.Context, userCode string, subject *claims.ClaimsPrincipal, sessionId string, scopes []string) error
 	// Deny rejects the device authorization; the device's next poll answers
-	// access_denied.
+	// access_denied. Of concurrent decisions on one user code exactly one is
+	// written; a denial that loses fails with
+	// ErrDeviceFlowUserCodeAlreadyHandled.
 	Deny(ctx context.Context, userCode string) error
 }

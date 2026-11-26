@@ -1181,17 +1181,18 @@ err = interaction.Approve(ctx, userCode, user, sessionId, []string{"openid", "ap
 err = interaction.Deny(ctx, userCode)
 ```
 
-- 三个方法按以下顺序判定，先命中者返回：store 读取失败（包装后返回）→ `ErrDeviceFlowUserCodeNotFound`（user code 不存在，或其客户端已不存在、已停用）→ `ErrDeviceFlowUserCodeExpired` → `ErrDeviceFlowUserCodeAlreadyHandled`（每个 user code 只能批准或拒绝一次）。
+- 三个方法按以下顺序判定，先命中者返回：store 读取失败（包装后返回）→ `ErrDeviceFlowUserCodeNotFound`（user code 不存在，或其客户端已不存在、已停用）→ `ErrDeviceFlowUserCodeExpired` → `ErrDeviceFlowUserCodeAlreadyHandled`（每个 user code 只能批准或拒绝一次）。`Approve` 与 `Deny` 以读到的记录版本做带守卫的写入（`DeviceFlowStore.UpdateByUserCode` 的 `expectedVersion`）：同一 user code 上并发的多次决定即使都已通过上述判定，也只有一次写入成功，并发决定中落败的一方同样得 `ErrDeviceFlowUserCodeAlreadyHandled`（哨兵本身，不包装）。
 - `Approve` 另返回 `ErrDeviceFlowInvalidApproval`：主体为 nil 或没有 `sub`；scope 为空；含有未请求的 scope；OpenID Connect 请求的批准范围不含 `openid`。批准范围去重后写入，并同时作为该授权的请求范围，因此 refresh token 不会放宽回原请求。
 - 传入的主体应为已认证用户：`sub` 必需，建议同时带 `auth_time`、`idp`、`amr`。主体的 claim 原样进入 access token 与 id_token。`sessionId` 可以为空。
 - 开启 server-side sessions（`ServerSideSessions.Enabled`）且 `sessionId` 非空时，`Approve` 在写入设备码之前先读取该会话，并把设备客户端记入会话的客户端列表（`session.Store.AddClientID`，去重），因此 end-session 收集的客户端与 back-channel logout 都会包含它，设备换出的 id_token 带 `sid`。会话不存在、已过期（按服务时钟判定）或会话主体与批准主体的 `sub` 不符时，丢弃会话标识（设备码记录写空串，id_token 不带 `sid`，登出时不通知该设备客户端），记一条 Warn 日志（带 `clientId`），批准照常完成。会话存储读写失败（`session.ErrSessionNotFound` 之外的错误）以包装后的错误返回，不写设备码。未开启 server-side sessions 时 `sessionId` 原样写入，不访问会话存储。
 - wicket 不对 user code 的尝试次数限速（RFC 8628 §5.1）：交互服务对每次查询都如实作答，防暴力猜测的限速由宿主验证页面负责。
 - 不提供"记住同意"：交互服务不读写同意存储，每次设备授权都须用户在页面上明确批准。按 RFC 8628 §5.4，页面应告知用户正在授权一台设备，并显示 `ClientName` 等设备相关信息。
-- 写入失败（含 store 报告记录不存在）以包装后的错误返回，不映射为上述哨兵错误。
+- 写入失败（含 store 报告记录不存在）以包装后的错误返回，不映射为上述哨兵错误；版本冲突（`storage.ErrVersionConflict`）除外，按上文答 `ErrDeviceFlowUserCodeAlreadyHandled`。
+- 令牌端点兑换 device code 时以 `DeviceFlowStore.TakeByDeviceCode` 原子取出记录（连同 user code）：同一 device code 的并发兑换恰一个成功，其余答 `invalid_grant`。
 
 #### 已知限制
 
-- 令牌端点按 device_code 查找记录与删除记录不是原子操作，并发轮询可能重复兑换；交互服务的读取—写回同样不是原子操作。
+- 落败的 `Approve` 不回滚会话记录：`Approve` 在写入设备码之前已把设备客户端记入批准所用的会话，若随后在带版本守卫的写入中输给并发决定（返回 `ErrDeviceFlowUserCodeAlreadyHandled`），该会话（可能属于与胜者不同的主体）的客户端列表仍含该设备客户端，其 end-session 与 back-channel logout 也会通知该设备客户端。
 - 令牌响应对所有授权类型都写出 `refresh_token` 成员，未签发时为空字符串。
 
 ### Back-Channel Logout 发送（OIDC Back-Channel Logout 1.0）

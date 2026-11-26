@@ -41,6 +41,9 @@ type DeviceCode struct {
 
 	/// Gets or sets the session identifier.
 	SessionId string
+
+	/// Gets or sets the version used to guard concurrent updates.
+	Version int
 }
 
 func NewDeviceCode() *DeviceCode {

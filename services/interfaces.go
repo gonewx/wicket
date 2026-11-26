@@ -160,12 +160,19 @@ type UserCodeService interface {
 }
 
 // DeviceFlowCodeService stores and retrieves device-flow codes.
-// input: user/device code -> behavior: store/find/update device authorization -> output: data or error.
+// input: user/device code -> behavior: store/find/update/take device authorization -> output: data or error.
 type DeviceFlowCodeService interface {
+	// StoreDeviceAuthorization stores the record with version 1, written back
+	// to the caller's data.Version; see storage.DeviceFlowStore.
 	StoreDeviceAuthorization(ctx context.Context, userCode string, data *models.DeviceCode) (string, error)
 	FindByUserCode(ctx context.Context, userCode string) (*models.DeviceCode, error)
 	FindByDeviceCode(ctx context.Context, deviceCode string) (*models.DeviceCode, error)
-	UpdateByUserCode(ctx context.Context, userCode string, data *models.DeviceCode) error
+	// UpdateByUserCode replaces the record under userCode when its stored
+	// version equals expectedVersion; see storage.DeviceFlowStore.
+	UpdateByUserCode(ctx context.Context, userCode string, data *models.DeviceCode, expectedVersion int) error
+	// TakeByDeviceCode atomically removes and returns the record under
+	// deviceCode; see storage.DeviceFlowStore.
+	TakeByDeviceCode(ctx context.Context, deviceCode string) (*models.DeviceCode, error)
 	RemoveByDeviceCode(ctx context.Context, deviceCode string) error
 }
 

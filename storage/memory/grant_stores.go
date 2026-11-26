@@ -127,7 +127,8 @@ func NewMemoryDeviceFlowStore() *MemoryDeviceFlowStore {
 
 // StoreDeviceAuthorization writes a record under the caller-supplied device
 // and user codes. The write is insert-only: either code already being present
-// fails with ErrDuplicateHandle, matching the interface contract.
+// fails with ErrDuplicateHandle, matching the interface contract. The stored
+// record carries version 1, written back to the caller's data.Version.
 func (s *MemoryDeviceFlowStore) StoreDeviceAuthorization(ctx context.Context, deviceCode string, userCode string, data *models.DeviceCode) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -137,6 +138,7 @@ func (s *MemoryDeviceFlowStore) StoreDeviceAuthorization(ctx context.Context, de
 	if _, ok := s.byUserCode[userCode]; ok {
 		return storage.ErrDuplicateHandle
 	}
+	data.Version = 1
 	s.byUserCode[userCode] = data
 	s.byDeviceCode[deviceCode] = data
 	s.userByDevice[deviceCode] = userCode
@@ -165,13 +167,23 @@ func (s *MemoryDeviceFlowStore) FindByDeviceCode(ctx context.Context, deviceCode
 
 // UpdateByUserCode replaces the record stored under userCode, and the record
 // under the matching device code with it, so both lookups return the new
-// record. A user code that is not stored fails with ErrNotFound.
-func (s *MemoryDeviceFlowStore) UpdateByUserCode(ctx context.Context, userCode string, data *models.DeviceCode) error {
+// record. A user code that is not stored fails with ErrNotFound. The update is
+// version-guarded: a stored version other than expectedVersion fails with
+// ErrVersionConflict and leaves the stored record untouched; on success the
+// new record carries expectedVersion+1, written back to data.Version. The
+// stored record is replaced by the caller's pointer, never modified in place,
+// so a record previously returned by a find is not changed by a later update.
+func (s *MemoryDeviceFlowStore) UpdateByUserCode(ctx context.Context, userCode string, data *models.DeviceCode, expectedVersion int) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, ok := s.byUserCode[userCode]; !ok {
+	current, ok := s.byUserCode[userCode]
+	if !ok {
 		return storage.ErrNotFound
 	}
+	if current.Version != expectedVersion {
+		return storage.ErrVersionConflict
+	}
+	data.Version = expectedVersion + 1
 	s.byUserCode[userCode] = data
 	for deviceCode, stored := range s.userByDevice {
 		if stored == userCode {
@@ -180,6 +192,24 @@ func (s *MemoryDeviceFlowStore) UpdateByUserCode(ctx context.Context, userCode s
 		}
 	}
 	return nil
+}
+
+// TakeByDeviceCode removes the record stored under deviceCode together with
+// its user code and returns it, all under one lock acquisition, so of any
+// number of concurrent takes exactly one returns the record. A miss returns
+// (nil, ErrNotFound). Expiry is not judged.
+func (s *MemoryDeviceFlowStore) TakeByDeviceCode(ctx context.Context, deviceCode string) (*models.DeviceCode, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	data, ok := s.byDeviceCode[deviceCode]
+	if !ok {
+		return nil, storage.ErrNotFound
+	}
+	userCode := s.userByDevice[deviceCode]
+	delete(s.byDeviceCode, deviceCode)
+	delete(s.userByDevice, deviceCode)
+	delete(s.byUserCode, userCode)
+	return data, nil
 }
 
 func (s *MemoryDeviceFlowStore) RemoveByDeviceCode(ctx context.Context, deviceCode string) error {

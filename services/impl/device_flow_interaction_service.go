@@ -23,9 +23,10 @@ import (
 
 // DeviceFlowInteractionService is the default services.DeviceFlowInteractionService.
 // It reads and replaces device authorizations through the device flow code
-// service; it never consults or writes stored consent. With server-side
-// sessions enabled, an approval records the device client in the approving
-// session so that end-session and back-channel logout reach it.
+// service, writing each decision under the record's version guard; it never
+// consults or writes stored consent. With server-side sessions enabled, an
+// approval records the device client in the approving session so that
+// end-session and back-channel logout reach it.
 type DeviceFlowInteractionService struct {
 	codes   services.DeviceFlowCodeService
 	clients storage.ClientStore
@@ -92,7 +93,11 @@ func (s *DeviceFlowInteractionService) Approve(ctx context.Context, userCode str
 	// was added to that session's client list. A session that ends or
 	// expires between the read and the add leaves the add a no-op while the
 	// session id is still written: the same window as on the authorize
-	// endpoint path, accepted.
+	// endpoint path, accepted. An approval that then loses the
+	// version-guarded write to a concurrent decision has still recorded the
+	// client in the session: the session's client list carries one client
+	// too many, which only widens the logout notification, accepted rather
+	// than reordering the steps.
 	recordedSessionId, err := s.recordSessionClient(ctx, sessionId, subjectIdOf(subject), record.ClientId)
 	if err != nil {
 		return fmt.Errorf("approve device authorization: %w", err)
@@ -108,7 +113,12 @@ func (s *DeviceFlowInteractionService) Approve(ctx context.Context, userCode str
 	updated.Subject = subject
 	updated.SessionId = recordedSessionId
 
-	if err := s.codes.UpdateByUserCode(ctx, userCode, &updated); err != nil {
+	if err := s.codes.UpdateByUserCode(ctx, userCode, &updated, record.Version); err != nil {
+		if errors.Is(err, storage.ErrVersionConflict) {
+			// A concurrent decision was written after this one read the
+			// record as pending: the user code is already handled.
+			return services.ErrDeviceFlowUserCodeAlreadyHandled
+		}
 		return fmt.Errorf("approve device authorization: %w", err)
 	}
 	s.debug("device authorization approved", slog.String("clientId", record.ClientId))
@@ -128,7 +138,12 @@ func (s *DeviceFlowInteractionService) Deny(ctx context.Context, userCode string
 	updated.AuthorizedScopes = []string{}
 	updated.RequestedScopes = slices.Clone(record.RequestedScopes)
 
-	if err := s.codes.UpdateByUserCode(ctx, userCode, &updated); err != nil {
+	if err := s.codes.UpdateByUserCode(ctx, userCode, &updated, record.Version); err != nil {
+		if errors.Is(err, storage.ErrVersionConflict) {
+			// A concurrent decision was written after this one read the
+			// record as pending: the user code is already handled.
+			return services.ErrDeviceFlowUserCodeAlreadyHandled
+		}
 		return fmt.Errorf("deny device authorization: %w", err)
 	}
 	s.debug("device authorization denied", slog.String("clientId", record.ClientId))

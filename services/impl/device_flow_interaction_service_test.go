@@ -7,10 +7,12 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -19,6 +21,7 @@ import (
 	"github.com/gonewx/wicket/services"
 	sessionpkg "github.com/gonewx/wicket/session"
 	"github.com/gonewx/wicket/storage"
+	"github.com/gonewx/wicket/storage/memory"
 	storage_models "github.com/gonewx/wicket/storage/models"
 )
 
@@ -36,6 +39,9 @@ type fakeDeviceFlowCodes struct {
 	findErr   error
 	updateErr error
 	updates   []*storage_models.DeviceCode
+	// expectedVersions records the expectedVersion of every update call,
+	// including failed ones.
+	expectedVersions []int
 }
 
 func (f *fakeDeviceFlowCodes) StoreDeviceAuthorization(ctx context.Context, userCode string, data *storage_models.DeviceCode) (string, error) {
@@ -58,13 +64,18 @@ func (f *fakeDeviceFlowCodes) FindByDeviceCode(ctx context.Context, deviceCode s
 	return nil, storage.ErrNotFound
 }
 
-func (f *fakeDeviceFlowCodes) UpdateByUserCode(ctx context.Context, userCode string, data *storage_models.DeviceCode) error {
+func (f *fakeDeviceFlowCodes) UpdateByUserCode(ctx context.Context, userCode string, data *storage_models.DeviceCode, expectedVersion int) error {
+	f.expectedVersions = append(f.expectedVersions, expectedVersion)
 	if f.updateErr != nil {
 		return f.updateErr
 	}
 	f.updates = append(f.updates, data)
 	f.records[userCode] = data
 	return nil
+}
+
+func (f *fakeDeviceFlowCodes) TakeByDeviceCode(ctx context.Context, deviceCode string) (*storage_models.DeviceCode, error) {
+	return nil, storage.ErrNotFound
 }
 
 func (f *fakeDeviceFlowCodes) RemoveByDeviceCode(ctx context.Context, deviceCode string) error {
@@ -435,6 +446,138 @@ func TestDeviceFlowInteractionUpdateFailureIsWrapped(t *testing.T) {
 			})
 		}
 	}
+}
+
+// Each decision is written under the version the decision read, so a
+// concurrent decision written in between is detected by the store.
+func TestDeviceFlowInteractionWritesReadVersion(t *testing.T) {
+	for operation, run := range map[string]func(f *interactionFixture) error{
+		"Approve": func(f *interactionFixture) error {
+			return f.service.Approve(context.Background(), "pending", subjectPrincipal("alice"), "", []string{"openid"})
+		},
+		"Deny": func(f *interactionFixture) error {
+			return f.service.Deny(context.Background(), "pending")
+		},
+	} {
+		t.Run(operation, func(t *testing.T) {
+			f := newInteractionFixture()
+			f.codes.records["pending"].Version = 5
+
+			if err := run(f); err != nil {
+				t.Fatalf("%s: %v", operation, err)
+			}
+			if !slices.Equal(f.codes.expectedVersions, []int{5}) {
+				t.Fatalf("expected versions = %v, want [5]", f.codes.expectedVersions)
+			}
+		})
+	}
+}
+
+// A version conflict on the write means another decision was written after
+// this one read the record as pending: it is answered as already handled,
+// with the sentinel itself, and nothing is written.
+func TestDeviceFlowInteractionVersionConflictIsAlreadyHandled(t *testing.T) {
+	for operation, run := range map[string]func(f *interactionFixture) error{
+		"Approve": func(f *interactionFixture) error {
+			return f.service.Approve(context.Background(), "pending", subjectPrincipal("alice"), "", []string{"openid"})
+		},
+		"Deny": func(f *interactionFixture) error {
+			return f.service.Deny(context.Background(), "pending")
+		},
+	} {
+		t.Run(operation, func(t *testing.T) {
+			f := newInteractionFixture()
+			f.codes.updateErr = fmt.Errorf("adapter: %w", storage.ErrVersionConflict)
+
+			err := run(f)
+
+			if err != services.ErrDeviceFlowUserCodeAlreadyHandled {
+				t.Fatalf("error = %v, want ErrDeviceFlowUserCodeAlreadyHandled unwrapped", err)
+			}
+			if stored := f.codes.records["pending"]; stored.IsAuthorized || len(stored.AuthorizedScopes) != 0 {
+				t.Fatalf("stored record changed despite the conflict: %+v", stored)
+			}
+		})
+	}
+}
+
+// barrierDeviceFlowCodes holds every FindByUserCode until readers callers
+// have read, so that concurrent decisions all pass the pending check before
+// any of them writes.
+type barrierDeviceFlowCodes struct {
+	services.DeviceFlowCodeService
+	readers int
+	mu      sync.Mutex
+	count   int
+	release chan struct{}
+}
+
+func (b *barrierDeviceFlowCodes) FindByUserCode(ctx context.Context, userCode string) (*storage_models.DeviceCode, error) {
+	record, err := b.DeviceFlowCodeService.FindByUserCode(ctx, userCode)
+	b.mu.Lock()
+	b.count++
+	if b.count == b.readers {
+		close(b.release)
+	}
+	b.mu.Unlock()
+	select {
+	case <-b.release:
+	case <-time.After(5 * time.Second):
+	}
+	return record, err
+}
+
+// A concurrent approval and denial of one user code that both read it as
+// pending: the store's version guard lets exactly one be written, the other
+// is answered as already handled, and the stored record is the winner's.
+func TestDeviceFlowInteractionConcurrentDecisionsExactlyOnce(t *testing.T) {
+	t.Parallel()
+	const rounds = 50
+	approvals := 0
+	for round := 0; round < rounds; round++ {
+		f := newInteractionFixture()
+		codes := NewDeviceFlowCodeService(memory.NewMemoryDeviceFlowStore(), NewHandleGenerationService())
+		if _, err := codes.StoreDeviceAuthorization(context.Background(), "pending", pendingRecord()); err != nil {
+			t.Fatalf("round %d store: %v", round, err)
+		}
+		barrier := &barrierDeviceFlowCodes{DeviceFlowCodeService: codes, readers: 2, release: make(chan struct{})}
+		service := NewDeviceFlowInteractionService(barrier, f.clients, nil, fixedInteractionClock{now: interactionNow}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+
+		var approveErr, denyErr error
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			approveErr = service.Approve(context.Background(), "pending", subjectPrincipal("alice"), "", []string{"openid"})
+		}()
+		go func() {
+			defer wg.Done()
+			denyErr = service.Deny(context.Background(), "pending")
+		}()
+		wg.Wait()
+
+		stored, err := codes.FindByUserCode(context.Background(), "pending")
+		if err != nil {
+			t.Fatalf("round %d find after decisions: %v", round, err)
+		}
+		if stored.Version != 2 {
+			t.Fatalf("round %d: stored version = %d, want 2 (exactly one write)", round, stored.Version)
+		}
+		switch {
+		case approveErr == nil && errors.Is(denyErr, services.ErrDeviceFlowUserCodeAlreadyHandled):
+			approvals++
+			if !stored.IsAuthorized || !slices.Equal(stored.AuthorizedScopes, []string{"openid"}) {
+				t.Fatalf("round %d: approval won but stored record = %+v", round, stored)
+			}
+		case denyErr == nil && errors.Is(approveErr, services.ErrDeviceFlowUserCodeAlreadyHandled):
+			if !stored.IsAuthorized || len(stored.AuthorizedScopes) != 0 {
+				t.Fatalf("round %d: denial won but stored record = %+v", round, stored)
+			}
+		default:
+			t.Fatalf("round %d: Approve = %v, Deny = %v; want exactly one nil and the other ErrDeviceFlowUserCodeAlreadyHandled", round, approveErr, denyErr)
+		}
+	}
+	t.Logf("approval won %d of %d rounds", approvals, rounds)
 }
 
 // recordingSessionStore wraps a MemoryStore, counting calls and injecting

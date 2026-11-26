@@ -50,6 +50,7 @@ func (s *fakeDeviceFlowStore) StoreDeviceAuthorization(ctx context.Context, devi
 	if _, row := s.byUserCode(userCode); row != nil {
 		return storage.ErrDuplicateHandle
 	}
+	data.Version = 1
 	s.rows[deviceCode] = &fakeDeviceFlowRow{userCode: userCode, data: *data}
 	return nil
 }
@@ -76,15 +77,31 @@ func (s *fakeDeviceFlowStore) FindByDeviceCode(ctx context.Context, deviceCode s
 	return &data, nil
 }
 
-func (s *fakeDeviceFlowStore) UpdateByUserCode(ctx context.Context, userCode string, data *models.DeviceCode) error {
+func (s *fakeDeviceFlowStore) UpdateByUserCode(ctx context.Context, userCode string, data *models.DeviceCode, expectedVersion int) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	_, row := s.byUserCode(userCode)
 	if row == nil {
 		return storage.ErrNotFound
 	}
+	if row.data.Version != expectedVersion {
+		return storage.ErrVersionConflict
+	}
+	data.Version = expectedVersion + 1
 	row.data = *data
 	return nil
+}
+
+func (s *fakeDeviceFlowStore) TakeByDeviceCode(ctx context.Context, deviceCode string) (*models.DeviceCode, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	row, ok := s.rows[deviceCode]
+	if !ok {
+		return nil, storage.ErrNotFound
+	}
+	delete(s.rows, deviceCode)
+	data := row.data
+	return &data, nil
 }
 
 func (s *fakeDeviceFlowStore) RemoveByDeviceCode(ctx context.Context, deviceCode string) error {
