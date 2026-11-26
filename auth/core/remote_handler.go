@@ -317,26 +317,59 @@ func (h *RemoteHandler[T]) HandleRequest() (bool, error) {
 // escapeRedirectPathBackslashes returns returnUri with every raw backslash
 // before the first "?" replaced by "%5C" when returnUri is local according to
 // utils.IsLocalUrl, or when http.Redirect treats it as a relative reference
-// (url.Parse succeeds and both Scheme and Host are empty); it returns returnUri
-// itself otherwise. http.Redirect joins a relative reference to the request's
-// directory and removes dot segments, so "/./\other.example",
-// "./\other.example", "x/../\other.example" or "///\other.example" would be
-// sent as "/\other.example", which browsers resolve to another site. A fragment
-// before the first "?" is escaped too: http.Redirect cleans it as part of the
-// path. The query string and existing "%5C" sequences are kept as they are.
-// Addresses with a scheme ("https://other.example/a\b") or a non-empty
-// authority ("//other.example/a\b"), and non-local values url.Parse rejects
-// ("//\other.example"), are left unchanged: http.Redirect sends them without
-// cleaning.
+// (url.Parse succeeds and both Scheme and Host are empty). http.Redirect joins
+// a relative reference to the request's directory and removes dot segments, so
+// "/./\other.example", "./\other.example", "x/../\other.example" or
+// "///\other.example" would be sent as "/\other.example", which browsers resolve
+// to another site. A fragment before the first "?" is escaped too:
+// http.Redirect cleans it as part of the path.
+//
+// When url.Parse rejects returnUri and its first byte is "/" or "\", every
+// ASCII control byte (0x00-0x1F, 0x7F) before the first "?" is replaced by
+// "%XX" (two upper-case hexadecimal digits) and every raw backslash there by
+// "%5C" (DW-588). http.Redirect sends such values without cleaning, and
+// browsers strip TAB, CR and LF from a URL, so "/\t\\other.example" would
+// become "/\other.example", another site. Values url.Parse rejects without a
+// control byte are covered as well: "//\other.example" is sent as
+// "//%5Cother.example".
+//
+// In every case the query string, "%" and existing sequences such as "%5C" are
+// kept as they are. Addresses url.Parse accepts with a scheme
+// ("https://other.example/a\b") or a non-empty authority
+// ("//other.example/a\b"), and values url.Parse rejects whose first byte is
+// neither "/" nor "\", are returned unchanged; a rejected value that starts
+// with "/" goes through the encoding above even when it has an authority
+// ("//other.example\t/x" becomes "//other.example%09/x").
 func escapeRedirectPathBackslashes(returnUri string) string {
-	if !utils.IsLocalUrl(returnUri) && !isRelativeRedirectReference(returnUri) {
-		return returnUri
-	}
 	path, query := returnUri, ""
 	if i := strings.IndexByte(returnUri, '?'); i >= 0 {
 		path, query = returnUri[:i], returnUri[i:]
 	}
-	return strings.ReplaceAll(path, `\`, "%5C") + query
+	if utils.IsLocalUrl(returnUri) || isRelativeRedirectReference(returnUri) {
+		return strings.ReplaceAll(path, `\`, "%5C") + query
+	}
+	if returnUri == "" || (returnUri[0] != '/' && returnUri[0] != '\\') {
+		return returnUri
+	}
+	if _, err := url.Parse(returnUri); err == nil {
+		return returnUri
+	}
+	const hex = "0123456789ABCDEF"
+	var b strings.Builder
+	b.Grow(len(returnUri) + 8)
+	for i := 0; i < len(path); i++ {
+		c := path[i]
+		switch {
+		case c < 0x20 || c == 0x7f || c == '\\':
+			b.WriteByte('%')
+			b.WriteByte(hex[c>>4])
+			b.WriteByte(hex[c&0x0f])
+		default:
+			b.WriteByte(c)
+		}
+	}
+	b.WriteString(query)
+	return b.String()
 }
 
 // isRelativeRedirectReference reports whether http.Redirect handles value as a
