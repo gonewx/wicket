@@ -505,11 +505,14 @@ func TestUserSessionSignInSurvivesASessionStoreFailure(t *testing.T) {
 	}
 }
 
+// errSessionStoreFull is the failure failingCreateSessionStore reports.
+var errSessionStoreFull = errors.New("session store full")
+
 // failingCreateSessionStore fails to record new sessions.
 type failingCreateSessionStore struct{ sessionpkg.Store }
 
 func (failingCreateSessionStore) CreateSession(context.Context, *sessionpkg.Record) error {
-	return errors.New("session store full")
+	return errSessionStoreFull
 }
 
 func TestUserSessionRevokesEvenWhenTheNewSessionCannotBeCreated(t *testing.T) {
@@ -518,7 +521,7 @@ func TestUserSessionRevokesEvenWhenTheNewSessionCannotBeCreated(t *testing.T) {
 	f.sessions.Store = failingCreateSessionStore{Store: f.sessions.Store}
 
 	_, err := f.session.CreateSessionId(context.Background(), principalWithSubject("bob"), nil)
-	require.ErrorContains(t, err, "session store full")
+	require.ErrorIs(t, err, errSessionStoreFull)
 
 	require.Equal(t, allRemovals(formerSessionId), f.stores.calls)
 }
@@ -770,7 +773,7 @@ func TestUserSessionSignInWithoutRevocationNeverContinuesTheSession(t *testing.T
 type failingRenewSessionStore struct{ sessionpkg.Store }
 
 func (failingRenewSessionStore) RenewSession(context.Context, string, time.Time, time.Time) (*sessionpkg.Record, error) {
-	return nil, errors.New("session store read-only")
+	return nil, errSessionStoreReadOnly
 }
 
 func TestUserSessionSignInFailsWhenTheSessionCannotBeRenewed(t *testing.T) {
@@ -782,7 +785,7 @@ func TestUserSessionSignInFailsWhenTheSessionCannotBeRenewed(t *testing.T) {
 	f.sessions.Store = failingRenewSessionStore{Store: f.sessions.Store}
 
 	created, err := f.session.CreateSessionId(context.Background(), principalWithSubject("alice"), nil)
-	require.ErrorContains(t, err, "session store read-only")
+	require.ErrorIs(t, err, errSessionStoreReadOnly)
 	require.Empty(t, created)
 
 	require.Empty(t, f.session.GetSessionId())
@@ -807,7 +810,7 @@ func TestUserSessionSignInFailsWhenTheSessionCannotBeRenewed(t *testing.T) {
 	g.sessions.Store = failingRenewSessionStore{Store: sharingSessionStore{record: shared}}
 	g.clock.now = g.clock.now.Add(30 * time.Minute)
 	_, err = g.session.CreateSessionId(context.Background(), principalWithSubject("alice"), nil)
-	require.ErrorContains(t, err, "session store read-only")
+	require.ErrorIs(t, err, errSessionStoreReadOnly)
 	require.Equal(t, f.clock.now, shared.Renewed, "the stored record is not renewed")
 	require.Equal(t, f.clock.now.Add(time.Hour), shared.Expires, "the stored record is not renewed")
 }
@@ -819,7 +822,7 @@ func TestUserSessionSignInFailsWhenTheExpiredSessionCannotBeRenewed(t *testing.T
 	f.sessions.Store = failingRenewSessionStore{Store: f.sessions.Store}
 
 	created, err := f.session.CreateSessionId(context.Background(), principalWithSubject("alice"), nil)
-	require.ErrorContains(t, err, "session store read-only")
+	require.ErrorIs(t, err, errSessionStoreReadOnly)
 	require.Empty(t, created, "no new session id is handed out instead")
 
 	require.Empty(t, f.session.GetSessionId())
