@@ -585,6 +585,7 @@ func TestDeviceFlowInteractionConcurrentDecisionsExactlyOnce(t *testing.T) {
 type recordingSessionStore struct {
 	*sessionpkg.MemoryStore
 	getErr     error
+	nilRecord  bool // GetSession returns (nil, nil)
 	addErr     error
 	gets, adds int
 }
@@ -593,6 +594,9 @@ func (s *recordingSessionStore) GetSession(ctx context.Context, sessionID string
 	s.gets++
 	if s.getErr != nil {
 		return nil, s.getErr
+	}
+	if s.nilRecord {
+		return nil, nil
 	}
 	return s.MemoryStore.GetSession(ctx, sessionID)
 }
@@ -716,6 +720,11 @@ func TestDeviceFlowInteractionApproveDropsUnusableSession(t *testing.T) {
 			},
 		},
 		"subject mismatch": {sessionId: "session-1", subject: "bob"},
+		"session record nil": {
+			sessionId: "session-1",
+			subject:   "alice",
+			arrange:   func(_ *testing.T, store *recordingSessionStore) { store.nilRecord = true },
+		},
 	}
 
 	for name, tc := range cases {
@@ -742,6 +751,12 @@ func TestDeviceFlowInteractionApproveDropsUnusableSession(t *testing.T) {
 			}
 			if out := logs.String(); !strings.Contains(out, "level=WARN") || !strings.Contains(out, "clientId=device.client") {
 				t.Fatalf("log = %q, want a warning naming the client", out)
+			}
+			if out := logs.String(); !strings.Contains(out, "sessionIdPrefix="+sessionIdPrefix(tc.sessionId)) {
+				t.Fatalf("log = %q, want the session id prefix", out)
+			}
+			if out := logs.String(); strings.Contains(out, "sessionId=") || strings.Contains(out, tc.sessionId) {
+				t.Fatalf("log = %q, want no full session id", out)
 			}
 		})
 	}

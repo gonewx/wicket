@@ -630,7 +630,7 @@ func TestBackchannelLogoutSkipsAnExpiredSessionTheStoreStillReturns(t *testing.T
 
 func TestBackchannelLogoutReportsASessionStoreFailure(t *testing.T) {
 	f := newDeliveryFixture(&services.BackchannelLogoutRequest{ClientId: "rp", LogoutUri: "https://rp.wicket.test/bc", SessionId: "session-1"})
-	f.service.sessions = &countingSessionStore{Store: f.sessions, err: errors.New("store unavailable")}
+	f.service.sessions = &countingSessionStore{Store: f.sessions, err: &sessionNamingError{sessionId: "session-1"}}
 
 	f.send(t)
 
@@ -638,7 +638,10 @@ func TestBackchannelLogoutReportsASessionStoreFailure(t *testing.T) {
 	require.Empty(t, f.poster.received())
 	require.Contains(t, f.logs.String(), "level=WARN")
 	require.Contains(t, f.logs.String(), "cannot read the session")
-	require.Contains(t, f.logs.String(), "store unavailable")
+	require.Contains(t, f.logs.String(), "errorType=*impl.sessionNamingError")
+	require.NotContains(t, f.logs.String(), "session-1")
+	require.NotContains(t, f.logs.String(), errSessionStoreReadOnly.Error())
+	require.NotContains(t, f.logs.String(), "error=")
 	require.NotContains(t, f.logs.String(), "unknown session")
 }
 
@@ -751,6 +754,8 @@ func TestFrontChannelLogoutUrlsComeFromTheVerifiedContext(t *testing.T) {
 		store   func(t *testing.T) sessionpkg.Store
 		context func() *contexts.LogoutNotificationContext
 		warning string
+		// absent lists text the log must not contain.
+		absent []string
 	}{
 		"expired session": {
 			store: func(t *testing.T) sessionpkg.Store {
@@ -772,10 +777,11 @@ func TestFrontChannelLogoutUrlsComeFromTheVerifiedContext(t *testing.T) {
 		"session store failure": {
 			store: func(t *testing.T) sessionpkg.Store {
 				store := seeded(t, "bob", "rp1", "rp2")
-				store.err = errors.New("store unavailable")
+				store.err = &sessionNamingError{sessionId: "session-1"}
 				return store
 			},
 			warning: "front-channel logout: skipped, cannot read the session",
+			absent:  []string{"session-1", errSessionStoreReadOnly.Error(), "error="},
 		},
 		"unknown session": {
 			store:   func(*testing.T) sessionpkg.Store { return sessionpkg.NewMemoryStore(clock) },
@@ -804,6 +810,9 @@ func TestFrontChannelLogoutUrlsComeFromTheVerifiedContext(t *testing.T) {
 			require.Contains(t, logs.String(), "level=WARN")
 			require.Contains(t, logs.String(), tc.warning)
 			require.NotContains(t, logs.String(), "back-channel logout:")
+			for _, text := range tc.absent {
+				require.NotContains(t, logs.String(), text)
+			}
 		})
 	}
 }
