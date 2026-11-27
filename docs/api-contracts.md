@@ -560,6 +560,7 @@ cfg.Freeze()
 ```
 
 - `SetRevokeGrantsOnSessionSubjectChange` 须在 `Freeze()` 之前调用，之后调用会 panic，消息点名该方法；`RevokeGrantsOnSessionSubjectChange()` 查询当前声明（nil 的 `*ServerConfig` 报告 `false`）。宿主级开关，没有 client 级设置，没有 discovery 键与之对应。
+- **过期会话保留期**（`WicketOptions.ServerSideSessions.ExpiredSessionRetention`，`time.Duration`）：只在开关开启时生效，`<= 0`（默认零值）表示等于 `SessionLifetime`。开关开启时会话 cookie 的 `Max-Age` 为会话寿命加保留期，使浏览器在记录过期后仍指向原会话，见下文「同一主体重新登录沿用会话」。开关关闭时该字段不起作用，cookie `Max-Age` 仍等于会话寿命。
 - **依赖 server-side sessions**（`WicketOptions.ServerSideSessions.Enabled`）。只有它开启时才有可识别的"浏览器会话"；开关开启而 server-side sessions 关闭时，请求期什么都不做——不读会话 cookie、不撤销。
 - **开关开启即须注入会话 cookie 数据保护 provider**（`ServerConfig.SetSessionCookieDataProtectionProvider`），不论 server-side sessions 是否开启（`Freeze()` 不读取 server-side sessions 开关）：开关开启而未注入时 `Freeze()` panic，消息点名 `SetSessionCookieDataProtectionProvider`。注入默认实现 `services/impl.DataProtectionProvider`（只编码、不保护）时，无论开关如何 `Freeze()` 都 panic。该 provider 只用于会话 cookie，以 `di.SessionCookieProtectionPurpose` 创建 protector；容器的 `dp.DataProtectionProvider` 绑定不受影响。开关关闭时请求期不解析该缝（不调用 `Create`）；`Freeze()` 仍拒绝注入的默认实现。`AllowInMemoryFallback()` 不豁免它。`SetSessionCookieDataProtectionProvider` 须在 `Freeze()` 之前调用，之后调用会 panic。宿主 provider 须对载荷做认证（AEAD 或 MAC，不能只编码），且 `Create(purpose)` 须按 purpose 隔离密钥，否则会话 cookie 可被伪造，或被其他用途的受保护载荷冒充。
 - 组合根在每次解析 `services.UserSession` 时读取声明，开启时为其装上 `(*services/impl.UserSession).SetSessionGrantRevoker(services/impl.NewSessionGrantRevoker(...), protector)`；未调用 `Freeze()` 时同样 fail-closed：开关开启而取不到合格 protector（未注入、默认实现、`Create` 返回 nil）时解析即 panic，不降级为不保护。每次解析 `services.RefreshTokenService` 时调用 `(*services/impl.RefreshTokenService).SetSessionBinding(声明)`。
@@ -572,14 +573,14 @@ cfg.Freeze()
 
 **开启开关后，此前签发的明文会话 cookie 全部失效**（视同无 cookie，下一请求清除），用户的认证 ticket 不受影响，下一次登录生成新会话。轮换 provider 密钥时，旧密钥保护的会话 cookie 同样失效，宿主若要平滑轮换，需由 provider 自身支持旧密钥解保护。
 
-无论开关是否开启，`EnsureSessionIdCookie` 都与会话恢复判定一致：记录未过期且请求的已认证主体等于记录主体才采用该会话，否则清除 cookie（它本身不撤销）。
+无论开关是否开启，`EnsureSessionIdCookie` 都与会话恢复判定一致：记录未过期且请求的已认证主体等于记录主体才采用该会话。记录未过期而主体不同、记录不存在或请求没有已认证用户时清除 cookie（它本身不撤销）。记录已过期时：开关关闭则清除 cookie；开关开启且请求有已认证用户时与会话恢复相同（主体相同不采用、保留 cookie；主体不同先撤销、再清除 cookie），无已认证用户时清除 cookie。
 
 ### 何时判定为主体变化
 
 请求带着会话 cookie，会话存储中该记录存在（已过期的记录也算：会话存储的读方法须照常返回过期记录、过期由核心判定，见 `sessiontest` MUST `ExpiredRecordStillReadable`、`ExpiredRecordStillListedBySubject`，内置内存会话存储即如此；若所用存储读时回收过期记录，过期会话视同不存在，不撤销也不沿用），记录的主体非空，而新主体非空且与之不同。判定发生在两处，用同一判定：
 
 - 登录：`UserSession.CreateSessionId` 在生成并写入新会话（或沿用原会话，见下文）之前，以新登录的主体判定 cookie 指向的原会话。撤销不依赖新会话创建成功。
-- 恢复：请求的已认证主体与会话 cookie 的记录主体不符时，先判定、撤销，再照旧清除会话 cookie。原会话已过期时只清 cookie，不判定；匿名请求不撤销。
+- 恢复：请求的已认证主体与会话 cookie 的记录主体不符时，先判定、撤销，再照旧清除会话 cookie。原会话已过期时同样先比主体（见下文「过期会话的恢复」）；匿名请求不读会话存储、不撤销、保留 cookie。
 
 同一主体重新登录、首次登录（无会话 cookie）、原记录不存在，都不撤销任何东西。同一请求内对同一原会话至多撤销一次。
 
@@ -596,12 +597,23 @@ cfg.Freeze()
 
 沿用只为撤销服务：开关关闭时每次登录照旧生成新会话标识，登录不读会话存储；server-side sessions 关闭时没有会话 cookie 与记录可读，行为不变。
 
+**过期会话的 cookie 与记录在保留期内留存。** 沿用与撤销都要求浏览器在记录过期后仍带着指向原会话的 cookie，且记录仍在存储中。开关开启时：
+
+- 会话 cookie 仍只在登录时写出（`CreateSessionId` 新建或续期），`Max-Age` 为 `SessionLifetime + ExpiredSessionRetention` 秒（保留期 `<= 0` 时取 `SessionLifetime`，即默认为两倍会话寿命）；记录的 `Expires` 仍为登录时刻加一个会话寿命。
+- **过期会话的恢复**：已认证请求恢复会话（`restore`，以及 `EnsureSessionIdCookie`）时遇到过期记录，先比主体，再决定 cookie。主体相同则不采用该会话（本请求视同无会话，不登记 client）、保留 cookie，此后同一主体登录沿用原会话；主体不同则先撤销原会话的授权，再清除 cookie。两种情形都记一条 Warn（`reason=expired`，不含会话标识），都不删除记录。由于主体相同时 cookie 保留，此后直到下一次登录，该浏览器的每个已认证请求在恢复会话时都会读一次会话存储，并各记一条这样的 Warn。
+- `Coordinator.ValidateSession`（带 `sid` 的 access token 经 userinfo 或内省校验时调用）判定会话过期时只返回无效，**不删除记录**。这一条不分开关，对所有宿主生效：过期记录只由宿主调用 `DeleteExpired` 回收。
+
+开关关闭时 cookie `Max-Age` 等于会话寿命，恢复会话遇到过期记录照旧清除 cookie 并记 Warn，与此前一致。
+
 会话 cookie 不是认证凭据：沿用要求 cookie 指向的记录主体等于本次已认证的登录主体。会话标识对 RP 公开（`sid`），但开关开启时 cookie 值是宿主密钥保护的句柄，不能由公开的 `sid` 构造：持有他人 `sid` 者把自己浏览器的会话 cookie 设为该 `sid` 再登录，cookie 视同不存在，既撤销不了他人会话的授权，也沿用不了他人会话，登录生成新会话。句柄只经 HttpOnly cookie 出现，泄露面等同认证 cookie；持有他人有效句柄的浏览器上换人登录，撤销该会话的授权（正是本功能的语义），同一主体重登只续期自己的会话。
 
 **残余限制：**
 
-- 撤销与沿用只覆盖会话存储中仍存在的记录（过期与否不论）。记录被回收后不再覆盖：宿主调用 `DeleteExpired`；access token 带 `sid` 校验时 `Coordinator.ValidateSession` 判定会话过期并删除记录；已认证请求恢复会话时发现记录过期而清除会话 cookie（此后该浏览器重登无 cookie 可循，生成新会话）。此后另一用户登录不撤销被回收会话绑定的授权。宿主若要撤销覆盖过期会话，传给 `DeleteExpired` 的 `cutoff` 应早于当前时刻至少一个 refresh token 寿命。
-- 会话 cookie 的 `Max-Age` 等于会话寿命，且只在登录时写出（`CreateSessionId` 新建或续期时；`Coordinator.ValidateSession` 只推进 `Renewed`，不写 cookie）。记录自然过期时浏览器通常同时丢弃了 cookie，重登无 cookie 可循，生成新会话；沿用过期会话只发生在 cookie 比记录活得更久时。
+- 撤销与沿用只覆盖浏览器仍带着会话 cookie、且会话存储中仍有记录（过期与否不论）的会话。以下情形不覆盖，此后另一用户登录不撤销原会话绑定的授权，同一用户登录生成新会话：
+  - 浏览器清除了 cookie（用户手动清除、隐私模式结束等）。
+  - 换一个浏览器（或设备）登录：会话按浏览器识别，新浏览器没有指向原会话的 cookie。
+  - 宿主调用 `DeleteExpired` 的 `cutoff` 早于保留期，即晚于 `now − ExpiredSessionRetention`：记录在 cookie 失效前被回收。`cutoff` 应不晚于 `now − ExpiredSessionRetention`。
+  - 保留期短于 refresh token 寿命（包括寿命不限的 client）：cookie 过了 `SessionLifetime + ExpiredSessionRetention` 被浏览器丢弃后，原会话签发的 refresh token 仍可兑换，换人登录不再撤销它们。会话记录过期前一刻签发的 refresh token 比 cookie（于登录时刻 + `SessionLifetime` + 保留期失效）多活约「refresh token 寿命 − 保留期」，因此宿主若要覆盖，应把保留期设为不短于 refresh token 的绝对寿命（`AbsoluteRefreshTokenLifetime`）；滑动续期（sliding）的 refresh token 每次兑换都推后到期，无法完全覆盖。默认配置不满足这一条：默认保留期等于 `SessionLifetime`（14 天），而默认 `AbsoluteRefreshTokenLifetime` 为 30 天，开关开启而其余保持默认时，会话后期签发的 refresh token 会比 cookie 活得久；要完全覆盖，宿主须把 `ExpiredSessionRetention` 设为不短于自身 refresh token 的绝对寿命。
 - 核心判定过期以注入的时钟为前提：DI 装配总是注入 `SystemClock`；直接构造 `UserSession` 而不给时钟的宿主，会话恢复与 `EnsureSessionIdCookie` 不判过期，可能采用过期记录。`session.Store.AddClientID` 不判过期（由调用方先判），判定与写入之间刚过期的记录仍可能被追加一个 client（已删除的记录不会复活）。
 - 续期以整条记录替换（`UpdateSession`），与同一会话上并发的 `AddClientID` 之间存在窄窗口，可能丢失一个 client id。
 - 原记录在读出后、续期前被并发删除时，`UpdateSession` 为 no-op，沿用的标识没有记录；下一请求恢复会话时清除 cookie。

@@ -53,11 +53,11 @@ func (s *coordinatorStubStore) DeleteExpired(context.Context, time.Time) (int, e
 }
 
 // TestCoordinatorSurfacesStoreErrors pins the error-disposal contract of
-// ValidateSession: a sentinel from the expiry reclamation write is ignored
-// (the session is already gone, so "invalid" is still the right answer), a
-// sentinel from the renewal write means the session was deleted concurrently
-// (same conclusion), and any infrastructure error surfaces instead of being
-// swallowed.
+// ValidateSession: an expired record is reported invalid without any write
+// (the coordinator does not reclaim it, so a failing write method cannot
+// matter), a sentinel from the renewal write means the session was deleted
+// concurrently ("invalid" is still the right answer), and any infrastructure
+// error surfaces instead of being swallowed.
 func TestCoordinatorSurfacesStoreErrors(t *testing.T) {
 	t.Parallel()
 
@@ -74,17 +74,12 @@ func TestCoordinatorSurfacesStoreErrors(t *testing.T) {
 		wantValid        bool
 		wantErr          error
 	}{
-		"delete sentinel": {
-			rec:              &Record{SessionID: "s1", Expires: now.Add(-time.Hour)},
-			deleteSessionErr: sentinel,
-			wantValid:        false,
-			wantErr:          nil,
-		},
-		"delete infra error": {
+		"expired record is not reclaimed": {
 			rec:              &Record{SessionID: "s1", Expires: now.Add(-time.Hour)},
 			deleteSessionErr: infra,
+			updateSessionErr: infra,
 			wantValid:        false,
-			wantErr:          infra,
+			wantErr:          nil,
 		},
 		"update sentinel": {
 			rec:              &Record{SessionID: "s1", Expires: now.Add(time.Hour)},

@@ -73,6 +73,14 @@ func NewCoordinator(store Store, clock Clock, enabled bool) *Coordinator {
 	return &Coordinator{store: store, clock: clock, enabled: enabled}
 }
 
+// ValidateSession reports whether the session sessionID is valid: always
+// while the coordinator is disabled, otherwise when its record exists and has
+// not expired by the coordinator's clock, in which case its Renewed time is
+// stamped. An expired record is reported invalid and left in the store: the
+// coordinator judges expiry but does not reclaim, so that a browser whose
+// session cookie still names the expired session can continue it or have its
+// grants revoked on the next sign-in. Expired records are reclaimed only by
+// the host calling DeleteExpired.
 func (c *Coordinator) ValidateSession(ctx context.Context, sessionID string) (bool, error) {
 	if !c.enabled {
 		return true, nil
@@ -92,9 +100,6 @@ func (c *Coordinator) ValidateSession(ctx context.Context, sessionID string) (bo
 
 	now := c.clock.Now()
 	if rec.IsExpired(now) {
-		if err := c.store.DeleteSession(ctx, sessionID); err != nil && !errors.Is(err, ErrSessionNotFound) {
-			return false, err
-		}
 		return false, nil
 	}
 

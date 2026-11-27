@@ -70,7 +70,18 @@ func NewDynamicProviderOptions() *DynamicProviderOptions {
 type ServerSideSessionOptions struct {
 	Enabled         bool
 	SessionLifetime time.Duration
-	CookieName      string
+	// ExpiredSessionRetention is how long the session cookie outlives the
+	// session record it names, so that a browser keeps pointing at its
+	// expired session for that long: the same subject signing in again then
+	// continues the session, and another subject signing in revokes its
+	// grants. It takes effect only while the grants of a browser session are
+	// revoked when another subject signs in on it (the session grant
+	// revocation is on); otherwise the session cookie lives for
+	// SessionLifetime. A value <= 0 means SessionLifetime. Hosts reclaiming
+	// expired sessions with DeleteExpired should use a cutoff no later than
+	// now minus this retention.
+	ExpiredSessionRetention time.Duration
+	CookieName              string
 	// CookieSecure marks the session cookie Secure so browsers only send it
 	// over TLS. Defaults to true: all user-facing OIDC endpoints require TLS
 	// (OIDC Core 1.0 §16.17). Override to false only for plain-HTTP local

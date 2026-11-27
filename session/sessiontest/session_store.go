@@ -296,8 +296,10 @@ func RunSessionStoreSuite(t *testing.T, newStore func() session.Store, opts ...O
 		}
 	})
 	// Expiry judgement lives in the core-side coordinator, not in the store:
-	// an expired record is reported invalid and removed, a live record is
-	// reported valid with its renewal stamped from the injected clock.
+	// an expired record is reported invalid and stays readable (the
+	// coordinator judges, it does not reclaim; DeleteExpired is the sole
+	// reclamation entry), a live record is reported valid with its renewal
+	// stamped from the injected clock.
 	mustCase(t, "ExpiryJudgementLivesInCoordinator", func(t *testing.T) {
 		t.Parallel()
 		store := newStore()
@@ -315,8 +317,8 @@ func RunSessionStoreSuite(t *testing.T, newStore func() session.Store, opts ...O
 		if valid {
 			t.Fatal("expired session reported valid")
 		}
-		if _, err := store.GetSession(context.Background(), "expired"); !errors.Is(err, session.ErrSessionNotFound) {
-			t.Fatalf("expired session not removed after validation: %v", err)
+		if _, err := store.GetSession(context.Background(), "expired"); err != nil {
+			t.Fatalf("expired session not readable after validation: %v", err)
 		}
 
 		alive := newSessionRecord("alive", "u2")

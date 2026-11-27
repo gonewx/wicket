@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `config/options.ServerSideSessionOptions` gains `ExpiredSessionRetention time.Duration`: while grants are revoked on session subject change (`SetRevokeGrantsOnSessionSubjectChange`), how long the session cookie outlives the session record it names. A value `<= 0`, the default, means `SessionLifetime`. It has no effect while the revocation is off. `NewServerSideSessionOptions` leaves it zero.
+
+### Changed
+
+- While grants are revoked on session subject change, the session cookie written at sign-in (new or continued session) now has `Max-Age` = `SessionLifetime` + `ExpiredSessionRetention` (twice the session lifetime by default) instead of `SessionLifetime`; the record still expires one session lifetime after the sign-in. The browser thus still names its session after the record expired, so the same subject signing in again continues it and another subject signing in revokes its grants (DW-591). With the revocation off the cookie is unchanged.
+- While grants are revoked on session subject change, restoring a session (`UserSession` restore and `EnsureSessionIdCookie`) whose record has expired now compares subjects first: for the record's own subject the session is not adopted but the session cookie is kept; for another subject the session's grants are revoked before the cookie is cleared (previously the cookie was cleared without revoking). Both log the same `reason=expired` warning as before. With the revocation off, and for a request without an authenticated user, the behaviour is unchanged (DW-590).
+- `session.Coordinator.ValidateSession` (used when a `sid`-bearing access token is validated at userinfo or introspection) no longer deletes an expired session record: it reports the session invalid and leaves the record in the store. This applies whether or not the revocation is on; expired records are now reclaimed only by the host calling `DeleteExpired`, so a host that never calls it sees the session store grow. Hosts with the revocation on should pass `DeleteExpired` a cutoff no later than `now − ExpiredSessionRetention` (see `docs/storage-persistence-guide.md`).
+- `session/sessiontest` MUST case `ExpiryJudgementLivesInCoordinator` now asserts that an expired record is still readable after `ValidateSession` (still reported invalid) instead of removed. It checks core behaviour, not an adapter obligation: an adapter that passed the 5.0.0 suites passes it unchanged, so under the AD-20 interpretation exception `SuiteVersion` stays `5.0.0`.
+
 ## [0.13.0] - 2026-11-26
 
 ### Added
