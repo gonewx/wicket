@@ -265,6 +265,7 @@ func (s *UserSession) EnsureSessionIdCookie(ctx context.Context) error {
 	if s.revoker != nil && s.clock != nil && rec.IsExpired(s.clock.Now()) {
 		if subjectId := extensions.GetSubjectIdFromPrincipal(s.GetUser()); subjectId != "" {
 			s.retainExpiredSession(ctx, sessionID, rec, subjectId)
+			s.restoreDone = true
 			return nil
 		}
 	}

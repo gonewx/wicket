@@ -233,10 +233,14 @@ removers := map[string]expiredRemover{
 // （cutoff 即 now）。cfg 为宿主的 *di.ServerConfig，options 为宿主装配用的
 // *config_options.WicketOptions。
 var retention time.Duration
-if cfg.RevokeGrantsOnSessionSubjectChange() {
+if cfg.RevokeGrantsOnSessionSubjectChange() && options.ServerSideSessions != nil {
+    lifetime := options.ServerSideSessions.SessionLifetime
+    if lifetime <= 0 {
+        lifetime = 14 * 24 * time.Hour // 与核心一致：<= 0 时会话寿命取默认 14 天
+    }
     retention = options.ServerSideSessions.ExpiredSessionRetention
     if retention <= 0 {
-        retention = options.ServerSideSessions.SessionLifetime
+        retention = lifetime
     }
 }
 

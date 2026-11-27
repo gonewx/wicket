@@ -613,7 +613,7 @@ cfg.Freeze()
   - 浏览器清除了 cookie（用户手动清除、隐私模式结束等）。
   - 换一个浏览器（或设备）登录：会话按浏览器识别，新浏览器没有指向原会话的 cookie。
   - 宿主调用 `DeleteExpired` 的 `cutoff` 早于保留期，即晚于 `now − ExpiredSessionRetention`：记录在 cookie 失效前被回收。`cutoff` 应不晚于 `now − ExpiredSessionRetention`。
-  - 保留期短于 refresh token 寿命（包括寿命不限的 client）：cookie 过了 `SessionLifetime + ExpiredSessionRetention` 被浏览器丢弃后，原会话签发的 refresh token 仍可兑换，换人登录不再撤销它们。会话记录过期前一刻签发的 refresh token 比 cookie（于登录时刻 + `SessionLifetime` + 保留期失效）多活约「refresh token 寿命 − 保留期」，因此宿主若要覆盖，应把保留期设为不短于 refresh token 的绝对寿命（`AbsoluteRefreshTokenLifetime`）；滑动续期（sliding）的 refresh token 每次兑换都推后到期，无法完全覆盖。
+  - 保留期短于 refresh token 寿命（包括寿命不限的 client）：cookie 过了 `SessionLifetime + ExpiredSessionRetention` 被浏览器丢弃后，原会话签发的 refresh token 仍可兑换，换人登录不再撤销它们。会话记录过期前一刻签发的 refresh token 比 cookie（于登录时刻 + `SessionLifetime` + 保留期失效）多活约「refresh token 寿命 − 保留期」，因此宿主若要覆盖，应把保留期设为不短于 refresh token 的绝对寿命（`AbsoluteRefreshTokenLifetime`）；滑动续期（sliding）的 refresh token 每次兑换都推后到期，无法完全覆盖。默认配置不满足这一条：默认保留期等于 `SessionLifetime`（14 天），而默认 `AbsoluteRefreshTokenLifetime` 为 30 天，开关开启而其余保持默认时，会话后期签发的 refresh token 会比 cookie 活得久；要完全覆盖，宿主须把 `ExpiredSessionRetention` 设为不短于自身 refresh token 的绝对寿命。
 - 核心判定过期以注入的时钟为前提：DI 装配总是注入 `SystemClock`；直接构造 `UserSession` 而不给时钟的宿主，会话恢复与 `EnsureSessionIdCookie` 不判过期，可能采用过期记录。`session.Store.AddClientID` 不判过期（由调用方先判），判定与写入之间刚过期的记录仍可能被追加一个 client（已删除的记录不会复活）。
 - 续期以整条记录替换（`UpdateSession`），与同一会话上并发的 `AddClientID` 之间存在窄窗口，可能丢失一个 client id。
 - 原记录在读出后、续期前被并发删除时，`UpdateSession` 为 no-op，沿用的标识没有记录；下一请求恢复会话时清除 cookie。

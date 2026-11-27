@@ -238,6 +238,8 @@ func TestUserSessionEnsureOnAnExpiredSessionWhileTheRevocationIsOn(t *testing.T)
 			}
 			if tc.warned {
 				f.requireExpiredSessionWarning(t)
+				require.Empty(t, f.session.GetSessionId(), "a later restore in the request adopts nothing")
+				f.requireExpiredSessionWarning(t)
 			} else {
 				require.NotContains(t, f.logs.String(), "level=WARN")
 			}
