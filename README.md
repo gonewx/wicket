@@ -16,7 +16,7 @@ Wicket 作为中间件嵌入宿主 HTTP 应用，提供 OIDC/OAuth 2.0 协议端
 - 外部 IdP：Google / Facebook / Apple / JWT Bearer + 运行时动态方案
 - 无状态令牌验证三件套：`oidcverify`（本地验签）、`wechatverify`（微信服务端交换）、`phoneverify`（阿里号码认证）
 - 存储端口三族（storage / session / keymgmt）+ 契约测试套件（`storagetest` / `sessiontest` / `keymgmttest`）
-- 官方 PostgreSQL 适配器：[github.com/gonewx/wicket-pg](https://github.com/gonewx/wicket-pg)；其 `v0.2.x`（当前 `v0.2.1`）面向 wicket v0.8.0，未跟进契约套件 4.0.0、5.0.0、6.0.0 的接口变化，不能与 wicket v0.10.0 及以后版本（含 v0.15.0）组合，见[存储持久化接入指南「当前状态与前置条件」](docs/storage-persistence-guide.md#当前状态与前置条件)
+- 官方 PostgreSQL 适配器：[github.com/gonewx/wicket-pg](https://github.com/gonewx/wicket-pg)；当前 `v0.5.0` 面向 wicket v0.15.0（契约套件 6.0.0）；从 wicket-pg v0.4.x 升级须停机迁移，各版本对应关系见[存储持久化接入指南「PostgreSQL 适配器」](docs/storage-persistence-guide.md#postgresql-适配器)
 
 ## 快速开始
 

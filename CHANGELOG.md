@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Documentation
+
+- The storage persistence guide, README and project overview now state the current PostgreSQL adapter: `github.com/gonewx/wicket-pg` v0.5.0 targets wicket v0.15.0 (suite `6.0.0`), v0.4.0 serves wicket v0.10.0 through v0.12.0, and an upgrade from v0.4.x must stop every v0.4.x writer before migration `000007`; they no longer say that only v0.2.x (suite `3.0.0`) exists. The host-side notes for suite `5.0.0` now cover hosts that wrap `DeviceFlowStore` or `BackchannelAuthenticationRequestStore` (pass `expectedVersion` through, keep the written-back `data.Version` and `ErrVersionConflict`, forward `TakeByDeviceCode`), and those for suite `6.0.0` cover the redacted storage error text (match store errors with `errors.Is` / `errors.As`).
+
 ## [0.15.0] - 2026-11-27
 
 ### Changed
