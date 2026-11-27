@@ -395,7 +395,7 @@ func TestBackchannelLogoutReturnsAtTheWaitBound(t *testing.T) {
 	f.service.roundContext = func() (context.Context, context.CancelFunc) { return roundCtx, endRound }
 	finished := make(chan string, 2)
 	f.service.postDone = func(clientId string) { finished <- clientId }
-	// safety only keeps a broken implementation from hanging the test; it is
+	// safety only keeps a broken delivery from hanging the test; it is
 	// never a pass condition.
 	const safety = 30 * time.Second
 
