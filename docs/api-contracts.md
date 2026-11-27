@@ -604,7 +604,7 @@ cfg.Freeze()
   - 主体相同且仍在保留期内（当前时刻早于 `Expires + 有效保留期`，有效保留期即 `ExpiredSessionRetention`，`<= 0` 时取 `SessionLifetime`）：续期并采用该会话，与同一主体重新登录的续期相同——`Renewed` 置为当前时刻，`Expires` 置为当前时刻加一个会话寿命，其余字段不变；cookie 重新写出（`Max-Age` 为会话寿命加保留期）；本请求的会话标识为原会话标识，client 列表为续期后记录上的 `ClientIDs`（续期经 `RenewSession` 原子完成，不覆盖并发加入的 client）。因此保留期内的 authorize 签发的授权带原 `sid`、绑定原会话（此后换人登录随会话撤销），client 登记到原会话记录上；end session 拿到原 `sid` 与 client 列表，通知 RP（回调 iframe 校验会话时记录已续期、未过期）。会话随已认证使用滑动续期。不记 `reason=expired` 的 Warn。带该 `sid` 的 access token 在记录过期后、浏览器下一个已认证请求续期会话之前，经 userinfo 或内省校验被判无效；那个请求续期之后又被判有效。续期失败（`RenewSession` 返回 `ErrSessionNotFound` 以外的错误）时不采用、保留 cookie，记一条只含错误类型的 Warn；`restore` 场景请求不失败（视同无会话），`EnsureSessionIdCookie` 返回包装错误。
   - 主体相同但已越过保留期（浏览器本应已丢弃 cookie，只有重放旧 cookie 才会到这里）：不采用该会话（本请求视同无会话，不登记 client）、保留 cookie，记一条 Warn（`reason=expired`，不含会话标识）。此后直到下一次登录，该浏览器的每个已认证请求在恢复会话时都会读一次会话存储，并各记一条这样的 Warn。
   - 主体不同：先撤销原会话的授权，再清除 cookie，记一条 Warn（`reason=expired`，不含会话标识）。
-- `Coordinator.ValidateSession`（带 `sid` 的 access token 经 userinfo 或内省校验时调用）判定会话过期时只返回无效，**不删除记录**。这一条不分开关，对所有宿主生效：过期记录只由宿主调用 `DeleteExpired` 回收。
+- `Coordinator.ValidateSession`（带 `sid` 的 access token 经 userinfo 或内省校验时调用）判定会话过期时只返回无效，**不删除记录**。这一条不分开关，对所有宿主生效：过期记录只由宿主调用 `DeleteExpired` 回收。未过期时经 `session.Store.TouchSession` 只盖 `Renewed`，不整条写回记录，因此不覆盖同一会话上并发经 `AddClientID` 加入的 client，也不回滚并发 `RenewSession` 写入的 `Expires`；记录在读出后被并发删除（`TouchSession` 返回 `ErrSessionNotFound`）时判无效。
 
 开关关闭时 cookie `Max-Age` 等于会话寿命，恢复会话遇到过期记录照旧清除 cookie 并记 Warn，与此前一致。
 
@@ -618,7 +618,6 @@ cfg.Freeze()
   - 宿主调用 `DeleteExpired` 的 `cutoff` 早于保留期，即晚于 `now − ExpiredSessionRetention`：记录在 cookie 失效前被回收。`cutoff` 应不晚于 `now − ExpiredSessionRetention`。
   - 保留期短于 refresh token 寿命（包括寿命不限的 client）：cookie 过了 `SessionLifetime + ExpiredSessionRetention` 被浏览器丢弃后，原会话签发的 refresh token 仍可兑换，换人登录不再撤销它们。会话记录过期前一刻签发的 refresh token 比 cookie（于登录时刻 + `SessionLifetime` + 保留期失效）多活约「refresh token 寿命 − 保留期」，因此宿主若要覆盖，应把保留期设为不短于 refresh token 的绝对寿命（`AbsoluteRefreshTokenLifetime`）；滑动续期（sliding）的 refresh token 每次兑换都推后到期，无法完全覆盖。默认配置不满足这一条：默认保留期等于 `SessionLifetime`（14 天），而默认 `AbsoluteRefreshTokenLifetime` 为 30 天，开关开启而其余保持默认时，会话后期签发的 refresh token 会比 cookie 活得久；要完全覆盖，宿主须把 `ExpiredSessionRetention` 设为不短于自身 refresh token 的绝对寿命。
 - 核心判定过期以注入的时钟为前提：DI 装配总是注入 `SystemClock`；直接构造 `UserSession` 而不给时钟的宿主，会话恢复与 `EnsureSessionIdCookie` 不判过期，可能采用过期记录。`session.Store.AddClientID` 不判过期（由调用方先判），判定与写入之间刚过期的记录仍可能被追加一个 client（已删除的记录不会复活）。
-- `Coordinator.ValidateSession`（带 `sid` 的 access token 经 userinfo 或内省校验时）仍读出整条记录、盖 `Renewed` 后经 `UpdateSession` 整条写回：读出与写回之间同一会话上并发的 `AddClientID` 追加的 client id，或并发 `RenewSession` 写入的较新 `Expires`，可能被覆盖。
 - 原记录在读出后、续期前被并发删除时，`RenewSession` 返回 `ErrSessionNotFound` 且不新建记录；核心照旧沿用会话标识（client 列表取读出时的 `ClientIDs`）、写出 cookie，不报错，沿用的标识没有记录；下一请求恢复会话时清除 cookie。
 
 ### 撤销什么

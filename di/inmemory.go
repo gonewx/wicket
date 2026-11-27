@@ -414,6 +414,10 @@ func (s *lazySessionStore) RenewSession(ctx context.Context, sessionID string, r
 	return s.store().RenewSession(ctx, sessionID, renewed, expires)
 }
 
+func (s *lazySessionStore) TouchSession(ctx context.Context, sessionID string, renewed time.Time) error {
+	return s.store().TouchSession(ctx, sessionID, renewed)
+}
+
 func (s *lazySessionStore) DeleteExpired(ctx context.Context, cutoff time.Time) (int, error) {
 	return s.store().DeleteExpired(ctx, cutoff)
 }

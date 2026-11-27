@@ -770,6 +770,15 @@ func (s *agingSessionStore) RenewSession(ctx context.Context, sessionID string, 
 	return shiftedRecord(rec, -age), nil
 }
 
+// TouchSession stores the touch time moved forward by the elapsed simulated
+// time, as RenewSession does; a zero time stays zero.
+func (s *agingSessionStore) TouchSession(ctx context.Context, sessionID string, renewed time.Time) error {
+	if !renewed.IsZero() {
+		renewed = renewed.Add(s.age())
+	}
+	return s.MemoryStore.TouchSession(ctx, sessionID, renewed)
+}
+
 func (s *agingSessionStore) GetSession(ctx context.Context, sessionID string) (*sessionpkg.Record, error) {
 	rec, err := s.MemoryStore.GetSession(ctx, sessionID)
 	if err != nil {

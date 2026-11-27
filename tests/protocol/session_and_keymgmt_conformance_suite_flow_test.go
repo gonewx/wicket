@@ -203,6 +203,15 @@ func (s *ghostReadStore) RenewSession(_ context.Context, sessionID string, renew
 	return &cp, nil
 }
 
+func (s *ghostReadStore) TouchSession(_ context.Context, sessionID string, renewed time.Time) error {
+	rec, ok := s.sessions[sessionID]
+	if !ok {
+		return session.ErrSessionNotFound
+	}
+	rec.Renewed = renewed
+	return nil
+}
+
 func (s *ghostReadStore) DeleteExpired(_ context.Context, _ time.Time) (int, error) {
 	return 0, nil
 }

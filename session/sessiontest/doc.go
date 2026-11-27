@@ -43,13 +43,16 @@
 // before the cutoff, leaving records without an expiry untouched;
 // (4) CreateSession is insert-only with a behavior-level collision error and
 // no side effects, while Update/Delete/AddClientID on a missing session are
-// no-ops and RenewSession on a missing session returns ErrSessionNotFound
-// without creating a record; (5) the port carries no read-modify-write version
-// surface: RenewSession changes only Renewed and Expires, keeping every other
-// field as currently stored, and a MUST case pins that a client id appended
-// after the caller's read survives the renewal; atomicity under real
-// concurrency (ConcurrentRenewAndAddClientIDNoLoss) and broader concurrency
-// safety are expressed as MAY-grade parallel stress; (6) expiry
+// no-ops and RenewSession and TouchSession on a missing session return
+// ErrSessionNotFound without creating a record; (5) the port carries no
+// read-modify-write version surface: RenewSession changes only Renewed and
+// Expires and TouchSession only Renewed, each keeping every other field as
+// currently stored, and MUST cases pin that a client id appended after the
+// caller's read survives the renewal, and that a client id appended and an
+// Expires renewed after the caller's read survive the touch; atomicity under
+// real concurrency (ConcurrentRenewAndAddClientIDNoLoss,
+// ConcurrentTouchRenewAndAddClientIDNoLoss) and broader concurrency safety
+// are expressed as MAY-grade parallel stress; (6) expiry
 // judgement lives in the core (Coordinator.ValidateSession with an injected
 // clock among others): adapter read methods return expired records as stored
 // and never reclaim on read. Outer logout semantics follow OpenID Connect Session Management
