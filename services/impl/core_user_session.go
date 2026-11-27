@@ -481,11 +481,15 @@ func (e *expiredSessionRenewalError) Error() string {
 
 func (e *expiredSessionRenewalError) Unwrap() error { return e.err }
 
-// sessionStoreError is a session store failure returned by
-// EnsureSessionIdCookie and CreateSessionId. Its text names the operation and
-// only the type of the store's error, which may repeat the session id, so that
-// a host logging the error does not log the session id; it unwraps to that
-// error for errors.Is and errors.As.
+// sessionStoreError is a failure of a store consulted about a session: the
+// session store failures returned by EnsureSessionIdCookie, CreateSessionId
+// and DeviceFlowInteractionService.Approve, and, in SessionGrantRevoker.Revoke,
+// the failures of the grant stores (authorization codes, device codes, refresh
+// and reference tokens, persisted grants) asked to remove a session's grants,
+// with op naming the store. Its text names the operation and only the type of
+// the store's error, which may repeat the session id, so that a host logging
+// the error does not log the session id; it unwraps to that error for
+// errors.Is and errors.As.
 type sessionStoreError struct {
 	op  string
 	err error

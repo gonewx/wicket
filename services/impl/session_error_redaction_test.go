@@ -4,7 +4,10 @@
 package impl
 
 import (
+	"bytes"
 	"context"
+	"errors"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -93,4 +96,86 @@ func TestUserSessionRenewSessionErrorDoesNotNameTheSession(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, clients, "no clients are left without a session")
 	require.Nil(t, f.writtenSessionCookie(), "no session cookie is written")
+}
+
+// DeviceFlowInteractionService.Approve and SessionGrantRevoker.Revoke return
+// errors that name only the operation or store and the type of the store's
+// error, and unwrap to that error (DW-608, DW-609, DW-610).
+
+func TestDeviceFlowApproveSessionStoreErrorDoesNotNameTheSession(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		arrange func(store *recordingSessionStore, err error)
+		want    string
+	}{
+		{
+			name:    "read failure",
+			arrange: func(store *recordingSessionStore, err error) { store.getErr = err },
+			want:    "approve device authorization: get session: *impl.sessionNamingError",
+		},
+		{
+			name:    "write failure",
+			arrange: func(store *recordingSessionStore, err error) { store.addErr = err },
+			want:    "approve device authorization: record client in session: *impl.sessionNamingError",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newInteractionFixture()
+			store := withSessions(t, f, nil)
+			injected := &sessionNamingError{sessionId: "session-1"}
+			tc.arrange(store, injected)
+
+			err := f.service.Approve(context.Background(), "pending", subjectPrincipal("alice"), "session-1", []string{"openid"})
+
+			requireRedactedStoreError(t, err, tc.want, "session-1")
+			require.True(t, errors.Is(err, injected), "errors.Is finds the injected store error")
+			require.Empty(t, f.codes.updates, "the device code is not written")
+			require.False(t, f.codes.records["pending"].IsAuthorized, "the stored record is not modified")
+		})
+	}
+}
+
+func TestSessionGrantRevokerErrorDoesNotNameTheSession(t *testing.T) {
+	t.Parallel()
+	order := []string{"codes", "devices", "refresh", "reference", "persisted"}
+	storeNames := map[string]string{
+		"codes":     "authorization codes",
+		"devices":   "device codes",
+		"refresh":   "refresh tokens",
+		"reference": "reference tokens",
+		"persisted": "persisted grants",
+	}
+	cases := map[string][]string{"all stores": order}
+	for _, store := range order {
+		cases[storeNames[store]] = []string{store}
+	}
+	for name, failing := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			stores := &sessionGrantStores{fail: map[string]error{}}
+			var injected []error
+			var lines []string
+			for _, store := range failing {
+				err := &sessionNamingError{sessionId: formerSessionId}
+				stores.fail[store] = err
+				injected = append(injected, err)
+				lines = append(lines, storeNames[store]+": *impl.sessionNamingError")
+			}
+			logs := &bytes.Buffer{}
+
+			err := stores.revoker(logs).Revoke(context.Background(), formerSessionId, "alice")
+
+			require.EqualError(t, err, strings.Join(lines, "\n"))
+			require.NotContains(t, err.Error(), formerSessionId, "the error does not name the session")
+			require.NotContains(t, err.Error(), "session store read-only", "the error does not carry the store's error text")
+			for _, cause := range injected {
+				require.ErrorIs(t, err, cause, "errors.Is finds every store's error")
+			}
+			var naming *sessionNamingError
+			require.ErrorAs(t, err, &naming)
+			require.Equal(t, formerSessionId, naming.sessionId)
+			require.Equal(t, allRemovals(formerSessionId), stores.calls, "every store is asked")
+			require.Equal(t, 1, strings.Count(logs.String(), "level=WARN"), logs.String())
+		})
+	}
 }

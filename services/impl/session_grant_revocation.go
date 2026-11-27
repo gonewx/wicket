@@ -47,7 +47,10 @@ func NewSessionGrantRevoker(
 
 // Revoke removes the grants bound to sessionId from every store. Each store
 // is asked once whatever the others report; the failures are joined, logged
-// as one warning and returned. The removals are not cancelled with ctx.
+// as one warning and returned. The returned error carries one line per
+// failing store naming the store and only the type of its error, whose text
+// may repeat the session id; it unwraps to each store's error for errors.Is
+// and errors.As. The removals are not cancelled with ctx.
 // formerSubject is the subject the session
 // belonged to and only appears in the log. An empty sessionId removes
 // nothing: it would match every grant issued outside a session.
@@ -65,7 +68,7 @@ func (r *SessionGrantRevoker) Revoke(ctx context.Context, sessionId, formerSubje
 	var errs []error
 	var failures []string
 	fail := func(store string, err error) {
-		errs = append(errs, fmt.Errorf("%s: %w", store, err))
+		errs = append(errs, &sessionStoreError{op: store, err: err})
 		failures = append(failures, fmt.Sprintf("%s (%T)", store, err))
 	}
 	if r.codes != nil {

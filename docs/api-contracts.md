@@ -632,7 +632,7 @@ cfg.Freeze()
 
 ### 失败语义
 
-- 五个 store 互不短路：某个 store 删除失败，其余照样调用；所有错误以 `errors.Join` 汇总，记一条 Warn 日志（点名失败的 store 与错误类型）。
+- 五个 store 互不短路：某个 store 删除失败，其余照样调用；所有错误以 `errors.Join` 汇总，记一条 Warn 日志（点名失败的 store 与错误类型）。返回的错误每个失败 store 一段 `<store 名>: <存储错误的 Go 类型>`（store 名为 `authorization codes`、`device codes`、`refresh tokens`、`reference tokens`、`persisted grants`，多段按上述顺序以换行连接），不含存储错误原文（原文可能复述会话标识），仍可经 `errors.Is` / `errors.As` 解包到每个 store 的原错误（DW-609）。
 - 读取原会话失败（`session.ErrSessionNotFound` 之外的错误）记 Warn，不撤销。
 - 撤销或读取失败都不阻断新用户登录，不改变 `CreateSessionId` 的返回值。
 - 成功时记一条 Info 日志，含各 store 删除条数与原记录主体。日志不含会话标识全值（只记前 6 个字符）、任何句柄或令牌值。
@@ -1201,7 +1201,7 @@ err = interaction.Deny(ctx, userCode)
 - 三个方法按以下顺序判定，先命中者返回：store 读取失败（包装后返回）→ `ErrDeviceFlowUserCodeNotFound`（user code 不存在，或其客户端已不存在、已停用）→ `ErrDeviceFlowUserCodeExpired` → `ErrDeviceFlowUserCodeAlreadyHandled`（每个 user code 只能批准或拒绝一次）。`Approve` 与 `Deny` 以读到的记录版本做带守卫的写入（`DeviceFlowStore.UpdateByUserCode` 的 `expectedVersion`）：同一 user code 上并发的多次决定即使都已通过上述判定，也只有一次写入成功，并发决定中落败的一方同样得 `ErrDeviceFlowUserCodeAlreadyHandled`（哨兵本身，不包装）。
 - `Approve` 另返回 `ErrDeviceFlowInvalidApproval`：主体为 nil 或没有 `sub`；scope 为空；含有未请求的 scope；OpenID Connect 请求的批准范围不含 `openid`。批准范围去重后写入，并同时作为该授权的请求范围，因此 refresh token 不会放宽回原请求。
 - 传入的主体应为已认证用户：`sub` 必需，建议同时带 `auth_time`、`idp`、`amr`。主体的 claim 原样进入 access token 与 id_token。`sessionId` 可以为空。
-- 开启 server-side sessions（`ServerSideSessions.Enabled`）且 `sessionId` 非空时，`Approve` 在写入设备码之前先读取该会话，并把设备客户端记入会话的客户端列表（`session.Store.AddClientID`，去重），因此 end-session 收集的客户端与 back-channel logout 都会包含它，设备换出的 id_token 带 `sid`。会话不存在、已过期（按服务时钟判定）或会话主体与批准主体的 `sub` 不符时，丢弃会话标识（设备码记录写空串，id_token 不带 `sid`，登出时不通知该设备客户端），记一条 Warn 日志（带 `clientId`），批准照常完成。会话存储读写失败（`session.ErrSessionNotFound` 之外的错误）以包装后的错误返回，不写设备码。未开启 server-side sessions 时 `sessionId` 原样写入，不访问会话存储。
+- 开启 server-side sessions（`ServerSideSessions.Enabled`）且 `sessionId` 非空时，`Approve` 在写入设备码之前先读取该会话，并把设备客户端记入会话的客户端列表（`session.Store.AddClientID`，去重），因此 end-session 收集的客户端与 back-channel logout 都会包含它，设备换出的 id_token 带 `sid`。会话不存在、已过期（按服务时钟判定）或会话主体与批准主体的 `sub` 不符时，丢弃会话标识（设备码记录写空串，id_token 不带 `sid`，登出时不通知该设备客户端），记一条 Warn 日志（带 `clientId`），批准照常完成。会话存储读写失败（`session.ErrSessionNotFound` 之外的错误）时返回错误，不写设备码；错误文本只点名操作与存储错误的 Go 类型：读失败为 `approve device authorization: get session: <类型>`，写失败为 `approve device authorization: record client in session: <类型>`，不含存储错误原文（原文可能复述会话标识），仍可经 `errors.Is` / `errors.As` 解包到存储原错误（DW-608/610）。未开启 server-side sessions 时 `sessionId` 原样写入，不访问会话存储。
 - wicket 不对 user code 的尝试次数限速（RFC 8628 §5.1）：交互服务对每次查询都如实作答，防暴力猜测的限速由宿主验证页面负责。
 - 不提供"记住同意"：交互服务不读写同意存储，每次设备授权都须用户在页面上明确批准。按 RFC 8628 §5.4，页面应告知用户正在授权一台设备，并显示 `ClientName` 等设备相关信息。
 - 写入失败（含 store 报告记录不存在）以包装后的错误返回，不映射为上述哨兵错误；版本冲突（`storage.ErrVersionConflict`）除外，按上文答 `ErrDeviceFlowUserCodeAlreadyHandled`。

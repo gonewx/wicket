@@ -63,8 +63,11 @@ type DeviceFlowInteractionService interface {
 	// and back-channel logout reach it; when the session is missing, expired
 	// or held by another subject, the session id is dropped (the identity
 	// token carries no sid) and the approval still succeeds. A session store
-	// failure other than session.ErrSessionNotFound fails the approval with a
-	// wrapped error and the device code is not written. Of concurrent
+	// failure other than session.ErrSessionNotFound fails the approval and
+	// the device code is not written; the error's text names only the
+	// operation and the Go type of the store's error, not its text, which may
+	// repeat the session id, and the error unwraps to the store's error for
+	// errors.Is and errors.As. Of concurrent
 	// decisions on one user code exactly one is written; an approval that
 	// loses fails with ErrDeviceFlowUserCodeAlreadyHandled.
 	Approve(ctx context.Context, userCode string, subject *claims.ClaimsPrincipal, sessionId string, scopes []string) error
