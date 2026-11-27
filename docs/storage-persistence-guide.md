@@ -448,20 +448,21 @@ PAR 存储的契约套件入口为 `storagetest.RunPushedAuthorizationRequestSto
 
 ## 升级到契约套件 6.0.0（Unreleased）
 
-本版本做端口契约的第五次统一升版：`storagetest`、`sessiontest`、`keymgmttest` 三套 lockstep 由 `5.0.0` 升至 `6.0.0`。判定依据是 `session.Store` 端口新增方法 `RenewSession`（改了既有接口），`sessiontest` 也新增了 MUST 用例，属大版本；`storagetest` 与 `keymgmttest` 没有用例变化，只因 lockstep 同步，宿主仍只比一个数。只实现旧 `session.Store` 的适配器与本版本编译即失败（缺少 `RenewSession`）。wicket 本身不检查 `ConformsTo()`；按相等比较 `ConformsTo()` 与 `SuiteVersion` 的宿主，会在自己的装配校验中拒绝仍返回 `5.0.0` 的适配器。
+本版本做端口契约的第五次统一升版：`storagetest`、`sessiontest`、`keymgmttest` 三套 lockstep 由 `5.0.0` 升至 `6.0.0`。判定依据是 `session.Store` 端口新增方法 `RenewSession` 与 `TouchSession`（改了既有接口），`sessiontest` 也新增了 MUST 用例，属大版本；`storagetest` 与 `keymgmttest` 没有用例变化，只因 lockstep 同步，宿主仍只比一个数。只实现旧 `session.Store` 的适配器与本版本编译即失败（缺少 `RenewSession`、`TouchSession`）。wicket 本身不检查 `ConformsTo()`；按相等比较 `ConformsTo()` 与 `SuiteVersion` 的宿主，会在自己的装配校验中拒绝仍返回 `5.0.0` 的适配器。
 
 适配器逐项清单：
 
-1. **`session.Store.RenewSession`。** `RenewSession(ctx, sessionID, renewed, expires) (*Record, error)` 在存储锁或事务内只把记录的 `Renewed`、`Expires` 置为参数值，其余字段（`SubjectID`、`DisplayName`、`Created`、`ClientIDs` 及按主体的索引）保持存储中的当前值，返回续期后记录的副本（不与存储共享底层数组）；不判过期，过期记录同样续期；记录不存在返回 `(nil, ErrSessionNotFound)`，不新建记录。须是一次原子操作，不得实现成先读出整条记录、改时间后整条写回（那样会覆盖读出与写回之间经 `AddClientID` 并发追加的 client，登出时漏通知该 RP）：如 SQL 的 `UPDATE sessions SET renewed = $2, expires = $3 WHERE id = $1 RETURNING ...`，按影响行数为 0 判定不存在；client id 存在独立的子表时，在同一事务内读回。核心在同一主体重新登录续期会话、以及保留期内已认证请求续期本人过期会话时调用它，以返回记录的 `ClientIDs` 作为本请求的 client 列表。MUST 用例 `RenewSessionUpdatesOnlyTimes`、`RenewSessionKeepsClientAddedAfterRead`、`RenewSessionMissingReturnsSentinel` 检查以上语义，`NoBackgroundGoroutines` 也调用该方法；MAY 用例 `ConcurrentRenewAndAddClientIDNoLoss` 做并发压测。`UpdateSession` 语义不变（`Coordinator.ValidateSession` 仍经它盖 `Renewed`）。
-2. **`storage` / `keymgmt`：无用例变化。** `storagetest` 与 `keymgmttest` 只随 lockstep 升至 `6.0.0`，对应实现无须改动。
-3. **`ConformsTo()` 改返回 `6.0.0`。** 通过 6.0.0 套件后，每个 `storage` / `session` / `keymgmt` store 类型都改返回 `6.0.0`。
-4. **`replaytest` 不变。** 重放登记适配器继续返回 `replaytest.SuiteVersion`（`1.0.0`），宿主对它单独比较。
+1. **`session.Store.RenewSession`。** `RenewSession(ctx, sessionID, renewed, expires) (*Record, error)` 在存储锁或事务内只把记录的 `Renewed`、`Expires` 置为参数值，其余字段（`SubjectID`、`DisplayName`、`Created`、`ClientIDs` 及按主体的索引）保持存储中的当前值，返回续期后记录的副本（不与存储共享底层数组）；不判过期，过期记录同样续期；记录不存在返回 `(nil, ErrSessionNotFound)`，不新建记录。须是一次原子操作，不得实现成先读出整条记录、改时间后整条写回（那样会覆盖读出与写回之间经 `AddClientID` 并发追加的 client，登出时漏通知该 RP）：如 SQL 的 `UPDATE sessions SET renewed = $2, expires = $3 WHERE id = $1 RETURNING ...`，按影响行数为 0 判定不存在；client id 存在独立的子表时，在同一事务内读回。核心在同一主体重新登录续期会话、以及保留期内已认证请求续期本人过期会话时调用它，以返回记录的 `ClientIDs` 作为本请求的 client 列表。MUST 用例 `RenewSessionUpdatesOnlyTimes`、`RenewSessionKeepsClientAddedAfterRead`、`RenewSessionMissingReturnsSentinel` 检查以上语义，`NoBackgroundGoroutines` 也调用该方法；MAY 用例 `ConcurrentRenewAndAddClientIDNoLoss` 做并发压测。`UpdateSession` 语义不变。
+2. **`session.Store.TouchSession`。** `TouchSession(ctx, sessionID, renewed) error` 在存储锁或事务内只把记录的 `Renewed` 置为参数值，其余字段（`SubjectID`、`DisplayName`、`Created`、`Expires`、`ClientIDs` 及按主体的索引）保持存储中的当前值，返回 nil；不判过期，过期记录同样盖；不比较新旧 `Renewed`，按参数写入；记录不存在返回 `ErrSessionNotFound`，不新建记录。同样须是一次原子操作，不得先读出整条记录再整条写回（那样会覆盖并发经 `AddClientID` 追加的 client，并把并发 `RenewSession` 写入的较新 `Expires` 回滚）：如 SQL 的 `UPDATE sessions SET renewed = $2 WHERE id = $1`，按匹配行数为 0 判定不存在。只把实际改变的行计为影响行的介质（如未开启 `CLIENT_FOUND_ROWS` 的 MySQL）上，以相同的 `Renewed` 再次盖时影响行数为 0，须按匹配行数判定不存在（或开启 `CLIENT_FOUND_ROWS`），不得按改变行数判定。核心的 `Coordinator.ValidateSession`（带 `sid` 的 access token 经 userinfo 或内省校验时）在记录未过期时调用它盖 `Renewed`，不分撤销开关。MUST 用例 `TouchSessionUpdatesOnlyRenewed`、`TouchSessionKeepsWritesAfterRead`、`TouchSessionMissingReturnsSentinel` 钉住顺序语义（只改 `Renewed`、调用方读出后的写入不被覆盖、缺失返回 sentinel），`NoBackgroundGoroutines` 也调用该方法；真实并发下的原子性只由 MAY 用例 `ConcurrentTouchRenewAndAddClientIDNoLoss` 压测，MUST 用例是顺序执行的，查不出内部先读后整条写回的实现。
+3. **`storage` / `keymgmt`：无用例变化。** `storagetest` 与 `keymgmttest` 只随 lockstep 升至 `6.0.0`，对应实现无须改动。
+4. **`ConformsTo()` 改返回 `6.0.0`。** 通过 6.0.0 套件后，每个 `storage` / `session` / `keymgmt` store 类型都改返回 `6.0.0`。
+5. **`replaytest` 不变。** 重放登记适配器继续返回 `replaytest.SuiteVersion`（`1.0.0`），宿主对它单独比较。
 
 宿主侧（不涉及适配器）：
 
 - 按相等比较 `ConformsTo()` 的宿主，比较值随 `storagetest.SuiteVersion` 变为 `6.0.0`；在适配器仓发布对应版本前，须暂留在与其凭证相符的 wicket 版本。**wicket-pg `v0.2.x` 的 `ConformsTo()` 仍报 `3.0.0`**，不能与本版本组合。
-- 自行包装 `session.Store`（例如加指标、日志的装饰器）的宿主须补上 `RenewSession` 的转发；内嵌 `session.Store` 接口的包装无须改动即可编译。
-- 行为变化：开启撤销开关时，会话续期不再覆盖并发加入的 client，登出通知覆盖它们（见 `CHANGELOG.md` 的 `[Unreleased]`）。
+- 自行包装 `session.Store`（例如加指标、日志的装饰器）的宿主须补上 `RenewSession` 与 `TouchSession` 的转发；内嵌 `session.Store` 接口的包装无须改动即可编译。
+- 行为变化：开启撤销开关时，会话续期不再覆盖并发加入的 client，登出通知覆盖它们；`Coordinator.ValidateSession`（不分开关）盖 `Renewed` 时不再覆盖并发加入的 client，也不再回滚并发续期写入的较新 `Expires`（见 `CHANGELOG.md` 的 `[Unreleased]`）。
 
 ## 升级到契约套件 5.0.0（v0.13.0）
 

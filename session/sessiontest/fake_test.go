@@ -154,6 +154,17 @@ func (s *fakeSessionStore) RenewSession(_ context.Context, sessionID string, ren
 	return &cp, nil
 }
 
+func (s *fakeSessionStore) TouchSession(_ context.Context, sessionID string, renewed time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rec, ok := s.sessions[sessionID]
+	if !ok {
+		return session.ErrSessionNotFound
+	}
+	rec.Renewed = renewed
+	return nil
+}
+
 func (s *fakeSessionStore) DeleteExpired(_ context.Context, cutoff time.Time) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

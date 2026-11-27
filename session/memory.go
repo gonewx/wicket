@@ -120,6 +120,21 @@ func (s *MemoryStore) RenewSession(ctx context.Context, sessionID string, renewe
 	return copyRecord(rec), nil
 }
 
+// TouchSession sets the stored record's Renewed under the write lock, leaving
+// its other fields as stored. It does not judge expiry. A missing session
+// returns ErrSessionNotFound and creates nothing.
+func (s *MemoryStore) TouchSession(ctx context.Context, sessionID string, renewed time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	rec, ok := s.sessions[sessionID]
+	if !ok {
+		return ErrSessionNotFound
+	}
+	rec.Renewed = renewed
+	return nil
+}
+
 func (s *MemoryStore) DeleteSession(ctx context.Context, sessionID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

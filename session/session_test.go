@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -435,6 +436,9 @@ func (failingStore) AddClientID(context.Context, string, string) error {
 func (failingStore) RenewSession(context.Context, string, time.Time, time.Time) (*Record, error) {
 	return nil, fmt.Errorf("store unavailable")
 }
+func (failingStore) TouchSession(context.Context, string, time.Time) error {
+	return fmt.Errorf("store unavailable")
+}
 func (failingStore) DeleteExpired(context.Context, time.Time) (int, error) {
 	return 0, fmt.Errorf("store unavailable")
 }
@@ -470,6 +474,78 @@ func TestCoordinatorRenewedUpdate(t *testing.T) {
 	}
 	if got.Renewed.Equal(rec.Created) {
 		t.Fatal("Renewed should be updated after validation")
+	}
+}
+
+// interleavingTouchStore runs a concurrent AddClientID and RenewSession on the
+// underlying store after ValidateSession read the record and before its
+// TouchSession lands, the order a race between the read and the write takes.
+type interleavingTouchStore struct {
+	*MemoryStore
+	clientID string
+	renewed  time.Time
+	expires  time.Time
+}
+
+func (s *interleavingTouchStore) TouchSession(ctx context.Context, sessionID string, renewed time.Time) error {
+	if err := s.MemoryStore.AddClientID(ctx, sessionID, s.clientID); err != nil {
+		return err
+	}
+	if _, err := s.MemoryStore.RenewSession(ctx, sessionID, s.renewed, s.expires); err != nil {
+		return err
+	}
+	return s.MemoryStore.TouchSession(ctx, sessionID, renewed)
+}
+
+// TestCoordinatorValidateKeepsConcurrentWrites pins DW-605: stamping Renewed
+// keeps a client id appended and an Expires written on the same session after
+// ValidateSession read the record.
+func TestCoordinatorValidateKeepsConcurrentWrites(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	clock := newTestClock()
+	start := clock.Now()
+	store := &interleavingTouchStore{
+		MemoryStore: NewMemoryStore(clock),
+		clientID:    "c2",
+		renewed:     start.Add(time.Minute),
+		expires:     start.Add(48 * time.Hour),
+	}
+	if err := store.CreateSession(ctx, &Record{
+		SessionID: "s1",
+		SubjectID: "u1",
+		Created:   start,
+		Renewed:   start,
+		Expires:   start.Add(24 * time.Hour),
+		ClientIDs: []string{"c1"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	clock.Advance(5 * time.Minute)
+	now := clock.Now()
+
+	valid, err := NewCoordinator(store, clock, true).ValidateSession(ctx, "s1")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !valid {
+		t.Fatal("session should be valid")
+	}
+
+	got, err := store.GetSession(ctx, "s1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(got.ClientIDs, []string{"c1", "c2"}) {
+		t.Fatalf("ClientIDs = %v, want [c1 c2]", got.ClientIDs)
+	}
+	if !got.Expires.Equal(store.expires) {
+		t.Fatalf("Expires = %v, want the renewal's %v", got.Expires, store.expires)
+	}
+	if !got.Renewed.Equal(now) {
+		t.Fatalf("Renewed = %v, want the clock's now %v", got.Renewed, now)
 	}
 }
 

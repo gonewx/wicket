@@ -19,6 +19,7 @@ type coordinatorStubStore struct {
 	getErr           error
 	deleteSessionErr error
 	updateSessionErr error
+	touchSessionErr  error
 }
 
 func (s *coordinatorStubStore) GetSession(context.Context, string) (*Record, error) {
@@ -52,6 +53,10 @@ func (s *coordinatorStubStore) RenewSession(context.Context, string, time.Time, 
 	return nil, ErrSessionNotFound
 }
 
+func (s *coordinatorStubStore) TouchSession(context.Context, string, time.Time) error {
+	return s.touchSessionErr
+}
+
 func (s *coordinatorStubStore) DeleteExpired(context.Context, time.Time) (int, error) {
 	return 0, nil
 }
@@ -59,9 +64,10 @@ func (s *coordinatorStubStore) DeleteExpired(context.Context, time.Time) (int, e
 // TestCoordinatorSurfacesStoreErrors pins the error-disposal contract of
 // ValidateSession: an expired record is reported invalid without any write
 // (the coordinator does not reclaim it, so a failing write method cannot
-// matter), a sentinel from the renewal write means the session was deleted
-// concurrently ("invalid" is still the right answer), and any infrastructure
-// error surfaces instead of being swallowed.
+// matter), a sentinel from TouchSession means the session was deleted
+// concurrently ("invalid" is still the right answer), any infrastructure
+// error from TouchSession surfaces instead of being swallowed, and a live
+// record is touched rather than written back through UpdateSession.
 func TestCoordinatorSurfacesStoreErrors(t *testing.T) {
 	t.Parallel()
 
@@ -75,6 +81,7 @@ func TestCoordinatorSurfacesStoreErrors(t *testing.T) {
 		rec              *Record
 		deleteSessionErr error
 		updateSessionErr error
+		touchSessionErr  error
 		wantValid        bool
 		wantErr          error
 	}{
@@ -82,20 +89,27 @@ func TestCoordinatorSurfacesStoreErrors(t *testing.T) {
 			rec:              &Record{SessionID: "s1", Expires: now.Add(-time.Hour)},
 			deleteSessionErr: infra,
 			updateSessionErr: infra,
+			touchSessionErr:  infra,
 			wantValid:        false,
 			wantErr:          nil,
 		},
-		"update sentinel": {
-			rec:              &Record{SessionID: "s1", Expires: now.Add(time.Hour)},
-			updateSessionErr: sentinel,
-			wantValid:        false,
-			wantErr:          nil,
+		"touch sentinel": {
+			rec:             &Record{SessionID: "s1", Expires: now.Add(time.Hour)},
+			touchSessionErr: sentinel,
+			wantValid:       false,
+			wantErr:         nil,
 		},
-		"update infra error": {
+		"touch infra error": {
+			rec:             &Record{SessionID: "s1", Expires: now.Add(time.Hour)},
+			touchSessionErr: infra,
+			wantValid:       false,
+			wantErr:         infra,
+		},
+		"live record is touched, not rewritten": {
 			rec:              &Record{SessionID: "s1", Expires: now.Add(time.Hour)},
 			updateSessionErr: infra,
-			wantValid:        false,
-			wantErr:          infra,
+			wantValid:        true,
+			wantErr:          nil,
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -105,6 +119,7 @@ func TestCoordinatorSurfacesStoreErrors(t *testing.T) {
 				rec:              tt.rec,
 				deleteSessionErr: tt.deleteSessionErr,
 				updateSessionErr: tt.updateSessionErr,
+				touchSessionErr:  tt.touchSessionErr,
 			}
 			coord := NewCoordinator(store, clock, true)
 

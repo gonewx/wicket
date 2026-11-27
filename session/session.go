@@ -62,6 +62,15 @@ type Store interface {
 	// renewed too. A missing session returns (nil, ErrSessionNotFound) and no
 	// record is created.
 	RenewSession(ctx context.Context, sessionID string, renewed, expires time.Time) (*Record, error)
+	// TouchSession atomically sets the session record's Renewed, within the
+	// store lock or transaction, and leaves every other field (SubjectID,
+	// DisplayName, Created, Expires, ClientIDs and the subject index) as
+	// currently stored, so a client id appended concurrently by AddClientID and
+	// an Expires written concurrently by RenewSession are not lost. It does not
+	// judge expiry (an expired record is touched too) and does not compare the
+	// stored Renewed with renewed. A missing session returns ErrSessionNotFound
+	// and no record is created.
+	TouchSession(ctx context.Context, sessionID string, renewed time.Time) error
 	// DeleteExpired removes sessions whose Expires is set and precedes cutoff,
 	// returning how many were removed. It reclaims space only; expiry judgement
 	// remains on the core side.
@@ -82,14 +91,16 @@ func NewCoordinator(store Store, clock Clock, enabled bool) *Coordinator {
 	return &Coordinator{store: store, clock: clock, enabled: enabled}
 }
 
-// ValidateSession reports whether the session sessionID is valid: always
-// while the coordinator is disabled, otherwise when its record exists and has
-// not expired by the coordinator's clock, in which case its Renewed time is
-// stamped. An expired record is reported invalid and left in the store: the
-// coordinator judges expiry but does not reclaim, so that a browser whose
-// session cookie still names the expired session can continue it or have its
-// grants revoked on the next sign-in. Expired records are reclaimed only by
-// the host calling DeleteExpired.
+// ValidateSession reports whether the session sessionID is valid: always while
+// the coordinator is disabled, otherwise when its record exists and has not
+// expired by the coordinator's clock, in which case its Renewed time is
+// stamped through Store.TouchSession, which sets only Renewed and does not
+// write the whole record back, so a client id or an Expires written
+// concurrently on the same session is kept. An expired record is reported
+// invalid and left in the store: the coordinator judges expiry but does not
+// reclaim, so that a browser whose session cookie still names the expired
+// session can continue it or have its grants revoked on the next sign-in.
+// Expired records are reclaimed only by the host calling DeleteExpired.
 func (c *Coordinator) ValidateSession(ctx context.Context, sessionID string) (bool, error) {
 	if !c.enabled {
 		return true, nil
@@ -112,8 +123,7 @@ func (c *Coordinator) ValidateSession(ctx context.Context, sessionID string) (bo
 		return false, nil
 	}
 
-	rec.Renewed = now
-	if err := c.store.UpdateSession(ctx, rec); err != nil {
+	if err := c.store.TouchSession(ctx, sessionID, now); err != nil {
 		if errors.Is(err, ErrSessionNotFound) {
 			return false, nil
 		}
