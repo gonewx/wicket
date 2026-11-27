@@ -6,7 +6,6 @@ package impl
 import (
 	"bytes"
 	"context"
-	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -197,12 +196,49 @@ func TestUserSessionDisabledDoesNotReadTheSessionCookie(t *testing.T) {
 func TestUserSessionStoreFailureIsTreatedAsNoSession(t *testing.T) {
 	f := newRestoreFixture(t, true)
 	f.session.user = principalWithSubject("alice")
-	f.store.err = errors.New("store unavailable")
+	f.store.err = &sessionNamingError{sessionId: "seed-session"}
 
 	require.Empty(t, f.session.GetSessionId())
-	require.Contains(t, f.logs.String(), "store unavailable")
-	require.Contains(t, f.logs.String(), "level=WARN")
+	logs := f.logs.String()
+	require.Equal(t, 1, strings.Count(logs, "level=WARN"), logs)
+	require.Contains(t, logs, "cannot load session")
+	require.Contains(t, logs, "errorType=*impl.sessionNamingError")
+	require.NotContains(t, logs, "seed-session", "the log does not name the session")
+	require.NotContains(t, logs, "session store read-only", "the log does not carry the store's error text")
+	require.NotContains(t, logs, "error=")
 	require.False(t, f.sessionCookieCleared(), "a store failure leaves the session cookie for a later request")
+}
+
+// sessionNamingAddClientStore fails to record client ids with an error that
+// names the session.
+type sessionNamingAddClientStore struct {
+	sessionpkg.Store
+}
+
+func (s *sessionNamingAddClientStore) AddClientID(_ context.Context, sessionID, _ string) error {
+	return &sessionNamingError{sessionId: sessionID}
+}
+
+func TestUserSessionPersistClientFailureDoesNotNameTheSession(t *testing.T) {
+	f := newRestoreFixture(t, true)
+	f.session.user = principalWithSubject("alice")
+	require.Equal(t, "seed-session", f.session.GetSessionId())
+	f.logs.Reset()
+	f.session.store = &sessionNamingAddClientStore{Store: f.session.store}
+
+	require.NoError(t, f.session.AddClientId(context.Background(), "client-b"))
+
+	clients, err := f.session.GetClientList()
+	require.NoError(t, err)
+	require.Contains(t, clients, "client-b")
+	logs := f.logs.String()
+	require.Equal(t, 1, strings.Count(logs, "level=WARN"), logs)
+	require.Contains(t, logs, "failed to persist client id to session store")
+	require.Contains(t, logs, "clientId=client-b")
+	require.Contains(t, logs, "errorType=*impl.sessionNamingError")
+	require.NotContains(t, logs, "sessionId=")
+	require.NotContains(t, logs, "seed-session", "the log does not name the session")
+	require.NotContains(t, logs, "session store read-only", "the log does not carry the store's error text")
 }
 
 func TestUserSessionDoesNotRestoreAnExpiredSession(t *testing.T) {

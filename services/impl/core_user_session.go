@@ -381,7 +381,9 @@ func (s *UserSession) restore() {
 			return
 		}
 		if s.logger != nil {
-			s.logger.Warn("restore session: cannot load session", slog.String("error", err.Error()))
+			// The error type only: the store's error text may repeat the
+			// session id it was given.
+			s.logger.Warn("restore session: cannot load session", slog.String("errorType", fmt.Sprintf("%T", err)))
 		}
 		return
 	}
@@ -743,10 +745,11 @@ func (s *UserSession) AddClientId(ctx context.Context, clientId string) error {
 
 	if s.enabled && s.store != nil && s.session != "" {
 		if err := s.store.AddClientID(ctx, s.session, clientId); err != nil && s.logger != nil {
+			// The error type only: the store's error text may repeat the
+			// session id it was given.
 			s.logger.Warn("failed to persist client id to session store",
-				slog.String("sessionId", s.session),
 				slog.String("clientId", clientId),
-				slog.Any("err", err),
+				slog.String("errorType", fmt.Sprintf("%T", err)),
 			)
 		}
 	}
