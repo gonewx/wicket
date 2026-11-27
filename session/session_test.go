@@ -373,9 +373,9 @@ func TestCoordinatorEnabledExpiredSession(t *testing.T) {
 		t.Fatal("expired session should return false")
 	}
 
-	got, _ := store.GetSession(context.Background(), "s1")
-	if got != nil {
-		t.Fatal("expired session should be deleted from store")
+	got, err := store.GetSession(context.Background(), "s1")
+	if err != nil || got == nil {
+		t.Fatalf("expired session should stay in the store after validation: %v", err)
 	}
 }
 

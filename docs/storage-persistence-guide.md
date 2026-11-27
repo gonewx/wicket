@@ -228,6 +228,18 @@ removers := map[string]expiredRemover{
     "backchannel":         backchannelRequests,
 }
 
+// 会话的有效保留期：只在声明了 SetRevokeGrantsOnSessionSubjectChange 时
+// 生效，取 ExpiredSessionRetention，<= 0 时取 SessionLifetime；未声明时为 0
+// （cutoff 即 now）。cfg 为宿主的 *di.ServerConfig，options 为宿主装配用的
+// *config_options.WicketOptions。
+var retention time.Duration
+if cfg.RevokeGrantsOnSessionSubjectChange() {
+    retention = options.ServerSideSessions.ExpiredSessionRetention
+    if retention <= 0 {
+        retention = options.ServerSideSessions.SessionLifetime
+    }
+}
+
 ticker := time.NewTicker(10 * time.Minute)
 defer ticker.Stop()
 for {
@@ -240,8 +252,12 @@ for {
                 logger.Error("cleanup failed", "store", name, "err", err)
             }
         }
-        // cfg.SetSessionStore(sessions) 注入的服务端会话 store
-        if _, err := sessions.DeleteExpired(ctx, now); err != nil {
+        // cfg.SetSessionStore(sessions) 注入的服务端会话 store。开启
+        // SetRevokeGrantsOnSessionSubjectChange 时，过期会话须在保留期
+        // （ServerSideSessions.ExpiredSessionRetention，<= 0 时等于
+        // SessionLifetime）内留在存储中，cutoff 应不晚于 now − 保留期；
+        // 未开启时可用 now。
+        if _, err := sessions.DeleteExpired(ctx, now.Add(-retention)); err != nil {
             logger.Error("cleanup failed", "store", "sessions", "err", err)
         }
         cancel()
@@ -252,6 +268,8 @@ for {
 ```
 
 只列出宿主实际注入的 store；启用 PAR、DPoP 或 `private_key_jwt` 时，PAR 存储与重放登记（`replay.Registry`）同样按此回收。
+
+会话 store 的过期记录只由 `DeleteExpired` 回收：核心的 `Coordinator.ValidateSession`（带 `sid` 的 access token 经 userinfo 或内省校验时调用）判定过期后只返回无效、不删除记录，会话恢复同样不删除。因此不调用 `DeleteExpired` 的宿主，会话存储会持续增长。开启「会话主体变化时撤销原会话授权」（`SetRevokeGrantsOnSessionSubjectChange`）时，会话 cookie 比记录多活一个保留期，同一主体重登沿用、换人登录撤销都依赖保留期内记录仍在，所以 `cutoff` 应不晚于 `now − 保留期`（见 [API 契约 · 同一主体重新登录沿用会话](./api-contracts.md#同一主体重新登录沿用会话)）。
 
 清理只回收空间，**不承担正确性**——过期判定始终在 wicket 核心侧完成（AD-3 要素 6）。
 
@@ -435,7 +453,7 @@ PAR 存储的契约套件入口为 `storagetest.RunPushedAuthorizationRequestSto
 3. **`PersistedGrantStore.RemoveAll`：只按主体删除。** 只设 `SubjectId` 的过滤器（`PersistedGrantService.RemoveAllGrantsAsync(ctx, subjectId, "", "")` 使用的形态）删除该主体的全部授权，不论其 client、会话与类型，不动其他主体的授权；未设的过滤字段不得按空值绑定参与匹配。MUST 用例 `RemoveAllBySubjectOnly` 检查该语义（按 client、按会话的过滤形态见「按 client、按会话批量删除」）。
 4. **`RefreshTokenStore.UpdateRefreshToken`：句柄不存在即失败。** 对不存在或已删除的句柄返回包装 `ErrNotFound` 的错误，且不新建记录，不得实现成 upsert。MUST 用例 `UpdateMissingHandleNotFound` 检查该语义；`AccessTokenAndProofBindingRoundTrip` 另查 refresh token 内嵌的每个 access token 模型的 `IncludeJwtId` 经存储与更新后不变。
 5. **client 存储与 client 注册存储：新字段往返。** `models.Client` 新增 `BackchannelAuthenticationRequestSigningAlgorithm`，读回的 client 须保留它（丢失时该 client 的签名 CIBA 请求一律被拒）。client 注册套件的夹具已设该字段，既有 client 往返 MUST 用例（如 `RegisterRoundTrip`）据此检查。按 `storage.EncodeClient` / `DecodeClient` 存取不透明字节的适配器无须改动；自行逐字段映射 client 的实现须补上该字段。
-6. **`session.Store`：读路径不判过期。** `GetSession` 照常返回过期记录，`GetSessionsBySubjectID` 照常列出过期记录，读路径不回收；过期判定在核心侧。MUST 用例 `ExpiredRecordStillReadable`、`ExpiredRecordStillListedBySubject` 检查该语义；与之矛盾的 MAY 用例 `LazyExpiryReclaimsOnRead` 已删除。`AddClientID` 不判过期：对过期记录同样（去重）追加 client id，对不存在的记录仍为空操作。过期记录只经 `DeleteExpired` 回收。
+6. **`session.Store`：读路径不判过期。** `GetSession` 照常返回过期记录，`GetSessionsBySubjectID` 照常列出过期记录，读路径不回收；过期判定在核心侧。MUST 用例 `ExpiredRecordStillReadable`、`ExpiredRecordStillListedBySubject` 检查该语义；与之矛盾的 MAY 用例 `LazyExpiryReclaimsOnRead` 已删除。`AddClientID` 不判过期：对过期记录同样（去重）追加 client id，对不存在的记录仍为空操作。过期记录只经 `DeleteExpired` 回收；核心的 `Coordinator.ValidateSession` 判定过期后也不删除记录（MUST 用例 `ExpiryJudgementLivesInCoordinator` 检查过期记录在校验后仍可读，这是核心行为断言，适配器无须改动）。开启撤销开关的宿主，`DeleteExpired` 的 `cutoff` 应不晚于 `now − ExpiredSessionRetention`（见「驱动清理」）。
 7. **`keymgmt`：无用例变化。** `keymgmttest` 只随 lockstep 升至 `5.0.0`，`RecordStore` 实现无须改动。
 8. **`ConformsTo()` 改返回 `5.0.0`。** 通过 5.0.0 套件后，每个 `storage` / `session` / `keymgmt` store 类型都改返回 `5.0.0`。
 9. **`replaytest` 不变。** 重放登记适配器继续返回 `replaytest.SuiteVersion`（`1.0.0`），宿主对它单独比较。

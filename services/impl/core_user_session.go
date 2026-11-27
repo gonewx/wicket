@@ -39,6 +39,10 @@ type UserSession struct {
 	cookieName      string
 	cookieSecure    bool
 	cookieSameSite  http.SameSite
+	// retention is how long the session cookie outlives the record it
+	// names while the revocation is on, see writeSessionCookie; <= 0 means
+	// lifetime.
+	retention time.Duration
 	// restoreDone records that this request-scoped instance already tried to
 	// restore its session from the session cookie, or no longer may (after a
 	// session was created or removed in this request).
@@ -72,6 +76,7 @@ func NewUserSession(
 ) *UserSession {
 	enabled := false
 	lifetime := 14 * 24 * time.Hour
+	var retention time.Duration
 	cookieName := "wicket.session"
 	cookieSecure := true
 	cookieSameSite := http.SameSiteNoneMode
@@ -80,6 +85,7 @@ func NewUserSession(
 		if options.ServerSideSessions.SessionLifetime > 0 {
 			lifetime = options.ServerSideSessions.SessionLifetime
 		}
+		retention = options.ServerSideSessions.ExpiredSessionRetention
 		if options.ServerSideSessions.CookieName != "" {
 			cookieName = options.ServerSideSessions.CookieName
 		}
@@ -98,6 +104,7 @@ func NewUserSession(
 		logger:          logger,
 		enabled:         enabled,
 		lifetime:        lifetime,
+		retention:       retention,
 		cookieName:      cookieName,
 		cookieSecure:    cookieSecure,
 		cookieSameSite:  cookieSameSite,
@@ -117,7 +124,12 @@ func (s *UserSession) responseWriter() http.ResponseWriter {
 }
 
 // writeSessionCookie writes the session cookie of sessionID: the session id
-// itself, or its protected form while the revocation is on.
+// itself, or its protected form while the revocation is on. The cookie lives
+// for one session lifetime; while the revocation is on it lives for the
+// retention longer (ExpiredSessionRetention, one session lifetime when not
+// set), so that the browser still names its session after the record
+// expired: the same subject signing in again continues it, and another
+// subject signing in revokes its grants.
 func (s *UserSession) writeSessionCookie(sessionID string) {
 	w := s.responseWriter()
 	if w == nil {
@@ -130,12 +142,25 @@ func (s *UserSession) writeSessionCookie(sessionID string) {
 	http.SetCookie(w, &http.Cookie{
 		Name:     s.cookieName,
 		Value:    value,
-		MaxAge:   int(s.lifetime.Seconds()),
+		MaxAge:   s.sessionCookieMaxAge(),
 		HttpOnly: true,
 		Secure:   s.cookieSecure,
 		SameSite: s.cookieSameSite,
 		Path:     "/",
 	})
+}
+
+// sessionCookieMaxAge is the Max-Age of the session cookie in seconds, see
+// writeSessionCookie.
+func (s *UserSession) sessionCookieMaxAge() int {
+	if s.revoker == nil {
+		return int(s.lifetime.Seconds())
+	}
+	retention := s.retention
+	if retention <= 0 {
+		retention = s.lifetime
+	}
+	return int((s.lifetime + retention).Seconds())
 }
 
 func (s *UserSession) clearSessionCookie() {
@@ -205,6 +230,13 @@ func (s *UserSession) unprotectSessionCookie(value string) string {
 // record's subject; otherwise the cookie is cleared too, also for a request
 // without an authenticated user (unlike restore, which keeps the cookie of
 // such a request without reading the store).
+//
+// While the revocation is on, an expired record of an authenticated request
+// is handled as restore handles it: for the record's own subject the session
+// is not adopted but the cookie is kept, so that signing in again continues
+// the session; for another subject the session's grants are revoked before
+// the cookie is cleared. Either way a warning is logged, without the session
+// id.
 func (s *UserSession) EnsureSessionIdCookie(ctx context.Context) error {
 	if !s.enabled || s.store == nil {
 		return nil
@@ -230,6 +262,12 @@ func (s *UserSession) EnsureSessionIdCookie(ctx context.Context) error {
 		s.clearSessionCookie()
 		return nil
 	}
+	if s.revoker != nil && s.clock != nil && rec.IsExpired(s.clock.Now()) {
+		if subjectId := extensions.GetSubjectIdFromPrincipal(s.GetUser()); subjectId != "" {
+			s.retainExpiredSession(ctx, sessionID, rec, subjectId)
+			return nil
+		}
+	}
 	if !s.restoredSessionAdoptable(rec) {
 		s.clearSessionCookie()
 		return nil
@@ -242,7 +280,9 @@ func (s *UserSession) EnsureSessionIdCookie(ctx context.Context) error {
 
 // restoredSessionAdoptable reports whether the session of rec, named by the
 // session cookie, may become this request's session: the record has not
-// expired and the request's authenticated subject is its subject.
+// expired and the request's authenticated subject is its subject. An expired
+// record is never adoptable; while the revocation is on, the callers first
+// hand it to retainExpiredSession.
 func (s *UserSession) restoredSessionAdoptable(rec *sessionpkg.Record) bool {
 	if s.clock != nil && rec.IsExpired(s.clock.Now()) {
 		return false
@@ -279,6 +319,13 @@ func (s *UserSession) RemoveSessionIdCookie() error {
 // relying party. A store failure is logged and the request is treated as
 // having no session too, but the cookie is kept for a later request; the
 // request does not fail.
+//
+// While the revocation is on (SetSessionGrantRevoker), an expired record is
+// compared with the request's subject before the cookie is touched, see
+// retainExpiredSession: for the record's own subject the session is not
+// adopted, the warning is logged and the cookie is kept, so that signing in
+// again continues the session; for another subject the session's grants are
+// revoked, the warning is logged and the cookie is cleared.
 func (s *UserSession) restore() {
 	if s.session != "" || s.restoreDone {
 		return
@@ -317,6 +364,10 @@ func (s *UserSession) restore() {
 		return
 	}
 	if s.clock != nil && rec.IsExpired(s.clock.Now()) {
+		if s.revoker != nil {
+			s.retainExpiredSession(request.Context(), sessionID, rec, subjectId)
+			return
+		}
 		s.dropLostSession("expired")
 		return
 	}
@@ -336,11 +387,33 @@ func (s *UserSession) restore() {
 // "expired"), and warns that signing out will not notify any relying party.
 // The session id is left out of the log.
 func (s *UserSession) dropLostSession(reason string) {
+	s.warnLostSession(reason)
+	s.clearSessionCookie()
+}
+
+// warnLostSession warns that the session named by the session cookie is gone
+// for reason, see dropLostSession, without touching the cookie.
+func (s *UserSession) warnLostSession(reason string) {
 	if s.logger != nil {
 		s.logger.Warn("restore session: the session named by the session cookie is missing or expired; signing out will not notify relying parties",
 			slog.String("reason", reason))
 	}
-	s.clearSessionCookie()
+}
+
+// retainExpiredSession handles, while the revocation is on, the expired
+// record rec of the session sessionID that the session cookie of a request
+// authenticated as subjectId names. The session is not adopted either way.
+// For the record's own subject the cookie is kept, so that the browser still
+// names the session when the subject signs in again, which continues it (see
+// CreateSessionId). For another subject the session's grants are revoked
+// first and the cookie is cleared after. The record is left in the store.
+func (s *UserSession) retainExpiredSession(ctx context.Context, sessionID string, rec *sessionpkg.Record, subjectId string) {
+	if subjectId == rec.SubjectID {
+		s.warnLostSession("expired")
+		return
+	}
+	s.revokeOnSubjectChange(ctx, sessionID, rec, subjectId)
+	s.dropLostSession("expired")
 }
 
 // SetSessionGrantRevoker makes the user session revoke the grants of the
@@ -351,7 +424,11 @@ func (s *UserSession) dropLostSession(reason string) {
 // off, and the protector is then ignored.
 //
 // With a revoker set, the same subject signing in again continues the
-// session instead of starting a new one (see CreateSessionId), and the
+// session instead of starting a new one (see CreateSessionId), the session
+// cookie outlives the session record by ExpiredSessionRetention (see
+// writeSessionCookie), a restored session whose record expired keeps the
+// cookie for its own subject and is revoked for another one (see restore and
+// EnsureSessionIdCookie), and the
 // session cookie no longer carries the session id, which relying parties
 // learn as sid, but its protected form: protector protects it on every
 // write and unprotects it on every read, and a cookie it cannot unprotect,
@@ -430,6 +507,11 @@ func (s *UserSession) revokeBeforeSignIn(ctx context.Context, principal *claims.
 // instance's clients, so that a later logout notifies them too. A failure to
 // renew the record fails the sign-in. In every other case, and whenever the
 // revocation or server-side sessions are off, a new session id is created.
+// The record expires one session lifetime after the sign-in, while the cookie
+// written for it lives for one session lifetime, or, while the revocation is
+// on, for the retention longer (see writeSessionCookie): the browser keeps
+// naming the session after its record expired, so that a later sign-in still
+// finds it.
 // While the revocation is on, the session cookie the request carries names a
 // session only when it holds that session's protected id.
 //

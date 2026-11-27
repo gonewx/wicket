@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -77,6 +78,8 @@ type setup struct {
 	devices     *failingDeviceStore
 	// reference issues reference access tokens.
 	reference bool
+	// sessions, when set, is the server-side session store.
+	sessions sessionpkg.Store
 }
 
 type fixture struct {
@@ -107,6 +110,9 @@ func newFixture(t *testing.T, s setup) *fixture {
 	}
 	if s.devices != nil {
 		cfg.SetDeviceFlowStore(s.devices)
+	}
+	if s.sessions != nil {
+		cfg.SetSessionStore(s.sessions)
 	}
 
 	client := storage_models.NewClient()
@@ -688,4 +694,241 @@ func TestAFailingDeviceStoreDoesNotStopTheRevocationOrTheSignIn(t *testing.T) {
 	// The failing store removed nothing, so alice's device code survives.
 	status, body := f.pollDevice(t, pending)
 	require.Equal(t, http.StatusOK, status, "the device code was not removed: %s", body)
+}
+
+// agingSessionStore makes the session records it holds older as the test
+// advances its clock, as agingStore of the refresh rotation tests does for
+// refresh tokens: the pipeline gives the user session the system clock and
+// offers no seam to replace it. Every time a record is written with is moved
+// forward by the elapsed simulated time, so the store holds simulated times,
+// and moved backward by the then elapsed time when read: the core, judging
+// with the system clock, sees each record as old as the adjustable clock
+// says, renewals included.
+type agingSessionStore struct {
+	*sessionpkg.MemoryStore
+	clock *integration_common.AdjustableClock
+	start time.Time
+}
+
+func newAgingSessionStore(clock *integration_common.AdjustableClock) *agingSessionStore {
+	return &agingSessionStore{MemoryStore: sessionpkg.NewMemoryStore(clock), clock: clock, start: clock.Now()}
+}
+
+func (s *agingSessionStore) age() time.Duration { return s.clock.Now().Sub(s.start) }
+
+// shiftedRecord returns a copy of rec whose times are moved by d; a zero
+// time stays zero.
+func shiftedRecord(rec *sessionpkg.Record, d time.Duration) *sessionpkg.Record {
+	if rec == nil {
+		return nil
+	}
+	shifted := *rec
+	shifted.ClientIDs = append([]string(nil), rec.ClientIDs...)
+	for _, at := range []*time.Time{&shifted.Created, &shifted.Renewed, &shifted.Expires} {
+		if !at.IsZero() {
+			*at = at.Add(d)
+		}
+	}
+	return &shifted
+}
+
+func (s *agingSessionStore) CreateSession(ctx context.Context, rec *sessionpkg.Record) error {
+	return s.MemoryStore.CreateSession(ctx, shiftedRecord(rec, s.age()))
+}
+
+func (s *agingSessionStore) UpdateSession(ctx context.Context, rec *sessionpkg.Record) error {
+	return s.MemoryStore.UpdateSession(ctx, shiftedRecord(rec, s.age()))
+}
+
+func (s *agingSessionStore) GetSession(ctx context.Context, sessionID string) (*sessionpkg.Record, error) {
+	rec, err := s.MemoryStore.GetSession(ctx, sessionID)
+	if err != nil {
+		return rec, err
+	}
+	return shiftedRecord(rec, -s.age()), nil
+}
+
+func (s *agingSessionStore) GetSessionsBySubjectID(ctx context.Context, subjectID string) ([]*sessionpkg.Record, error) {
+	recs, err := s.MemoryStore.GetSessionsBySubjectID(ctx, subjectID)
+	if err != nil {
+		return recs, err
+	}
+	shifted := make([]*sessionpkg.Record, 0, len(recs))
+	for _, rec := range recs {
+		shifted = append(shifted, shiftedRecord(rec, -s.age()))
+	}
+	return shifted, nil
+}
+
+// agingCookieTransport lets a browser drop its session cookie once the
+// cookie is older than its Max-Age by the adjustable clock, as a browser
+// does by the wall clock. It records the Max-Age of the last session cookie
+// the server set and when, by the simulated time; before each request it
+// removes an outlived session cookie from the jar and from the request.
+type agingCookieTransport struct {
+	base    http.RoundTripper
+	browser *integration_common.BrowserClient
+	server  string
+	clock   *integration_common.AdjustableClock
+	start   time.Time
+
+	mu     sync.Mutex
+	set    bool
+	at     time.Duration
+	maxAge int
+}
+
+func (f *fixture) ageSessionCookie(browser int, clock *integration_common.AdjustableClock) *agingCookieTransport {
+	client := f.browsers[browser]
+	base := client.Transport
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	transport := &agingCookieTransport{base: base, browser: client, server: f.TestServer.URL, clock: clock, start: clock.Now()}
+	client.SetTransport(transport)
+	return transport
+}
+
+// lastMaxAge is the Max-Age of the session cookie the server set last.
+func (a *agingCookieTransport) lastMaxAge(t *testing.T) time.Duration {
+	t.Helper()
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	require.True(t, a.set, "the server set a session cookie")
+	return time.Duration(a.maxAge) * time.Second
+}
+
+func (a *agingCookieTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	a.mu.Lock()
+	age := a.clock.Now().Sub(a.start)
+	if a.set && age-a.at > time.Duration(a.maxAge)*time.Second {
+		a.set = false
+		a.browser.RemoveCookie(a.server, "wicket.session")
+	}
+	if !a.set {
+		// The client added the jar's cookies before the transport runs.
+		kept := request.Clone(request.Context())
+		kept.Header.Del("Cookie")
+		for _, cookie := range request.Cookies() {
+			if cookie.Name != "wicket.session" {
+				kept.AddCookie(cookie)
+			}
+		}
+		request = kept
+	}
+	a.mu.Unlock()
+
+	response, err := a.base.RoundTrip(request)
+	if err != nil {
+		return response, err
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, cookie := range response.Cookies() {
+		if cookie.Name != "wicket.session" {
+			continue
+		}
+		a.set = cookie.MaxAge > 0
+		a.at = age
+		a.maxAge = cookie.MaxAge
+	}
+	return response, nil
+}
+
+// userinfo calls the userinfo endpoint with accessToken and returns the
+// status code.
+func (f *fixture) userinfo(t *testing.T, accessToken string) int {
+	t.Helper()
+	request, err := http.NewRequest(http.MethodGet, f.TestServer.URL+integration_common.UserInfoEndpoint, nil)
+	require.NoError(t, err)
+	request.Header.Set("Authorization", "Bearer "+accessToken)
+	response, err := f.BackChannelClient.Do(request)
+	require.NoError(t, err)
+	_, _ = io.Copy(io.Discard, response.Body)
+	_ = response.Body.Close()
+	return response.StatusCode
+}
+
+// retention is the expired session retention in effect while the
+// revocation is on.
+func (f *fixture) retention() time.Duration {
+	if retention := f.Options.ServerSideSessions.ExpiredSessionRetention; retention > 0 {
+		return retention
+	}
+	return f.sessionLifetime()
+}
+
+// expiredSessionScene signs alice in on browser 0 under simulated time and
+// returns her refresh token and access token, with the session id. The
+// session cookie lives for the session lifetime and the retention.
+func expiredSessionScene(t *testing.T) (f *fixture, clock *integration_common.AdjustableClock, cookies *agingCookieTransport, former, refresh, access string) {
+	t.Helper()
+	clock = integration_common.NewAdjustableClock(time.Date(2026, 11, 26, 9, 0, 0, 0, time.UTC))
+	f = newFixture(t, setup{revoke: true, sessions: newAgingSessionStore(clock)})
+	cookies = f.ageSessionCookie(0, clock)
+	f.login(t, 0, alice)
+	former = f.sessionId(t, 0)
+	require.Equal(t, f.sessionLifetime()+f.retention(), cookies.lastMaxAge(t), "the session cookie outlives the session by the retention")
+	require.Equal(t, 2*f.sessionLifetime(), cookies.lastMaxAge(t), "the retention defaults to the session lifetime")
+	refresh = f.refreshToken(t, 0)
+	access = f.accessToken(t, 0)
+	return f, clock, cookies, former, refresh, access
+}
+
+// expireWithinRetention moves the simulated time past the expiry of the
+// session but not past the Max-Age of its cookie, and validates the
+// session once through userinfo with a sid-bearing access token.
+func expireWithinRetention(t *testing.T, f *fixture, clock *integration_common.AdjustableClock, cookies *agingCookieTransport, former, access string) {
+	t.Helper()
+	require.Equal(t, http.StatusOK, f.userinfo(t, access), "userinfo accepts the live session")
+	lifetime := f.sessionLifetime()
+	clock.Advance(lifetime + (cookies.lastMaxAge(t)-lifetime)/2)
+	require.True(t, f.sessionRecord(t, former).IsExpired(time.Now()), "the session has expired")
+
+	require.Equal(t, http.StatusUnauthorized, f.userinfo(t, access), "userinfo rejects the expired session")
+	record := f.sessionRecord(t, former)
+	require.Equal(t, alice, record.SubjectID, "the expired session record is kept after validation")
+}
+
+func TestTheSameUserSigningInWithinTheRetentionContinuesTheSession(t *testing.T) {
+	f, clock, cookies, former, refresh, access := expiredSessionScene(t)
+	expireWithinRetention(t, f, clock, cookies, former, access)
+
+	f.login(t, 0, alice)
+
+	require.Equal(t, former, f.sessionId(t, 0), "the sign-in continues the expired session")
+	require.False(t, f.sessionRecord(t, former).IsExpired(time.Now()), "the session is renewed")
+	f.redeem(t, refresh)
+}
+
+func TestAnotherUserSigningInWithinTheRetentionRevokesTheGrants(t *testing.T) {
+	f, clock, cookies, former, refresh, access := expiredSessionScene(t)
+	expireWithinRetention(t, f, clock, cookies, former, access)
+
+	f.login(t, 0, bob)
+
+	f.requireInvalidGrant(t, redeemRefresh(refresh))
+	require.NotEqual(t, former, f.sessionId(t, 0), "bob signs in on a new session")
+	require.Equal(t, bob, f.sessionRecord(t, f.sessionId(t, 0)).SubjectID)
+	requireBobSignedIn(t, f)
+}
+
+func TestSigningInAfterTheRetentionStartsANewSession(t *testing.T) {
+	f, clock, cookies, former, _, _ := expiredSessionScene(t)
+	clock.Advance(cookies.lastMaxAge(t) + time.Minute)
+
+	f.login(t, 0, alice)
+
+	require.NotEqual(t, former, f.sessionId(t, 0), "the browser dropped the cookie, so the sign-in starts a new session")
+}
+
+func TestTheSessionCookieLivesForTheSessionLifetimeWithoutTheDeclaration(t *testing.T) {
+	clock := integration_common.NewAdjustableClock(time.Date(2026, 11, 26, 9, 0, 0, 0, time.UTC))
+	f := newFixture(t, setup{})
+	f.Options.ServerSideSessions.ExpiredSessionRetention = time.Hour
+	cookies := f.ageSessionCookie(0, clock)
+
+	f.login(t, 0, alice)
+
+	require.Equal(t, f.sessionLifetime(), cookies.lastMaxAge(t))
 }

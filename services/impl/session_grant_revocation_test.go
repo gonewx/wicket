@@ -558,8 +558,10 @@ func TestUserSessionRestoreDoesNotRevoke(t *testing.T) {
 	}{
 		"the session's own subject": {subject: "alice"},
 		"an anonymous request":      {},
-		"an expired session": {
-			setup: revocationSetup{record: &sessionpkg.Record{
+		// While the revocation is on, an expired session restored for
+		// another subject is revoked, see session_restore_retention_test.go.
+		"revocation is off, an expired session": {
+			setup: revocationSetup{noRevoker: true, record: &sessionpkg.Record{
 				SessionID: formerSessionId,
 				SubjectID: "alice",
 				Expires:   clock.Now().Add(-time.Second),
@@ -648,7 +650,7 @@ func TestUserSessionSameSubjectSignInRenewsTheFormerSession(t *testing.T) {
 	require.Equal(t, before.SubjectID, after.SubjectID)
 	require.Equal(t, before.ClientIDs, after.ClientIDs)
 	cookie := f.writtenSessionCookie()
-	require.Equal(t, int((24 * time.Hour).Seconds()), cookie.MaxAge, "the session cookie is renewed")
+	require.Equal(t, int((2 * 24 * time.Hour).Seconds()), cookie.MaxAge, "the session cookie is renewed for the lifetime and the default retention")
 	require.Equal(t, formerSessionId, f.session.GetSessionId())
 	clients, err := f.session.GetClientList()
 	require.NoError(t, err)
@@ -693,7 +695,7 @@ func TestUserSessionSignInOnAnExpiredFormerSession(t *testing.T) {
 			require.Equal(t, before.SubjectID, after.SubjectID)
 			require.Equal(t, before.ClientIDs, after.ClientIDs)
 			cookie := f.writtenSessionCookie()
-			require.Equal(t, int((24 * time.Hour).Seconds()), cookie.MaxAge, "the session cookie is renewed")
+			require.Equal(t, int((2 * 24 * time.Hour).Seconds()), cookie.MaxAge, "the session cookie is renewed for the lifetime and the default retention")
 			require.Equal(t, formerSessionId, f.cookieSessionId(t, cookie))
 			require.Equal(t, formerSessionId, f.session.GetSessionId())
 			clients, err := f.session.GetClientList()
@@ -988,6 +990,8 @@ func TestUserSessionEnsureAdoptsOnlyTheOwnUnexpiredSession(t *testing.T) {
 			ClientIDs: []string{"client-a"},
 		}
 	}
+	// An expired session of an authenticated request while the revocation
+	// is on is covered by session_restore_retention_test.go.
 	cases := map[string]struct {
 		setup   revocationSetup
 		subject string
@@ -996,7 +1000,7 @@ func TestUserSessionEnsureAdoptsOnlyTheOwnUnexpiredSession(t *testing.T) {
 		"the session's own subject":          {subject: "alice", adopted: true},
 		"another subject":                    {subject: "bob"},
 		"no authenticated user":              {},
-		"an expired session":                 {setup: revocationSetup{record: expired()}, subject: "alice"},
+		"an expired session, no user":        {setup: revocationSetup{record: expired()}},
 		"revocation off, the own subject":    {setup: revocationSetup{noRevoker: true}, subject: "alice", adopted: true},
 		"revocation off, another subject":    {setup: revocationSetup{noRevoker: true}, subject: "bob"},
 		"revocation off, no user":            {setup: revocationSetup{noRevoker: true}},
