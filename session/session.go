@@ -53,6 +53,15 @@ type Store interface {
 	// deduplicating within the store lock. A missing session is a no-op. It
 	// does not judge expiry: callers judge it before writing.
 	AddClientID(ctx context.Context, sessionID, clientID string) error
+	// RenewSession atomically sets the session record's Renewed and Expires,
+	// within the store lock or transaction, and leaves every other field
+	// (SubjectID, DisplayName, Created, ClientIDs and the subject index) as
+	// currently stored, so a client id appended concurrently by AddClientID is
+	// not lost. It returns a copy of the renewed record, sharing no backing
+	// array with the store. It does not judge expiry: an expired record is
+	// renewed too. A missing session returns (nil, ErrSessionNotFound) and no
+	// record is created.
+	RenewSession(ctx context.Context, sessionID string, renewed, expires time.Time) (*Record, error)
 	// DeleteExpired removes sessions whose Expires is set and precedes cutoff,
 	// returning how many were removed. It reclaims space only; expiry judgement
 	// remains on the core side.

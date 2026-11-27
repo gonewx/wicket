@@ -705,22 +705,22 @@ func TestUserSessionSignInOnAnExpiredFormerSession(t *testing.T) {
 	}
 }
 
-// updateCountingSessionStore counts the session record updates.
-type updateCountingSessionStore struct {
+// renewCountingSessionStore counts the session record renewals.
+type renewCountingSessionStore struct {
 	sessionpkg.Store
-	updates int
+	renewals int
 }
 
-func (s *updateCountingSessionStore) UpdateSession(ctx context.Context, rec *sessionpkg.Record) error {
-	s.updates++
-	return s.Store.UpdateSession(ctx, rec)
+func (s *renewCountingSessionStore) RenewSession(ctx context.Context, sessionID string, renewed, expires time.Time) (*sessionpkg.Record, error) {
+	s.renewals++
+	return s.Store.RenewSession(ctx, sessionID, renewed, expires)
 }
 
 func TestUserSessionSameSubjectSignInTwiceInARequestContinuesTheSessionOnce(t *testing.T) {
 	t.Parallel()
 	f := newRevocationFixture(t, revocationSetup{})
-	updates := &updateCountingSessionStore{Store: f.sessions.Store}
-	f.sessions.Store = updates
+	renewals := &renewCountingSessionStore{Store: f.sessions.Store}
+	f.sessions.Store = renewals
 	f.clock.now = f.clock.now.Add(30 * time.Minute)
 
 	first, err := f.session.CreateSessionId(context.Background(), principalWithSubject("alice"), nil)
@@ -731,7 +731,7 @@ func TestUserSessionSameSubjectSignInTwiceInARequestContinuesTheSessionOnce(t *t
 	require.Equal(t, formerSessionId, first, "the first sign-in continues the former session")
 	require.Equal(t, formerSessionId, second, "the second sign-in reuses it")
 	require.Equal(t, 1, f.sessions.reads, "the former session is read once")
-	require.Equal(t, 1, updates.updates, "the former session is renewed once")
+	require.Equal(t, 1, renewals.renewals, "the former session is renewed once")
 	written := 0
 	for _, c := range (&http.Response{Header: f.recorder.Header()}).Cookies() {
 		if c.Name == "wicket.session" {
@@ -766,11 +766,11 @@ func TestUserSessionSignInWithoutRevocationNeverContinuesTheSession(t *testing.T
 	}
 }
 
-// failingUpdateSessionStore fails to update session records.
-type failingUpdateSessionStore struct{ sessionpkg.Store }
+// failingRenewSessionStore fails to renew session records.
+type failingRenewSessionStore struct{ sessionpkg.Store }
 
-func (failingUpdateSessionStore) UpdateSession(context.Context, *sessionpkg.Record) error {
-	return errors.New("session store read-only")
+func (failingRenewSessionStore) RenewSession(context.Context, string, time.Time, time.Time) (*sessionpkg.Record, error) {
+	return nil, errors.New("session store read-only")
 }
 
 func TestUserSessionSignInFailsWhenTheSessionCannotBeRenewed(t *testing.T) {
@@ -779,7 +779,7 @@ func TestUserSessionSignInFailsWhenTheSessionCannotBeRenewed(t *testing.T) {
 	f.session.user = principalWithSubject("alice")
 	require.Equal(t, formerSessionId, f.session.GetSessionId(), "the session is restored first")
 	f.session.user = nil
-	f.sessions.Store = failingUpdateSessionStore{Store: f.sessions.Store}
+	f.sessions.Store = failingRenewSessionStore{Store: f.sessions.Store}
 
 	created, err := f.session.CreateSessionId(context.Background(), principalWithSubject("alice"), nil)
 	require.ErrorContains(t, err, "session store read-only")
@@ -804,7 +804,7 @@ func TestUserSessionSignInFailsWhenTheSessionCannotBeRenewed(t *testing.T) {
 		Expires:   f.clock.now.Add(time.Hour),
 	}
 	g := newRevocationFixture(t, revocationSetup{noRecord: true})
-	g.sessions.Store = failingUpdateSessionStore{Store: sharingSessionStore{record: shared}}
+	g.sessions.Store = failingRenewSessionStore{Store: sharingSessionStore{record: shared}}
 	g.clock.now = g.clock.now.Add(30 * time.Minute)
 	_, err = g.session.CreateSessionId(context.Background(), principalWithSubject("alice"), nil)
 	require.ErrorContains(t, err, "session store read-only")
@@ -816,7 +816,7 @@ func TestUserSessionSignInFailsWhenTheExpiredSessionCannotBeRenewed(t *testing.T
 	t.Parallel()
 	f := newRevocationFixture(t, revocationSetup{})
 	f.clock.now = f.clock.now.Add(2 * time.Hour)
-	f.sessions.Store = failingUpdateSessionStore{Store: f.sessions.Store}
+	f.sessions.Store = failingRenewSessionStore{Store: f.sessions.Store}
 
 	created, err := f.session.CreateSessionId(context.Background(), principalWithSubject("alice"), nil)
 	require.ErrorContains(t, err, "session store read-only")

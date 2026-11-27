@@ -289,7 +289,7 @@ func TestUserSessionAdoptsTheOwnExpiredSessionOnlyWithinTheRetention(t *testing.
 	}
 }
 
-// errSessionStoreReadOnly is the failure sessionNamingUpdateStore reports.
+// errSessionStoreReadOnly is the failure sessionNamingRenewStore reports.
 var errSessionStoreReadOnly = errors.New("session store read-only")
 
 // sessionNamingError is a store error whose text repeats the session id.
@@ -301,12 +301,12 @@ func (e *sessionNamingError) Error() string {
 
 func (e *sessionNamingError) Unwrap() error { return errSessionStoreReadOnly }
 
-// sessionNamingUpdateStore fails to update session records with an error
+// sessionNamingRenewStore fails to renew session records with an error
 // that names the session.
-type sessionNamingUpdateStore struct{ sessionpkg.Store }
+type sessionNamingRenewStore struct{ sessionpkg.Store }
 
-func (sessionNamingUpdateStore) UpdateSession(_ context.Context, rec *sessionpkg.Record) error {
-	return &sessionNamingError{sessionId: rec.SessionID}
+func (sessionNamingRenewStore) RenewSession(_ context.Context, sessionID string, _, _ time.Time) (*sessionpkg.Record, error) {
+	return nil, &sessionNamingError{sessionId: sessionID}
 }
 
 func TestUserSessionKeepsTheCookieWhenTheOwnExpiredSessionCannotBeRenewed(t *testing.T) {
@@ -318,7 +318,7 @@ func TestUserSessionKeepsTheCookieWhenTheOwnExpiredSessionCannotBeRenewed(t *tes
 			f.expireFormerSession(t)
 			before, err := f.memory.GetSession(context.Background(), formerSessionId)
 			require.NoError(t, err)
-			f.sessions.Store = sessionNamingUpdateStore{Store: f.sessions.Store}
+			f.sessions.Store = sessionNamingRenewStore{Store: f.sessions.Store}
 			f.session.user = principalWithSubject("alice")
 
 			adopted, err := f.adoptExpiredSession(ensure)
@@ -500,6 +500,103 @@ func TestUserSessionExpiredSessionWithoutRevocationIsDroppedAsBefore(t *testing.
 			record, err := f.memory.GetSession(context.Background(), formerSessionId)
 			require.NoError(t, err)
 			require.Equal(t, before, record, "the expired session is not renewed")
+		})
+	}
+}
+
+// interleavingRenewStore runs before, against the backing memory store, when
+// a renewal reaches it, after the core read the record and before the store
+// renews it: a request racing with the renewal of the same session.
+type interleavingRenewStore struct {
+	sessionpkg.Store
+	before func(ctx context.Context, sessionID string)
+}
+
+func (s interleavingRenewStore) RenewSession(ctx context.Context, sessionID string, renewed, expires time.Time) (*sessionpkg.Record, error) {
+	s.before(ctx, sessionID)
+	return s.Store.RenewSession(ctx, sessionID, renewed, expires)
+}
+
+// renewalPaths names the ways a request continues its own session: signing
+// in again on the live or the expired session, and adopting the expired
+// session within the retention through restore or EnsureSessionIdCookie.
+var renewalPaths = []string{"sign-in", "sign-in on the expired session", "restore", "EnsureSessionIdCookie"}
+
+// continueOwnSession continues the fixture's former session for alice along
+// path and returns the session id the user session then holds.
+func (f *revocationFixture) continueOwnSession(t *testing.T, path string) string {
+	t.Helper()
+	switch path {
+	case "sign-in":
+		f.clock.now = f.clock.now.Add(30 * time.Minute)
+	default:
+		f.expireFormerSession(t)
+	}
+	switch path {
+	case "sign-in", "sign-in on the expired session":
+		created, err := f.session.CreateSessionId(context.Background(), principalWithSubject("alice"), nil)
+		require.NoError(t, err)
+		return created
+	default:
+		f.session.user = principalWithSubject("alice")
+		adopted, err := f.adoptExpiredSession(path == "EnsureSessionIdCookie")
+		require.NoError(t, err)
+		return adopted
+	}
+}
+
+// A client recorded on the session after the core read it and before the
+// renewal is kept by the renewal and taken over by the request, so signing
+// out notifies its relying party (DW-603).
+func TestUserSessionRenewalKeepsAClientAddedConcurrently(t *testing.T) {
+	t.Parallel()
+	for _, path := range renewalPaths {
+		t.Run(path, func(t *testing.T) {
+			t.Parallel()
+			f := newRevocationFixture(t, revocationSetup{})
+			f.sessions.Store = interleavingRenewStore{Store: f.sessions.Store, before: func(ctx context.Context, sessionID string) {
+				require.NoError(t, f.memory.AddClientID(ctx, sessionID, "client-late"))
+			}}
+
+			require.Equal(t, formerSessionId, f.continueOwnSession(t, path), "the session is continued")
+
+			clients, err := f.session.GetClientList()
+			require.NoError(t, err)
+			require.Equal(t, []string{"client-a", "client-late"}, clients, "the concurrently added client is taken over")
+			record, err := f.memory.GetSession(context.Background(), formerSessionId)
+			require.NoError(t, err)
+			require.Equal(t, []string{"client-a", "client-late"}, record.ClientIDs, "the renewal keeps the concurrently added client")
+			require.Equal(t, f.clock.now, record.Renewed, "the record is renewed")
+			require.Equal(t, f.clock.now.Add(sessionLifetime), record.Expires)
+			require.Empty(t, f.stores.calls)
+		})
+	}
+}
+
+// A record removed after the core read it and before the renewal is not
+// recreated: the session is continued with the clients read, as before.
+func TestUserSessionRenewalOfARecordRemovedConcurrently(t *testing.T) {
+	t.Parallel()
+	for _, path := range renewalPaths {
+		t.Run(path, func(t *testing.T) {
+			t.Parallel()
+			f := newRevocationFixture(t, revocationSetup{})
+			f.sessions.Store = interleavingRenewStore{Store: f.sessions.Store, before: func(ctx context.Context, sessionID string) {
+				require.NoError(t, f.memory.DeleteSession(ctx, sessionID))
+			}}
+
+			require.Equal(t, formerSessionId, f.continueOwnSession(t, path), "the session id is kept")
+
+			clients, err := f.session.GetClientList()
+			require.NoError(t, err)
+			require.Equal(t, []string{"client-a"}, clients, "the clients read are taken over")
+			_, err = f.memory.GetSession(context.Background(), formerSessionId)
+			require.ErrorIs(t, err, sessionpkg.ErrSessionNotFound, "the renewal creates no record")
+			cookie := f.writtenSessionCookie()
+			require.NotNil(t, cookie, "the session cookie is written again")
+			require.Equal(t, formerSessionId, f.cookieSessionId(t, cookie))
+			require.NotContains(t, f.logs.String(), "level=WARN")
+			require.Empty(t, f.stores.calls)
 		})
 	}
 }

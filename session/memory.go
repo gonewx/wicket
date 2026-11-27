@@ -103,6 +103,23 @@ func (s *MemoryStore) AddClientID(ctx context.Context, sessionID, clientID strin
 	return nil
 }
 
+// RenewSession sets the stored record's Renewed and Expires under the write
+// lock, leaving its other fields as stored, and returns a copy of the renewed
+// record. It does not judge expiry. A missing session returns
+// (nil, ErrSessionNotFound) and creates nothing.
+func (s *MemoryStore) RenewSession(ctx context.Context, sessionID string, renewed, expires time.Time) (*Record, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	rec, ok := s.sessions[sessionID]
+	if !ok {
+		return nil, ErrSessionNotFound
+	}
+	rec.Renewed = renewed
+	rec.Expires = expires
+	return copyRecord(rec), nil
+}
+
 func (s *MemoryStore) DeleteSession(ctx context.Context, sessionID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

@@ -17,7 +17,8 @@ import (
 // fakeSessionStore is a minimal in-memory adapter written alongside the suite
 // as an independent reference. It implements the port contract without
 // sharing code with the production store: misses return ErrSessionNotFound,
-// CreateSession is insert-only, missing writes are no-ops, DeleteExpired
+// CreateSession is insert-only, missing writes are no-ops (RenewSession
+// returns ErrSessionNotFound instead), DeleteExpired
 // reclaims strictly before the cutoff, and reads return expired records as
 // stored: the fake neither judges expiry nor reclaims on read.
 type fakeSessionStore struct {
@@ -137,6 +138,20 @@ func (s *fakeSessionStore) AddClientID(_ context.Context, sessionID, clientID st
 	}
 	rec.AddClientID(clientID)
 	return nil
+}
+
+func (s *fakeSessionStore) RenewSession(_ context.Context, sessionID string, renewed, expires time.Time) (*session.Record, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rec, ok := s.sessions[sessionID]
+	if !ok {
+		return nil, session.ErrSessionNotFound
+	}
+	rec.Renewed = renewed
+	rec.Expires = expires
+	cp := *rec
+	cp.ClientIDs = append([]string(nil), rec.ClientIDs...)
+	return &cp, nil
 }
 
 func (s *fakeSessionStore) DeleteExpired(_ context.Context, cutoff time.Time) (int, error) {

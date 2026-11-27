@@ -653,22 +653,30 @@ func (s *UserSession) renewSession(ctx context.Context, sessionID string, rec *s
 }
 
 // continueSession renews the record rec of the session sessionID at now
-// (Renewed and Expires move forward by one session lifetime, nothing else
-// changes), then adopts the session with the record's clients and writes the
-// session cookie again. A failure to renew the record changes nothing and is
+// through session.Store.RenewSession (Renewed and Expires move forward by one
+// session lifetime, nothing else changes), then adopts the session with the
+// clients of the renewed record and writes the session cookie again. The
+// renewal is atomic in the store and returns the record as stored, so a client
+// id appended concurrently by AddClientID after rec was read is kept and
+// adopted. When the record has disappeared since it was read (the store
+// reports ErrSessionNotFound) the session is adopted as before, with the
+// clients of rec, and no record is created; the next request restoring the
+// session clears the cookie. Any other failure to renew changes nothing and is
 // returned as the store reported it.
 func (s *UserSession) continueSession(ctx context.Context, sessionID string, rec *sessionpkg.Record, now time.Time) error {
-	// The renewal is made on a copy: a store may hand out its own record,
-	// which must stay as it was when the update fails.
-	renewed := *rec
-	renewed.ClientIDs = append([]string(nil), rec.ClientIDs...)
-	renewed.Renewed = now
-	renewed.Expires = now.Add(s.lifetime)
-	if err := s.store.UpdateSession(ctx, &renewed); err != nil {
+	clients := rec.ClientIDs
+	renewed, err := s.store.RenewSession(ctx, sessionID, now, now.Add(s.lifetime))
+	switch {
+	case err == nil:
+		if renewed != nil {
+			clients = renewed.ClientIDs
+		}
+	case errors.Is(err, sessionpkg.ErrSessionNotFound):
+	default:
 		return err
 	}
 	s.session = sessionID
-	s.clients = append([]string(nil), renewed.ClientIDs...)
+	s.clients = append([]string(nil), clients...)
 	s.writeSessionCookie(s.session)
 	return nil
 }
@@ -724,7 +732,9 @@ func (s *UserSession) GetUser() *claims.ClaimsPrincipal {
 // they renewed and adopted because its record expired within the expired
 // session retention while the revocation is on (see retainExpiredSession),
 // or one CreateSessionId just created or renewed. The store does not judge
-// expiry.
+// expiry. A renewal (session.Store.RenewSession) changes only the record's
+// times, so a client id recorded here concurrently with a renewal of the same
+// session is not lost.
 func (s *UserSession) AddClientId(ctx context.Context, clientId string) error {
 	s.restore()
 	if !utils.Contains(s.clients, clientId) {

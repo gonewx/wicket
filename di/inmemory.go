@@ -410,6 +410,10 @@ func (s *lazySessionStore) AddClientID(ctx context.Context, sessionID, clientID 
 	return s.store().AddClientID(ctx, sessionID, clientID)
 }
 
+func (s *lazySessionStore) RenewSession(ctx context.Context, sessionID string, renewed, expires time.Time) (*sessionpkg.Record, error) {
+	return s.store().RenewSession(ctx, sessionID, renewed, expires)
+}
+
 func (s *lazySessionStore) DeleteExpired(ctx context.Context, cutoff time.Time) (int, error) {
 	return s.store().DeleteExpired(ctx, cutoff)
 }

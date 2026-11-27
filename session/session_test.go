@@ -432,6 +432,9 @@ func (failingStore) DeleteSessionsBySubjectID(context.Context, string) (int, err
 func (failingStore) AddClientID(context.Context, string, string) error {
 	return fmt.Errorf("store unavailable")
 }
+func (failingStore) RenewSession(context.Context, string, time.Time, time.Time) (*Record, error) {
+	return nil, fmt.Errorf("store unavailable")
+}
 func (failingStore) DeleteExpired(context.Context, time.Time) (int, error) {
 	return 0, fmt.Errorf("store unavailable")
 }

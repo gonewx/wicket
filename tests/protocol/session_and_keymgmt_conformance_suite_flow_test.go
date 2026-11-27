@@ -69,11 +69,11 @@ func (c keymgmtCredentialCarrier) ConformsTo() string { return c.version }
 func TestSessionAndKeymgmtConformanceSuiteVersionAndCredentialE2E(t *testing.T) {
 	t.Parallel()
 
-	if sessiontest.SuiteVersion != "5.0.0" {
-		t.Fatalf("sessiontest.SuiteVersion = %q, want %q", sessiontest.SuiteVersion, "5.0.0")
+	if sessiontest.SuiteVersion != "6.0.0" {
+		t.Fatalf("sessiontest.SuiteVersion = %q, want %q", sessiontest.SuiteVersion, "6.0.0")
 	}
-	if keymgmttest.SuiteVersion != "5.0.0" {
-		t.Fatalf("keymgmttest.SuiteVersion = %q, want %q", keymgmttest.SuiteVersion, "5.0.0")
+	if keymgmttest.SuiteVersion != "6.0.0" {
+		t.Fatalf("keymgmttest.SuiteVersion = %q, want %q", keymgmttest.SuiteVersion, "6.0.0")
 	}
 	if sessiontest.SuiteVersion != keymgmttest.SuiteVersion {
 		t.Fatalf("suite versions diverge: sessiontest %q vs keymgmttest %q", sessiontest.SuiteVersion, keymgmttest.SuiteVersion)
@@ -190,6 +190,17 @@ func (s *ghostReadStore) DeleteSessionsBySubjectID(_ context.Context, _ string) 
 
 func (s *ghostReadStore) AddClientID(_ context.Context, _, _ string) error {
 	return nil
+}
+
+func (s *ghostReadStore) RenewSession(_ context.Context, sessionID string, renewed, expires time.Time) (*session.Record, error) {
+	rec, ok := s.sessions[sessionID]
+	if !ok {
+		return nil, session.ErrSessionNotFound
+	}
+	rec.Renewed = renewed
+	rec.Expires = expires
+	cp := *rec
+	return &cp, nil
 }
 
 func (s *ghostReadStore) DeleteExpired(_ context.Context, _ time.Time) (int, error) {
