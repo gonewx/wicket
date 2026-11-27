@@ -17,6 +17,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1269,7 +1270,46 @@ func newColdFailingVerifier(t *testing.T, env *testEnv) (Verifier, *countingJWKS
 	jwks := newCountingJWKS(t, publicSetFor(t, env.privKey, env.kid))
 	jwks.setFailing(true)
 	v := env.newVerifier(t, ProviderConfig{JWKSURI: jwks.srv.URL})
-	return v, jwks, jwks.settle(t)
+	return v, jwks, settleAfterRegistration(t, jwks.requests, jwks.settle)
+}
+
+// coldStartWaitTimeout bounds the condition waits of the cold-start tests that
+// do not run while a fetch is held. Each wait returns as soon as its condition
+// holds, so the bound only matters on failure; it is at least
+// forcedRefreshTimeout (and 10s) so that scheduling delay on a loaded machine
+// is not mistaken for a verifier fault.
+const coldStartWaitTimeout = 2 * forcedRefreshTimeout
+
+// coldStartHoldBudget bounds the total wait between claiming a held cold-start
+// fetch and releasing it. It stays below forcedRefreshTimeout, past which
+// runColdFetch abandons the held fetch itself, and it also bounds a starter's
+// "prompt return" after its context ends, so that check still tells a starter
+// that did not wait for the held fetch from one that waited until the fetch
+// timed out.
+const coldStartHoldBudget = forcedRefreshTimeout - 2*time.Second
+
+// waitForCount polls requests until it reports at least want or deadline
+// passes, and returns the last count it saw.
+func waitForCount(requests func() int, want int, deadline time.Time) int {
+	for {
+		got := requests()
+		if got >= want || !time.Now().Before(deadline) {
+			return got
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// settleAfterRegistration waits until the fetch that registration defers to
+// the background has reached the endpoint (requests reports at least 1), then
+// returns the count settled by settle. Settling alone can return before that
+// late fetch arrives, leaving it to be miscounted as a later fetch.
+func settleAfterRegistration(t *testing.T, requests func() int, settle func(*testing.T) int) int {
+	t.Helper()
+	if got := waitForCount(requests, 1, time.Now().Add(coldStartWaitTimeout)); got < 1 {
+		t.Fatalf("registration JWKS fetch did not arrive within %v (requests = %d)", coldStartWaitTimeout, got)
+	}
+	return settle(t)
 }
 
 func TestVerifyColdStartFailureIsRateLimited(t *testing.T) {
@@ -1420,16 +1460,80 @@ func (g *gatedJWKS) settle(t *testing.T) int {
 	return 0
 }
 
-// waitRequests polls until the request count reaches want or 2s elapse.
-func (g *gatedJWKS) waitRequests(t *testing.T, want int) {
+// waitRequests returns as soon as the request count reaches want, failing if
+// deadline passes first or the count exceeds want. Callers waiting on a held
+// fetch pass a deadline within coldStartHoldBudget.
+func (g *gatedJWKS) waitRequests(t *testing.T, want int, deadline time.Time) {
 	t.Helper()
-	deadline := time.Now().Add(2 * time.Second)
-	for g.requests() < want && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
-	}
-	if got := g.requests(); got != want {
+	if got := waitForCount(g.requests, want, deadline); got != want {
 		t.Fatalf("JWKS requests = %d, want %d", got, want)
 	}
+}
+
+// startCancellableVerify runs Verify in a goroutine with a context the caller
+// ends via the returned cancel, so a test can end it only once the cold-start
+// fetch it claims is held at the endpoint.
+func startCancellableVerify(v Verifier, token string) (<-chan error, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(context.Background())
+	res := make(chan error, 1)
+	go func() {
+		_, err := v.Verify(ctx, token)
+		res <- err
+	}()
+	return res, cancel
+}
+
+// cancelStarterAndWait cancels a starter whose cold-start fetch is held and
+// waits, until deadline, for its Verify to return. It checks the starter
+// returned ErrKeyNotFound wrapping context.Canceled without waiting for the
+// held fetch.
+func cancelStarterAndWait(t *testing.T, res <-chan error, cancel context.CancelFunc, deadline time.Time) {
+	t.Helper()
+	cancelled := time.Now()
+	cancel()
+	select {
+	case err := <-res:
+		if !errors.Is(err, ErrKeyNotFound) {
+			t.Fatalf("Verify with cancelled caller: expected ErrKeyNotFound, got: %v", err)
+		}
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("error = %v, want errors.Is(err, context.Canceled)", err)
+		}
+	case <-time.After(time.Until(deadline)):
+		t.Fatalf("Verify did not return within %v of its context ending, want prompt return (forcedRefreshTimeout %v)", time.Since(cancelled), forcedRefreshTimeout)
+	}
+}
+
+// joinSignalCtx reports when a caller has joined an in-flight cold-start
+// fetch, so joined closes on the first Done after an Err. The signal relies on
+// the current call order: Lookup (jwx v3 / httprc v3) calls only Done on a live
+// context, then loadKeySet makes its single Err check, then the select waiting
+// on the in-flight fetch calls Done. If that Err call is removed, waits on
+// joined time out. But an extra Err call earlier (in verify, resolveKeySet, or
+// a Lookup that starts calling Err before Done) would make joined fire before
+// the caller joins the fetch and silently weaken the test, so any change to how
+// loadKeySet and its callers use ctx must revisit this signal.
+type joinSignalCtx struct {
+	context.Context
+	errSeen atomic.Bool
+	joined  chan struct{}
+	once    sync.Once
+}
+
+func newJoinSignalCtx(parent context.Context) *joinSignalCtx {
+	return &joinSignalCtx{Context: parent, joined: make(chan struct{})}
+}
+
+func (c *joinSignalCtx) Err() error {
+	c.errSeen.Store(true)
+	return c.Context.Err()
+}
+
+func (c *joinSignalCtx) Done() <-chan struct{} {
+	if c.errSeen.Load() {
+		c.once.Do(func() { close(c.joined) })
+	}
+	return c.Context.Done()
 }
 
 func TestVerifyColdStartFetchSurvivesCallerCancel(t *testing.T) {
@@ -1438,24 +1542,18 @@ func TestVerifyColdStartFetchSurvivesCallerCancel(t *testing.T) {
 	env := newTestEnv(t)
 	jwks := newGatedJWKS(t, publicSetFor(t, env.privKey, env.kid))
 	v := env.newVerifier(t, ProviderConfig{JWKSURI: jwks.srv.URL})
-	base := jwks.settle(t) // the failed fetch deferred by registration
+	// The failed fetch deferred by registration.
+	base := settleAfterRegistration(t, jwks.requests, jwks.settle)
 	jwks.open()
 
+	// The caller's context ends only once its cold-start fetch is held at the
+	// endpoint; it must then return promptly, without waiting for the fetch.
 	token := env.signToken(t, nil)
-	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	holdDeadline := time.Now().Add(coldStartHoldBudget)
+	res, cancel := startCancellableVerify(v, token)
 	defer cancel()
-	started := time.Now()
-	_, err := v.Verify(ctx, token)
-	if !errors.Is(err, ErrKeyNotFound) {
-		t.Fatalf("Verify with cancelled caller: expected ErrKeyNotFound, got: %v", err)
-	}
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Errorf("error = %v, want errors.Is(err, context.DeadlineExceeded)", err)
-	}
-	if elapsed := time.Since(started); elapsed > 2*time.Second {
-		t.Fatalf("Verify returned %v after its context ended, want prompt return", elapsed)
-	}
-	jwks.waitRequests(t, base+1)
+	jwks.waitRequests(t, base+1, holdDeadline)
+	cancelStarterAndWait(t, res, cancel, holdDeadline)
 
 	// The fetch outlives the cancelled caller and populates the cache, so the
 	// next Verify succeeds without fetching again.
@@ -1482,25 +1580,37 @@ func TestVerifyColdStartCancelledStarterDoesNotFailLiveWaiter(t *testing.T) {
 	env := newTestEnv(t)
 	jwks := newGatedJWKS(t, publicSetFor(t, env.privKey, env.kid))
 	v := env.newVerifier(t, ProviderConfig{JWKSURI: jwks.srv.URL})
-	base := jwks.settle(t) // the failed fetch deferred by registration
+	// The failed fetch deferred by registration.
+	base := settleAfterRegistration(t, jwks.requests, jwks.settle)
 	jwks.open()
 	token := env.signToken(t, nil)
 
-	// The starter's context expires while its cold-start fetch is held.
-	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	// The starter's context ends while its cold-start fetch is held.
+	holdDeadline := time.Now().Add(coldStartHoldBudget)
+	res, cancel := startCancellableVerify(v, token)
 	defer cancel()
-	if _, err := v.Verify(ctx, token); !errors.Is(err, ErrKeyNotFound) {
-		t.Fatalf("starter Verify: expected ErrKeyNotFound, got: %v", err)
-	}
-	jwks.waitRequests(t, base+1)
+	jwks.waitRequests(t, base+1, holdDeadline)
+	cancelStarterAndWait(t, res, cancel, holdDeadline)
 
-	// A live caller arrives while the fetch is still held, then it completes.
+	// A live caller joins the fetch while it is still held, then it completes.
+	waiterCtx := newJoinSignalCtx(context.Background())
 	done := make(chan error, 1)
 	go func() {
-		_, err := v.Verify(context.Background(), token)
+		_, err := v.Verify(waiterCtx, token)
 		done <- err
 	}()
-	time.Sleep(100 * time.Millisecond)
+	select {
+	case <-waiterCtx.joined:
+	case err := <-done:
+		t.Fatalf("live waiter returned before the held fetch was released: %v", err)
+	case <-time.After(time.Until(holdDeadline)):
+		t.Fatal("live waiter did not join the in-flight cold-start fetch")
+	}
+	select {
+	case err := <-done:
+		t.Fatalf("live waiter returned before the held fetch was released: %v", err)
+	default:
+	}
 	jwks.release()
 
 	select {
@@ -1511,7 +1621,7 @@ func TestVerifyColdStartCancelledStarterDoesNotFailLiveWaiter(t *testing.T) {
 			}
 			t.Fatalf("live waiter Verify: %v", err)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(coldStartWaitTimeout):
 		t.Fatal("live waiter Verify did not return")
 	}
 	if got := jwks.settle(t) - base; got != 1 {
