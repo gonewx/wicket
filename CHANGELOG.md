@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- While grants are revoked on session subject change, an authenticated request whose session cookie names its own subject's expired session record within the expired session retention (now before `Expires` + `ExpiredSessionRetention`, or + `SessionLifetime` when the retention is not set) now renews and adopts that session, as signing in again does: `Renewed` becomes now, `Expires` now + `SessionLifetime`, nothing else changes, the session cookie is written again (`Max-Age` = `SessionLifetime` + retention), and the request's session id and client list are the session's id and recorded clients. Authorization within the retention thus binds the grants it issues to the session (`sid`), so another subject signing in later revokes them (DW-597), and end session notifies the session's relying parties (DW-598). The session therefore slides with authenticated use. Past the retention the session is still not adopted and the cookie is kept, as before. A failure to renew adopts nothing, keeps the cookie and logs a warning with the error type only; restore lets the request go on without a session, `EnsureSessionIdCookie` returns the wrapped error. This applies to `UserSession` restore and `EnsureSessionIdCookie` alike. A `sid`-bound access token is rejected at userinfo and introspection between the record's expiry and the next authenticated browser request, and accepted again once that request renews the session. Within the retention the own subject's request no longer logs the `reason=expired` warning; a failed renewal logs a new `cannot renew the expired session` warning instead, and `EnsureSessionIdCookie` can now return an error on that failure (its text names only the store error's type, and it unwraps to that error).
+- While grants are revoked on session subject change, `EnsureSessionIdCookie` on a request without an authenticated user now does as restore does: it reads nothing from the session store, keeps the session cookie and returns nil (a cookie that cannot be unprotected is still cleared). Previously it cleared the cookie, cutting the retention short (DW-599).
+- With the revocation off, session restore, `EnsureSessionIdCookie` and the session cookie are unchanged. `SuiteVersion` stays `5.0.0`; no public API or option is added.
+
 ## [0.14.0] - 2026-11-26
 
 ### Added

@@ -6,6 +6,7 @@ package impl
 import (
 	"bytes"
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -20,8 +21,9 @@ import (
 
 // While the grants of a browser session are revoked when another subject
 // signs in on it, the session cookie outlives the session record by the
-// expired session retention, and a restored session whose record expired
-// keeps the cookie for its own subject and is revoked for another one. With
+// expired session retention, and a restored session whose record expired is
+// renewed and adopted for its own subject within the retention, kept but not
+// adopted for its own subject past it, and revoked for another subject. With
 // the revocation off nothing changes, see session_restore_test.go.
 
 // sessionLifetime is the session lifetime newSessionUserSession configures.
@@ -36,6 +38,37 @@ func (f *revocationFixture) expireFormerSession(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, record.IsExpired(f.clock.now), "the former session has expired")
 }
+
+// expireFormerSessionBy moves the fixture's clock to past after the expiry
+// of the seeded session record.
+func (f *revocationFixture) expireFormerSessionBy(t *testing.T, past time.Duration) {
+	t.Helper()
+	record, err := f.memory.GetSession(context.Background(), formerSessionId)
+	require.NoError(t, err)
+	f.clock.now = record.Expires.Add(past)
+	require.True(t, record.IsExpired(f.clock.now), "the former session has expired")
+}
+
+// adoptExpiredSession has the fixture's user session restore its session,
+// through restore or through EnsureSessionIdCookie, and returns the session
+// id it then holds and the error EnsureSessionIdCookie returned.
+func (f *revocationFixture) adoptExpiredSession(ensure bool) (string, error) {
+	if ensure {
+		err := f.session.EnsureSessionIdCookie(context.Background())
+		return f.session.session, err
+	}
+	return f.session.GetSessionId(), nil
+}
+
+// requireNoWarning asserts that nothing was logged as a warning.
+func (f *revocationFixture) requireNoWarning(t *testing.T) {
+	t.Helper()
+	require.NotContains(t, f.logs.String(), "level=WARN")
+}
+
+// adoptionPaths names the two ways a request adopts the session of its
+// session cookie.
+var adoptionPaths = map[string]bool{"restore": false, "EnsureSessionIdCookie": true}
 
 // sessionCookieWritten reports whether the response sets the session cookie
 // at all.
@@ -146,28 +179,208 @@ func TestUserSessionCookieMaxAgeReadsTheConfiguredRetention(t *testing.T) {
 	require.Equal(t, 5*60*60, cookie.MaxAge, "the cookie lives for the 2h lifetime and the 3h retention")
 }
 
-func TestUserSessionRestoreKeepsTheCookieOfTheOwnExpiredSession(t *testing.T) {
+func TestUserSessionAdoptsTheOwnExpiredSessionWithinTheRetention(t *testing.T) {
 	t.Parallel()
-	f := newRevocationFixture(t, revocationSetup{})
-	f.expireFormerSession(t)
-	f.session.user = principalWithSubject("alice")
+	for name, ensure := range adoptionPaths {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newRevocationFixture(t, revocationSetup{})
+			f.expireFormerSession(t)
+			before, err := f.memory.GetSession(context.Background(), formerSessionId)
+			require.NoError(t, err)
+			f.session.user = principalWithSubject("alice")
 
-	require.Empty(t, f.session.GetSessionId())
-	clients, err := f.session.GetClientList()
-	require.NoError(t, err)
-	require.Empty(t, clients, "the expired session's clients are not taken over")
-	require.NoError(t, f.session.AddClientId(context.Background(), "client-b"))
+			adopted, err := f.adoptExpiredSession(ensure)
+			require.NoError(t, err)
 
-	require.Empty(t, f.stores.calls, "the own expired session is not revoked")
-	require.False(t, f.sessionCookieWritten(), "the session cookie is kept")
-	f.requireExpiredSessionWarning(t)
-	f.requireFormerSessionKept(t)
-	record, err := f.memory.GetSession(context.Background(), formerSessionId)
-	require.NoError(t, err)
-	require.Equal(t, []string{"client-a"}, record.ClientIDs, "no client is recorded for the expired session")
+			require.Equal(t, formerSessionId, adopted, "the own expired session is adopted")
+			require.Equal(t, formerSessionId, f.session.GetSessionId())
+			clients, err := f.session.GetClientList()
+			require.NoError(t, err)
+			require.Equal(t, []string{"client-a"}, clients, "the session's recorded clients are taken over")
+			require.Equal(t, 1, f.sessions.reads, "the session is read once")
+			require.Empty(t, f.stores.calls, "the own expired session is not revoked")
+			f.requireNoWarning(t)
 
-	// The kept cookie lets the subject continue the session when signing in.
-	f.signInOn(t, "alice", true)
+			record, err := f.memory.GetSession(context.Background(), formerSessionId)
+			require.NoError(t, err)
+			require.Equal(t, f.clock.now, record.Renewed, "the record is renewed")
+			require.Equal(t, f.clock.now.Add(sessionLifetime), record.Expires, "the record expires one session lifetime from now")
+			require.Equal(t, before.Created, record.Created, "nothing else changes")
+			require.Equal(t, before.SubjectID, record.SubjectID)
+			require.Equal(t, before.ClientIDs, record.ClientIDs)
+
+			cookie := f.writtenSessionCookie()
+			require.NotNil(t, cookie, "the session cookie is written again")
+			require.Equal(t, int((2 * sessionLifetime).Seconds()), cookie.MaxAge)
+			require.Equal(t, formerSessionId, f.cookieSessionId(t, cookie))
+
+			// The adopted session records new clients, and signing in again
+			// continues it.
+			require.NoError(t, f.session.AddClientId(context.Background(), "client-b"))
+			record, err = f.memory.GetSession(context.Background(), formerSessionId)
+			require.NoError(t, err)
+			require.Equal(t, []string{"client-a", "client-b"}, record.ClientIDs)
+			f.signInOn(t, "alice", true)
+		})
+	}
+}
+
+func TestUserSessionAdoptsTheOwnExpiredSessionOnlyWithinTheRetention(t *testing.T) {
+	t.Parallel()
+	cases := map[string]struct {
+		retention time.Duration
+		past      time.Duration
+		adopted   bool
+	}{
+		"retention not set, at its end":     {past: sessionLifetime},
+		"retention not set, past its end":   {past: sessionLifetime + time.Hour},
+		"retention set, just within it":     {retention: 3 * time.Hour, past: 3*time.Hour - time.Second, adopted: true},
+		"retention set, at its end":         {retention: 3 * time.Hour, past: 3 * time.Hour},
+		"negative retention, past its end":  {retention: -time.Hour, past: sessionLifetime + time.Second},
+		"negative retention, within it":     {retention: -time.Hour, past: sessionLifetime - time.Second, adopted: true},
+		"retention set, well past its end":  {retention: 3 * time.Hour, past: 4 * time.Hour},
+		"retention not set, just within it": {past: sessionLifetime - time.Second, adopted: true},
+	}
+	for name, tc := range cases {
+		for path, ensure := range adoptionPaths {
+			t.Run(name+", "+path, func(t *testing.T) {
+				t.Parallel()
+				f := newRevocationFixture(t, revocationSetup{})
+				f.session.retention = tc.retention
+				f.expireFormerSessionBy(t, tc.past)
+				before, err := f.memory.GetSession(context.Background(), formerSessionId)
+				require.NoError(t, err)
+				f.session.user = principalWithSubject("alice")
+
+				adopted, err := f.adoptExpiredSession(ensure)
+				require.NoError(t, err)
+
+				require.Empty(t, f.stores.calls, "the own expired session is not revoked")
+				if tc.adopted {
+					require.Equal(t, formerSessionId, adopted)
+					f.requireNoWarning(t)
+					record, err := f.memory.GetSession(context.Background(), formerSessionId)
+					require.NoError(t, err)
+					require.Equal(t, f.clock.now, record.Renewed, "the record is renewed")
+					require.Equal(t, f.clock.now.Add(sessionLifetime), record.Expires)
+					maxAge := sessionLifetime + tc.retention
+					if tc.retention <= 0 {
+						maxAge = 2 * sessionLifetime
+					}
+					cookie := f.writtenSessionCookie()
+					require.NotNil(t, cookie, "the session cookie is written again")
+					require.Equal(t, int(maxAge.Seconds()), cookie.MaxAge)
+					return
+				}
+				require.Empty(t, adopted, "a session past the retention is not adopted")
+				require.Empty(t, f.session.GetSessionId())
+				clients, err := f.session.GetClientList()
+				require.NoError(t, err)
+				require.Empty(t, clients)
+				require.Equal(t, 1, f.sessions.reads, "the session is read once")
+				require.False(t, f.sessionCookieWritten(), "the session cookie is kept")
+				f.requireExpiredSessionWarning(t)
+				record, err := f.memory.GetSession(context.Background(), formerSessionId)
+				require.NoError(t, err)
+				require.Equal(t, before, record, "the record is not renewed")
+			})
+		}
+	}
+}
+
+// errSessionStoreReadOnly is the failure sessionNamingUpdateStore reports.
+var errSessionStoreReadOnly = errors.New("session store read-only")
+
+// sessionNamingError is a store error whose text repeats the session id.
+type sessionNamingError struct{ sessionId string }
+
+func (e *sessionNamingError) Error() string {
+	return errSessionStoreReadOnly.Error() + ": session " + e.sessionId
+}
+
+func (e *sessionNamingError) Unwrap() error { return errSessionStoreReadOnly }
+
+// sessionNamingUpdateStore fails to update session records with an error
+// that names the session.
+type sessionNamingUpdateStore struct{ sessionpkg.Store }
+
+func (sessionNamingUpdateStore) UpdateSession(_ context.Context, rec *sessionpkg.Record) error {
+	return &sessionNamingError{sessionId: rec.SessionID}
+}
+
+func TestUserSessionKeepsTheCookieWhenTheOwnExpiredSessionCannotBeRenewed(t *testing.T) {
+	t.Parallel()
+	for name, ensure := range adoptionPaths {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newRevocationFixture(t, revocationSetup{})
+			f.expireFormerSession(t)
+			before, err := f.memory.GetSession(context.Background(), formerSessionId)
+			require.NoError(t, err)
+			f.sessions.Store = sessionNamingUpdateStore{Store: f.sessions.Store}
+			f.session.user = principalWithSubject("alice")
+
+			adopted, err := f.adoptExpiredSession(ensure)
+			if ensure {
+				require.Error(t, err, "EnsureSessionIdCookie returns the failure")
+				require.NotContains(t, err.Error(), formerSessionId, "the error does not name the session")
+				require.NotContains(t, err.Error(), "session store read-only")
+				require.ErrorIs(t, err, errSessionStoreReadOnly, "the error unwraps to the store's error")
+				var storeErr *sessionNamingError
+				require.ErrorAs(t, err, &storeErr)
+			} else {
+				require.NoError(t, err)
+			}
+
+			require.Empty(t, adopted, "nothing is adopted")
+			require.Empty(t, f.session.GetSessionId())
+			clients, err := f.session.GetClientList()
+			require.NoError(t, err)
+			require.Empty(t, clients)
+			require.Equal(t, 1, f.sessions.reads, "the session is read once")
+			require.Nil(t, f.writtenSessionCookie(), "the session cookie is kept")
+			require.Empty(t, f.stores.calls)
+			require.NotNil(t, f.session.GetUser(), "the user stays")
+
+			logs := f.logs.String()
+			require.Equal(t, 1, strings.Count(logs, "level=WARN"), logs)
+			require.Contains(t, logs, "cannot renew the expired session")
+			require.Contains(t, logs, "errorType=")
+			require.NotContains(t, logs, "session store read-only", "only the error type is logged")
+			require.NotContains(t, logs, "reason=expired")
+			require.NotContains(t, logs, formerSessionId)
+			record, err := f.memory.GetSession(context.Background(), formerSessionId)
+			require.NoError(t, err)
+			require.Equal(t, before, record, "the record is not renewed")
+		})
+	}
+}
+
+// The subject is compared before the retention: another subject's expired
+// session is revoked past the retention too.
+func TestUserSessionRevokesAnotherSubjectsExpiredSessionPastTheRetention(t *testing.T) {
+	t.Parallel()
+	for name, ensure := range adoptionPaths {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newRevocationFixture(t, revocationSetup{})
+			f.expireFormerSessionBy(t, sessionLifetime+time.Hour)
+			f.session.user = principalWithSubject("bob")
+			f.stores.onCall = func() {
+				require.False(t, f.sessionCookieCleared(), "grants are revoked before the session cookie is cleared")
+			}
+
+			adopted, err := f.adoptExpiredSession(ensure)
+			require.NoError(t, err)
+
+			require.Empty(t, adopted)
+			require.Equal(t, allRemovals(formerSessionId), f.stores.calls)
+			require.True(t, f.sessionCookieCleared())
+			f.requireExpiredSessionWarning(t)
+			f.requireFormerSessionKept(t)
+		})
+	}
 }
 
 func TestUserSessionRestoreRevokesAnotherSubjectsExpiredSession(t *testing.T) {
@@ -199,50 +412,61 @@ func TestUserSessionRestoreKeepsTheCookieOfAnUnauthenticatedRequestOnAnExpiredSe
 	require.False(t, f.sessionCookieWritten())
 }
 
-func TestUserSessionEnsureOnAnExpiredSessionWhileTheRevocationIsOn(t *testing.T) {
+func TestUserSessionEnsureRevokesAnotherSubjectsExpiredSession(t *testing.T) {
+	t.Parallel()
+	f := newRevocationFixture(t, revocationSetup{})
+	f.expireFormerSession(t)
+	f.session.user = principalWithSubject("bob")
+	f.stores.onCall = func() {
+		require.False(t, f.sessionCookieCleared(), "grants are revoked before the session cookie is cleared")
+	}
+
+	require.NoError(t, f.session.EnsureSessionIdCookie(context.Background()))
+
+	require.Empty(t, f.session.session, "the expired session is not adopted")
+	require.Empty(t, f.session.clients)
+	require.Equal(t, allRemovals(formerSessionId), f.stores.calls)
+	require.True(t, f.sessionCookieCleared())
+	f.requireExpiredSessionWarning(t)
+	require.Empty(t, f.session.GetSessionId(), "a later restore in the request adopts nothing")
+	f.requireExpiredSessionWarning(t)
+	require.Equal(t, 1, f.sessions.reads, "the session is read once")
+	f.requireFormerSessionKept(t)
+}
+
+// While the revocation is on, EnsureSessionIdCookie treats a request without
+// an authenticated user as restore does: it reads nothing and keeps the
+// cookie, unless the cookie cannot be unprotected.
+func TestUserSessionEnsureKeepsTheCookieOfAnUnauthenticatedRequest(t *testing.T) {
 	t.Parallel()
 	cases := map[string]struct {
-		subject string
-		revoked bool
+		setup   revocationSetup
+		expired bool
 		cleared bool
-		warned  bool
 	}{
-		"the session's own subject": {subject: "alice", warned: true},
-		"another subject":           {subject: "bob", revoked: true, cleared: true, warned: true},
-		"no authenticated user":     {cleared: true},
+		"an unexpired session":        {},
+		"an expired session":          {expired: true},
+		"a cookie that names nothing": {setup: revocationSetup{cookie: "not-a-protected-session-id"}, cleared: true},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			f := newRevocationFixture(t, revocationSetup{})
-			f.expireFormerSession(t)
-			if tc.subject != "" {
-				f.session.user = principalWithSubject(tc.subject)
-			}
-			f.stores.onCall = func() {
-				require.False(t, f.sessionCookieCleared(), "grants are revoked before the session cookie is cleared")
+			f := newRevocationFixture(t, tc.setup)
+			if tc.expired {
+				f.expireFormerSession(t)
 			}
 
 			require.NoError(t, f.session.EnsureSessionIdCookie(context.Background()))
 
-			require.Empty(t, f.session.session, "the expired session is not adopted")
+			require.Empty(t, f.session.session)
 			require.Empty(t, f.session.clients)
-			if tc.revoked {
-				require.Equal(t, allRemovals(formerSessionId), f.stores.calls)
-			} else {
-				require.Empty(t, f.stores.calls)
-			}
+			require.Zero(t, f.sessions.reads, "the store is not read without an authenticated subject")
+			require.Empty(t, f.stores.calls)
 			require.Equal(t, tc.cleared, f.sessionCookieCleared())
 			if !tc.cleared {
 				require.False(t, f.sessionCookieWritten(), "the session cookie is kept")
 			}
-			if tc.warned {
-				f.requireExpiredSessionWarning(t)
-				require.Empty(t, f.session.GetSessionId(), "a later restore in the request adopts nothing")
-				f.requireExpiredSessionWarning(t)
-			} else {
-				require.NotContains(t, f.logs.String(), "level=WARN")
-			}
+			f.requireNoWarning(t)
 			f.requireFormerSessionKept(t)
 		})
 	}
@@ -258,6 +482,9 @@ func TestUserSessionExpiredSessionWithoutRevocationIsDroppedAsBefore(t *testing.
 			f.expireFormerSession(t)
 			f.session.user = principalWithSubject("alice")
 
+			before, err := f.memory.GetSession(context.Background(), formerSessionId)
+			require.NoError(t, err)
+
 			if ensure {
 				require.NoError(t, f.session.EnsureSessionIdCookie(context.Background()))
 				require.Empty(t, f.session.session)
@@ -269,6 +496,10 @@ func TestUserSessionExpiredSessionWithoutRevocationIsDroppedAsBefore(t *testing.
 			require.True(t, f.sessionCookieCleared())
 			cookie := f.writtenSessionCookie()
 			require.Empty(t, cookie.Value)
+			require.Empty(t, f.session.clients, "the expired session's clients are not taken over")
+			record, err := f.memory.GetSession(context.Background(), formerSessionId)
+			require.NoError(t, err)
+			require.Equal(t, before, record, "the expired session is not renewed")
 		})
 	}
 }

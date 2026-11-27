@@ -991,16 +991,19 @@ func TestUserSessionEnsureAdoptsOnlyTheOwnUnexpiredSession(t *testing.T) {
 		}
 	}
 	// An expired session of an authenticated request while the revocation
-	// is on is covered by session_restore_retention_test.go.
+	// is on is covered by session_restore_retention_test.go. While the
+	// revocation is on, a request without an authenticated user keeps the
+	// cookie without reading the store, as restore does.
 	cases := map[string]struct {
 		setup   revocationSetup
 		subject string
 		adopted bool
+		kept    bool
 	}{
 		"the session's own subject":          {subject: "alice", adopted: true},
 		"another subject":                    {subject: "bob"},
-		"no authenticated user":              {},
-		"an expired session, no user":        {setup: revocationSetup{record: expired()}},
+		"no authenticated user":              {kept: true},
+		"an expired session, no user":        {setup: revocationSetup{record: expired()}, kept: true},
 		"revocation off, the own subject":    {setup: revocationSetup{noRevoker: true}, subject: "alice", adopted: true},
 		"revocation off, another subject":    {setup: revocationSetup{noRevoker: true}, subject: "bob"},
 		"revocation off, no user":            {setup: revocationSetup{noRevoker: true}},
@@ -1017,11 +1020,17 @@ func TestUserSessionEnsureAdoptsOnlyTheOwnUnexpiredSession(t *testing.T) {
 			require.NoError(t, f.session.EnsureSessionIdCookie(context.Background()))
 
 			require.Empty(t, f.stores.calls, "ensuring the session cookie revokes nothing")
-			if tc.adopted {
+			switch {
+			case tc.adopted:
 				require.Equal(t, formerSessionId, f.session.session)
 				require.Equal(t, []string{"client-a"}, f.session.clients)
 				require.False(t, f.sessionCookieCleared())
-			} else {
+			case tc.kept:
+				require.Empty(t, f.session.session)
+				require.Empty(t, f.session.clients)
+				require.Zero(t, f.sessions.reads, "the store is not read without an authenticated subject")
+				require.Nil(t, f.writtenSessionCookie(), "the session cookie is kept")
+			default:
 				require.Empty(t, f.session.session)
 				require.Empty(t, f.session.clients)
 				require.True(t, f.sessionCookieCleared(), "the session cookie is cleared")
