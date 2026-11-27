@@ -383,13 +383,36 @@ func TestBackchannelLogoutReturnsAtTheWaitBound(t *testing.T) {
 	release := make(chan struct{})
 	t.Cleanup(func() { close(release) })
 	f.poster.blockOn["https://slow.wicket.test/bc"] = release
-	f.service.timeout = 300 * time.Millisecond
+	// The bound covers the whole round (session check, building the
+	// notifications, signing both logout tokens, then waiting for the posts),
+	// so it must leave room for the work before the posts on a loaded machine;
+	// a 300ms bound left the fast post unfinished under heavy load (DW-600).
+	const waitBound = 2 * time.Second
+	// returnMargin is how late after the bound the call may return; a call
+	// that waits for the slow post never returns and fails at this deadline.
+	const returnMargin = 3 * time.Second
+	f.service.timeout = waitBound
+
+	require.NoError(t, f.sessions.CreateSession(context.Background(), f.record))
+	notification := &contexts.LogoutNotificationContext{
+		SessionId: "session-1",
+		ClientIds: append([]string(nil), f.record.ClientIDs...),
+	}
 
 	started := time.Now()
-	f.send(t)
+	sent := make(chan error, 1)
+	go func() { sent <- f.service.SendLogoutNotificationsAsync(notification) }()
+	select {
+	case err := <-sent:
+		require.NoError(t, err)
+	case <-time.After(waitBound + returnMargin):
+		t.Fatalf("delivery did not return within %v of the wait bound", returnMargin)
+	}
 	elapsed := time.Since(started)
 
-	require.Less(t, elapsed, 3*time.Second)
+	// The slow post never finishes before cleanup, so the call returns at the
+	// bound, not earlier.
+	require.GreaterOrEqual(t, elapsed, waitBound)
 	require.Contains(t, f.poster.received(), "https://rp.wicket.test/bc")
 	require.Contains(t, f.logs.String(), `msg="back-channel logout: delivery still running at the wait bound" client_ids=[slow]`)
 }
