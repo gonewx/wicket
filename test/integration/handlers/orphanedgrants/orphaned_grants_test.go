@@ -12,6 +12,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"sync"
@@ -80,6 +81,9 @@ type setup struct {
 	reference bool
 	// sessions, when set, is the server-side session store.
 	sessions sessionpkg.Store
+	// backChannelLogoutUri, when set, is the back-channel logout URI of the
+	// authorization code client.
+	backChannelLogoutUri string
 }
 
 type fixture struct {
@@ -114,6 +118,9 @@ func newFixture(t *testing.T, s setup) *fixture {
 	if s.sessions != nil {
 		cfg.SetSessionStore(s.sessions)
 	}
+	if s.backChannelLogoutUri != "" {
+		pipeline.BackChannelLogoutHttpClient = &http.Client{Timeout: 5 * time.Second}
+	}
 
 	client := storage_models.NewClient()
 	client.ClientId = clientId
@@ -128,6 +135,7 @@ func newFixture(t *testing.T, s setup) *fixture {
 	client.RequirePkce = false
 	client.RequireConsent = false
 	client.RedirectUris = []string{redirectUri}
+	client.BackChannelLogoutUri = s.backChannelLogoutUri
 	if s.reference {
 		client.AccessTokenType = wicket.AccessTokenTypeReference
 	}
@@ -165,6 +173,9 @@ func newFixture(t *testing.T, s setup) *fixture {
 	// speaks plain HTTP, so the session cookie must not be marked Secure.
 	pipeline.Options.ServerSideSessions.Enabled = true
 	pipeline.Options.ServerSideSessions.CookieSecure = false
+	if s.backChannelLogoutUri != "" {
+		pipeline.Options.UserInteraction.LogoutUrl = wicket.UIConstantsDefaultRoutePathsLogout
+	}
 	t.Cleanup(pipeline.TestServer.Close)
 
 	// The second browser gets its own client: a browser client keeps its
@@ -798,6 +809,16 @@ func (a *agingCookieTransport) lastMaxAge(t *testing.T) time.Duration {
 	return time.Duration(a.maxAge) * time.Second
 }
 
+// lastSetAt is the simulated time, since the transport started, at which
+// the server set the session cookie last.
+func (a *agingCookieTransport) lastSetAt(t *testing.T) time.Duration {
+	t.Helper()
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	require.True(t, a.set, "the server set a session cookie")
+	return a.at
+}
+
 func (a *agingCookieTransport) RoundTrip(request *http.Request) (*http.Response, error) {
 	a.mu.Lock()
 	age := a.clock.Now().Sub(a.start)
@@ -875,15 +896,22 @@ func expiredSessionScene(t *testing.T) (f *fixture, clock *integration_common.Ad
 	return f, clock, cookies, former, refresh, access
 }
 
+// advanceWithinRetention moves the simulated time past the expiry of the
+// session former but not past the Max-Age of its cookie.
+func advanceWithinRetention(t *testing.T, f *fixture, clock *integration_common.AdjustableClock, cookies *agingCookieTransport, former string) {
+	t.Helper()
+	lifetime := f.sessionLifetime()
+	clock.Advance(lifetime + (cookies.lastMaxAge(t)-lifetime)/2)
+	require.True(t, f.sessionRecord(t, former).IsExpired(time.Now()), "the session has expired")
+}
+
 // expireWithinRetention moves the simulated time past the expiry of the
 // session but not past the Max-Age of its cookie, and validates the
 // session once through userinfo with a sid-bearing access token.
 func expireWithinRetention(t *testing.T, f *fixture, clock *integration_common.AdjustableClock, cookies *agingCookieTransport, former, access string) {
 	t.Helper()
 	require.Equal(t, http.StatusOK, f.userinfo(t, access), "userinfo accepts the live session")
-	lifetime := f.sessionLifetime()
-	clock.Advance(lifetime + (cookies.lastMaxAge(t)-lifetime)/2)
-	require.True(t, f.sessionRecord(t, former).IsExpired(time.Now()), "the session has expired")
+	advanceWithinRetention(t, f, clock, cookies, former)
 
 	require.Equal(t, http.StatusUnauthorized, f.userinfo(t, access), "userinfo rejects the expired session")
 	record := f.sessionRecord(t, former)
@@ -931,4 +959,137 @@ func TestTheSessionCookieLivesForTheSessionLifetimeWithoutTheDeclaration(t *test
 	f.login(t, 0, alice)
 
 	require.Equal(t, f.sessionLifetime(), cookies.lastMaxAge(t))
+}
+
+// tokenClaims returns the claims of the JWT token, unverified.
+func tokenClaims(t *testing.T, token string) string {
+	t.Helper()
+	parts := strings.Split(token, ".")
+	require.Len(t, parts, 3, "a JWT")
+	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
+	require.NoError(t, err)
+	return string(payload)
+}
+
+// codeTokens redeems a fresh code of browser and returns the token response.
+func (f *fixture) codeTokens(t *testing.T, browser int) string {
+	t.Helper()
+	status, body := f.token(t, redeemCode(f.code(t, browser)))
+	require.Equal(t, http.StatusOK, status, "code exchange: %s", body)
+	return body
+}
+
+// An authenticated request of alice within the retention renews and adopts
+// her expired session, so authorization binds the grants it issues to it.
+func TestAuthorizingWithinTheRetentionBindsTheGrantsToTheSession(t *testing.T) {
+	clock := integration_common.NewAdjustableClock(time.Date(2026, 11, 26, 9, 0, 0, 0, time.UTC))
+	f := newFixture(t, setup{revoke: true, sessions: newAgingSessionStore(clock)})
+	cookies := f.ageSessionCookie(0, clock)
+	f.login(t, 0, alice)
+	former := f.sessionId(t, 0)
+	require.Empty(t, f.sessionRecord(t, former).ClientIDs, "no client has authorized within the session yet")
+	advanceWithinRetention(t, f, clock, cookies, former)
+	advanced := clock.Now().Sub(cookies.start)
+	require.Less(t, cookies.lastSetAt(t), advanced, "the session cookie was set before the clock moved")
+
+	body := f.codeTokens(t, 0)
+
+	access := gjson.Get(body, "access_token").String()
+	require.Equal(t, former, gjson.Get(tokenClaims(t, access), "sid").String(), "the access token is bound to the session")
+	require.Equal(t, http.StatusOK, f.userinfo(t, access), "userinfo accepts the renewed session")
+	record := f.sessionRecord(t, former)
+	require.False(t, record.IsExpired(time.Now()), "the session is renewed")
+	require.Contains(t, record.ClientIDs, clientId, "the client is recorded for the session")
+	require.Equal(t, former, f.sessionId(t, 0), "the browser still names the session")
+	require.Equal(t, advanced, cookies.lastSetAt(t), "the session cookie is written again after the clock moved")
+	require.Equal(t, f.sessionLifetime()+f.retention(), cookies.lastMaxAge(t), "the rewritten session cookie outlives the session by the retention")
+}
+
+func TestAnotherUserSigningInRevokesTheGrantsObtainedWithinTheRetention(t *testing.T) {
+	f, clock, cookies, former, _, access := expiredSessionScene(t)
+	expireWithinRetention(t, f, clock, cookies, former, access)
+	refresh := f.refreshToken(t, 0)
+
+	f.login(t, 0, bob)
+
+	f.requireInvalidGrant(t, redeemRefresh(refresh))
+	require.NotEqual(t, former, f.sessionId(t, 0), "bob signs in on a new session")
+	requireBobSignedIn(t, f)
+}
+
+// logoutReceiver records the logout tokens posted to it.
+type logoutReceiver struct {
+	server *httptest.Server
+	mu     sync.Mutex
+	tokens []string
+}
+
+func newLogoutReceiver(t *testing.T) *logoutReceiver {
+	t.Helper()
+	receiver := &logoutReceiver{}
+	receiver.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := r.ParseForm(); err == nil {
+			receiver.mu.Lock()
+			receiver.tokens = append(receiver.tokens, r.PostForm.Get("logout_token"))
+			receiver.mu.Unlock()
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(receiver.server.Close)
+	return receiver
+}
+
+func (r *logoutReceiver) uri() string { return r.server.URL + "/backchannel-logout" }
+
+func (r *logoutReceiver) received() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]string(nil), r.tokens...)
+}
+
+// signOut sends the end-session request of browser with idToken as hint,
+// lets the host logout page sign the user out and loads the callback iframe
+// that page renders.
+func (f *fixture) signOut(t *testing.T, browser int, idToken string) {
+	t.Helper()
+	f.use(browser)
+	f.LogoutWasCalled = false
+	f.LogoutRequest = nil
+	response, err := f.BrowserClient.Get(f.TestServer.URL + integration_common.EndSessionEndpoint + "?id_token_hint=" + url.QueryEscape(idToken))
+	require.NoError(t, err)
+	_ = response.Body.Close()
+	require.True(t, f.LogoutWasCalled)
+	require.NotNil(t, f.LogoutRequest)
+	frame := f.LogoutRequest.SignOutIFrameUrl
+	require.NotEmpty(t, frame, "the logout page renders the callback iframe")
+
+	response, err = f.BrowserClient.Get(frame)
+	require.NoError(t, err)
+	_, _ = io.Copy(io.Discard, response.Body)
+	_ = response.Body.Close()
+	require.Equal(t, http.StatusOK, response.StatusCode)
+}
+
+// Signing alice out within the retention renews and adopts her expired
+// session, so the relying parties recorded for it are told its sid.
+func TestSigningOutWithinTheRetentionNotifiesTheRelyingParty(t *testing.T) {
+	receiver := newLogoutReceiver(t)
+	clock := integration_common.NewAdjustableClock(time.Date(2026, 11, 26, 9, 0, 0, 0, time.UTC))
+	f := newFixture(t, setup{revoke: true, sessions: newAgingSessionStore(clock), backChannelLogoutUri: receiver.uri()})
+	cookies := f.ageSessionCookie(0, clock)
+	f.login(t, 0, alice)
+	former := f.sessionId(t, 0)
+	idToken := gjson.Get(f.codeTokens(t, 0), "id_token").String()
+	require.NotEmpty(t, idToken)
+	require.Equal(t, former, gjson.Get(tokenClaims(t, idToken), "sid").String())
+	advanceWithinRetention(t, f, clock, cookies, former)
+
+	f.signOut(t, 0, idToken)
+
+	// The delivery may still run at the wait bound under load.
+	require.Eventually(t, func() bool { return len(receiver.received()) > 0 }, 5*time.Second, 20*time.Millisecond, "the relying party receives a logout token")
+	tokens := receiver.received()
+	require.Len(t, tokens, 1, "the relying party receives one logout token")
+	require.Equal(t, former, gjson.Get(tokenClaims(t, tokens[0]), "sid").String(), "the logout token names the session")
+	require.Equal(t, former, f.LogoutRequest.SessionId, "the validated request carries the session")
 }

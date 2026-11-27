@@ -573,7 +573,7 @@ cfg.Freeze()
 
 **开启开关后，此前签发的明文会话 cookie 全部失效**（视同无 cookie，下一请求清除），用户的认证 ticket 不受影响，下一次登录生成新会话。轮换 provider 密钥时，旧密钥保护的会话 cookie 同样失效，宿主若要平滑轮换，需由 provider 自身支持旧密钥解保护。
 
-无论开关是否开启，`EnsureSessionIdCookie` 都与会话恢复判定一致：记录未过期且请求的已认证主体等于记录主体才采用该会话。记录未过期而主体不同、记录不存在或请求没有已认证用户时清除 cookie（它本身不撤销）。记录已过期时：开关关闭则清除 cookie；开关开启且请求有已认证用户时与会话恢复相同（主体相同不采用、保留 cookie；主体不同先撤销、再清除 cookie），无已认证用户时清除 cookie。
+`EnsureSessionIdCookie` 与会话恢复判定一致：记录未过期且请求的已认证主体等于记录主体才采用该会话。记录未过期而主体不同、记录不存在时清除 cookie（它本身不撤销）。开关关闭时，请求没有已认证用户同样清除 cookie，记录已过期也清除 cookie（与此前一致）。开关开启时：请求没有已认证用户则与会话恢复相同，不读会话存储、保留 cookie、返回 nil（无法解保护的 cookie 照旧清除）；记录已过期且请求有已认证用户时也与会话恢复相同（见下文「过期会话的恢复」），区别只在续期失败时以包装错误返回（不含会话标识）。
 
 ### 何时判定为主体变化
 
@@ -600,7 +600,10 @@ cfg.Freeze()
 **过期会话的 cookie 与记录在保留期内留存。** 沿用与撤销都要求浏览器在记录过期后仍带着指向原会话的 cookie，且记录仍在存储中。开关开启时：
 
 - 会话 cookie 仍只在登录时写出（`CreateSessionId` 新建或续期），`Max-Age` 为 `SessionLifetime + ExpiredSessionRetention` 秒（保留期 `<= 0` 时取 `SessionLifetime`，即默认为两倍会话寿命）；记录的 `Expires` 仍为登录时刻加一个会话寿命。
-- **过期会话的恢复**：已认证请求恢复会话（`restore`，以及 `EnsureSessionIdCookie`）时遇到过期记录，先比主体，再决定 cookie。主体相同则不采用该会话（本请求视同无会话，不登记 client）、保留 cookie，此后同一主体登录沿用原会话；主体不同则先撤销原会话的授权，再清除 cookie。两种情形都记一条 Warn（`reason=expired`，不含会话标识），都不删除记录。由于主体相同时 cookie 保留，此后直到下一次登录，该浏览器的每个已认证请求在恢复会话时都会读一次会话存储，并各记一条这样的 Warn。
+- **过期会话的恢复**：已认证请求恢复会话（`restore`，以及 `EnsureSessionIdCookie`）时遇到过期记录，先比主体，再决定 cookie。都不删除记录。
+  - 主体相同且仍在保留期内（当前时刻早于 `Expires + 有效保留期`，有效保留期即 `ExpiredSessionRetention`，`<= 0` 时取 `SessionLifetime`）：续期并采用该会话，与同一主体重新登录的续期相同——`Renewed` 置为当前时刻，`Expires` 置为当前时刻加一个会话寿命，其余字段不变；cookie 重新写出（`Max-Age` 为会话寿命加保留期）；本请求的会话标识为原会话标识，client 列表为记录上的 `ClientIDs`。因此保留期内的 authorize 签发的授权带原 `sid`、绑定原会话（此后换人登录随会话撤销），client 登记到原会话记录上；end session 拿到原 `sid` 与 client 列表，通知 RP（回调 iframe 校验会话时记录已续期、未过期）。会话随已认证使用滑动续期。不记 `reason=expired` 的 Warn。带该 `sid` 的 access token 在记录过期后、浏览器下一个已认证请求续期会话之前，经 userinfo 或内省校验被判无效；那个请求续期之后又被判有效。续期失败（`UpdateSession` 出错）时不采用、保留 cookie，记一条只含错误类型的 Warn；`restore` 场景请求不失败（视同无会话），`EnsureSessionIdCookie` 返回包装错误。
+  - 主体相同但已越过保留期（浏览器本应已丢弃 cookie，只有重放旧 cookie 才会到这里）：不采用该会话（本请求视同无会话，不登记 client）、保留 cookie，记一条 Warn（`reason=expired`，不含会话标识）。此后直到下一次登录，该浏览器的每个已认证请求在恢复会话时都会读一次会话存储，并各记一条这样的 Warn。
+  - 主体不同：先撤销原会话的授权，再清除 cookie，记一条 Warn（`reason=expired`，不含会话标识）。
 - `Coordinator.ValidateSession`（带 `sid` 的 access token 经 userinfo 或内省校验时调用）判定会话过期时只返回无效，**不删除记录**。这一条不分开关，对所有宿主生效：过期记录只由宿主调用 `DeleteExpired` 回收。
 
 开关关闭时 cookie `Max-Age` 等于会话寿命，恢复会话遇到过期记录照旧清除 cookie 并记 Warn，与此前一致。
