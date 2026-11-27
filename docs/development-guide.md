@@ -241,6 +241,7 @@ type(scope): description
 - **接口放消费侧** — 不集中在 `interfaces/` 目录
 - **配置通过 ServerConfig 缝注入** — 业务包不用 `os.Getenv` / 全局变量
 - **导入路径一律 `github.com/gonewx/wicket/...`**
+- **存储端口的错误须经 `internal/storeerr` 脱敏**（DW-614）— 存储端口（`storage` 包内全部接口、`session.Store`、`keymgmt.RecordStore`、`dynamicscheme.ProviderStore`）返回的错误，在调用处只能与 nil 比较、交给 `errors.Is` / `errors.As`，或经 `storeerr.Wrap(<常量操作名>, err)` / `storeerr.Fixed` 包装后返回、经 `storeerr.Attr(err)` 记日志（日志键 `errorType`，不记原文）；直接返回、`%w` 包装、`errors.Join`、`err.Error()` 入日志都会被 `internal/storeerr/gate_test.go` 的静态门禁拒绝。原样转发同名端口方法的装饰器自动豁免；其余确需豁免的，在报告行或端口调用行（或其上一行）写 `//storeerr:allow <理由>`，不写理由同样被拒。
 - **一切命令经 `mise exec`** — PATH 上的裸 `go` 可能指向另一个版本（本项目在 1.27.0 抬升时点实测为遗留的 `1.27rc1`），直接敲 `go build` / `go test` 会用错工具链，而声明文件仍然全绿。自查：比较 `which go` 与 `mise which go` 是否一致。`tests/protocol` 的工具链守卫会断言实际运行版本满足 `mise.toml` 的 pin（`1.27` 接受任意 1.27.x 正式版，拒绝 rc），忘记 `mise exec` 时它会转红并提示。
 
 ## 常用开发任务
@@ -264,3 +265,5 @@ type(scope): description
 1. 在 `storage/interfaces.go` 定义接口
 2. 在 `storage/impl/` 或 `storage/memory/` 实现
 3. 通过 `ServerConfig` 缝或 `di/inmemory.go` 注册
+4. 在 `test/storeerrecho` 补上该端口的回显替身（`TestStorageErrorRedactionEchoStoresCoverEveryPort` 要求每个端口都有）；`storage` 包外声明的新端口还须加入 `internal/storeerr/gate_test.go` 的 `namedPorts`
+5. 新增或改动的导出函数、方法只要能（经同包未导出函数）到达存储端口调用，就是脱敏门禁的「入口」：在 `internal/storeerr/testdata/entries.txt` 登记，并在该包的 `_test.go` 中用回显替身让端口失败，断言返回错误与日志不含回显内容且 `errors.Is` 可解包；不适用的写 `excluded: <理由>`。漏登、过期或悬空的登记都会使门禁失败，`STOREERR_ENTRIES=1 go test ./internal/storeerr/` 可打印按当前代码算出的登记形态
