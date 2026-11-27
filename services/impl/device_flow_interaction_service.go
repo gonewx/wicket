@@ -170,21 +170,21 @@ func (s *DeviceFlowInteractionService) recordSessionClient(ctx context.Context, 
 	session, err := s.sessions.GetSession(ctx, sessionId)
 	if err != nil {
 		if errors.Is(err, sessionpkg.ErrSessionNotFound) {
-			s.warn("device authorization approved without a session id: session not found", slog.String("clientId", clientId), slog.String("sessionId", sessionId))
+			s.warn("device authorization approved without a session id: session not found", slog.String("clientId", clientId), slog.String("sessionIdPrefix", sessionIdPrefix(sessionId)))
 			return "", nil
 		}
 		return "", fmt.Errorf("get session: %w", err)
 	}
 	if session == nil {
-		s.warn("device authorization approved without a session id: session not found", slog.String("clientId", clientId), slog.String("sessionId", sessionId))
+		s.warn("device authorization approved without a session id: session not found", slog.String("clientId", clientId), slog.String("sessionIdPrefix", sessionIdPrefix(sessionId)))
 		return "", nil
 	}
 	if session.IsExpired(s.clock.Now()) {
-		s.warn("device authorization approved without a session id: session expired", slog.String("clientId", clientId), slog.String("sessionId", sessionId))
+		s.warn("device authorization approved without a session id: session expired", slog.String("clientId", clientId), slog.String("sessionIdPrefix", sessionIdPrefix(sessionId)))
 		return "", nil
 	}
 	if session.SubjectID != subjectId {
-		s.warn("device authorization approved without a session id: session belongs to another subject", slog.String("clientId", clientId), slog.String("sessionId", sessionId))
+		s.warn("device authorization approved without a session id: session belongs to another subject", slog.String("clientId", clientId), slog.String("sessionIdPrefix", sessionIdPrefix(sessionId)))
 		return "", nil
 	}
 

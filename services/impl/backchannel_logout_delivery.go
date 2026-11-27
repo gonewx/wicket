@@ -205,7 +205,9 @@ func verifyLogoutContext(
 	}
 	record, err := sessions.GetSession(ctx, notification.SessionId)
 	if err != nil && !errors.Is(err, sessionpkg.ErrSessionNotFound) {
-		logger.Warn(prefix+": skipped, cannot read the session", slog.String("error", err.Error()))
+		// Only the error type is logged: a store's error text may repeat the
+		// session id it was given.
+		logger.Warn(prefix+": skipped, cannot read the session", slog.String("errorType", fmt.Sprintf("%T", err)))
 		return nil, false
 	}
 	if err != nil || record == nil {
