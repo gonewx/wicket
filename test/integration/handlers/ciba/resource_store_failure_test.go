@@ -117,8 +117,9 @@ func TestBackchannelAuthenticationResourceStoreFailureIsServerError(t *testing.T
 		t.Fatalf("response carries the store failure: %q", body)
 	}
 	record := logs.String()
-	if !strings.Contains(record, "level=ERROR msg=\""+resourceStoreFailureLog+"\" clientId=client1") ||
-		!strings.Contains(record, resourceStoreFailureText) {
+	// DW-614: the record names the Go type of the store error only.
+	if !strings.Contains(record, "level=ERROR msg=\""+resourceStoreFailureLog+"\" clientId=client1 errorType=*errors.errorString") ||
+		strings.Contains(record, resourceStoreFailureText) {
 		t.Fatalf("log = %q, want the resource store failure for the client", record)
 	}
 }

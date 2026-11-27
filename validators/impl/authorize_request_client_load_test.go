@@ -109,8 +109,11 @@ func TestAuthorizeRequestValidatorLoadClientTriage(t *testing.T) {
 				!strings.Contains(record, "clientId="+clientId) {
 				t.Fatalf("log = %q, want an error record %q for the client", record, tc.wantMessage)
 			}
-			if tc.wantErr == wicket.AuthorizeErrorsServerError && !strings.Contains(record, storeFailure) {
-				t.Fatalf("log = %q, want the store error", record)
+			// DW-614: the store error reaches the log as its Go type
+			// under errorType, never its text.
+			if tc.wantErr == wicket.AuthorizeErrorsServerError &&
+				(!strings.Contains(record, "errorType=*errors.errorString") || strings.Contains(record, storeFailure)) {
+				t.Fatalf("log = %q, want the redacted store error", record)
 			}
 		})
 	}

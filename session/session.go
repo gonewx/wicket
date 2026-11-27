@@ -8,6 +8,8 @@ import (
 	"errors"
 	"slices"
 	"time"
+
+	"github.com/gonewx/wicket/internal/storeerr"
 )
 
 // ErrSessionNotFound reports that a session lookup missed. It is this
@@ -115,7 +117,7 @@ func (c *Coordinator) ValidateSession(ctx context.Context, sessionID string) (bo
 		if errors.Is(err, ErrSessionNotFound) {
 			return false, nil
 		}
-		return false, err
+		return false, storeerr.Wrap("get session", err)
 	}
 
 	now := c.clock.Now()
@@ -127,7 +129,7 @@ func (c *Coordinator) ValidateSession(ctx context.Context, sessionID string) (bo
 		if errors.Is(err, ErrSessionNotFound) {
 			return false, nil
 		}
-		return false, err
+		return false, storeerr.Wrap("touch session", err)
 	}
 
 	return true, nil

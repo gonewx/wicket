@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/gonewx/wicket"
+	"github.com/gonewx/wicket/internal/storeerr"
 	"github.com/gonewx/wicket/storage"
 	storage_models "github.com/gonewx/wicket/storage/models"
 	"github.com/gonewx/wicket/utils"
@@ -64,7 +65,7 @@ func (v *ResourceValidator) ValidateRequestedResources(ctx context.Context, requ
 	if v.store != nil {
 		found, err := v.store.FindResourcesByScope(ctx, scopeNames)
 		if err != nil {
-			return nil, err
+			return nil, storeerr.Wrap("find resources by scope", err)
 		}
 		if found != nil {
 			resources = found
@@ -113,7 +114,7 @@ func (v *ResourceValidator) ValidateRequestedResources(ctx context.Context, requ
 	if len(validResourceGaps) > 0 && v.store != nil {
 		found, err := v.store.FindApiResourcesByName(ctx, validResourceGaps)
 		if err != nil {
-			return nil, err
+			return nil, storeerr.Wrap("find api resources by name", err)
 		}
 		for _, resource := range enabledApiResources(found) {
 			requestedApiResources[resource.Name] = resource

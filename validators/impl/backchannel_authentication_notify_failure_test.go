@@ -95,7 +95,7 @@ func TestBackchannelAuthenticationNotifyFailureIsServerError(t *testing.T) {
 			notify:     plainFailure,
 			remove:     func(string) error { return errors.New("store unreachable") },
 			wantReason: "notification endpoint refused",
-			wantRemove: "store unreachable",
+			wantRemove: "*errors.errorString",
 		},
 		{name: "context canceled", notify: plainFailure, canceled: true, wantReason: "notification endpoint refused"},
 		{
@@ -107,7 +107,7 @@ func TestBackchannelAuthenticationNotifyFailureIsServerError(t *testing.T) {
 				return fmt.Errorf("delete %s token %s at %s: row locked", requestID, notifyFailureToken, notifyFailureEndpoint)
 			},
 			wantReason: "peer reset",
-			wantRemove: "row locked",
+			wantRemove: "*errors.errorString",
 		},
 		{
 			name:       "url error",
@@ -121,7 +121,7 @@ func TestBackchannelAuthenticationNotifyFailureIsServerError(t *testing.T) {
 			},
 			remove:     func(string) error { return fmt.Errorf("remove: %w", urlError()) },
 			wantReason: "connection refused",
-			wantRemove: "connection refused",
+			wantRemove: "*fmt.wrapError",
 		},
 		{name: "nil logger", notify: plainFailure, nilLogger: true},
 		{
@@ -196,12 +196,19 @@ func TestBackchannelAuthenticationNotifyFailureIsServerError(t *testing.T) {
 			if len(lines) != len(want) {
 				t.Fatalf("log = %q, want %d records", record, len(want))
 			}
+			// The notification failure keeps its redacted text under error;
+			// the removal is a store failure and names only the Go type of
+			// the store error under errorType (DW-614).
 			for i, w := range want {
-				if !strings.Contains(lines[i], "level=ERROR msg=\""+w[0]+"\" clientId=client error=") || !strings.Contains(lines[i], w[1]) {
+				attr := " error="
+				if w[0] == backchannelAuthenticationRequestRemovalFailureMessage {
+					attr = " errorType="
+				}
+				if !strings.Contains(lines[i], "level=ERROR msg=\""+w[0]+"\" clientId=client"+attr) || !strings.Contains(lines[i], w[1]) {
 					t.Fatalf("record = %q, want %q with %q", lines[i], w[0], w[1])
 				}
 			}
-			for _, secret := range []string{requestID, notifyFailureToken, notifyFailureEndpoint, "client.example", "hidden", "alice"} {
+			for _, secret := range []string{requestID, notifyFailureToken, notifyFailureEndpoint, "client.example", "hidden", "alice", "store unreachable", "row locked"} {
 				if strings.Contains(record, secret) {
 					t.Fatalf("log = %q, carries %q", record, secret)
 				}

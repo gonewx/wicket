@@ -6,11 +6,11 @@ package impl
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 
 	"github.com/gonewx/wicket"
 	"github.com/gonewx/wicket/extensions"
+	"github.com/gonewx/wicket/internal/storeerr"
 	"github.com/gonewx/wicket/models/contexts"
 	"github.com/gonewx/wicket/models/messages"
 	"github.com/gonewx/wicket/services"
@@ -56,7 +56,7 @@ func (s *InteractionService) GetLogoutContext(ctx context.Context, logoutId stri
 	}
 	message, err := s.logout.Read(ctx, logoutId)
 	if err != nil || message == nil {
-		return messages.NewLogoutRequest("", nil), err
+		return messages.NewLogoutRequest("", nil), storeerr.Wrap("read logout message", err)
 	}
 	iframeUrl, err := s.signOutIframeUrl(ctx, message.Data)
 	if err != nil {
@@ -87,7 +87,7 @@ func (s *InteractionService) signOutIframeUrl(ctx context.Context, logout *messa
 	}
 	handle, err := s.notifications.Write(ctx, messages.NewMessageWithCreated(&context, s.clock.Now().Unix()))
 	if err != nil {
-		return "", fmt.Errorf("write end-session notification: %w", err)
+		return "", storeerr.Wrap("write end-session notification", err)
 	}
 	if handle == "" {
 		return "", errors.New("write end-session notification: store returned empty handle")
@@ -102,7 +102,7 @@ func (s *InteractionService) GetErrorContext(ctx context.Context, errorId string
 	}
 	message, err := s.errors.Read(ctx, errorId)
 	if err != nil || message == nil || message.Data == nil {
-		return messages.NewErrorMessage(), err
+		return messages.NewErrorMessage(), storeerr.Wrap("read error message", err)
 	}
 	return message.Data, nil
 }
@@ -142,5 +142,6 @@ func (s *InteractionService) recordConsentAnswer(ctx context.Context, request *m
 	if s.clock != nil {
 		message.Created = s.clock.Now().Unix()
 	}
-	return s.consentStore.Write(ctx, key, message)
+	err := s.consentStore.Write(ctx, key, message)
+	return storeerr.Wrap("write consent answer", err)
 }

@@ -10,6 +10,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/gonewx/wicket/internal/storeerr"
 	"github.com/gonewx/wicket/keymgmt"
 	core_models "github.com/gonewx/wicket/models"
 	"github.com/gonewx/wicket/storage"
@@ -81,7 +82,7 @@ func (s *KeyMaterialService) signingChoices(ctx context.Context) ([]signingChoic
 	for _, store := range s.signingStores {
 		credential, err := store.GetSigningCredentials(ctx)
 		if err != nil {
-			return nil, err
+			return nil, storeerr.Wrap("read signing credentials", err)
 		}
 		if credential != nil {
 			out = append(out, signingChoice{credential: credential})
@@ -185,9 +186,9 @@ func (s *KeyMaterialService) GetValidationKeys(ctx context.Context) ([]*core_mod
 		if err != nil {
 			failed = true
 			if firstErr == nil {
-				firstErr = err
+				firstErr = storeerr.Wrap("read validation keys", err)
 			}
-			s.warn("validation key store read failed", "err", err)
+			s.warn("validation key store read failed", storeerr.Attr(err))
 			continue
 		}
 		for _, key := range keys {

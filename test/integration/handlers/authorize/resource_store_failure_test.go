@@ -24,7 +24,8 @@ import (
 )
 
 // resourceStoreFailure is the error text of an injected resource store
-// failure; no validation result may carry it, the server log must.
+// failure; neither a validation result nor the server log may carry it: the
+// log names the failed lookup and the Go type of the store error (DW-614).
 const resourceStoreFailure = "resource store unreachable: injected-resource-detail"
 
 // failingResourceStore is the in-memory resource store whose scope or API
@@ -113,7 +114,8 @@ func TestAuthorizeResourceStoreFailureIsServerError(t *testing.T) {
 			record := logs.String()
 			if !strings.Contains(record, "level=ERROR") ||
 				!strings.Contains(record, "Resource store failed while validating requested resources") ||
-				!strings.Contains(record, resourceStoreFailure) ||
+				!strings.Contains(record, "errorType=*errors.errorString") ||
+				strings.Contains(record, resourceStoreFailure) ||
 				!strings.Contains(record, "clientId="+client.ClientId) {
 				t.Fatalf("log = %q, want the resource store failure for the client", record)
 			}

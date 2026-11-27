@@ -4,10 +4,13 @@
 package clientcert
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/url"
+	"strings"
 	"testing"
 
 	"github.com/gonewx/wicket"
@@ -40,8 +43,10 @@ func TestClientLoadErrorsAreClassified(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
+			var logs bytes.Buffer
+			logger := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 			a := NewClientAuthenticator(f.inner, erroringClients{err: tc.err}, nil, Options{TrustedAuthorities: poolOf(f.root.cert)},
-				func(string) bool { return true }, fixedClock{now: testNow}, nil)
+				func(string) bool { return true }, fixedClock{now: testNow}, logger)
 
 			result := a.Validate(tlsRequest(url.Values{"client_id": {pkiClientId}}, f.leaf.cert, f.intermediate.cert))
 			if tc.unavailable {
@@ -54,6 +59,7 @@ func TestClientLoadErrorsAreClassified(t *testing.T) {
 				if f.inner.calls.Load() != 0 {
 					t.Fatalf("inner validator ran after a store failure")
 				}
+				assertClientLoadFailureLogged(t, logs.String(), tc.err)
 				return
 			}
 			if f.inner.calls.Load() != 1 {
@@ -63,5 +69,27 @@ func TestClientLoadErrorsAreClassified(t *testing.T) {
 				t.Fatalf("rejected client reported as unavailable: %v", result.Error)
 			}
 		})
+	}
+}
+
+// assertClientLoadFailureLogged fails unless logs, written by a text handler,
+// hold the client load failure record naming the store error's Go type under
+// errorType, with no error attribute and without the store error's text
+// (DW-614).
+func assertClientLoadFailureLogged(t *testing.T, logs string, storeErr error) {
+	t.Helper()
+	const message = "msg=\"client store failed while loading client\""
+	found := false
+	for _, line := range strings.Split(logs, "\n") {
+		if !strings.Contains(line, message) {
+			continue
+		}
+		found = true
+		if !strings.Contains(line, " errorType="+fmt.Sprintf("%T", storeErr)) || strings.Contains(line, " error=") || strings.Contains(line, storeErr.Error()) {
+			t.Errorf("record %q, want errorType=%T only", line, storeErr)
+		}
+	}
+	if !found {
+		t.Errorf("no client load failure record in log: %s", logs)
 	}
 }

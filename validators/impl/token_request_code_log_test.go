@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"testing"
@@ -43,7 +44,7 @@ func TestTokenRequestValidatorAuthorizationCodeLogCarriesNoCode(t *testing.T) {
 			failingTake: true,
 			wantInfra:   true,
 			wantMessage: "Error loading authorization code",
-			wantAttrs:   []slog.Attr{slog.String("err", errTakeUnavailable.Error())},
+			wantAttrs:   []slog.Attr{slog.String("errorType", fmt.Sprintf("%T", errTakeUnavailable))},
 		},
 		{
 			name:        "code lifetime elapsed",

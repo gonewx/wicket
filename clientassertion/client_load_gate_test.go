@@ -4,9 +4,12 @@
 package clientassertion
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"strings"
 	"testing"
 
 	"github.com/gonewx/wicket"
@@ -35,7 +38,9 @@ func TestClientAuthenticatorClassifiesClientLoadErrors(t *testing.T) {
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
 			s := newClientScene(t)
-			authenticator := NewClientAuthenticator(s.inner, parserChain(), erroringClientStore{err: tc.err}, s.f.verifier, fixedIssuer(testAudience), s.f.logger)
+			var logs bytes.Buffer
+			logger := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+			authenticator := NewClientAuthenticator(s.inner, parserChain(), erroringClientStore{err: tc.err}, s.f.verifier, fixedIssuer(testAudience), logger)
 
 			result := authenticator.Validate(formRequest(assertionValues(s.assertion(t, "assertion-client"))))
 			if tc.unavailable {
@@ -45,6 +50,7 @@ func TestClientAuthenticatorClassifiesClientLoadErrors(t *testing.T) {
 				if errors.Is(result.Error, wicket.TokenErrorsInvalidClient) || result.Client != nil {
 					t.Fatalf("store failure reported as invalid_client: %+v", result)
 				}
+				assertClientLoadFailureLogged(t, logs.String(), tc.err)
 			} else {
 				mustFailAsInvalidClient(t, result)
 			}
@@ -52,5 +58,27 @@ func TestClientAuthenticatorClassifiesClientLoadErrors(t *testing.T) {
 				t.Fatalf("inner calls %d, registry calls %d", s.inner.calls, s.f.registry.callCount())
 			}
 		})
+	}
+}
+
+// assertClientLoadFailureLogged fails unless logs, written by a text handler,
+// hold the client load failure record naming the store error's Go type under
+// errorType, with no error attribute and without the store error's text
+// (DW-614).
+func assertClientLoadFailureLogged(t *testing.T, logs string, storeErr error) {
+	t.Helper()
+	const message = "msg=\"client store failed while loading client\""
+	found := false
+	for _, line := range strings.Split(logs, "\n") {
+		if !strings.Contains(line, message) {
+			continue
+		}
+		found = true
+		if !strings.Contains(line, " errorType="+fmt.Sprintf("%T", storeErr)) || strings.Contains(line, " error=") || strings.Contains(line, storeErr.Error()) {
+			t.Errorf("record %q, want errorType=%T only", line, storeErr)
+		}
+	}
+	if !found {
+		t.Errorf("no client load failure record in log: %s", logs)
 	}
 }

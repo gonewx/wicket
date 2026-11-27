@@ -12,6 +12,7 @@ import (
 
 	"github.com/gonewx/wicket"
 	"github.com/gonewx/wicket/dpop"
+	"github.com/gonewx/wicket/internal/storeerr"
 	responses_models "github.com/gonewx/wicket/responses/models"
 	"github.com/gonewx/wicket/services"
 	"github.com/gonewx/wicket/storage"
@@ -87,7 +88,7 @@ func (s *RefreshTokenService) CreateRefreshToken(ctx context.Context, request *r
 		return "", fmt.Errorf("create refresh token: generate handle: %w", err)
 	}
 	if err := s.store.StoreRefreshToken(ctx, handle, token); err != nil {
-		return "", s.storeFailure(err, refreshTokenCreateFailureMessage, refreshTokenStoreCategoryCreate, request.Client.ClientId)
+		return "", s.storeFailure(storeerr.Fixed(refreshTokenCreateFailureMessage, err), refreshTokenStoreCategoryCreate, request.Client.ClientId)
 	}
 	return handle, nil
 }
@@ -114,7 +115,7 @@ func (s *RefreshTokenService) UpdateRefreshToken(ctx context.Context, request *r
 		if errors.Is(err, storage.ErrNotFound) {
 			return "", fmt.Errorf("update refresh token: removed since validation: %w", storage.ErrVersionConflict)
 		}
-		return "", s.storeFailure(err, refreshTokenUpdateFailureMessage, refreshTokenStoreCategoryUpdate, refreshTokenRequestClientId(request))
+		return "", s.storeFailure(storeerr.Fixed(refreshTokenUpdateFailureMessage, err), refreshTokenStoreCategoryUpdate, refreshTokenRequestClientId(request))
 	}
 	return request.Handle, nil
 }
@@ -131,7 +132,7 @@ func (s *RefreshTokenService) ValidateRefreshToken(ctx context.Context, handle s
 		if client != nil {
 			clientId = client.ClientId
 		}
-		result.Error = s.storeFailure(err, refreshTokenReadFailureMessage, refreshTokenStoreCategoryRead, clientId)
+		result.Error = s.storeFailure(storeerr.Fixed(refreshTokenReadFailureMessage, err), refreshTokenStoreCategoryRead, clientId)
 		return result
 	}
 	if token.ConsumedTime != nil {

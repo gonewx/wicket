@@ -15,6 +15,7 @@ import (
 	"github.com/gonewx/wicket/accessor"
 	"github.com/gonewx/wicket/claims"
 	config_options "github.com/gonewx/wicket/config/options"
+	"github.com/gonewx/wicket/internal/storeerr"
 	"github.com/gonewx/wicket/models/contexts"
 	"github.com/gonewx/wicket/storage"
 	storage_models "github.com/gonewx/wicket/storage/models"
@@ -218,7 +219,8 @@ func NewPersistedGrantService(store storage.PersistedGrantStore) *PersistedGrant
 }
 
 func (s *PersistedGrantService) RemoveAllGrantsAsync(ctx context.Context, subjectId, clientId, sessionId string) error {
-	return s.store.RemoveAll(ctx, &storage.PersistedGrantFilter{SubjectId: subjectId, ClientId: clientId, SessionId: sessionId})
+	err := s.store.RemoveAll(ctx, &storage.PersistedGrantFilter{SubjectId: subjectId, ClientId: clientId, SessionId: sessionId})
+	return storeerr.Wrap("remove persisted grants", err)
 }
 
 type HandleGenerationService struct{}

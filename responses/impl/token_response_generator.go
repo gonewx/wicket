@@ -14,6 +14,7 @@ import (
 	"github.com/gonewx/wicket"
 	"github.com/gonewx/wicket/claims"
 	"github.com/gonewx/wicket/extensions"
+	"github.com/gonewx/wicket/internal/storeerr"
 	responses_models "github.com/gonewx/wicket/responses/models"
 	"github.com/gonewx/wicket/services"
 	"github.com/gonewx/wicket/storage"
@@ -309,9 +310,9 @@ func (g *TokenResponseGenerator) handleBackchannelAuthenticationRequest(ctx cont
 		consumed.Status = storage_models.BackchannelAuthenticationRequestStatusConsumed
 		if err := g.backchannelRequests.UpdateBackchannelAuthenticationRequest(ctx, state.RequestId, &consumed, state.Version); err != nil {
 			if errors.Is(err, storage.ErrVersionConflict) {
-				return nil, fmt.Errorf("%w: %w", wicket.TokenErrorsInvalidGrant, err)
+				return nil, fmt.Errorf("%w: %w", wicket.TokenErrorsInvalidGrant, storeerr.Wrap("update backchannel authentication request", err))
 			}
-			return nil, err
+			return nil, storeerr.Wrap("update backchannel authentication request", err)
 		}
 	}
 

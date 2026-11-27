@@ -12,6 +12,7 @@ import (
 
 	"github.com/gonewx/wicket"
 	"github.com/gonewx/wicket/claims"
+	"github.com/gonewx/wicket/internal/storeerr"
 	"github.com/gonewx/wicket/models/messages"
 	"github.com/gonewx/wicket/services"
 	"github.com/gonewx/wicket/storage"
@@ -96,7 +97,7 @@ func (s ConsentService) RequiresConsent(ctx context.Context, subject *claims.Cla
 		if errors.Is(err, storage.ErrNotFound) {
 			return true, nil
 		}
-		return false, err
+		return false, storeerr.Wrap("read user consent", err)
 	}
 	if consent == nil {
 		return true, nil
@@ -134,7 +135,8 @@ func (s ConsentService) UpdateConsent(ctx context.Context, subject *claims.Claim
 		return errors.New("update consent: user consent store is not configured")
 	}
 	if len(parsedScopes) == 0 {
-		return s.store.RemoveUserConsent(ctx, subjectId, client.ClientId)
+		err := s.store.RemoveUserConsent(ctx, subjectId, client.ClientId)
+		return storeerr.Wrap("update consent: remove user consent", err)
 	}
 	scopes := make([]string, 0, len(parsedScopes))
 	for _, scope := range parsedScopes {
@@ -154,7 +156,8 @@ func (s ConsentService) UpdateConsent(ctx context.Context, subject *claims.Claim
 		expiration := creation.Add(time.Duration(*client.ConsentLifetime) * time.Second)
 		consent.Expiration = &expiration
 	}
-	return s.store.StoreUserConsent(ctx, consent)
+	err := s.store.StoreUserConsent(ctx, consent)
+	return storeerr.Wrap("update consent: store user consent", err)
 }
 
 func (ConsentService) GrantConsent(*messages.AuthorizationRequest, *messages.ConsentResponse, string) error {

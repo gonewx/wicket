@@ -36,12 +36,13 @@ const (
 // errors.As.
 type refreshTokenStoreError = refreshstore.Error
 
-// storeFailure logs the failed store call err at error level, with only its
-// category, the client id when known and the Go type of err, and returns it
-// behind the fixed message. Neither the handle nor the store's error text is
-// logged.
-func (s *RefreshTokenService) storeFailure(err error, message string, category string, clientId string) error {
-	return refreshstore.Failure(s.logger, err, message, category, clientId)
+// storeFailure logs the failed store call redacted, put behind its fixed
+// message by storeerr.Fixed where the store was called, at error level, with
+// only its category, the client id when known and the Go type of the store's
+// own error, and returns redacted. Neither the handle nor the store's error
+// text is logged.
+func (s *RefreshTokenService) storeFailure(redacted error, category string, clientId string) error {
+	return refreshstore.Failure(s.logger, redacted, category, clientId)
 }
 
 // refreshTokenRequestClientId returns the id of the client redeeming the

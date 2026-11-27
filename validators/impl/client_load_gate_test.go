@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -172,13 +173,19 @@ func TestTokenValidatorClassifiesClientLoadErrors(t *testing.T) {
 					t.Fatalf("store reference token: %v", err)
 				}
 				clients := newGatedClientStore(t, scene.serve, class.err)
-				result, err := scene.validate(newGatedTokenValidator(clients, references), context.Background())
+				validator := newGatedTokenValidator(clients, references)
+				logger, logs := storeErrRedactionLog()
+				validator.logger = logger
+				result, err := scene.validate(validator, context.Background())
 				if clients.calls.Load() <= scene.serve {
 					t.Fatalf("load point not reached: %d lookups", clients.calls.Load())
 				}
 				assertGateOutcome(t, class.rejected, class.err, result, err)
 				if !class.rejected && result != nil {
 					t.Fatalf("store failure returned a result: %+v", result)
+				}
+				if !class.rejected {
+					assertErrorTypeLogged(t, logs.String(), "Client store failed while loading client", fmt.Sprintf("%T", class.err))
 				}
 			})
 		}
@@ -221,8 +228,9 @@ func TestClientSecretValidatorClassifiesClientLoadErrors(t *testing.T) {
 	for name, class := range loadErrorClasses() {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
+			logger, logs := storeErrRedactionLog()
 			validator := NewClientSecretValidator(
-				test_common.NewTestLogger(),
+				logger,
 				newGatedClientStore(t, 0, class.err),
 				nil,
 				stubSecretParser{id: "roclient"},
@@ -243,6 +251,27 @@ func TestClientSecretValidatorClassifiesClientLoadErrors(t *testing.T) {
 			if errors.Is(result.Error, wicket.TokenErrorsInvalidClient) {
 				t.Fatalf("store failure reported as invalid_client: %v", result.Error)
 			}
+			assertErrorTypeLogged(t, logs.String(), "Client store failed while loading client", fmt.Sprintf("%T", class.err))
 		})
+	}
+}
+
+// assertErrorTypeLogged fails unless logs, written by a text handler, hold a
+// record of message that names the store error's Go type under errorType and
+// carries no error attribute (DW-614).
+func assertErrorTypeLogged(t *testing.T, logs, message, wantType string) {
+	t.Helper()
+	found := false
+	for _, line := range strings.Split(logs, "\n") {
+		if !strings.Contains(line, "msg=\""+message+"\"") {
+			continue
+		}
+		found = true
+		if !strings.Contains(line, " errorType="+wantType) || strings.Contains(line, " error=") {
+			t.Errorf("record %q, want errorType=%s and no error attribute", line, wantType)
+		}
+	}
+	if !found {
+		t.Errorf("no %q record in log: %s", message, logs)
 	}
 }

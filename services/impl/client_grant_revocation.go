@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"strings"
 
+	"github.com/gonewx/wicket/internal/storeerr"
 	"github.com/gonewx/wicket/storage"
 )
 
@@ -64,41 +65,44 @@ func (r *ClientGrantRevoker) Revoke(ctx context.Context, clientId string) error 
 	codes, refresh, reference, consents := -1, -1, -1, -1
 	var errs []error
 	var failures []string
-	fail := func(store string, err error) {
-		errs = append(errs, fmt.Errorf("%s: %w", store, err))
-		failures = append(failures, fmt.Sprintf("%s (%T)", store, err))
+	// fail records the failure of store, whose error the caller already
+	// redacted as storeerr.Wrap(store, err): it reads "<store>: <type of the
+	// store's error>" and unwraps to the store's error.
+	fail := func(store string, redacted error) {
+		errs = append(errs, redacted)
+		failures = append(failures, fmt.Sprintf("%s (%s)", store, storeerr.Type(redacted)))
 	}
 	if r.codes != nil {
 		n, err := r.codes.RemoveAuthorizationCodesByClient(ctx, clientId)
 		codes = n
 		if err != nil {
-			fail("authorization codes", err)
+			fail("authorization codes", storeerr.Wrap("authorization codes", err))
 		}
 	}
 	if r.refresh != nil {
 		n, err := r.refresh.RemoveRefreshTokensByClient(ctx, clientId)
 		refresh = n
 		if err != nil {
-			fail("refresh tokens", err)
+			fail("refresh tokens", storeerr.Wrap("refresh tokens", err))
 		}
 	}
 	if r.reference != nil {
 		n, err := r.reference.RemoveReferenceTokensByClient(ctx, clientId)
 		reference = n
 		if err != nil {
-			fail("reference tokens", err)
+			fail("reference tokens", storeerr.Wrap("reference tokens", err))
 		}
 	}
 	if r.consents != nil {
 		n, err := r.consents.RemoveUserConsentsByClient(ctx, clientId)
 		consents = n
 		if err != nil {
-			fail("user consents", err)
+			fail("user consents", storeerr.Wrap("user consents", err))
 		}
 	}
 	if r.persisted != nil {
 		if err := r.persisted.RemoveAll(ctx, &storage.PersistedGrantFilter{ClientId: clientId}); err != nil {
-			fail("persisted grants", err)
+			fail("persisted grants", storeerr.Wrap("persisted grants", err))
 		}
 	}
 

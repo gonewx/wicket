@@ -12,6 +12,7 @@ import (
 
 	"github.com/gonewx/wicket"
 	config_options "github.com/gonewx/wicket/config/options"
+	"github.com/gonewx/wicket/internal/storeerr"
 	"github.com/gonewx/wicket/models/messages"
 	"github.com/gonewx/wicket/services"
 	storage "github.com/gonewx/wicket/storage"
@@ -67,7 +68,7 @@ func (p *OidcReturnUrlParser) Parse(ctx context.Context, returnUrl string) (*mes
 		messageStoreId := parameters.Get(wicket.AuthorizationParamsStoreMessageStoreIdParameterName)
 		entry, err := p.authorizationParametersMessageStore.Read(ctx, messageStoreId)
 		if err != nil {
-			return nil, err
+			return nil, storeerr.Wrap("read authorization parameters message", err)
 		}
 		if entry != nil {
 			parameters = entry.Data

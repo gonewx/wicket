@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/gonewx/wicket/internal/storeerr"
 	"github.com/gonewx/wicket/storage"
 	storage_models "github.com/gonewx/wicket/storage/models"
 	"github.com/gonewx/wicket/utils"
@@ -21,7 +22,7 @@ func FindEnabledClientById(ctx context.Context, store storage.ClientStore, id st
 		if errors.Is(err, storage.ErrNotFound) {
 			return nil, storage.ErrNotFound
 		}
-		return nil, err
+		return nil, storeerr.Wrap("find client by id", err)
 	}
 	if client == nil || !client.Enabled {
 		return nil, storage.ErrNotFound
@@ -41,7 +42,7 @@ func IsClientRejected(err error) bool {
 func FindEnabledIdentityResourcesByScope(ctx context.Context, store storage.ResourceStore, scopes []string) ([]*storage_models.IdentityResource, error) {
 	resources, err := store.FindIdentityResourcesByScope(ctx, scopes)
 	if err != nil {
-		return nil, err
+		return nil, storeerr.Wrap("find identity resources by scope", err)
 	}
 	return utils.Where(resources, func(resource *storage_models.IdentityResource) bool {
 		return resource != nil && resource.Enabled

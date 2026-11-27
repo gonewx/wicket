@@ -18,6 +18,7 @@ import (
 	"github.com/gonewx/wicket/claims"
 	config_options "github.com/gonewx/wicket/config/options"
 	"github.com/gonewx/wicket/extensions"
+	"github.com/gonewx/wicket/internal/storeerr"
 	"github.com/gonewx/wicket/models/contexts"
 	"github.com/gonewx/wicket/services"
 	sessionpkg "github.com/gonewx/wicket/session"
@@ -207,7 +208,7 @@ func verifyLogoutContext(
 	if err != nil && !errors.Is(err, sessionpkg.ErrSessionNotFound) {
 		// Only the error type is logged: a store's error text may repeat the
 		// session id it was given.
-		logger.Warn(prefix+": skipped, cannot read the session", slog.String("errorType", fmt.Sprintf("%T", err)))
+		logger.Warn(prefix+": skipped, cannot read the session", storeerr.Attr(err))
 		return nil, false
 	}
 	if err != nil || record == nil {

@@ -12,8 +12,11 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/lestrrat-go/jwx/v3/jwk"
+
 	"github.com/gonewx/wicket"
 	config_options "github.com/gonewx/wicket/config/options"
+	"github.com/gonewx/wicket/internal/storeerr"
 	"github.com/gonewx/wicket/models"
 	"github.com/gonewx/wicket/services"
 	"github.com/gonewx/wicket/storage"
@@ -22,7 +25,6 @@ import (
 	"github.com/gonewx/wicket/utils"
 	"github.com/gonewx/wicket/validators"
 	validators_impl "github.com/gonewx/wicket/validators/impl"
-	"github.com/lestrrat-go/jwx/v3/jwk"
 )
 
 type DiscoveryResponseGenerator struct {
@@ -183,7 +185,7 @@ func (g *DiscoveryResponseGenerator) CreateDiscoveryDocument(ctx context.Context
 		g.options.Discovery.ShowClaims {
 		resources, err := g.resourceStore.GetAllEnabledResources(ctx)
 		if err != nil {
-			return nil, err
+			return nil, storeerr.Wrap("get all enabled resources", err)
 		}
 
 		var scopes []string

@@ -17,9 +17,11 @@ import (
 	"text/template"
 
 	"github.com/gonewx/godi"
+
 	"github.com/gonewx/wicket"
 	config_options "github.com/gonewx/wicket/config/options"
 	"github.com/gonewx/wicket/hosting"
+	"github.com/gonewx/wicket/internal/storeerr"
 	"github.com/gonewx/wicket/models/messages"
 	responses_models "github.com/gonewx/wicket/responses/models"
 	"github.com/gonewx/wicket/services"
@@ -223,7 +225,7 @@ func (ar *AuthorizeResult) RedirectToErrorPage(w http.ResponseWriter, r *http.Re
 	message := messages.NewMessageWithCreated(errorModel, ar.clock.Now().Unix())
 	id, err := ar.errorMessageStore.Write(r.Context(), message)
 	if err != nil {
-		return err
+		return storeerr.Wrap("write error message", err)
 	}
 
 	url, err := url.Parse(errorUrl)

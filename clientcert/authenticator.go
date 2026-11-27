@@ -14,6 +14,7 @@ import (
 	"github.com/gonewx/wicket"
 	"github.com/gonewx/wicket/clientassertion"
 	"github.com/gonewx/wicket/extensions"
+	"github.com/gonewx/wicket/internal/storeerr"
 	"github.com/gonewx/wicket/models"
 	"github.com/gonewx/wicket/services"
 	"github.com/gonewx/wicket/storage"
@@ -73,7 +74,7 @@ func (a *ClientAuthenticator) Validate(request *http.Request) *validators_models
 	client, err := extensions.FindEnabledClientById(request.Context(), a.clients, clientId)
 	if err != nil && !extensions.IsClientRejected(err) {
 		if a.logger != nil {
-			a.logger.Error("client store failed while loading client", slog.String("client_id", clientId), slog.String("error", err.Error()))
+			a.logger.Error("client store failed while loading client", slog.String("client_id", clientId), storeerr.ErrorAttr(err))
 		}
 		return unavailable(err)
 	}

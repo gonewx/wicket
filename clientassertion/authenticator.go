@@ -13,6 +13,7 @@ import (
 
 	"github.com/gonewx/wicket"
 	"github.com/gonewx/wicket/extensions"
+	"github.com/gonewx/wicket/internal/storeerr"
 	"github.com/gonewx/wicket/models"
 	"github.com/gonewx/wicket/services"
 	"github.com/gonewx/wicket/storage"
@@ -150,7 +151,7 @@ func (a *ClientAuthenticator) info(message string, clientId string) {
 
 func (a *ClientAuthenticator) storeFailure(clientId string, err error) {
 	if a.logger != nil {
-		a.logger.Error("client store failed while loading client", slog.String("client_id", clientId), slog.String("error", err.Error()))
+		a.logger.Error("client store failed while loading client", slog.String("client_id", clientId), storeerr.ErrorAttr(err))
 	}
 }
 

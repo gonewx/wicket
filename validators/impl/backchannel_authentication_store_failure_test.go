@@ -39,7 +39,8 @@ func (s *countingNotificationService) Notify(context.Context, *storage_models.Ba
 }
 
 // A failure to store the backchannel authentication request is a server
-// error: it is logged with the client id and the error text and answered with
+// error: it is logged with the client id and the Go type of the store error
+// (errorType, DW-614), never its text, and answered with
 // AuthorizeErrorsServerError, never with the store error, and no ping
 // notification is sent.
 func TestBackchannelAuthenticationRequestStoreFailureIsServerError(t *testing.T) {
@@ -105,8 +106,8 @@ func TestBackchannelAuthenticationRequestStoreFailureIsServerError(t *testing.T)
 				return
 			}
 			if strings.Count(record, "level=ERROR") != 1 ||
-				!strings.Contains(record, "level=ERROR msg=\""+backchannelAuthenticationRequestStoreFailureMessage+"\" clientId=client") ||
-				!strings.Contains(record, backchannelRequestStoreFailureText) {
+				!strings.Contains(record, "level=ERROR msg=\""+backchannelAuthenticationRequestStoreFailureMessage+"\" clientId=client errorType=*errors.errorString") ||
+				strings.Contains(record, backchannelRequestStoreFailureText) {
 				t.Fatalf("log = %q, want one store failure record for the client", record)
 			}
 			if strings.Contains(record, "alice") || strings.Contains(record, "notification-token") {

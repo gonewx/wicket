@@ -34,8 +34,9 @@ const (
 )
 
 // refreshStoreFailure records the failed refresh token store or reference
-// token store call err for the client clientId and returns it behind the
-// fixed message, see refreshstore.Failure.
-func (g *TokenRevocationResponseGenerator) refreshStoreFailure(err error, message string, category string, clientId string) error {
-	return refreshstore.Failure(g.logger, err, message, category, clientId)
+// token store call redacted, put behind its fixed message by storeerr.Fixed
+// where the store was called, for the client clientId and returns redacted,
+// see refreshstore.Failure.
+func (g *TokenRevocationResponseGenerator) refreshStoreFailure(redacted error, category string, clientId string) error {
+	return refreshstore.Failure(g.logger, redacted, category, clientId)
 }

@@ -256,8 +256,9 @@ func TestDeleteFailures(t *testing.T) {
 		}
 		requireUnchanged(t, f, before)
 		requireRevoked(t, f)
-		if !strings.Contains(f.logs.String(), "store unavailable") {
-			t.Fatalf("the failure was not logged: %s", f.logs.String())
+		// The store error is logged by its type only (DW-614).
+		if logs := f.logs.String(); !strings.Contains(logs, "errorType=*errors.errorString") || strings.Contains(logs, "store unavailable") {
+			t.Fatalf("the failure was not logged by its type alone: %s", logs)
 		}
 	})
 	t.Run("the cascade fails", func(t *testing.T) {

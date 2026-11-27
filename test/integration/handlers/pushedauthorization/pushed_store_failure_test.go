@@ -17,7 +17,8 @@ import (
 )
 
 // pushedStoreFailure is the error text of an injected pushed request store
-// failure; no response may carry it, the server log must.
+// failure; neither a response nor the server log may carry it, the log names
+// its type (DW-614).
 const pushedStoreFailure = "pushed store unreachable: injected-pushed-detail"
 
 type pushedStoreUnavailable struct{}
@@ -85,9 +86,15 @@ func TestAuthorizePushedStoreFailureIsLoggedServerError(t *testing.T) {
 		t.Fatal("pushed request consumed by a failed store read")
 	}
 	record := logs.String()
+	// The store failure reaches the log by its Go type only (DW-614).
 	if !strings.Contains(record, "Pushed authorization request store failed while resolving request_uri") ||
-		!strings.Contains(record, pushedStoreFailure) || !strings.Contains(record, "clientId="+parClient) {
+		!strings.Contains(record, "pushedauthorization.pushedStoreUnavailable") || !strings.Contains(record, "clientId="+parClient) {
 		t.Fatalf("log = %q, want the pushed store failure for the client", record)
+	}
+	for _, leaked := range []string{pushedStoreFailure, "injected-pushed-detail"} {
+		if strings.Contains(record, leaked) {
+			t.Fatalf("log carries %q: %q", leaked, record)
+		}
 	}
 
 	failing.failGet.Store(false)

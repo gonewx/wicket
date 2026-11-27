@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/gonewx/wicket"
+	"github.com/gonewx/wicket/internal/storeerr"
 	"github.com/gonewx/wicket/pushedauth"
 	"github.com/gonewx/wicket/storage"
 	storage_models "github.com/gonewx/wicket/storage/models"
@@ -103,7 +104,7 @@ func (s *AuthorizeRequestPushedStage) Bind(ctx context.Context, request *validat
 		}
 		// A store failure is not an invalid request_uri: it is answered as a
 		// server error and its detail stays in the server log.
-		s.logger.Error("Pushed authorization request store failed while resolving request_uri", slog.String("clientId", request.ClientId), slog.String("error", err.Error()))
+		s.logger.Error("Pushed authorization request store failed while resolving request_uri", slog.String("clientId", request.ClientId), storeerr.ErrorAttr(err))
 		return pushedInvalid(request, wicket.AuthorizeErrorsServerError, ""), false, noop
 	}
 

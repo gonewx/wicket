@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/gonewx/wicket"
+	"github.com/gonewx/wicket/internal/storeerr"
 	models_contexts "github.com/gonewx/wicket/models/contexts"
 	"github.com/gonewx/wicket/models/messages"
 	"github.com/gonewx/wicket/services"
@@ -98,7 +99,7 @@ func GetWicketSignoutFrameCallbackUrl(ctx context.Context, userSession services.
 
 	id, err := endSessionMessageStore.Write(ctx, msg)
 	if err != nil {
-		return "", err
+		return "", storeerr.Wrap("write end session message", err)
 	}
 
 	signoutIframeUrl := utils.EnsureTrailingSlash(urls.BaseUrl()) + wicket.ProtocolRoutePathsEndSessionCallback
