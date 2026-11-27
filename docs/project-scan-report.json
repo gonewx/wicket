@@ -23,7 +23,7 @@
   "findings": {
     "project_classification": "monolith, 1 part, Go backend (OIDC/OAuth server library)",
     "technology_stack": "Go 1.27, godi v0.1.0, jwx/v3 3.2.0, gjson 1.19.0, uuid 1.6.0, aliyun SDK (phoneverify)",
-    "release_state": "v0.1.0 to v0.13.0 published (latest v0.13.0); official PostgreSQL adapter github.com/gonewx/wicket-pg (v0.2.x targets wicket v0.8.0, incompatible with wicket v0.10.0+)",
+    "release_state": "v0.1.0 to v0.14.0 published (latest v0.14.0); official PostgreSQL adapter github.com/gonewx/wicket-pg (v0.2.x targets wicket v0.8.0, incompatible with wicket v0.10.0+)",
     "store_port_families": "storage (12 ports) + session + keymgmt; conformance suites storagetest/sessiontest/keymgmttest",
     "stateless_verification": "oidcverify (local JWKS) / wechatverify / phoneverify (server-side exchange)"
   },

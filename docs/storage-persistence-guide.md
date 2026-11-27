@@ -1,6 +1,6 @@
 # 存储持久化接入指南
 
-> 状态：**目标形态已落地**。本文对应 wicket `v0.13.0`，契约套件 `storagetest` / `sessiontest` / `keymgmttest` 为 `5.0.0`（`replaytest` 单独计版本，为 `1.0.0`；`v0.10.0` 至 `v0.12.0` 为 `4.0.0`，`v0.8.0` 至 `v0.9.1` 为 `3.0.0`）；从 `4.0.0` 升级见「升级到契约套件 5.0.0（v0.13.0）」，从 `3.0.0` 升级见「升级到契约套件 4.0.0（v0.10.0）」，从 `2.0.0` 升级见「升级到契约套件 3.0.0（v0.8.0）」，更早的 `1.1.0` 升级见「升级到契约套件 2.0.0（v0.5.0）」。使用 Go 1.27 工具链时适配器仓即可直接 `require github.com/gonewx/wicket`。
+> 状态：**目标形态已落地**。本文对应 wicket `v0.14.0`，契约套件 `storagetest` / `sessiontest` / `keymgmttest` 为 `5.0.0`（`v0.13.0` 起；`replaytest` 单独计版本，为 `1.0.0`；`v0.10.0` 至 `v0.12.0` 为 `4.0.0`，`v0.8.0` 至 `v0.9.1` 为 `3.0.0`）；从 `4.0.0` 升级见「升级到契约套件 5.0.0（v0.13.0）」，从 `3.0.0` 升级见「升级到契约套件 4.0.0（v0.10.0）」，从 `2.0.0` 升级见「升级到契约套件 3.0.0（v0.8.0）」，更早的 `1.1.0` 升级见「升级到契约套件 2.0.0（v0.5.0）」；从 `v0.13.0` 升级到 `v0.14.0` 契约套件不变、适配器无须改动，宿主侧变化（过期会话记录只由 `DeleteExpired` 回收、开启撤销开关时 `cutoff` 对齐保留期）见「驱动清理」与 `CHANGELOG.md` 的 `[0.14.0]`。使用 Go 1.27 工具链时适配器仓即可直接 `require github.com/gonewx/wicket`。
 > 权威约束见 ARCHITECTURE-SPINE（AD-2 至 AD-22；该文档位于开发工作区 `_bmad-output/` 下，不随发布产物分发，适配器作者如需查阅请自开发仓库获取）。
 
 ## 概述
@@ -457,7 +457,7 @@ PAR 存储的契约套件入口为 `storagetest.RunPushedAuthorizationRequestSto
 3. **`PersistedGrantStore.RemoveAll`：只按主体删除。** 只设 `SubjectId` 的过滤器（`PersistedGrantService.RemoveAllGrantsAsync(ctx, subjectId, "", "")` 使用的形态）删除该主体的全部授权，不论其 client、会话与类型，不动其他主体的授权；未设的过滤字段不得按空值绑定参与匹配。MUST 用例 `RemoveAllBySubjectOnly` 检查该语义（按 client、按会话的过滤形态见「按 client、按会话批量删除」）。
 4. **`RefreshTokenStore.UpdateRefreshToken`：句柄不存在即失败。** 对不存在或已删除的句柄返回包装 `ErrNotFound` 的错误，且不新建记录，不得实现成 upsert。MUST 用例 `UpdateMissingHandleNotFound` 检查该语义；`AccessTokenAndProofBindingRoundTrip` 另查 refresh token 内嵌的每个 access token 模型的 `IncludeJwtId` 经存储与更新后不变。
 5. **client 存储与 client 注册存储：新字段往返。** `models.Client` 新增 `BackchannelAuthenticationRequestSigningAlgorithm`，读回的 client 须保留它（丢失时该 client 的签名 CIBA 请求一律被拒）。client 注册套件的夹具已设该字段，既有 client 往返 MUST 用例（如 `RegisterRoundTrip`）据此检查。按 `storage.EncodeClient` / `DecodeClient` 存取不透明字节的适配器无须改动；自行逐字段映射 client 的实现须补上该字段。
-6. **`session.Store`：读路径不判过期。** `GetSession` 照常返回过期记录，`GetSessionsBySubjectID` 照常列出过期记录，读路径不回收；过期判定在核心侧。MUST 用例 `ExpiredRecordStillReadable`、`ExpiredRecordStillListedBySubject` 检查该语义；与之矛盾的 MAY 用例 `LazyExpiryReclaimsOnRead` 已删除。`AddClientID` 不判过期：对过期记录同样（去重）追加 client id，对不存在的记录仍为空操作。过期记录只经 `DeleteExpired` 回收；核心的 `Coordinator.ValidateSession` 判定过期后也不删除记录（MUST 用例 `ExpiryJudgementLivesInCoordinator` 检查过期记录在校验后仍可读，这是核心行为断言，适配器无须改动）。开启撤销开关的宿主，`DeleteExpired` 的 `cutoff` 应不晚于 `now − ExpiredSessionRetention`（见「驱动清理」）。
+6. **`session.Store`：读路径不判过期。** `GetSession` 照常返回过期记录，`GetSessionsBySubjectID` 照常列出过期记录，读路径不回收；过期判定在核心侧。MUST 用例 `ExpiredRecordStillReadable`、`ExpiredRecordStillListedBySubject` 检查该语义；与之矛盾的 MAY 用例 `LazyExpiryReclaimsOnRead` 已删除。`AddClientID` 不判过期：对过期记录同样（去重）追加 client id，对不存在的记录仍为空操作。过期记录只经 `DeleteExpired` 回收；`v0.14.0` 起，核心的 `Coordinator.ValidateSession` 判定过期后也不删除记录（MUST 用例 `ExpiryJudgementLivesInCoordinator` 检查过期记录在校验后仍可读，这是核心行为断言，适配器无须改动）。`v0.14.0` 起，开启撤销开关的宿主，`DeleteExpired` 的 `cutoff` 应不晚于 `now − ExpiredSessionRetention`（见「驱动清理」）。
 7. **`keymgmt`：无用例变化。** `keymgmttest` 只随 lockstep 升至 `5.0.0`，`RecordStore` 实现无须改动。
 8. **`ConformsTo()` 改返回 `5.0.0`。** 通过 5.0.0 套件后，每个 `storage` / `session` / `keymgmt` store 类型都改返回 `5.0.0`。
 9. **`replaytest` 不变。** 重放登记适配器继续返回 `replaytest.SuiteVersion`（`1.0.0`），宿主对它单独比较。
@@ -544,7 +544,7 @@ FR33 的单 issuer 裁决维持不变；本批新端口按以下约束设计，�
 
 ## 当前状态与前置条件
 
-本文所述形态的落地依赖一条不可颠倒的顺序链（AD-8）；wicket 首版 `v0.1.0` 已发布，链上其余前置环节均已解除；适配器仓 `github.com/gonewx/wicket-pg` 已发布 `v0.2.1`（面向 wicket v0.8.0）并完成 `require wicket` 接入（见上文「PostgreSQL 适配器」节）；它未实现契约套件 4.0.0、5.0.0 的接口变化，不能与 wicket v0.10.0 及以后版本（含 v0.13.0）组合（见下文）。
+本文所述形态的落地依赖一条不可颠倒的顺序链；wicket 首版 `v0.1.0` 已发布，链上其余前置环节均已解除；适配器仓 `github.com/gonewx/wicket-pg` 已发布 `v0.2.1`（面向 wicket v0.8.0）并完成 `require wicket` 接入（见上文「PostgreSQL 适配器」节）；它未实现契约套件 4.0.0、5.0.0 的接口变化，不能与 wicket v0.10.0 及以后版本（含 v0.14.0）组合（见下文）。
 
 ```
 godi 建远端托管 → godi 发版 → 进 wicket go.mod → 清 go.work 遗留
