@@ -8,6 +8,7 @@ import (
 	"errors"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/gonewx/wicket/session"
 )
@@ -158,6 +159,114 @@ func RunSessionStoreSuite(t *testing.T, newStore func() session.Store, opts ...O
 		store := newStore()
 		if err := store.AddClientID(context.Background(), "ghost", "c1"); err != nil {
 			t.Fatalf("add client to missing session error = %v, want nil no-op", err)
+		}
+	})
+	// Derived from: https://openid.net/specs/openid-connect-backchannel-1_0.html
+	// Renewing a session moves only its times forward: the relying parties it
+	// was established with must survive so logout still notifies them, and the
+	// subject index must still list the session.
+	mustCase(t, "RenewSessionUpdatesOnlyTimes", func(t *testing.T) {
+		t.Parallel()
+		store := newStore()
+		rec := newSessionRecord("s1", "u1")
+		rec.DisplayName = "Alice"
+		rec.Created = fixedPast
+		rec.Renewed = fixedPast
+		rec.Expires = fixedPast
+		rec.ClientIDs = []string{"c1"}
+		if err := store.CreateSession(context.Background(), rec); err != nil {
+			t.Fatalf("create: %v", err)
+		}
+		renewed := fixedNow
+		expires := fixedNow.Add(24 * time.Hour)
+		got, err := store.RenewSession(context.Background(), "s1", renewed, expires)
+		if err != nil {
+			t.Fatalf("renew expired session error = %v, want the renewed record", err)
+		}
+		stored, err := store.GetSession(context.Background(), "s1")
+		if err != nil {
+			t.Fatalf("get after renew: %v", err)
+		}
+		for label, r := range map[string]*session.Record{"returned": got, "stored": stored} {
+			if r == nil {
+				t.Fatalf("%s record is nil", label)
+			}
+			if r.SessionID != "s1" || r.SubjectID != "u1" || r.DisplayName != "Alice" || !r.Created.Equal(fixedPast) {
+				t.Fatalf("%s record = %+v, want SessionID, SubjectID, DisplayName and Created unchanged", label, r)
+			}
+			if !r.Renewed.Equal(renewed) || !r.Expires.Equal(expires) {
+				t.Fatalf("%s Renewed/Expires = %v/%v, want %v/%v", label, r.Renewed, r.Expires, renewed, expires)
+			}
+			if len(r.ClientIDs) != 1 || r.ClientIDs[0] != "c1" {
+				t.Fatalf("%s ClientIDs = %v, want [c1]", label, r.ClientIDs)
+			}
+		}
+		// The returned record is a copy: changing it must not reach the store.
+		got.ClientIDs[0] = "mutated"
+		again, err := store.GetSession(context.Background(), "s1")
+		if err != nil {
+			t.Fatalf("get after mutating the returned record: %v", err)
+		}
+		if len(again.ClientIDs) != 1 || again.ClientIDs[0] != "c1" {
+			t.Fatalf("ClientIDs after mutating the returned record = %v, want [c1]", again.ClientIDs)
+		}
+		listed, err := store.GetSessionsBySubjectID(context.Background(), "u1")
+		if err != nil {
+			t.Fatalf("subject query after renew: %v", err)
+		}
+		if len(listed) != 1 || listed[0].SessionID != "s1" {
+			t.Fatalf("subject query after renew = %v, want [s1]", listed)
+		}
+	})
+	// A renewal must not write back a stale client list: a client id appended
+	// after the caller read the record survives the renewal and is returned.
+	mustCase(t, "RenewSessionKeepsClientAddedAfterRead", func(t *testing.T) {
+		t.Parallel()
+		store := newStore()
+		rec := newSessionRecord("s1", "u1")
+		rec.ClientIDs = []string{"c1"}
+		if err := store.CreateSession(context.Background(), rec); err != nil {
+			t.Fatalf("create: %v", err)
+		}
+		read, err := store.GetSession(context.Background(), "s1")
+		if err != nil {
+			t.Fatalf("get: %v", err)
+		}
+		if err := store.AddClientID(context.Background(), "s1", "c2"); err != nil {
+			t.Fatalf("add c2: %v", err)
+		}
+		expires := fixedNow.Add(24 * time.Hour)
+		got, err := store.RenewSession(context.Background(), read.SessionID, fixedNow, expires)
+		if err != nil {
+			t.Fatalf("renew: %v", err)
+		}
+		stored, err := store.GetSession(context.Background(), "s1")
+		if err != nil {
+			t.Fatalf("get after renew: %v", err)
+		}
+		for label, r := range map[string]*session.Record{"returned": got, "stored": stored} {
+			if r == nil {
+				t.Fatalf("%s record is nil", label)
+			}
+			if len(r.ClientIDs) != 2 || r.ClientIDs[0] != "c1" || r.ClientIDs[1] != "c2" {
+				t.Fatalf("%s ClientIDs = %v, want [c1 c2] (client added after the read lost)", label, r.ClientIDs)
+			}
+			if !r.Renewed.Equal(fixedNow) || !r.Expires.Equal(expires) {
+				t.Fatalf("%s Renewed/Expires = %v/%v, want %v/%v", label, r.Renewed, r.Expires, fixedNow, expires)
+			}
+		}
+	})
+	mustCase(t, "RenewSessionMissingReturnsSentinel", func(t *testing.T) {
+		t.Parallel()
+		store := newStore()
+		got, err := store.RenewSession(context.Background(), "ghost", fixedNow, fixedFuture)
+		if got != nil {
+			t.Fatalf("RenewSession(missing) = %v, want nil record with sentinel", got)
+		}
+		expectSessionNotFound(t, err)
+		rec, err := store.GetSession(context.Background(), "ghost")
+		if rec != nil || !errors.Is(err, session.ErrSessionNotFound) {
+			t.Fatalf("renew must not create the session: got=%v err=%v", rec, err)
 		}
 	})
 	mustCase(t, "ReclaimBoundaryStrictlyBefore", func(t *testing.T) {
@@ -345,6 +454,7 @@ func RunSessionStoreSuite(t *testing.T, newStore func() session.Store, opts ...O
 		assertNoBackgroundGoroutines(t, newStore, func(store session.Store) {
 			_ = store.CreateSession(context.Background(), newSessionRecord("s1", "u1"))
 			_, _ = store.GetSession(context.Background(), "s1")
+			_, _ = store.RenewSession(context.Background(), "s1", fixedNow, fixedFuture)
 			_, _ = store.DeleteExpired(context.Background(), fixedNow)
 			_ = store.DeleteSession(context.Background(), "s1")
 		})
@@ -371,6 +481,46 @@ func RunSessionStoreSuite(t *testing.T, newStore func() session.Store, opts ...O
 		}
 		if len(got.ClientIDs) != workers {
 			t.Fatalf("collected %d client ids, want %d (no loss under concurrency)", len(got.ClientIDs), workers)
+		}
+	})
+	cfg.mayCase(t, "ConcurrentRenewAndAddClientIDNoLoss", func(t *testing.T) {
+		t.Parallel()
+		store := newStore()
+		if err := store.CreateSession(context.Background(), newSessionRecord("s1", "u1")); err != nil {
+			t.Fatalf("create: %v", err)
+		}
+		const workers = 8
+		var wg sync.WaitGroup
+		renewErrs := make(chan error, workers)
+		for i := range workers {
+			wg.Add(2)
+			go func(n int) {
+				defer wg.Done()
+				_ = store.AddClientID(context.Background(), "s1", "c"+string(rune('a'+n)))
+			}(i)
+			go func(n int) {
+				defer wg.Done()
+				at := fixedNow.Add(time.Duration(n) * time.Minute)
+				_, err := store.RenewSession(context.Background(), "s1", at, at.Add(24*time.Hour))
+				renewErrs <- err
+			}(i)
+		}
+		wg.Wait()
+		close(renewErrs)
+		for err := range renewErrs {
+			if err != nil {
+				t.Fatalf("concurrent renew: %v", err)
+			}
+		}
+		got, err := store.GetSession(context.Background(), "s1")
+		if err != nil {
+			t.Fatalf("get: %v", err)
+		}
+		if len(got.ClientIDs) != workers {
+			t.Fatalf("collected %d client ids, want %d (renewal overwrote concurrent adds)", len(got.ClientIDs), workers)
+		}
+		if !got.Expires.Equal(got.Renewed.Add(24 * time.Hour)) {
+			t.Fatalf("Renewed/Expires = %v/%v, want a pair written by one renewal", got.Renewed, got.Expires)
 		}
 	})
 	cfg.mayCase(t, "ConcurrentCreateSessionSingleWinner", func(t *testing.T) {

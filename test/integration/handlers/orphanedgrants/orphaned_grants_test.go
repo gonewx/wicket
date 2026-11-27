@@ -751,6 +751,25 @@ func (s *agingSessionStore) UpdateSession(ctx context.Context, rec *sessionpkg.R
 	return s.MemoryStore.UpdateSession(ctx, shiftedRecord(rec, s.age()))
 }
 
+// RenewSession stores the renewal times moved forward by the elapsed
+// simulated time and returns the renewed record moved back by it, as the
+// other methods do: the embedded store would otherwise write the times
+// unshifted.
+func (s *agingSessionStore) RenewSession(ctx context.Context, sessionID string, renewed, expires time.Time) (*sessionpkg.Record, error) {
+	age := s.age()
+	shift := func(at time.Time) time.Time {
+		if at.IsZero() {
+			return at
+		}
+		return at.Add(age)
+	}
+	rec, err := s.MemoryStore.RenewSession(ctx, sessionID, shift(renewed), shift(expires))
+	if err != nil {
+		return rec, err
+	}
+	return shiftedRecord(rec, -age), nil
+}
+
 func (s *agingSessionStore) GetSession(ctx context.Context, sessionID string) (*sessionpkg.Record, error) {
 	rec, err := s.MemoryStore.GetSession(ctx, sessionID)
 	if err != nil {

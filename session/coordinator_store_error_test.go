@@ -48,6 +48,10 @@ func (s *coordinatorStubStore) DeleteSessionsBySubjectID(context.Context, string
 
 func (s *coordinatorStubStore) AddClientID(context.Context, string, string) error { return nil }
 
+func (s *coordinatorStubStore) RenewSession(context.Context, string, time.Time, time.Time) (*Record, error) {
+	return nil, ErrSessionNotFound
+}
+
 func (s *coordinatorStubStore) DeleteExpired(context.Context, time.Time) (int, error) {
 	return 0, nil
 }

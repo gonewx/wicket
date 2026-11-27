@@ -1,6 +1,6 @@
 # 存储持久化接入指南
 
-> 状态：**目标形态已落地**。本文对应 wicket `v0.14.0`，契约套件 `storagetest` / `sessiontest` / `keymgmttest` 为 `5.0.0`（`v0.13.0` 起；`replaytest` 单独计版本，为 `1.0.0`；`v0.10.0` 至 `v0.12.0` 为 `4.0.0`，`v0.8.0` 至 `v0.9.1` 为 `3.0.0`）；从 `4.0.0` 升级见「升级到契约套件 5.0.0（v0.13.0）」，从 `3.0.0` 升级见「升级到契约套件 4.0.0（v0.10.0）」，从 `2.0.0` 升级见「升级到契约套件 3.0.0（v0.8.0）」，更早的 `1.1.0` 升级见「升级到契约套件 2.0.0（v0.5.0）」；从 `v0.13.0` 升级到 `v0.14.0` 契约套件不变、适配器无须改动，宿主侧变化（过期会话记录只由 `DeleteExpired` 回收、开启撤销开关时 `cutoff` 对齐保留期）见「驱动清理」与 `CHANGELOG.md` 的 `[0.14.0]`。使用 Go 1.27 工具链时适配器仓即可直接 `require github.com/gonewx/wicket`。
+> 状态：**目标形态已落地**。本文对应 wicket `v0.14.0` 之后的未发布版本（Unreleased），契约套件 `storagetest` / `sessiontest` / `keymgmttest` 为 `6.0.0`（Unreleased 起；`replaytest` 单独计版本，为 `1.0.0`；`v0.13.0` 至 `v0.14.0` 为 `5.0.0`，`v0.10.0` 至 `v0.12.0` 为 `4.0.0`，`v0.8.0` 至 `v0.9.1` 为 `3.0.0`）；从 `5.0.0` 升级见「升级到契约套件 6.0.0（Unreleased）」，从 `4.0.0` 升级见「升级到契约套件 5.0.0（v0.13.0）」，从 `3.0.0` 升级见「升级到契约套件 4.0.0（v0.10.0）」，从 `2.0.0` 升级见「升级到契约套件 3.0.0（v0.8.0）」，更早的 `1.1.0` 升级见「升级到契约套件 2.0.0（v0.5.0）」；从 `v0.13.0` 升级到 `v0.14.0` 契约套件不变、适配器无须改动，宿主侧变化（过期会话记录只由 `DeleteExpired` 回收、开启撤销开关时 `cutoff` 对齐保留期）见「驱动清理」与 `CHANGELOG.md` 的 `[0.14.0]`。使用 Go 1.27 工具链时适配器仓即可直接 `require github.com/gonewx/wicket`。
 > 权威约束见 ARCHITECTURE-SPINE（AD-2 至 AD-22；该文档位于开发工作区 `_bmad-output/` 下，不随发布产物分发，适配器作者如需查阅请自开发仓库获取）。
 
 ## 概述
@@ -446,6 +446,23 @@ PAR 存储的契约套件入口为 `storagetest.RunPushedAuthorizationRequestSto
 
 删零条返回 `(0, nil)`，不算错误；参数为空串时不匹配任何记录、返回 `(0, nil)`，不得清掉"字段为空"的记录。不支持事务的介质可以部分完成，但必须返回错误。适配器须把 `client_id` 与会话标识存成可见、可索引的列，不得只藏在序列化载荷里——否则批量删除只能全表扫描并逐条反序列化。`PersistedGrantStore` 继续用 `RemoveAll` 的 `ClientId` / `SessionId` 过滤。
 
+## 升级到契约套件 6.0.0（Unreleased）
+
+本版本做端口契约的第五次统一升版：`storagetest`、`sessiontest`、`keymgmttest` 三套 lockstep 由 `5.0.0` 升至 `6.0.0`。判定依据是 `session.Store` 端口新增方法 `RenewSession`（改了既有接口），`sessiontest` 也新增了 MUST 用例，属大版本；`storagetest` 与 `keymgmttest` 没有用例变化，只因 lockstep 同步，宿主仍只比一个数。只实现旧 `session.Store` 的适配器与本版本编译即失败（缺少 `RenewSession`）。wicket 本身不检查 `ConformsTo()`；按相等比较 `ConformsTo()` 与 `SuiteVersion` 的宿主，会在自己的装配校验中拒绝仍返回 `5.0.0` 的适配器。
+
+适配器逐项清单：
+
+1. **`session.Store.RenewSession`。** `RenewSession(ctx, sessionID, renewed, expires) (*Record, error)` 在存储锁或事务内只把记录的 `Renewed`、`Expires` 置为参数值，其余字段（`SubjectID`、`DisplayName`、`Created`、`ClientIDs` 及按主体的索引）保持存储中的当前值，返回续期后记录的副本（不与存储共享底层数组）；不判过期，过期记录同样续期；记录不存在返回 `(nil, ErrSessionNotFound)`，不新建记录。须是一次原子操作，不得实现成先读出整条记录、改时间后整条写回（那样会覆盖读出与写回之间经 `AddClientID` 并发追加的 client，登出时漏通知该 RP）：如 SQL 的 `UPDATE sessions SET renewed = $2, expires = $3 WHERE id = $1 RETURNING ...`，按影响行数为 0 判定不存在；client id 存在独立的子表时，在同一事务内读回。核心在同一主体重新登录续期会话、以及保留期内已认证请求续期本人过期会话时调用它，以返回记录的 `ClientIDs` 作为本请求的 client 列表。MUST 用例 `RenewSessionUpdatesOnlyTimes`、`RenewSessionKeepsClientAddedAfterRead`、`RenewSessionMissingReturnsSentinel` 检查以上语义，`NoBackgroundGoroutines` 也调用该方法；MAY 用例 `ConcurrentRenewAndAddClientIDNoLoss` 做并发压测。`UpdateSession` 语义不变（`Coordinator.ValidateSession` 仍经它盖 `Renewed`）。
+2. **`storage` / `keymgmt`：无用例变化。** `storagetest` 与 `keymgmttest` 只随 lockstep 升至 `6.0.0`，对应实现无须改动。
+3. **`ConformsTo()` 改返回 `6.0.0`。** 通过 6.0.0 套件后，每个 `storage` / `session` / `keymgmt` store 类型都改返回 `6.0.0`。
+4. **`replaytest` 不变。** 重放登记适配器继续返回 `replaytest.SuiteVersion`（`1.0.0`），宿主对它单独比较。
+
+宿主侧（不涉及适配器）：
+
+- 按相等比较 `ConformsTo()` 的宿主，比较值随 `storagetest.SuiteVersion` 变为 `6.0.0`；在适配器仓发布对应版本前，须暂留在与其凭证相符的 wicket 版本。**wicket-pg `v0.2.x` 的 `ConformsTo()` 仍报 `3.0.0`**，不能与本版本组合。
+- 自行包装 `session.Store`（例如加指标、日志的装饰器）的宿主须补上 `RenewSession` 的转发；内嵌 `session.Store` 接口的包装无须改动即可编译。
+- 行为变化：开启撤销开关时，会话续期不再覆盖并发加入的 client，登出通知覆盖它们（见 `CHANGELOG.md` 的 `[Unreleased]`）。
+
 ## 升级到契约套件 5.0.0（v0.13.0）
 
 本版本做端口契约的第四次统一升版：`storagetest`、`sessiontest`、`keymgmttest` 三套 lockstep 由 `4.0.0` 升至 `5.0.0`。判定依据是本批改了既有接口的签名（`DeviceFlowStore.UpdateByUserCode` 与 `BackchannelAuthenticationRequestStore.UpdateBackchannelAuthenticationRequest` 增加 `expectedVersion` 参数，`DeviceFlowStore` 新增 `TakeByDeviceCode`），`storagetest` 与 `sessiontest` 也新增或改写了 MUST 用例，属大版本；`keymgmttest` 没有用例变化，只因 lockstep 同步，宿主仍只比一个数。wicket 本身不检查 `ConformsTo()`；按相等比较 `ConformsTo()` 与 `SuiteVersion` 的宿主，会在自己的装配校验中拒绝仍返回 `4.0.0` 的适配器。
@@ -544,7 +561,7 @@ FR33 的单 issuer 裁决维持不变；本批新端口按以下约束设计，�
 
 ## 当前状态与前置条件
 
-本文所述形态的落地依赖一条不可颠倒的顺序链；wicket 首版 `v0.1.0` 已发布，链上其余前置环节均已解除；适配器仓 `github.com/gonewx/wicket-pg` 已发布 `v0.2.1`（面向 wicket v0.8.0）并完成 `require wicket` 接入（见上文「PostgreSQL 适配器」节）；它未实现契约套件 4.0.0、5.0.0 的接口变化，不能与 wicket v0.10.0 及以后版本（含 v0.14.0）组合（见下文）。
+本文所述形态的落地依赖一条不可颠倒的顺序链；wicket 首版 `v0.1.0` 已发布，链上其余前置环节均已解除；适配器仓 `github.com/gonewx/wicket-pg` 已发布 `v0.2.1`（面向 wicket v0.8.0）并完成 `require wicket` 接入（见上文「PostgreSQL 适配器」节）；它未实现契约套件 4.0.0、5.0.0、6.0.0 的接口变化，不能与 wicket v0.10.0 及以后版本（含 v0.14.0）组合（见下文）。
 
 ```
 godi 建远端托管 → godi 发版 → 进 wicket go.mod → 清 go.work 遗留
@@ -559,7 +576,7 @@ godi 建远端托管 → godi 发版 → 进 wicket go.mod → 清 go.work 遗�
 - `go.mod` 已切 `go 1.27` 无 rc directive；首个 tag 不携带 rc。
 - Go 1.27 正式版已发布，`mise.toml` 工具链 pin 已由 release candidate 切至正式版 `1.27.0`。
 
-**PostgreSQL 适配器已实现并发布。** `github.com/gonewx/wicket-pg`（module `github.com/gonewx/wicket-pg`）为 PostgreSQL 适配器仓，九个 store 实现、schema 与迁移均已落地，表所有权归该仓；`v0.2.x`（当前 `v0.2.1`）面向 wicket v0.8.0，`ConformsTo()` 返回契约套件 3.0.0。它未实现 wicket v0.10.0 起契约套件 4.0.0 新增的 `RefreshTokenStore.RemoveOnlineRefreshTokensBySession`，也未跟进 v0.13.0 起契约套件 5.0.0 的签名变化，因此不能与 wicket v0.10.0 及以后版本组合，与宿主是否检查 `ConformsTo()` 无关；按相等比较 `ConformsTo()` 与 `SuiteVersion` 的宿主还会另外拒绝它的 `3.0.0` 凭证。使用 wicket-pg `v0.2.x` 的宿主须留在契约套件仍为 3.0.0 的 wicket 版本（v0.8.0 至 v0.9.1），或等适配器仓发布面向新套件的版本，见「[升级到契约套件 5.0.0（v0.13.0）](#升级到契约套件-500v0130)」与「[升级到契约套件 4.0.0（v0.10.0）](#升级到契约套件-400v0100)」。`v0.1.x` 只适用于 wicket v0.1.x。快速开始见上文「PostgreSQL 适配器」节与适配器仓 README。
+**PostgreSQL 适配器已实现并发布。** `github.com/gonewx/wicket-pg`（module `github.com/gonewx/wicket-pg`）为 PostgreSQL 适配器仓，九个 store 实现、schema 与迁移均已落地，表所有权归该仓；`v0.2.x`（当前 `v0.2.1`）面向 wicket v0.8.0，`ConformsTo()` 返回契约套件 3.0.0。它未实现 wicket v0.10.0 起契约套件 4.0.0 新增的 `RefreshTokenStore.RemoveOnlineRefreshTokensBySession`，也未跟进 v0.13.0 起契约套件 5.0.0 的签名变化与契约套件 6.0.0 新增的 `session.Store.RenewSession`，因此不能与 wicket v0.10.0 及以后版本组合，与宿主是否检查 `ConformsTo()` 无关；按相等比较 `ConformsTo()` 与 `SuiteVersion` 的宿主还会另外拒绝它的 `3.0.0` 凭证。使用 wicket-pg `v0.2.x` 的宿主须留在契约套件仍为 3.0.0 的 wicket 版本（v0.8.0 至 v0.9.1），或等适配器仓发布面向新套件的版本，见「[升级到契约套件 6.0.0（Unreleased）](#升级到契约套件-600unreleased)」、「[升级到契约套件 5.0.0（v0.13.0）](#升级到契约套件-500v0130)」与「[升级到契约套件 4.0.0（v0.10.0）](#升级到契约套件-400v0100)」。`v0.1.x` 只适用于 wicket v0.1.x。快速开始见上文「PostgreSQL 适配器」节与适配器仓 README。
 
 ## 重放登记适配器
 
