@@ -77,6 +77,17 @@ type BackchannelLogoutService struct {
 
 	// timeout bounds a whole delivery round: signing and waiting for posts.
 	timeout time.Duration
+
+	// roundContext, when set, replaces the context bounding a delivery round.
+	// Test only: nil keeps the default, a context.Background child that
+	// expires after timeout.
+	roundContext func() (context.Context, context.CancelFunc)
+	// postDone, when set, is called with the client id once a post has ended
+	// and the client is no longer pending. Test only: nil does nothing. It runs
+	// synchronously on the post's goroutine, after the client left pending and
+	// before the post counts as finished, so it must not block: a blocking
+	// callback leaves the round to end at the wait bound.
+	postDone func(clientId string)
 }
 
 func NewBackchannelLogoutService(
@@ -134,7 +145,7 @@ func (s *BackchannelLogoutService) SendLogoutNotificationsAsync(notification *co
 
 	// The request context is deliberately not used: a browser abandoning the
 	// callback iframe must not cancel delivery.
-	ctx, cancel := context.WithTimeout(context.Background(), s.timeout)
+	ctx, cancel := s.startRound()
 	defer cancel()
 
 	verified, ok := s.verify(ctx, notification)
@@ -375,7 +386,7 @@ func (s *BackchannelLogoutService) sign(ctx context.Context, request *services.B
 }
 
 // post sends every logout token concurrently and waits for the posts until ctx
-// expires. Posts still running at that point keep running in the background;
+// is done. Posts still running at that point keep running in the background;
 // each post is bounded by BackChannelLogoutTimeout on its own.
 func (s *BackchannelLogoutService) post(ctx context.Context, deliveries []backChannelLogoutDelivery) {
 	var (
@@ -395,6 +406,9 @@ func (s *BackchannelLogoutService) post(ctx context.Context, deliveries []backCh
 				mu.Lock()
 				delete(pending, i)
 				mu.Unlock()
+				if s.postDone != nil {
+					s.postDone(delivery.clientId)
+				}
 			}()
 			defer func() {
 				if recovered := recover(); recovered != nil {
@@ -427,6 +441,16 @@ func (s *BackchannelLogoutService) post(ctx context.Context, deliveries []backCh
 		s.log().Warn("back-channel logout: delivery still running at the wait bound",
 			slog.Any("client_ids", unfinished))
 	}
+}
+
+// startRound returns the context bounding one delivery round. It is not
+// derived from the request context and expires after s.timeout unless a test
+// replaced it through roundContext.
+func (s *BackchannelLogoutService) startRound() (context.Context, context.CancelFunc) {
+	if s.roundContext != nil {
+		return s.roundContext()
+	}
+	return context.WithTimeout(context.Background(), s.timeout)
 }
 
 func (s *BackchannelLogoutService) log() *slog.Logger {
