@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/gonewx/wicket"
+	"github.com/gonewx/wicket/internal/storeerr"
 	"github.com/gonewx/wicket/pushedauth"
 	"github.com/gonewx/wicket/validators"
 	validators_models "github.com/gonewx/wicket/validators/models"
@@ -107,8 +108,10 @@ func TestAuthorizeRequestValidatorResourceValidationErrorTriage(t *testing.T) {
 				return
 			}
 			if !strings.Contains(record, "level=ERROR") || !strings.Contains(record, storeMessage) ||
-				!strings.Contains(record, "clientId="+clientId) || !strings.Contains(record, storeFailure) {
-				t.Fatalf("log = %q, want an error record with the store error for the client", record)
+				!strings.Contains(record, "clientId="+clientId) || !strings.Contains(record, "errorType=") ||
+				strings.Contains(record, storeFailure) {
+				// DW-614: the record names the error's Go type, never its text.
+				t.Fatalf("log = %q, want an error record with the store error type for the client", record)
 			}
 		})
 	}
@@ -124,7 +127,15 @@ func TestPushedStageLogsStoreFailure(t *testing.T) {
 		requestURI string
 		wantErr    error
 		wantLog    bool
+		wantType   string
 	}{
+		"redacted store failure": {
+			resolver:   &fakePushedResolver{err: fmt.Errorf("pushedauth: %w", storeerr.Wrap("read pushed authorization request", errors.New(storeFailure)))},
+			requestURI: pushedTestURI,
+			wantErr:    wicket.AuthorizeErrorsServerError,
+			wantLog:    true,
+			wantType:   "*errors.errorString",
+		},
 		"store failure": {
 			resolver:   &fakePushedResolver{err: fmt.Errorf("pushedauth: read pushed authorization request: %w", errors.New(storeFailure))},
 			requestURI: pushedTestURI,
@@ -164,6 +175,14 @@ func TestPushedStageLogsStoreFailure(t *testing.T) {
 			if !tc.wantLog {
 				if record != "" {
 					t.Fatalf("log = %q, want no stage record", record)
+				}
+				return
+			}
+			if tc.wantType != "" {
+				// DW-614: a redacted store error is logged by its type only.
+				assertErrorTypeLogged(t, record, storeMessage, tc.wantType)
+				if strings.Contains(record, storeFailure) || !strings.Contains(record, "clientId=codeclient") {
+					t.Fatalf("log = %q, want the client and no store error text", record)
 				}
 				return
 			}

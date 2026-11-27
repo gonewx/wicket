@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/gonewx/wicket/dp"
+	"github.com/gonewx/wicket/internal/storeerr"
 	core_models "github.com/gonewx/wicket/models"
 	"github.com/gonewx/wicket/tokens"
 )
@@ -275,7 +276,7 @@ func (m *Manager) ExportValidationMaterial(ctx context.Context) ([]*core_models.
 	defer m.mu.Unlock()
 	records, err := m.store.List(ctx)
 	if err != nil {
-		return nil, err
+		return nil, storeerr.Wrap("list key records", err)
 	}
 	return m.buildValidation(records, m.clock.Now())
 }
@@ -298,7 +299,7 @@ func (m *Manager) currentSnapshot(ctx context.Context) (*snapshot, error) {
 	}
 	records, err := m.store.List(ctx)
 	if err != nil {
-		return nil, err
+		return nil, storeerr.Wrap("list key records", err)
 	}
 	validation, validationErr := m.buildValidation(records, now)
 	snap := &snapshot{
@@ -321,7 +322,7 @@ func (m *Manager) reconcile(ctx context.Context, now time.Time) error {
 	for i := 0; i < maxReconcileSteps; i++ {
 		records, err := m.store.List(ctx)
 		if err != nil {
-			return err
+			return storeerr.Wrap("list key records", err)
 		}
 		mutated, err := m.reconcileStep(ctx, now, records)
 		if err != nil {
@@ -352,7 +353,7 @@ func (m *Manager) reconcileStep(ctx context.Context, now time.Time, records []*R
 		if r.Phase == PhaseRetained && !r.RetainUntil.IsZero() && !now.Before(r.RetainUntil.Add(m.cfg.ClockSkew)) {
 			next := copyRecord(r)
 			next.Phase = PhaseRetired
-			return true, m.store.Update(ctx, next, r.Version)
+			return true, storeerr.Wrap("update key record", m.store.Update(ctx, next, r.Version))
 		}
 	}
 	// 2. Move expired active keys into retention.
@@ -366,7 +367,7 @@ func (m *Manager) reconcileStep(ctx context.Context, now time.Time, records []*R
 		if r.Phase == PhaseCandidate && m.candidateReady(r, now) {
 			next := copyRecord(r)
 			next.Phase = PhaseActive
-			return true, m.store.Update(ctx, next, r.Version)
+			return true, storeerr.Wrap("update key record", m.store.Update(ctx, next, r.Version))
 		}
 	}
 	// 4. Demote surplus active keys when multiple active is not allowed.
@@ -390,7 +391,7 @@ func (m *Manager) reconcileStep(ctx context.Context, now time.Time, records []*R
 			m.warn("isolating stale candidate superseded by a fresher active key", "kid", r.PublicID)
 			next := copyRecord(r)
 			next.Phase = PhaseRetired
-			return true, m.store.Update(ctx, next, r.Version)
+			return true, storeerr.Wrap("update key record", m.store.Update(ctx, next, r.Version))
 		}
 	}
 	// 7. Warm up the next rotation candidate ahead of active expiry.
@@ -465,7 +466,7 @@ func (m *Manager) retain(ctx context.Context, r *Record, now time.Time) error {
 		}
 		next.RetainUntil = base.Add(m.cfg.RetentionDuration)
 	}
-	return m.store.Update(ctx, next, r.Version)
+	return storeerr.Wrap("update key record", m.store.Update(ctx, next, r.Version))
 }
 
 // hasActiveSignable reports whether any active key can currently sign. When
@@ -559,7 +560,7 @@ func (m *Manager) createKey(ctx context.Context, now time.Time, phase Phase) err
 	if err := validateWindow(record); err != nil {
 		return err
 	}
-	return m.store.Create(ctx, record)
+	return storeerr.Wrap("create key record", m.store.Create(ctx, record))
 }
 
 // recoverable reports whether a record's private material can be unprotected and

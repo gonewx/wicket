@@ -17,6 +17,7 @@ import (
 	"github.com/gonewx/wicket/dpop"
 	"github.com/gonewx/wicket/extensions"
 	"github.com/gonewx/wicket/handlers/results"
+	"github.com/gonewx/wicket/internal/storeerr"
 	"github.com/gonewx/wicket/pushedauth"
 	"github.com/gonewx/wicket/replay"
 	"github.com/gonewx/wicket/services"
@@ -217,7 +218,7 @@ func (h *PushedAuthorizationRequestHandler) Process(w http.ResponseWriter, r *ht
 	requestURI, expiresIn, err := h.pusher.Push(r.Context(), client, parameters)
 	if err != nil {
 		if h.logger != nil {
-			h.logger.Error("pushed authorization request could not be stored", slog.String("clientId", client.ClientId), slog.String("error", err.Error()))
+			h.logger.Error("pushed authorization request could not be stored", slog.String("clientId", client.ClientId), storeerr.ErrorAttr(err))
 		}
 		writePushedAuthorizationServerError(w)
 		return nil

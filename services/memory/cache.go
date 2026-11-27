@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/gonewx/wicket/internal/storeerr"
 	"github.com/gonewx/wicket/services"
 	"github.com/gonewx/wicket/storage"
 	"github.com/gonewx/wicket/storage/models"
@@ -82,7 +83,7 @@ func (s *MemoryCorsPolicyService) IsOriginAllowed(origin string) bool {
 	clients, err := s.lookup.FindClientsByAllowedOrigin(ctx, origin)
 	if err != nil {
 		if s.logger != nil {
-			s.logger.Error("client origin lookup failed; origin denied", slog.String("origin", origin), slog.String("error", err.Error()))
+			s.logger.Error("client origin lookup failed; origin denied", slog.String("origin", origin), storeerr.Attr(err))
 		}
 		return false
 	}

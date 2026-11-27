@@ -18,6 +18,7 @@ import (
 	config_options "github.com/gonewx/wicket/config/options"
 	"github.com/gonewx/wicket/dp"
 	"github.com/gonewx/wicket/extensions"
+	"github.com/gonewx/wicket/internal/storeerr"
 	"github.com/gonewx/wicket/services"
 	sessionpkg "github.com/gonewx/wicket/session"
 	"github.com/gonewx/wicket/utils"
@@ -239,7 +240,7 @@ func (s *UserSession) unprotectSessionCookie(value string) string {
 // session that is missing, or, while the revocation is off, expired, the
 // cookie is cleared and internal state stays empty (graceful degradation, not
 // an error). Any other failure to read the session store is returned; its
-// text names only the type of the store's error (see sessionStoreError).
+// text names only the type of the store's error (see storeerr.Wrap).
 // While the revocation is off, the session is adopted only when the record
 // has not expired and the request's authenticated subject is the record's
 // subject; otherwise the cookie is cleared too, also for a request without an
@@ -280,7 +281,7 @@ func (s *UserSession) EnsureSessionIdCookie(ctx context.Context) error {
 			s.clearSessionCookie()
 			return nil
 		}
-		return &sessionStoreError{op: "load session", err: err}
+		return storeerr.Wrap("load session", err)
 	}
 	if rec == nil {
 		s.clearSessionCookie()
@@ -386,7 +387,7 @@ func (s *UserSession) restore() {
 		if s.logger != nil {
 			// The error type only: the store's error text may repeat the
 			// session id it was given.
-			s.logger.Warn("restore session: cannot load session", slog.String("errorType", fmt.Sprintf("%T", err)))
+			s.logger.Warn("restore session: cannot load session", storeerr.Attr(err))
 		}
 		return
 	}
@@ -458,48 +459,17 @@ func (s *UserSession) retainExpiredSession(ctx context.Context, sessionID string
 		s.warnLostSession("expired")
 		return nil
 	}
-	if err := s.continueSession(ctx, sessionID, rec, now); err != nil {
+	// The renewal failure reads "restore session: renew expired session:
+	// <type of the store's error>" (storeerr.Wrap): the store's error text
+	// may repeat the session id it was given.
+	if err := s.continueSession(ctx, true, sessionID, rec, now); err != nil {
 		if s.logger != nil {
-			// The error type only: the store's error text may repeat the
-			// session id it was given.
-			s.logger.Warn("restore session: cannot renew the expired session",
-				slog.String("errorType", fmt.Sprintf("%T", err)))
+			s.logger.Warn("restore session: cannot renew the expired session", storeerr.Attr(err))
 		}
-		return &expiredSessionRenewalError{err: err}
+		return err
 	}
 	return nil
 }
-
-// expiredSessionRenewalError is the failure to renew an expired session in
-// retainExpiredSession. Its text names only the type of the store's error,
-// which may repeat the session id; it unwraps to that error.
-type expiredSessionRenewalError struct{ err error }
-
-func (e *expiredSessionRenewalError) Error() string {
-	return fmt.Sprintf("restore session: renew expired session: %T", e.err)
-}
-
-func (e *expiredSessionRenewalError) Unwrap() error { return e.err }
-
-// sessionStoreError is a failure of a store consulted about a session: the
-// session store failures returned by EnsureSessionIdCookie, CreateSessionId
-// and DeviceFlowInteractionService.Approve, and, in SessionGrantRevoker.Revoke,
-// the failures of the grant stores (authorization codes, device codes, refresh
-// and reference tokens, persisted grants) asked to remove a session's grants,
-// with op naming the store. Its text names the operation and only the type of
-// the store's error, which may repeat the session id, so that a host logging
-// the error does not log the session id; it unwraps to that error for
-// errors.Is and errors.As.
-type sessionStoreError struct {
-	op  string
-	err error
-}
-
-func (e *sessionStoreError) Error() string {
-	return e.op + ": " + fmt.Sprintf("%T", e.err)
-}
-
-func (e *sessionStoreError) Unwrap() error { return e.err }
 
 // SetSessionGrantRevoker makes the user session revoke the grants of the
 // browser session it finds in the session cookie when a different subject
@@ -574,7 +544,7 @@ func (s *UserSession) revokeBeforeSignIn(ctx context.Context, principal *claims.
 		if !errors.Is(err, sessionpkg.ErrSessionNotFound) && s.logger != nil {
 			// The error type only: the store's error text may repeat the
 			// session id it was given.
-			s.logger.Warn("create session: cannot load the former session", slog.String("errorType", fmt.Sprintf("%T", err)))
+			s.logger.Warn("create session: cannot load the former session", storeerr.Attr(err))
 		}
 		return "", nil
 	}
@@ -594,7 +564,7 @@ func (s *UserSession) revokeBeforeSignIn(ctx context.Context, principal *claims.
 // instance's clients, so that a later logout notifies them too. A failure to
 // renew the record fails the sign-in. A session store failure is returned
 // with a text naming only the type of the store's error (see
-// sessionStoreError). In every other case, and whenever the
+// storeerr.Wrap). In every other case, and whenever the
 // revocation or server-side sessions are off, a new session id is created.
 // The record expires one session lifetime after the sign-in, while the cookie
 // written for it lives for one session lifetime, or, while the revocation is
@@ -658,7 +628,7 @@ func (s *UserSession) CreateSessionId(ctx context.Context, principal *claims.Cla
 		if err := s.store.CreateSession(ctx, rec); err != nil {
 			s.session = ""
 			s.user = nil
-			return "", &sessionStoreError{op: "create session", err: err}
+			return "", storeerr.Wrap("create session", err)
 		}
 		s.writeSessionCookie(s.session)
 	}
@@ -670,11 +640,11 @@ func (s *UserSession) CreateSessionId(ctx context.Context, principal *claims.Cla
 // renewSession continues the session sessionID, whose record rec was read for
 // this sign-in, see CreateSessionId. A failure leaves no session and no user.
 func (s *UserSession) renewSession(ctx context.Context, sessionID string, rec *sessionpkg.Record, now time.Time) (string, error) {
-	if err := s.continueSession(ctx, sessionID, rec, now); err != nil {
+	if err := s.continueSession(ctx, false, sessionID, rec, now); err != nil {
 		s.session = ""
 		s.user = nil
 		s.clients = nil
-		return "", &sessionStoreError{op: "create session: renew session", err: err}
+		return "", err
 	}
 	return s.session, nil
 }
@@ -689,8 +659,11 @@ func (s *UserSession) renewSession(ctx context.Context, sessionID string, rec *s
 // reports ErrSessionNotFound) the session is adopted as before, with the
 // clients of rec, and no record is created; the next request restoring the
 // session clears the cookie. Any other failure to renew changes nothing and is
-// returned as the store reported it.
-func (s *UserSession) continueSession(ctx context.Context, sessionID string, rec *sessionpkg.Record, now time.Time) error {
+// returned through storeerr.Wrap: its text names the operation ("restore
+// session: renew expired session" when expired, for session restore, and
+// "create session: renew session" otherwise, for sign-in) and only the type
+// of the store's error, which may repeat the session id.
+func (s *UserSession) continueSession(ctx context.Context, expired bool, sessionID string, rec *sessionpkg.Record, now time.Time) error {
 	clients := rec.ClientIDs
 	renewed, err := s.store.RenewSession(ctx, sessionID, now, now.Add(s.lifetime))
 	switch {
@@ -699,8 +672,10 @@ func (s *UserSession) continueSession(ctx context.Context, sessionID string, rec
 			clients = renewed.ClientIDs
 		}
 	case errors.Is(err, sessionpkg.ErrSessionNotFound):
+	case expired:
+		return storeerr.Wrap("restore session: renew expired session", err)
 	default:
-		return err
+		return storeerr.Wrap("create session: renew session", err)
 	}
 	s.session = sessionID
 	s.clients = append([]string(nil), clients...)
@@ -774,7 +749,7 @@ func (s *UserSession) AddClientId(ctx context.Context, clientId string) error {
 			// session id it was given.
 			s.logger.Warn("failed to persist client id to session store",
 				slog.String("clientId", clientId),
-				slog.String("errorType", fmt.Sprintf("%T", err)),
+				storeerr.Attr(err),
 			)
 		}
 	}

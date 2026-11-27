@@ -10,6 +10,7 @@ import (
 	"log/slog"
 
 	"github.com/gonewx/wicket"
+	"github.com/gonewx/wicket/internal/storeerr"
 	responses_models "github.com/gonewx/wicket/responses/models"
 	"github.com/gonewx/wicket/storage"
 	validators_models "github.com/gonewx/wicket/validators/models"
@@ -110,7 +111,7 @@ func (g *TokenRevocationResponseGenerator) revokeAccessToken(ctx context.Context
 			// Miss: the token is not in this store.
 			return false, nil
 		}
-		return false, g.refreshStoreFailure(err, referenceTokenRevocationReadFailureMessage, referenceTokenRevocationCategoryRead, validationResult.Client.ClientId)
+		return false, g.refreshStoreFailure(storeerr.Fixed(referenceTokenRevocationReadFailureMessage, err), referenceTokenRevocationCategoryRead, validationResult.Client.ClientId)
 	}
 	if token == nil {
 		return false, nil
@@ -119,7 +120,7 @@ func (g *TokenRevocationResponseGenerator) revokeAccessToken(ctx context.Context
 	if token.ClientId == validationResult.Client.ClientId {
 		g.logger.Debug("Access token revoked")
 		if err := g.referenceTokenStore.RemoveReferenceToken(ctx, validationResult.Token); err != nil {
-			return false, g.refreshStoreFailure(err, referenceTokenRevocationRemoveFailureMessage, referenceTokenRevocationCategoryRemove, validationResult.Client.ClientId)
+			return false, g.refreshStoreFailure(storeerr.Fixed(referenceTokenRevocationRemoveFailureMessage, err), referenceTokenRevocationCategoryRemove, validationResult.Client.ClientId)
 		}
 	} else {
 		g.logger.Debug("Client denied from revoking access token belonging to Client", slog.String("clientId", validationResult.Client.ClientId), slog.String("tokenClientId", token.ClientId))
@@ -136,7 +137,7 @@ func (g *TokenRevocationResponseGenerator) revokeRefreshToken(ctx context.Contex
 			// Miss: the token is not in this store.
 			return false, nil
 		}
-		return false, g.refreshStoreFailure(err, refreshTokenRevocationReadFailureMessage, refreshTokenRevocationCategoryRead, validationResult.Client.ClientId)
+		return false, g.refreshStoreFailure(storeerr.Fixed(refreshTokenRevocationReadFailureMessage, err), refreshTokenRevocationCategoryRead, validationResult.Client.ClientId)
 	}
 	if token == nil {
 		return false, nil
@@ -148,10 +149,10 @@ func (g *TokenRevocationResponseGenerator) revokeRefreshToken(ctx context.Contex
 		// token is still stored, so a retried revocation finds it and repeats
 		// the cascade instead of leaving the reference tokens behind.
 		if err := g.referenceTokenStore.RemoveReferenceTokens(ctx, token.SubjectId(), token.ClientId); err != nil {
-			return false, g.refreshStoreFailure(err, referenceTokenRevocationRemoveAllFailureMessage, referenceTokenRevocationCategoryRemoveAll, validationResult.Client.ClientId)
+			return false, g.refreshStoreFailure(storeerr.Fixed(referenceTokenRevocationRemoveAllFailureMessage, err), referenceTokenRevocationCategoryRemoveAll, validationResult.Client.ClientId)
 		}
 		if err := g.refreshTokenStore.RemoveRefreshToken(ctx, validationResult.Token); err != nil {
-			return false, g.refreshStoreFailure(err, refreshTokenRevocationRemoveFailureMessage, refreshTokenRevocationCategoryRemove, validationResult.Client.ClientId)
+			return false, g.refreshStoreFailure(storeerr.Fixed(refreshTokenRevocationRemoveFailureMessage, err), refreshTokenRevocationCategoryRemove, validationResult.Client.ClientId)
 		}
 	} else {
 		g.logger.Debug("Client denied from revoking a refresh token belonging to Client", slog.String("clientId", validationResult.Client.ClientId), slog.String("tokenClientId", token.ClientId))

@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"strings"
 
+	"github.com/gonewx/wicket/internal/storeerr"
 	"github.com/gonewx/wicket/models/contexts"
 	"github.com/gonewx/wicket/services"
 	sessionpkg "github.com/gonewx/wicket/session"
@@ -67,41 +68,44 @@ func (r *SessionGrantRevoker) Revoke(ctx context.Context, sessionId, formerSubje
 	codes, devices, refresh, reference := -1, -1, -1, -1
 	var errs []error
 	var failures []string
-	fail := func(store string, err error) {
-		errs = append(errs, &sessionStoreError{op: store, err: err})
-		failures = append(failures, fmt.Sprintf("%s (%T)", store, err))
+	// fail records the failure of store, whose error the caller already
+	// redacted as storeerr.Wrap(store, err): it reads "<store>: <type of the
+	// store's error>" and unwraps to the store's error.
+	fail := func(store string, redacted error) {
+		errs = append(errs, redacted)
+		failures = append(failures, fmt.Sprintf("%s (%s)", store, storeerr.Type(redacted)))
 	}
 	if r.codes != nil {
 		n, err := r.codes.RemoveAuthorizationCodesBySession(ctx, sessionId)
 		codes = n
 		if err != nil {
-			fail("authorization codes", err)
+			fail("authorization codes", storeerr.Wrap("authorization codes", err))
 		}
 	}
 	if r.devices != nil {
 		n, err := r.devices.RemoveDeviceCodesBySession(ctx, sessionId)
 		devices = n
 		if err != nil {
-			fail("device codes", err)
+			fail("device codes", storeerr.Wrap("device codes", err))
 		}
 	}
 	if r.refresh != nil {
 		n, err := r.refresh.RemoveRefreshTokensBySession(ctx, sessionId)
 		refresh = n
 		if err != nil {
-			fail("refresh tokens", err)
+			fail("refresh tokens", storeerr.Wrap("refresh tokens", err))
 		}
 	}
 	if r.reference != nil {
 		n, err := r.reference.RemoveReferenceTokensBySession(ctx, sessionId)
 		reference = n
 		if err != nil {
-			fail("reference tokens", err)
+			fail("reference tokens", storeerr.Wrap("reference tokens", err))
 		}
 	}
 	if r.persisted != nil {
 		if err := r.persisted.RemoveAll(ctx, &storage.PersistedGrantFilter{SessionId: sessionId}); err != nil {
-			fail("persisted grants", err)
+			fail("persisted grants", storeerr.Wrap("persisted grants", err))
 		}
 	}
 
@@ -131,7 +135,9 @@ func (r *SessionGrantRevoker) Revoke(ctx context.Context, sessionId, formerSubje
 // RevokeOnlineRefreshTokens removes the online refresh tokens bound to
 // sessionId: those whose scopes do not hold offline_access. Offline refresh
 // tokens and the other grants of the session are kept. A failure is logged as
-// one warning and returned. The removal is not cancelled with ctx. A revoker
+// one warning naming the session id prefix and the type of the store's error
+// (errorType), and returned as "remove online refresh tokens: <type of the
+// store's error>", which unwraps to the store's error. The removal is not cancelled with ctx. A revoker
 // without a refresh token store and an empty sessionId remove nothing.
 func (r *SessionGrantRevoker) RevokeOnlineRefreshTokens(ctx context.Context, sessionId string) error {
 	if r == nil || r.refresh == nil || sessionId == "" {
@@ -143,17 +149,19 @@ func (r *SessionGrantRevoker) RevokeOnlineRefreshTokens(ctx context.Context, ses
 	ctx = context.WithoutCancel(ctx)
 
 	removed, err := r.refresh.RemoveOnlineRefreshTokensBySession(ctx, sessionId)
-	if r.logger == nil {
-		return err
-	}
 	if err != nil {
-		// Only the error type is logged: a store's error text may repeat the
-		// session id it was given.
-		r.logger.WarnContext(ctx, "Revoking the online refresh tokens of a browser session failed",
-			slog.String("sessionIdPrefix", sessionIdPrefix(sessionId)),
-			slog.String("failure", fmt.Sprintf("refresh tokens (%T)", err)),
-		)
-		return err
+		// Only the error type is logged and returned: a store's error text
+		// may repeat the session id it was given (DW-611).
+		if r.logger != nil {
+			r.logger.WarnContext(ctx, "Revoking the online refresh tokens of a browser session failed",
+				slog.String("sessionIdPrefix", sessionIdPrefix(sessionId)),
+				storeerr.Attr(err),
+			)
+		}
+		return storeerr.Wrap("remove online refresh tokens", err)
+	}
+	if r.logger == nil {
+		return nil
 	}
 	r.logger.InfoContext(ctx, "Revoked the online refresh tokens of a browser session",
 		slog.String("sessionIdPrefix", sessionIdPrefix(sessionId)),

@@ -156,8 +156,10 @@ func TestBackchannelAuthenticationNotifyFailureIsServerError(t *testing.T) {
 			if removalFails {
 				wantRemovals = 1
 			}
-			if strings.Count(record, "level=ERROR msg=\""+removalFailureLog+"\" clientId=client1 error=") != wantRemovals ||
-				strings.Count(record, removalFailureReason) != wantRemovals {
+			// DW-614: the removal is a store failure, logged with the Go
+			// type of the store error only.
+			if strings.Count(record, "level=ERROR msg=\""+removalFailureLog+"\" clientId=client1 errorType=*errors.errorString") != wantRemovals ||
+				strings.Contains(record, removalFailureReason) {
 				t.Fatalf("log = %q, want %d removal failures", record, wantRemovals)
 			}
 			for _, secret := range []string{notifications.requestID, notifyFailureToken, notifyFailureEndpoint} {

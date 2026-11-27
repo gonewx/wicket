@@ -18,6 +18,7 @@ import (
 	"github.com/gonewx/wicket"
 	config_options "github.com/gonewx/wicket/config/options"
 	"github.com/gonewx/wicket/extensions"
+	"github.com/gonewx/wicket/internal/storeerr"
 	models_contexts "github.com/gonewx/wicket/models/contexts"
 	"github.com/gonewx/wicket/services"
 	storage "github.com/gonewx/wicket/storage"
@@ -217,8 +218,8 @@ func (s *TokenRequestValidator) validateAuthorizationCodeRequest(ctx context.Con
 			s.Logger.Error("Invalid authorization code")
 			return s.invalid(wicket.TokenErrorsInvalidGrant, ""), nil
 		}
-		s.Logger.Error("Error loading authorization code", slog.String("err", err.Error()))
-		return nil, err
+		s.Logger.Error("Error loading authorization code", storeerr.Attr(err))
+		return nil, storeerr.Wrap("take authorization code", err)
 	}
 
 	// validate client binding
@@ -291,7 +292,8 @@ func (s *TokenRequestValidator) validateAuthorizationCodeRequest(ctx context.Con
 			return s.invalid(protocolErr, ""), nil
 		}
 		logResourceStoreFailure(s.Logger, s.validatedRequest.Client.ClientId, err)
-		return nil, err
+		// The returned text names only the error's type (DW-614).
+		return nil, &resourceStoreFailure{err: err}
 	}
 
 	if !validatedResources.Succeeded() {
@@ -521,7 +523,8 @@ func (s *TokenRequestValidator) validateRefreshTokenRequest(ctx context.Context,
 	if err != nil {
 		if resourceValidationProtocolError(err, wicket.TokenErrorsInvalidTarget, wicket.TokenErrorsInvalidScope) == nil {
 			logResourceStoreFailure(s.Logger, s.validatedRequest.Client.ClientId, err)
-			return nil, err
+			// The returned text names only the error's type (DW-614).
+			return nil, &resourceStoreFailure{err: err}
 		}
 		s.Logger.Error("Resource validation failed. aborting", slog.String("error", err.Error()))
 		return s.invalid(wicket.TokenErrorsInvalidGrant, ""), nil
@@ -579,7 +582,7 @@ func (s *TokenRequestValidator) validateDeviceCodeRequest(ctx context.Context, p
 
 	err := s.DeviceCodeValidator.Validate(ctx, deviceCodeContext)
 	if err != nil {
-		s.Logger.Error("Device code validation failed", slog.String("error", err.Error()))
+		s.Logger.Error("Device code validation failed", storeerr.ErrorAttr(err))
 		return nil, err
 	}
 
@@ -600,7 +603,8 @@ func (s *TokenRequestValidator) validateDeviceCodeRequest(ctx context.Context, p
 	if err != nil {
 		if resourceValidationProtocolError(err, wicket.TokenErrorsInvalidTarget, wicket.TokenErrorsInvalidScope) == nil {
 			logResourceStoreFailure(s.Logger, s.validatedRequest.Client.ClientId, err)
-			return nil, err
+			// The returned text names only the error's type (DW-614).
+			return nil, &resourceStoreFailure{err: err}
 		}
 		s.Logger.Error("Resource validation failed. aborting", slog.String("error", err.Error()))
 		return s.invalid(wicket.TokenErrorsInvalidGrant, ""), nil
@@ -667,7 +671,8 @@ func (s *TokenRequestValidator) validateBackchannelAuthenticationRequest(ctx con
 			return s.invalid(protocolErr, ""), nil
 		}
 		logResourceStoreFailure(s.Logger, s.validatedRequest.Client.ClientId, err)
-		return nil, err
+		// The returned text names only the error's type (DW-614).
+		return nil, &resourceStoreFailure{err: err}
 	}
 	if !validatedResources.Succeeded() {
 		if len(validatedResources.InvalidResourceGaps) > 0 {
@@ -748,8 +753,9 @@ func (s *TokenRequestValidator) validateRequestedScopesAndResources(ctx context.
 			if !ignoreImplicitIdentityScopes {
 				resources, err := s.ResourceStore.FindResourcesByScope(ctx, s.validatedRequest.Client.AllowedScopes)
 				if err != nil {
-					logResourceStoreFailure(s.Logger, s.validatedRequest.Client.ClientId, err)
-					return &resourceStoreFailure{err: err}
+					failure := storeerr.Wrap("find resources by scope", err)
+					logResourceStoreFailure(s.Logger, s.validatedRequest.Client.ClientId, failure)
+					return &resourceStoreFailure{err: failure}
 				}
 
 				clientAllowedScopes = append(clientAllowedScopes, utils.Where(resources.ToScopeNames(), func(x string) bool {
@@ -758,8 +764,9 @@ func (s *TokenRequestValidator) validateRequestedScopesAndResources(ctx context.
 			} else {
 				apiScopes, err := s.ResourceStore.FindApiScopesByName(ctx, s.validatedRequest.Client.AllowedScopes)
 				if err != nil {
-					logResourceStoreFailure(s.Logger, s.validatedRequest.Client.ClientId, err)
-					return &resourceStoreFailure{err: err}
+					failure := storeerr.Wrap("find api scopes by name", err)
+					logResourceStoreFailure(s.Logger, s.validatedRequest.Client.ClientId, failure)
+					return &resourceStoreFailure{err: failure}
 				}
 
 				clientAllowedScopes = append(clientAllowedScopes, utils.Select(apiScopes, func(x *storage_models.ApiScope) string { return x.Name })...)

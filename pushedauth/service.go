@@ -13,6 +13,7 @@ import (
 	"github.com/gonewx/wicket"
 	"github.com/gonewx/wicket/dp"
 	"github.com/gonewx/wicket/extensions"
+	"github.com/gonewx/wicket/internal/storeerr"
 	"github.com/gonewx/wicket/storage"
 	storage_models "github.com/gonewx/wicket/storage/models"
 )
@@ -113,7 +114,7 @@ func (s *Service) Push(ctx context.Context, client *storage_models.Client, param
 		Payload:             payload,
 	}
 	if err := s.store.StorePushedAuthorizationRequest(ctx, key, record); err != nil {
-		return "", 0, fmt.Errorf("pushedauth: store pushed authorization request: %w", err)
+		return "", 0, storeerr.Wrap("pushedauth: store pushed authorization request", err)
 	}
 	return requestURI, int(lifetime / time.Second), nil
 }
@@ -138,7 +139,7 @@ func (s *Service) Resolve(ctx context.Context, requestURI string, clientId strin
 		if errors.Is(err, storage.ErrNotFound) {
 			return nil, "", ErrRequestUriInvalid
 		}
-		return nil, "", fmt.Errorf("pushedauth: read pushed authorization request: %w", err)
+		return nil, "", storeerr.Wrap("pushedauth: read pushed authorization request", err)
 	}
 	if record == nil || clientId == "" || record.ClientId != clientId {
 		return nil, "", ErrRequestUriInvalid
@@ -189,9 +190,9 @@ func (s *Service) Consume(ctx context.Context, requestURI string, clientId strin
 	record, err := s.store.TakePushedAuthorizationRequest(ctx, key)
 	if err != nil {
 		if errors.Is(err, storage.ErrNotFound) {
-			return fmt.Errorf("%w: %w", ErrRequestUriConsumed, err)
+			return fmt.Errorf("%w: %w", ErrRequestUriConsumed, storeerr.Wrap("take pushed authorization request", err))
 		}
-		return fmt.Errorf("pushedauth: take pushed authorization request: %w", err)
+		return storeerr.Wrap("pushedauth: take pushed authorization request", err)
 	}
 	if record == nil || record.ClientId != clientId {
 		return ErrClientRejected

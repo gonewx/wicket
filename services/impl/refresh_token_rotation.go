@@ -13,6 +13,7 @@ import (
 
 	"github.com/gonewx/wicket"
 	"github.com/gonewx/wicket/dpop"
+	"github.com/gonewx/wicket/internal/storeerr"
 	responses_models "github.com/gonewx/wicket/responses/models"
 	"github.com/gonewx/wicket/services"
 	"github.com/gonewx/wicket/storage"
@@ -71,7 +72,7 @@ func (s *RefreshTokenService) rotate(ctx context.Context, request *responses_mod
 		return "", fmt.Errorf("rotate refresh token: generate handle: %w", err)
 	}
 	if err := s.store.StoreRefreshToken(ctx, handle, successorOf(redeemed)); err != nil {
-		return "", s.storeFailure(err, refreshTokenStoreSuccessorFailureMessage, refreshTokenStoreCategoryStoreSuccessor, refreshTokenRequestClientId(request))
+		return "", s.storeFailure(storeerr.Fixed(refreshTokenStoreSuccessorFailureMessage, err), refreshTokenStoreCategoryStoreSuccessor, refreshTokenRequestClientId(request))
 	}
 
 	consumed := *redeemed
@@ -89,7 +90,7 @@ func (s *RefreshTokenService) rotate(ctx context.Context, request *responses_mod
 			// is the client's only valid token and is answered.
 			if s.logger != nil {
 				s.logger.Warn("Refresh token store reported a failure for a consumption it applied; answering the successor",
-					slog.String("errorType", fmt.Sprintf("%T", err)),
+					storeerr.Attr(err),
 				)
 			}
 			return handle, nil
@@ -100,7 +101,7 @@ func (s *RefreshTokenService) rotate(ctx context.Context, request *responses_mod
 		if errors.Is(err, storage.ErrVersionConflict) || errors.Is(err, storage.ErrNotFound) {
 			return "", fmt.Errorf("rotate refresh token: already redeemed: %w", storage.ErrVersionConflict)
 		}
-		return "", s.storeFailure(err, refreshTokenConsumeRedeemedFailureMessage, refreshTokenStoreCategoryConsumeRedeemed, refreshTokenRequestClientId(request))
+		return "", s.storeFailure(storeerr.Fixed(refreshTokenConsumeRedeemedFailureMessage, err), refreshTokenStoreCategoryConsumeRedeemed, refreshTokenRequestClientId(request))
 	}
 	if s.consumption == services.RefreshTokenRemovedOnRedemption {
 		// A failure leaves a record marked as consumed, which is refused
@@ -156,7 +157,7 @@ func (s *RefreshTokenService) refuseConsumed(ctx context.Context, handle string,
 	if client != nil && client.ClientId == token.ClientId && token.RotatedTo != "" && s.clock != nil &&
 		(token.DPoPKeyThumbprint == "" || dpop.ProofThumbprint(ctx) == token.DPoPKeyThumbprint) {
 		if err := s.revokeFrom(ctx, handle, token.RotatedTo); err != nil {
-			return s.storeFailure(err, refreshTokenRevokeFailureMessage, refreshTokenStoreCategoryRevoke, token.ClientId)
+			return s.storeFailure(storeerr.Fixed(refreshTokenRevokeFailureMessage, err), refreshTokenStoreCategoryRevoke, token.ClientId)
 		}
 		if s.logger != nil {
 			attributes := []any{slog.String("clientId", token.ClientId)}
@@ -183,7 +184,7 @@ func (s *RefreshTokenService) unlinkReplayed(ctx context.Context, handle string,
 	}
 	if s.logger != nil {
 		s.logger.Warn("Replayed refresh token could not be unlinked after revocation",
-			slog.String("errorType", fmt.Sprintf("%T", err)),
+			storeerr.Attr(err),
 		)
 	}
 }
@@ -193,7 +194,7 @@ func (s *RefreshTokenService) unlinkReplayed(ctx context.Context, handle string,
 // without a successor. Marking rather than removing goes through the version
 // check, so a redemption racing the revocation either loses or is seen and
 // walked past. A missing record ends the walk; any other store error is
-// returned as is, never as a missing record.
+// returned redacted to its Go type, never as a missing record.
 func (s *RefreshTokenService) revokeFrom(ctx context.Context, replayed string, handle string) error {
 	// The walk has no length limit, since a legitimate chain grows by one
 	// link per redemption for the whole lifetime of the token. Only a cycle,
@@ -214,7 +215,7 @@ func (s *RefreshTokenService) revokeFrom(ctx context.Context, replayed string, h
 			return nil
 		}
 		if err != nil {
-			return err
+			return storeerr.Wrap("read refresh token", err)
 		}
 		if token.ConsumedTime != nil {
 			walked[handle] = struct{}{}
@@ -237,7 +238,7 @@ func (s *RefreshTokenService) revokeFrom(ctx context.Context, replayed string, h
 			}
 			continue
 		default:
-			return err
+			return storeerr.Wrap("revoke refresh token", err)
 		}
 	}
 	return nil
@@ -249,7 +250,7 @@ func (s *RefreshTokenService) removeQuietly(ctx context.Context, handle string, 
 	if err := s.store.RemoveRefreshToken(ctx, handle); err != nil && s.logger != nil {
 		s.logger.Warn("Refresh token could not be removed after rotation",
 			slog.String("token", role),
-			slog.String("errorType", fmt.Sprintf("%T", err)),
+			storeerr.Attr(err),
 		)
 	}
 }

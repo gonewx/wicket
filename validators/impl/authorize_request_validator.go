@@ -17,6 +17,7 @@ import (
 	claimspkg "github.com/gonewx/wicket/claims"
 	config_options "github.com/gonewx/wicket/config/options"
 	"github.com/gonewx/wicket/extensions"
+	"github.com/gonewx/wicket/internal/storeerr"
 	"github.com/gonewx/wicket/services"
 	storage "github.com/gonewx/wicket/storage"
 	"github.com/gonewx/wicket/utils"
@@ -168,7 +169,7 @@ func (v *AuthorizeRequestValidator) loadClient(ctx context.Context, request *val
 	if err != nil && !extensions.IsClientRejected(err) {
 		// A client store failure is not an unknown client: it is answered as
 		// a server error and its detail stays in the server log.
-		v.logger.Error("Client store failed while loading client", slog.String("clientId", clientId), slog.String("error", err.Error()))
+		v.logger.Error("Client store failed while loading client", slog.String("clientId", clientId), storeerr.ErrorAttr(err))
 		return invalid(request, wicket.AuthorizeErrorsServerError, "")
 	}
 	if err != nil || client == nil {
@@ -559,7 +560,7 @@ func (v *AuthorizeRequestValidator) validateScopeAndResource(ctx context.Context
 		case errors.Is(err, wicket.AuthorizeErrorsInvalidScope), errors.Is(err, wicket.TokenErrorsInvalidScope):
 			return invalid(request, wicket.AuthorizeErrorsInvalidScope, "Invalid scope")
 		default:
-			v.logger.Error("Resource store failed while validating requested resources", slog.String("clientId", request.ClientId), slog.String("error", err.Error()))
+			logResourceStoreFailure(v.logger, request.ClientId, err)
 			return invalid(request, wicket.AuthorizeErrorsServerError, "")
 		}
 	}

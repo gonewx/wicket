@@ -14,6 +14,7 @@ import (
 	"github.com/gonewx/wicket"
 	"github.com/gonewx/wicket/claims"
 	"github.com/gonewx/wicket/extensions"
+	"github.com/gonewx/wicket/internal/storeerr"
 	"github.com/gonewx/wicket/services"
 	sessionpkg "github.com/gonewx/wicket/session"
 	"github.com/gonewx/wicket/storage"
@@ -119,7 +120,7 @@ func (s *DeviceFlowInteractionService) Approve(ctx context.Context, userCode str
 			// record as pending: the user code is already handled.
 			return services.ErrDeviceFlowUserCodeAlreadyHandled
 		}
-		return fmt.Errorf("approve device authorization: %w", err)
+		return storeerr.Wrap("approve device authorization", err)
 	}
 	s.debug("device authorization approved", slog.String("clientId", record.ClientId))
 	return nil
@@ -144,7 +145,7 @@ func (s *DeviceFlowInteractionService) Deny(ctx context.Context, userCode string
 			// record as pending: the user code is already handled.
 			return services.ErrDeviceFlowUserCodeAlreadyHandled
 		}
-		return fmt.Errorf("deny device authorization: %w", err)
+		return storeerr.Wrap("deny device authorization", err)
 	}
 	s.debug("device authorization denied", slog.String("clientId", record.ClientId))
 	return nil
@@ -173,7 +174,7 @@ func (s *DeviceFlowInteractionService) recordSessionClient(ctx context.Context, 
 			s.warn("device authorization approved without a session id: session not found", slog.String("clientId", clientId), slog.String("sessionIdPrefix", sessionIdPrefix(sessionId)))
 			return "", nil
 		}
-		return "", &sessionStoreError{op: "get session", err: err}
+		return "", storeerr.Wrap("get session", err)
 	}
 	if session == nil {
 		s.warn("device authorization approved without a session id: session not found", slog.String("clientId", clientId), slog.String("sessionIdPrefix", sessionIdPrefix(sessionId)))
@@ -189,7 +190,7 @@ func (s *DeviceFlowInteractionService) recordSessionClient(ctx context.Context, 
 	}
 
 	if err := s.sessions.AddClientID(ctx, sessionId, clientId); err != nil {
-		return "", &sessionStoreError{op: "record client in session", err: err}
+		return "", storeerr.Wrap("record client in session", err)
 	}
 	return sessionId, nil
 }
@@ -202,7 +203,7 @@ func (s *DeviceFlowInteractionService) pending(ctx context.Context, userCode str
 		if errors.Is(err, storage.ErrNotFound) {
 			return nil, nil, services.ErrDeviceFlowUserCodeNotFound
 		}
-		return nil, nil, fmt.Errorf("find device authorization: %w", err)
+		return nil, nil, storeerr.Wrap("find device authorization", err)
 	}
 	if record == nil {
 		return nil, nil, services.ErrDeviceFlowUserCodeNotFound

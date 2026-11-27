@@ -21,6 +21,7 @@ import (
 	"github.com/gonewx/wicket"
 	claimspkg "github.com/gonewx/wicket/claims"
 	config_options "github.com/gonewx/wicket/config/options"
+	"github.com/gonewx/wicket/internal/storeerr"
 	"github.com/gonewx/wicket/replay"
 	"github.com/gonewx/wicket/services"
 	"github.com/gonewx/wicket/storage"
@@ -55,13 +56,15 @@ const backchannelAuthenticationRequestRemovalTimeout = 5 * time.Second
 
 // logBackchannelAuthenticationRequestFailure records a server-side failure
 // while creating a backchannel authentication request with the client id and
-// the error text only; nothing of the request is logged. A nil logger records
-// nothing.
-func logBackchannelAuthenticationRequestFailure(logger *slog.Logger, message, clientId string, err error) {
+// one attribute describing the cause only; nothing of the request is logged.
+// A store failure is described by its Go type under errorType
+// (storeerr.Attr), any other failure by its (redacted) text under error. A
+// nil logger records nothing.
+func logBackchannelAuthenticationRequestFailure(logger *slog.Logger, message, clientId string, cause slog.Attr) {
 	if logger == nil {
 		return
 	}
-	logger.Error(message, slog.String("clientId", clientId), slog.String("error", err.Error()))
+	logger.Error(message, slog.String("clientId", clientId), cause)
 }
 
 // redactBackchannelAuthenticationRequestError returns err reduced to a text
@@ -200,7 +203,7 @@ func (v *BackchannelAuthenticationRequestValidator) Validate(ctx context.Context
 	}
 	requestID, err := newAuthenticationRequestID()
 	if err != nil {
-		logBackchannelAuthenticationRequestFailure(v.logger, backchannelAuthenticationRequestIDFailureMessage, client.ClientId, err)
+		logBackchannelAuthenticationRequestFailure(v.logger, backchannelAuthenticationRequestIDFailureMessage, client.ClientId, slog.String("error", err.Error()))
 		return validators_models.NewBackchannelAuthenticationRequestValidationError(wicket.AuthorizeErrorsServerError, "")
 	}
 	now := v.clock.Now()
@@ -223,12 +226,12 @@ func (v *BackchannelAuthenticationRequestValidator) Validate(ctx context.Context
 		ClientNotificationEndpoint: client.ClientNotificationEndpoint,
 	}
 	if err := v.store.StoreBackchannelAuthenticationRequest(ctx, requestID, request); err != nil {
-		logBackchannelAuthenticationRequestFailure(v.logger, backchannelAuthenticationRequestStoreFailureMessage, client.ClientId, err)
+		logBackchannelAuthenticationRequestFailure(v.logger, backchannelAuthenticationRequestStoreFailureMessage, client.ClientId, storeerr.Attr(err))
 		return validators_models.NewBackchannelAuthenticationRequestValidationError(wicket.AuthorizeErrorsServerError, "")
 	}
 	if mode == wicket.BackchannelTokenDeliveryModesPing {
 		if err := v.notifications.Notify(ctx, request); err != nil {
-			logBackchannelAuthenticationRequestFailure(v.logger, backchannelAuthenticationRequestNotificationFailureMessage, client.ClientId, redactBackchannelAuthenticationRequestError(err, request))
+			logBackchannelAuthenticationRequestFailure(v.logger, backchannelAuthenticationRequestNotificationFailureMessage, client.ClientId, slog.String("error", redactBackchannelAuthenticationRequestError(err, request).Error()))
 			v.removeUnnotifiedRequest(ctx, request)
 			return validators_models.NewBackchannelAuthenticationRequestValidationError(wicket.AuthorizeErrorsServerError, "")
 		}
@@ -249,7 +252,7 @@ func (v *BackchannelAuthenticationRequestValidator) removeUnnotifiedRequest(ctx 
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), backchannelAuthenticationRequestRemovalTimeout)
 	defer cancel()
 	if err := v.store.RemoveBackchannelAuthenticationRequest(ctx, request.RequestId); err != nil {
-		logBackchannelAuthenticationRequestFailure(v.logger, backchannelAuthenticationRequestRemovalFailureMessage, request.ClientId, redactBackchannelAuthenticationRequestError(err, request))
+		logBackchannelAuthenticationRequestFailure(v.logger, backchannelAuthenticationRequestRemovalFailureMessage, request.ClientId, storeerr.Attr(err))
 	}
 }
 

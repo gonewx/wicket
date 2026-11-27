@@ -12,6 +12,7 @@ import (
 	"github.com/gonewx/wicket"
 	"github.com/gonewx/wicket/clientassertion"
 	"github.com/gonewx/wicket/extensions"
+	"github.com/gonewx/wicket/internal/storeerr"
 	storage "github.com/gonewx/wicket/storage"
 	"github.com/gonewx/wicket/validators"
 	"github.com/gonewx/wicket/validators/models"
@@ -58,7 +59,7 @@ func (v *ClientSecretValidator) Validate(req *http.Request) *models.ClientSecret
 	// load client
 	client, err := extensions.FindEnabledClientById(req.Context(), v.clients, parsedSecret.Id)
 	if err != nil && !extensions.IsClientRejected(err) {
-		v.logger.Error("Client store failed while loading client", slog.String("clientId", parsedSecret.Id), slog.String("error", err.Error()))
+		v.logger.Error("Client store failed while loading client", slog.String("clientId", parsedSecret.Id), storeerr.ErrorAttr(err))
 		fail.Error = fmt.Errorf("%w: %w", clientassertion.ErrAuthenticationUnavailable, err)
 		return fail
 	}

@@ -91,7 +91,8 @@ func (f failingResourceRouter) Find(r *http.Request) (hosting.EndpointHandler, e
 // A resource store failure while the token request validator checks the
 // requested scopes and resources, or looks up the default scopes of a request
 // without a scope parameter, is answered with the fixed 500 of the
-// hosting middleware; its text reaches the server log only.
+// hosting middleware; its text reaches neither the response nor the server
+// log, which names only its Go type.
 func TestTokenResourceStoreFailureIsServerError(t *testing.T) {
 	t.Parallel()
 
@@ -168,8 +169,10 @@ func TestTokenResourceStoreFailureIsServerError(t *testing.T) {
 				t.Fatalf("response carries the store failure: %q", body)
 			}
 			record := logs.String()
-			if !strings.Contains(record, "level=ERROR msg=\""+resourceStoreFailureLog+"\" clientId="+client_id) ||
-				!strings.Contains(record, tc.err.Error()) {
+			// DW-614: the record names the Go type of the store error
+			// only, and its text reaches neither the response nor the log.
+			if !strings.Contains(record, "level=ERROR msg=\""+resourceStoreFailureLog+"\" clientId="+client_id+" errorType="+fmt.Sprintf("%T", tc.err)) ||
+				strings.Contains(record, resourceStoreFailureText) {
 				t.Fatalf("log = %q, want the resource store failure for the client", record)
 			}
 		})

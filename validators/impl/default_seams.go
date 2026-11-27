@@ -9,6 +9,7 @@ import (
 
 	"github.com/gonewx/wicket"
 	"github.com/gonewx/wicket/claims"
+	"github.com/gonewx/wicket/internal/storeerr"
 	"github.com/gonewx/wicket/services"
 	"github.com/gonewx/wicket/storage"
 	storage_models "github.com/gonewx/wicket/storage/models"
@@ -159,16 +160,16 @@ func (v *BackchannelAuthenticationRequestIdValidator) Validate(ctx context.Conte
 		validation.Result = validators_models.NewBackchannelAuthenticationRequestIdValidationError(validation.Request, wicket.TokenErrorsInvalidRequest, "")
 		return nil
 	}
-	request, err := v.store.FindBackchannelAuthenticationRequest(ctx, validation.RequestId)
-	conflict, err := v.answer(ctx, validation, request, err, true)
+	request, findErr := v.store.FindBackchannelAuthenticationRequest(ctx, validation.RequestId)
+	conflict, err := v.answer(ctx, validation, request, storeerr.Wrap("find backchannel authentication request", findErr), true)
 	if err != nil || !conflict {
 		return err
 	}
 	// The poll's write-back lost to another writer: either the host settled
 	// the request or another poll recorded its time. Read the request once
 	// more and answer from that state without writing again.
-	request, err = v.store.FindBackchannelAuthenticationRequest(ctx, validation.RequestId)
-	_, err = v.answer(ctx, validation, request, err, false)
+	request, findErr = v.store.FindBackchannelAuthenticationRequest(ctx, validation.RequestId)
+	_, err = v.answer(ctx, validation, request, storeerr.Wrap("find backchannel authentication request", findErr), false)
 	return err
 }
 
@@ -214,7 +215,7 @@ func (v *BackchannelAuthenticationRequestIdValidator) answer(ctx context.Context
 				if errors.Is(err, storage.ErrVersionConflict) {
 					return true, nil
 				}
-				return false, err
+				return false, storeerr.Wrap("update backchannel authentication request", err)
 			}
 		}
 		if slowDown {

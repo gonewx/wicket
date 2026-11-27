@@ -13,6 +13,7 @@ import (
 	"github.com/gonewx/wicket"
 	config_options "github.com/gonewx/wicket/config/options"
 	"github.com/gonewx/wicket/handlers/results"
+	"github.com/gonewx/wicket/internal/storeerr"
 	"github.com/gonewx/wicket/models/contexts"
 	"github.com/gonewx/wicket/services"
 	"github.com/gonewx/wicket/storage"
@@ -108,7 +109,7 @@ func (h *EndSessionCallbackHandler) actOnLogoutContext(r *http.Request) {
 	}
 	message, err := h.notifications.Read(r.Context(), r.URL.Query().Get(wicket.UIConstantsDefaultRoutePathParamsEndSessionCallback))
 	if err != nil {
-		h.log().Warn("end-session callback: cannot read logout context", slog.String("error", err.Error()))
+		h.log().Warn("end-session callback: cannot read logout context", storeerr.Attr(err))
 		return
 	}
 	if message == nil || message.Data == nil {
@@ -124,7 +125,7 @@ func (h *EndSessionCallbackHandler) actOnLogoutContext(r *http.Request) {
 	}
 	if h.backChannelLogout != nil {
 		if err := h.backChannelLogout.SendLogoutNotificationsAsync(message.Data); err != nil {
-			h.log().Warn("end-session callback: back-channel logout failed", slog.String("error", err.Error()))
+			h.log().Warn("end-session callback: back-channel logout failed", storeerr.ErrorAttr(err))
 		}
 	}
 }

@@ -13,6 +13,7 @@ import (
 
 	"github.com/gonewx/wicket"
 	config_options "github.com/gonewx/wicket/config/options"
+	"github.com/gonewx/wicket/internal/storeerr"
 	resp_models "github.com/gonewx/wicket/responses/models"
 	responses_models "github.com/gonewx/wicket/responses/models"
 	"github.com/gonewx/wicket/services"
@@ -81,7 +82,7 @@ func (g *AuthorizeResponseGenerator) createHybridFlow(ctx context.Context, req *
 		return nil, err
 	}
 	if err := g.AuthorizationCodeStore.StoreAuthorizationCode(ctx, handle, code); err != nil {
-		return nil, err
+		return nil, storeerr.Wrap("store authorization code", err)
 	}
 
 	resposne, err := g.createImplicitFlow(ctx, req, handle)
@@ -108,7 +109,7 @@ func (g *AuthorizeResponseGenerator) createCodeFlow(ctx context.Context, req *va
 		return nil, err
 	}
 	if err := g.AuthorizationCodeStore.StoreAuthorizationCode(ctx, handle, code); err != nil {
-		return nil, err
+		return nil, storeerr.Wrap("store authorization code", err)
 	}
 
 	response := resp_models.NewAuthorizeResponse()

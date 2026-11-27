@@ -5,10 +5,10 @@ package results
 
 import (
 	"context"
-	"fmt"
 	"net/url"
 
 	"github.com/gonewx/wicket"
+	"github.com/gonewx/wicket/internal/storeerr"
 	"github.com/gonewx/wicket/models/messages"
 	"github.com/gonewx/wicket/services"
 	"github.com/gonewx/wicket/storage"
@@ -39,7 +39,7 @@ func redirectUrl(
 	if apmStore != nil {
 		handle, err := apmStore.Write(ctx, messages.NewMessage[url.Values](params))
 		if err != nil {
-			return "", fmt.Errorf("store authorize parameters: %w", err)
+			return "", storeerr.Wrap("store authorize parameters", err)
 		}
 		returnURL = utils.AddQuery(returnURL, wicket.AuthorizationParamsStoreMessageStoreIdParameterName, handle)
 	} else {

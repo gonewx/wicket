@@ -17,6 +17,7 @@ import (
 	"github.com/gonewx/wicket"
 	config_options "github.com/gonewx/wicket/config/options"
 	"github.com/gonewx/wicket/di"
+	"github.com/gonewx/wicket/internal/storeerr"
 	"github.com/gonewx/wicket/storage"
 	"github.com/gonewx/wicket/storage/models"
 	"github.com/gonewx/wicket/utils"
@@ -252,7 +253,7 @@ func (h *handler) register(r *http.Request, client *models.Client, credentials i
 		case errors.Is(err, storage.ErrDuplicateHandle):
 			h.logWarn("client registration drew a client identifier that is taken", attempt+1)
 		default:
-			return nil, err
+			return nil, storeerr.Wrap("register client", err)
 		}
 	}
 	if !stored {
@@ -287,7 +288,7 @@ func registrationClientUri(baseUrl string, clientId string) string {
 
 func (h *handler) logError(message string, err error) {
 	if h.services.Logger != nil {
-		h.services.Logger.Error(message, slog.String("error", err.Error()))
+		h.services.Logger.Error(message, storeerr.ErrorAttr(err))
 	}
 }
 

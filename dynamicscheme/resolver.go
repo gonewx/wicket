@@ -9,6 +9,8 @@ import (
 	"sort"
 	"sync"
 	"time"
+
+	"github.com/gonewx/wicket/internal/storeerr"
 )
 
 // snapshot is an immutable enabled-provider view: a lookup map plus a
@@ -135,7 +137,7 @@ func (r *Resolver) Register(provider *Provider) error {
 		return fmt.Errorf("dynamic provider subsystem is disabled")
 	}
 	if err := r.store.PutProvider(provider); err != nil {
-		return err
+		return storeerr.Wrap("put dynamic provider", err)
 	}
 	r.invalidate()
 	return nil
@@ -148,7 +150,7 @@ func (r *Resolver) Remove(scheme string) error {
 		return fmt.Errorf("dynamic provider subsystem is disabled")
 	}
 	if err := r.store.DeleteProvider(scheme); err != nil {
-		return err
+		return storeerr.Wrap("delete dynamic provider", err)
 	}
 	r.invalidate()
 	return nil
@@ -230,7 +232,7 @@ func (r *Resolver) commit(call *loadCall) {
 func (r *Resolver) load() (*snapshot, error) {
 	providers, err := r.store.AllProviders()
 	if err != nil {
-		return nil, err
+		return nil, storeerr.Wrap("load dynamic providers", err)
 	}
 	return buildSnapshot(providers), nil
 }

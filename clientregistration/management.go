@@ -11,6 +11,7 @@ import (
 	"net/http"
 
 	"github.com/gonewx/wicket"
+	"github.com/gonewx/wicket/internal/storeerr"
 	"github.com/gonewx/wicket/storage"
 	"github.com/gonewx/wicket/storage/models"
 	"github.com/gonewx/wicket/utils"
@@ -52,7 +53,7 @@ func (h *handler) authorizedRegistration(ctx context.Context, clientId string, d
 		return nil, errNotAuthorized
 	}
 	if err != nil {
-		return nil, err
+		return nil, storeerr.Wrap("find client registration", err)
 	}
 	if registration == nil || registration.Client == nil || registration.RegistrationAccessTokenDigest == "" ||
 		!utils.TimeConstantCompare(registration.RegistrationAccessTokenDigest, digest) {
@@ -84,13 +85,16 @@ func (h *handler) authenticateManagement(w http.ResponseWriter, r *http.Request,
 
 // writeManagementFailure answers a client configuration request that failed:
 // with 401 invalid_token when it is not authorized or its client vanished,
-// with 500 otherwise.
+// with 500 otherwise. err is a store error already redacted where the store
+// was called (storeerr); the log records only its Go type under errorType.
 func (h *handler) writeManagementFailure(w http.ResponseWriter, clientId string, message string, err error) {
 	if errors.Is(err, errNotAuthorized) || errors.Is(err, storage.ErrNotFound) {
 		writeUnauthorized(w, true)
 		return
 	}
-	h.logClientError(message, clientId, err)
+	if h.services.Logger != nil {
+		h.services.Logger.Error(message, slog.String("client_id", clientId), storeerr.Attr(err))
+	}
 	writeServerError(w)
 }
 
@@ -123,7 +127,7 @@ func (h *handler) readClient(w http.ResponseWriter, r *http.Request, clientId st
 			return nil
 		}
 		if !errors.Is(err, storage.ErrVersionConflict) || attempt == managementAttempts {
-			h.writeManagementFailure(w, clientId, "client secret could not be rotated", err)
+			h.writeManagementFailure(w, clientId, "client secret could not be rotated", storeerr.Wrap("update client registration", err))
 			return nil
 		}
 		registration, err = h.authorizedRegistration(ctx, clientId, digest)
@@ -189,7 +193,7 @@ func (h *handler) updateClient(w http.ResponseWriter, r *http.Request, clientId 
 			return nil
 		}
 		if !errors.Is(err, storage.ErrVersionConflict) || attempt == managementAttempts {
-			h.writeManagementFailure(w, clientId, "client registration could not be updated", err)
+			h.writeManagementFailure(w, clientId, "client registration could not be updated", storeerr.Wrap("update client registration", err))
 			return nil
 		}
 		registration, err = h.authorizedRegistration(ctx, clientId, digest)
@@ -229,7 +233,7 @@ func (h *handler) deleteClient(w http.ResponseWriter, r *http.Request, clientId 
 			break
 		}
 		if !errors.Is(err, storage.ErrVersionConflict) || attempt == managementAttempts {
-			h.writeManagementFailure(w, clientId, "client registration could not be deleted", err)
+			h.writeManagementFailure(w, clientId, "client registration could not be deleted", storeerr.Wrap("remove client registration", err))
 			return nil
 		}
 		registration, err = h.authorizedRegistration(ctx, clientId, digest)
@@ -333,6 +337,6 @@ func holdsSecret(client *models.Client, secret string) bool {
 
 func (h *handler) logClientError(message string, clientId string, err error) {
 	if h.services.Logger != nil {
-		h.services.Logger.Error(message, slog.String("client_id", clientId), slog.String("error", err.Error()))
+		h.services.Logger.Error(message, slog.String("client_id", clientId), storeerr.ErrorAttr(err))
 	}
 }

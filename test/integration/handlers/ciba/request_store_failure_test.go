@@ -29,8 +29,8 @@ import (
 )
 
 // requestStoreFailureText is the error text of an injected backchannel
-// authentication request store failure; no response may carry it, the server
-// log must.
+// authentication request store failure; neither the response nor the server
+// log may carry it (DW-614: the log names its Go type only).
 const requestStoreFailureText = "backchannel request store unreachable: injected-ciba-store-detail"
 
 const requestStoreFailureLog = "Backchannel authentication request store failed"
@@ -101,12 +101,11 @@ func TestBackchannelAuthenticationRequestStoreFailureIsServerError(t *testing.T)
 		t.Fatalf("response carries the store failure: %q", body)
 	}
 	record := logs.String()
-	if !strings.Contains(record, "level=ERROR msg=\""+requestStoreFailureLog+"\" clientId=client1") ||
-		!strings.Contains(record, requestStoreFailureText) {
+	if !strings.Contains(record, "level=ERROR msg=\""+requestStoreFailureLog+"\" clientId=client1 errorType=*errors.errorString") {
 		t.Fatalf("log = %q, want the request store failure for the client", record)
 	}
-	if strings.Count(record, requestStoreFailureText) != 1 {
-		t.Fatalf("log = %q, want the store failure text in the validator record only", record)
+	if strings.Contains(record, requestStoreFailureText) {
+		t.Fatalf("log = %q, want no store failure text", record)
 	}
 	if !strings.Contains(record, "hosting: endpoint handler failed") {
 		t.Fatalf("log = %q, want the hosting middleware record", record)

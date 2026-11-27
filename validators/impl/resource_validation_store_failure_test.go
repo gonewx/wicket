@@ -252,13 +252,20 @@ func TestResourceValidationStoreFailureTriage(t *testing.T) {
 					if !errors.Is(outcome.returned, tc.err) {
 						t.Fatalf("returned error = %v, want it to wrap %v", outcome.returned, tc.err)
 					}
+					// DW-614: the returned text names only the error's type.
+					if text := outcome.returned.Error(); strings.Contains(text, resourceStoreFailureText) || !strings.Contains(text, "resource store: ") {
+						t.Fatalf("returned error = %q, want \"resource store: <type>\" without the store's text", text)
+					}
 					if outcome.resultErr != nil {
 						t.Fatalf("result error = %v, want no protocol result", outcome.resultErr)
 					}
 				}
+				// DW-614: the record names the Go type of the store error
+				// under errorType, never its text.
 				if strings.Count(record, resourceStoreFailureMessage) != 1 || !strings.Contains(record, "level=ERROR") ||
-					!strings.Contains(record, "clientId="+site.clientId) || !strings.Contains(record, resourceStoreFailureText) {
-					t.Fatalf("log = %q, want one error record with the store error for client %s", record, site.clientId)
+					!strings.Contains(record, "clientId="+site.clientId) || !strings.Contains(record, "errorType="+fmt.Sprintf("%T", tc.err)) ||
+					strings.Contains(record, resourceStoreFailureText) {
+					t.Fatalf("log = %q, want one error record with the store error type for client %s", record, site.clientId)
 				}
 			})
 		}
@@ -381,8 +388,12 @@ func TestTokenDefaultScopeStoreFailure(t *testing.T) {
 				}
 				// time, level, msg and the two attributes.
 				record := failures[0]
-				if len(record) != 5 || record[slog.LevelKey] != "ERROR" || record["clientId"] != grant.clientId || record["error"] != storeErr.Error() {
-					t.Fatalf("record = %v, want an error record with only clientId %s and the store error", record, grant.clientId)
+				// DW-614: the store error is named by its Go type only.
+				if len(record) != 5 || record[slog.LevelKey] != "ERROR" || record["clientId"] != grant.clientId || record["errorType"] != fmt.Sprintf("%T", storeErr) {
+					t.Fatalf("record = %v, want an error record with only clientId %s and the store error type", record, grant.clientId)
+				}
+				if strings.Contains(logs.String(), resourceStoreFailureText) || strings.Contains(err.Error(), resourceStoreFailureText) {
+					t.Fatalf("store error text leaked: log %q, error %v", logs.String(), err)
 				}
 			})
 		}

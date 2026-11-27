@@ -6,7 +6,6 @@ package handlers
 import (
 	"crypto/sha256"
 	"encoding/base64"
-	"fmt"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -17,6 +16,7 @@ import (
 	config_options "github.com/gonewx/wicket/config/options"
 	"github.com/gonewx/wicket/extensions"
 	"github.com/gonewx/wicket/handlers/results"
+	"github.com/gonewx/wicket/internal/storeerr"
 	"github.com/gonewx/wicket/models/messages"
 	"github.com/gonewx/wicket/responses"
 	"github.com/gonewx/wicket/services"
@@ -133,7 +133,7 @@ func (h *AuthorizeCallbackHandler) result(r *http.Request) (endpointResult, erro
 
 	message, err := h.consent.Read(r.Context(), key)
 	if err != nil {
-		return nil, fmt.Errorf("read consent message: %w", err)
+		return nil, storeerr.Wrap("read consent message", err)
 	}
 
 	validation := h.base.validate(r.Context(), values, validators.AuthorizeRequestPhaseInteractionReturn)

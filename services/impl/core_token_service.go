@@ -16,6 +16,7 @@ import (
 	"github.com/gonewx/wicket"
 	"github.com/gonewx/wicket/claims"
 	config_options "github.com/gonewx/wicket/config/options"
+	"github.com/gonewx/wicket/internal/storeerr"
 	responses_models "github.com/gonewx/wicket/responses/models"
 	"github.com/gonewx/wicket/services"
 	"github.com/gonewx/wicket/storage"
@@ -260,18 +261,6 @@ const (
 	referenceTokenStoreFailureMessage    = "create security token: reference token store write failed"
 )
 
-// referenceTokenStoreError reports a failed reference token write. Its text is
-// fixed, while the store's own error stays reachable through errors.Is and
-// errors.As.
-type referenceTokenStoreError struct {
-	message string
-	cause   error
-}
-
-func (e *referenceTokenStoreError) Error() string { return e.message }
-
-func (e *referenceTokenStoreError) Unwrap() error { return e.cause }
-
 // createReferenceToken keeps the token server side under a freshly generated
 // opaque handle and returns that handle. It fails closed: no handle is
 // returned unless the store accepted the record, and no signed token is
@@ -319,9 +308,10 @@ func (s *TokenService) createReferenceToken(ctx context.Context, token *storage_
 		)
 	}
 	if err := s.reference.StoreReferenceToken(ctx, handle, &stored); err != nil {
-		message, category := referenceTokenStoreFailureMessage, "store_failure"
-		if errors.Is(err, storage.ErrDuplicateHandle) {
-			message, category = referenceTokenDuplicateHandleMessage, "duplicate_handle"
+		duplicate := errors.Is(err, storage.ErrDuplicateHandle)
+		category := "store_failure"
+		if duplicate {
+			category = "duplicate_handle"
 		}
 		if s.logger != nil {
 			// Neither the handle nor the store's error text is logged; the
@@ -329,10 +319,15 @@ func (s *TokenService) createReferenceToken(ctx context.Context, token *storage_
 			s.logger.Error("Reference token could not be stored",
 				slog.String("clientId", token.ClientId),
 				slog.String("category", category),
-				slog.String("errorType", fmt.Sprintf("%T", err)),
+				storeerr.Attr(err),
 			)
 		}
-		return "", &referenceTokenStoreError{message: message, cause: err}
+		// The text is fixed, while the store's own error stays reachable
+		// through errors.Is and errors.As.
+		if duplicate {
+			return "", storeerr.Fixed(referenceTokenDuplicateHandleMessage, err)
+		}
+		return "", storeerr.Fixed(referenceTokenStoreFailureMessage, err)
 	}
 	return handle, nil
 }

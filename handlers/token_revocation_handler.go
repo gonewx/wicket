@@ -16,6 +16,7 @@ import (
 	"github.com/gonewx/wicket/extensions"
 	"github.com/gonewx/wicket/handlers/results"
 	"github.com/gonewx/wicket/internal/refreshstore"
+	"github.com/gonewx/wicket/internal/storeerr"
 	"github.com/gonewx/wicket/responses"
 	"github.com/gonewx/wicket/storage"
 	"github.com/gonewx/wicket/validators"
@@ -179,7 +180,7 @@ func (h *TokenRevocationHandler) revokeDottedRefreshToken(
 		if errors.Is(err, storage.ErrNotFound) {
 			return false, nil
 		}
-		return false, refreshstore.Failure(h.logger, err, dottedRefreshTokenLookupFailureMessage, "revoke_lookup", clientId)
+		return false, refreshstore.Failure(h.logger, storeerr.Fixed(dottedRefreshTokenLookupFailureMessage, err), "revoke_lookup", clientId)
 	}
 	if token == nil || token.ClientId != clientId {
 		return false, nil
