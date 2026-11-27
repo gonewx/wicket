@@ -74,6 +74,6 @@ wicket/                  # Go 库根目录
 
 ## 发布状态
 
-- 已发布 `v0.1.0` 至 `v0.13.0`（最新 `v0.13.0`；Go 1.27 工具链）
-- 存储适配器：官方 PostgreSQL 适配器仓 `github.com/gonewx/wicket-pg`；其 `v0.2.x`（当前 `v0.2.1`）面向 wicket v0.8.0（`ConformsTo()` 返回 `3.0.0`），未实现契约套件 4.0.0、5.0.0 的接口变化，不能与 wicket v0.10.0 及以后版本（含 v0.13.0）组合；按相等比较 `ConformsTo()` 与 `SuiteVersion` 的宿主还会另外拒绝它的 `3.0.0` 凭证，见「[升级到契约套件 5.0.0（v0.13.0）](./storage-persistence-guide.md#升级到契约套件-500v0130)」与「[升级到契约套件 4.0.0（v0.10.0）](./storage-persistence-guide.md#升级到契约套件-400v0100)」
+- 已发布 `v0.1.0` 至 `v0.14.0`（最新 `v0.14.0`；Go 1.27 工具链）
+- 存储适配器：官方 PostgreSQL 适配器仓 `github.com/gonewx/wicket-pg`；其 `v0.2.x`（当前 `v0.2.1`）面向 wicket v0.8.0（`ConformsTo()` 返回 `3.0.0`），未实现契约套件 4.0.0、5.0.0 的接口变化，不能与 wicket v0.10.0 及以后版本（含 v0.14.0）组合；按相等比较 `ConformsTo()` 与 `SuiteVersion` 的宿主还会另外拒绝它的 `3.0.0` 凭证，见「[升级到契约套件 5.0.0（v0.13.0）](./storage-persistence-guide.md#升级到契约套件-500v0130)」与「[升级到契约套件 4.0.0（v0.10.0）](./storage-persistence-guide.md#升级到契约套件-400v0100)」
 - 详见 [存储持久化接入指南](./storage-persistence-guide.md) 与 [CHANGELOG](../CHANGELOG.md)
