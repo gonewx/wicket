@@ -238,10 +238,12 @@ func (s *UserSession) unprotectSessionCookie(value string) string {
 // state when server-side sessions are enabled. If the cookie references a
 // session that is missing, or, while the revocation is off, expired, the
 // cookie is cleared and internal state stays empty (graceful degradation, not
-// an error). While the revocation is
-// off, the session is adopted only when the record has not expired and the
-// request's authenticated subject is the record's subject; otherwise the
-// cookie is cleared too, also for a request without an authenticated user.
+// an error). Any other failure to read the session store is returned; its
+// text names only the type of the store's error (see sessionStoreError).
+// While the revocation is off, the session is adopted only when the record
+// has not expired and the request's authenticated subject is the record's
+// subject; otherwise the cookie is cleared too, also for a request without an
+// authenticated user.
 //
 // While the revocation is on (SetSessionGrantRevoker), a request without an
 // authenticated user is handled as restore handles it: the store is not read,
@@ -251,10 +253,11 @@ func (s *UserSession) unprotectSessionCookie(value string) string {
 // subject within the expired session retention the record is renewed, the
 // cookie is written again and the session is adopted with its recorded
 // clients; a failure to renew it adopts nothing, keeps the cookie, is logged
-// and returned wrapped. For the own subject past the retention the session is
-// not adopted, the cookie is kept and a warning is logged; for another
-// subject the session's grants are revoked before the cookie is cleared and
-// a warning is logged. No log names the session id.
+// and returned as an error whose text names only the type of the store's
+// error. For the own subject past the retention the session is not adopted,
+// the cookie is kept and a warning is logged; for another subject the
+// session's grants are revoked before the cookie is cleared and a warning is
+// logged. No log names the session id.
 func (s *UserSession) EnsureSessionIdCookie(ctx context.Context) error {
 	if !s.enabled || s.store == nil {
 		return nil
@@ -277,7 +280,7 @@ func (s *UserSession) EnsureSessionIdCookie(ctx context.Context) error {
 			s.clearSessionCookie()
 			return nil
 		}
-		return fmt.Errorf("load session: %w", err)
+		return &sessionStoreError{op: "load session", err: err}
 	}
 	if rec == nil {
 		s.clearSessionCookie()
@@ -478,6 +481,22 @@ func (e *expiredSessionRenewalError) Error() string {
 
 func (e *expiredSessionRenewalError) Unwrap() error { return e.err }
 
+// sessionStoreError is a session store failure returned by
+// EnsureSessionIdCookie and CreateSessionId. Its text names the operation and
+// only the type of the store's error, which may repeat the session id, so that
+// a host logging the error does not log the session id; it unwraps to that
+// error for errors.Is and errors.As.
+type sessionStoreError struct {
+	op  string
+	err error
+}
+
+func (e *sessionStoreError) Error() string {
+	return e.op + ": " + fmt.Sprintf("%T", e.err)
+}
+
+func (e *sessionStoreError) Unwrap() error { return e.err }
+
 // SetSessionGrantRevoker makes the user session revoke the grants of the
 // browser session it finds in the session cookie when a different subject
 // signs in on that session: when a session is created, and when a request's
@@ -569,7 +588,9 @@ func (s *UserSession) revokeBeforeSignIn(ctx context.Context, principal *claims.
 // by one session lifetime, nothing else changes), the cookie is written again
 // for the same session id and the clients recorded for the session become this
 // instance's clients, so that a later logout notifies them too. A failure to
-// renew the record fails the sign-in. In every other case, and whenever the
+// renew the record fails the sign-in. A session store failure is returned
+// with a text naming only the type of the store's error (see
+// sessionStoreError). In every other case, and whenever the
 // revocation or server-side sessions are off, a new session id is created.
 // The record expires one session lifetime after the sign-in, while the cookie
 // written for it lives for one session lifetime, or, while the revocation is
@@ -633,7 +654,7 @@ func (s *UserSession) CreateSessionId(ctx context.Context, principal *claims.Cla
 		if err := s.store.CreateSession(ctx, rec); err != nil {
 			s.session = ""
 			s.user = nil
-			return "", fmt.Errorf("create session: %w", err)
+			return "", &sessionStoreError{op: "create session", err: err}
 		}
 		s.writeSessionCookie(s.session)
 	}
@@ -649,7 +670,7 @@ func (s *UserSession) renewSession(ctx context.Context, sessionID string, rec *s
 		s.session = ""
 		s.user = nil
 		s.clients = nil
-		return "", fmt.Errorf("create session: renew session: %w", err)
+		return "", &sessionStoreError{op: "create session: renew session", err: err}
 	}
 	return s.session, nil
 }
