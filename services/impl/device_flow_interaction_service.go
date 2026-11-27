@@ -173,7 +173,7 @@ func (s *DeviceFlowInteractionService) recordSessionClient(ctx context.Context, 
 			s.warn("device authorization approved without a session id: session not found", slog.String("clientId", clientId), slog.String("sessionIdPrefix", sessionIdPrefix(sessionId)))
 			return "", nil
 		}
-		return "", fmt.Errorf("get session: %w", err)
+		return "", &sessionStoreError{op: "get session", err: err}
 	}
 	if session == nil {
 		s.warn("device authorization approved without a session id: session not found", slog.String("clientId", clientId), slog.String("sessionIdPrefix", sessionIdPrefix(sessionId)))
@@ -189,7 +189,7 @@ func (s *DeviceFlowInteractionService) recordSessionClient(ctx context.Context, 
 	}
 
 	if err := s.sessions.AddClientID(ctx, sessionId, clientId); err != nil {
-		return "", fmt.Errorf("record client in session: %w", err)
+		return "", &sessionStoreError{op: "record client in session", err: err}
 	}
 	return sessionId, nil
 }
