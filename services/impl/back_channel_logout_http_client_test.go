@@ -60,6 +60,27 @@ func (t *closeRecordingTransport) RoundTrip(request *http.Request) (*http.Respon
 	return response, nil
 }
 
+// deadlineRecordingTransport records the deadline of every request's context
+// before forwarding it.
+type deadlineRecordingTransport struct {
+	next      http.RoundTripper
+	deadlines chan deadlineSeen
+}
+
+type deadlineSeen struct {
+	deadline time.Time
+	ok       bool
+}
+
+func (t *deadlineRecordingTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	deadline, ok := request.Context().Deadline()
+	select {
+	case t.deadlines <- deadlineSeen{deadline: deadline, ok: ok}:
+	default:
+	}
+	return t.next.RoundTrip(request)
+}
+
 type receivedLogoutPost struct {
 	method      string
 	contentType string
@@ -294,14 +315,14 @@ func TestBackChannelLogoutHttpClientHonorsAShorterClientTimeout(t *testing.T) {
 	t.Cleanup(func() { close(release) })
 
 	client, _ := newTestLogoutHttpClient(&http.Client{Timeout: 100 * time.Millisecond})
-	client.timeout = 5 * time.Second
+	client.timeout = 30 * time.Second
 
-	started := time.Now()
 	err := client.Post(srv.URL, url.Values{"logout_token": {"token-value"}})
-	elapsed := time.Since(started)
 
+	// The client's own Timeout ended the post, not the post's 30s deadline:
+	// only the former is reported as "Client.Timeout exceeded".
 	require.Error(t, err)
-	require.Less(t, elapsed, 2*time.Second)
+	require.Contains(t, err.Error(), "Client.Timeout exceeded")
 }
 
 func TestBackChannelLogoutHttpClientReportsTransportErrors(t *testing.T) {
@@ -338,16 +359,29 @@ func TestBackChannelLogoutHttpClientBoundsAHangingRelyingParty(t *testing.T) {
 	t.Cleanup(srv.Close)
 	t.Cleanup(func() { close(release) })
 
-	client, _ := newTestLogoutHttpClient(&http.Client{}) // no Timeout of its own
-	client.timeout = 200 * time.Millisecond
+	transport := &deadlineRecordingTransport{next: http.DefaultTransport, deadlines: make(chan deadlineSeen, 1)}
+	client, _ := newTestLogoutHttpClient(&http.Client{Transport: transport}) // no Timeout of its own
+	const timeout = 200 * time.Millisecond
+	client.timeout = timeout
 
-	started := time.Now()
+	before := time.Now()
 	err := client.Post(srv.URL, url.Values{"logout_token": {"token-value"}})
-	elapsed := time.Since(started)
+	after := time.Now()
 
+	// The handler only returns at cleanup, so the post can only have ended at
+	// its own deadline.
 	require.Error(t, err)
 	require.True(t, errors.Is(err, context.DeadlineExceeded), "want deadline exceeded, got %v", err)
-	require.Less(t, elapsed, 2*time.Second)
+	// The deadline the request carried is c.timeout, not the default.
+	var seen deadlineSeen
+	select {
+	case seen = <-transport.deadlines:
+	default:
+		t.Fatal("the request never reached the transport")
+	}
+	require.True(t, seen.ok, "the request must carry a deadline")
+	require.False(t, seen.deadline.Before(before.Add(timeout)), "deadline %v is earlier than %v", seen.deadline, before.Add(timeout))
+	require.False(t, seen.deadline.After(after.Add(timeout)), "deadline %v is later than %v", seen.deadline, after.Add(timeout))
 }
 
 func TestBackChannelLogoutHttpClientWithoutAClient(t *testing.T) {
@@ -415,18 +449,16 @@ func TestBackchannelLogoutDeliveryOverHttpEndsAHangingPost(t *testing.T) {
 	poster := NewBackChannelLogoutHttpClient(logger, &http.Client{}) // no Timeout of its own
 	poster.timeout = 200 * time.Millisecond
 	f.service.client = poster
-	f.service.timeout = 3 * time.Second
+	// The round's bound is two orders of magnitude above the post's 200ms
+	// deadline, so the round returns because the post itself ended: the
+	// absence of the wait-bound log, not the elapsed time, is the proof.
+	f.service.timeout = 30 * time.Second
 
-	started := time.Now()
 	f.send(t)
-	elapsed := time.Since(started)
 
-	// The round returned because the post itself ended at its deadline, well
-	// before the round's own wait bound.
-	require.Less(t, elapsed, 2*time.Second)
 	logs := f.logs.String()
 	require.Contains(t, logs, `msg="back-channel logout: delivery failed" client_id=rp`)
-	require.Contains(t, logs, "context deadline exceeded")
+	require.Equal(t, 1, strings.Count(logs, "context deadline exceeded"), "the post's deadline is reported once")
 	require.NotContains(t, logs, "delivery still running at the wait bound")
 	require.Equal(t, 1, strings.Count(logs, "delivery failed"), "the failure is logged exactly once")
 	require.NotContains(t, logs, "level=ERROR")

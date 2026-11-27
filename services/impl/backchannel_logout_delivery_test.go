@@ -32,6 +32,9 @@ type fakeLogoutNotifications struct {
 	err      error
 	calls    int
 	received *contexts.LogoutNotificationContext
+	// deadline and hasDeadline record the deadline of the last call's ctx.
+	deadline    time.Time
+	hasDeadline bool
 }
 
 func (f *fakeLogoutNotifications) GetFrontChannelLogoutNotificationsUrls(ctx context.Context, notification *contexts.LogoutNotificationContext) ([]string, error) {
@@ -41,6 +44,7 @@ func (f *fakeLogoutNotifications) GetFrontChannelLogoutNotificationsUrls(ctx con
 func (f *fakeLogoutNotifications) GetBackchannelLogoutNotifications(ctx context.Context, notification *contexts.LogoutNotificationContext) ([]*services.BackchannelLogoutRequest, error) {
 	f.calls++
 	f.received = notification
+	f.deadline, f.hasDeadline = ctx.Deadline()
 	return f.requests, f.err
 }
 
@@ -383,15 +387,17 @@ func TestBackchannelLogoutReturnsAtTheWaitBound(t *testing.T) {
 	release := make(chan struct{})
 	t.Cleanup(func() { close(release) })
 	f.poster.blockOn["https://slow.wicket.test/bc"] = release
-	// The bound covers the whole round (session check, building the
-	// notifications, signing both logout tokens, then waiting for the posts),
-	// so it must leave room for the work before the posts on a loaded machine;
-	// a 300ms bound left the fast post unfinished under heavy load (DW-600).
-	const waitBound = 2 * time.Second
-	// returnMargin is how late after the bound the call may return; a call
-	// that waits for the slow post never returns and fails at this deadline.
-	const returnMargin = 3 * time.Second
-	f.service.timeout = waitBound
+
+	// The round ends when the test cancels it, not on a wall clock: the wait
+	// bound is reached only after the fast post has finished (DW-602).
+	roundCtx, endRound := context.WithCancel(context.Background())
+	t.Cleanup(endRound)
+	f.service.roundContext = func() (context.Context, context.CancelFunc) { return roundCtx, endRound }
+	finished := make(chan string, 2)
+	f.service.postDone = func(clientId string) { finished <- clientId }
+	// safety only keeps a broken implementation from hanging the test; it is
+	// never a pass condition.
+	const safety = 30 * time.Second
 
 	require.NoError(t, f.sessions.CreateSession(context.Background(), f.record))
 	notification := &contexts.LogoutNotificationContext{
@@ -399,22 +405,70 @@ func TestBackchannelLogoutReturnsAtTheWaitBound(t *testing.T) {
 		ClientIds: append([]string(nil), f.record.ClientIDs...),
 	}
 
-	started := time.Now()
 	sent := make(chan error, 1)
 	go func() { sent <- f.service.SendLogoutNotificationsAsync(notification) }()
+
+	select {
+	case clientId := <-finished:
+		require.Equal(t, "rp", clientId, "only the fast post can finish before release")
+	case err := <-sent:
+		t.Fatalf("delivery returned before the fast post finished: %v", err)
+	case <-time.After(safety):
+		t.Fatalf("the fast post did not finish within %v", safety)
+	}
+
+	// A single probe: the call has not returned at this moment. That it waits
+	// for the slow post is proven by the wait-bound log naming only slow.
+	select {
+	case err := <-sent:
+		t.Fatalf("delivery returned before the wait bound: %v", err)
+	default:
+	}
+
+	endRound()
 	select {
 	case err := <-sent:
 		require.NoError(t, err)
-	case <-time.After(waitBound + returnMargin):
-		t.Fatalf("delivery did not return within %v of the wait bound", returnMargin)
+	case <-time.After(safety):
+		t.Fatalf("delivery did not return within %v of the wait bound", safety)
 	}
-	elapsed := time.Since(started)
 
-	// The slow post never finishes before cleanup, so the call returns at the
-	// bound, not earlier.
-	require.GreaterOrEqual(t, elapsed, waitBound)
 	require.Contains(t, f.poster.received(), "https://rp.wicket.test/bc")
 	require.Contains(t, f.logs.String(), `msg="back-channel logout: delivery still running at the wait bound" client_ids=[slow]`)
+}
+
+func TestBackchannelLogoutRoundIsBoundedByTheTimeout(t *testing.T) {
+	f := newDeliveryFixture()
+	const timeout = 7 * time.Second
+	f.service.timeout = timeout
+
+	before := time.Now()
+	ctx, cancel := f.service.startRound()
+	after := time.Now()
+	defer cancel()
+
+	deadline, ok := ctx.Deadline()
+	require.True(t, ok, "the round must have a deadline")
+	require.False(t, deadline.Before(before.Add(timeout)), "deadline %v is earlier than %v", deadline, before.Add(timeout))
+	require.False(t, deadline.After(after.Add(timeout)), "deadline %v is later than %v", deadline, after.Add(timeout))
+	require.NoError(t, ctx.Err())
+}
+
+func TestBackchannelLogoutDeliveryRoundCarriesTheTimeoutDeadline(t *testing.T) {
+	f := newDeliveryFixture(&services.BackchannelLogoutRequest{ClientId: "rp", LogoutUri: "https://rp.wicket.test/bc", SubjectId: "bob"})
+	const timeout = 7 * time.Second
+	f.service.timeout = timeout
+
+	before := time.Now()
+	f.send(t)
+	after := time.Now()
+
+	// The round's ctx, as the notifications service saw it, expires after
+	// s.timeout.
+	require.Equal(t, 1, f.notifications.calls)
+	require.True(t, f.notifications.hasDeadline, "the round must have a deadline")
+	require.False(t, f.notifications.deadline.Before(before.Add(timeout)), "deadline %v is earlier than %v", f.notifications.deadline, before.Add(timeout))
+	require.False(t, f.notifications.deadline.After(after.Add(timeout)), "deadline %v is later than %v", f.notifications.deadline, after.Add(timeout))
 }
 
 func TestBackchannelLogoutFallsBackToTheCurrentIssuer(t *testing.T) {
