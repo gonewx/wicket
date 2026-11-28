@@ -182,6 +182,10 @@ git cat-file -t vX.Y.Z   # 必须输出 tag
 
 只按名推送单个 tag（`git push origin vX.Y.Z`），**禁止** `git push --tags`：它会把本地所有 tag（含误打的 lightweight tag 或临时 tag）一并推上去，且不可撤回。
 
+### GitHub Release
+
+tag 推送后，`.github/workflows/release.yml` 自动创建同名 GitHub Release。正文取该 tag 提交上 `CHANGELOG.md` 的 `[X.Y.Z]` 段落，所以第 3 项“CHANGELOG 已定版”必须在打 tag 前完成，否则 Release 正文只有一行 CHANGELOG 链接（workflow 会给出 warning），需手工 `gh release edit vX.Y.Z --notes-file <文件>` 补正文。只有语义版本最高的 tag 会标为 Latest，维护分支的补丁版不会抢走 Latest。推送后到 Actions 页确认 `release` 运行成功。GitHub 仓库首页的“最新版本”只看 Release，不看 tag。
+
 ### 历史例外：v0.1.3
 
 `v0.1.3` 是 lightweight tag（`git cat-file -t v0.1.3` 输出 `commit`），其余已发布 tag 均为 annotated。它已推送并被 proxy.golang.org 永久缓存（NFR13），**不可改写、删除或重推**，作为历史例外保留。注意 `git describe`（默认只认 annotated tag）会跳过它。
