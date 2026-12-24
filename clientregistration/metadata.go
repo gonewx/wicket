@@ -5,8 +5,10 @@ package clientregistration
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"math/big"
 	"net"
 	"net/url"
 	"slices"
@@ -457,6 +459,9 @@ func mapKeys(request metadataRequest, client *models.Client) *registrationError 
 		if err := json.Compact(&compact, raw); err != nil {
 			return invalidMetadata("%s is not a JSON object", memberJwks)
 		}
+		if hasOversizedRsaKey(document["keys"]) {
+			return invalidMetadata("%s holds an RSA key of more than %d bits", memberJwks, maxRsaModulusBits)
+		}
 		client.Jwks = compact.String()
 	}
 	jwksUri, _, err := request.string(memberJwksUri)
@@ -465,6 +470,33 @@ func mapKeys(request metadataRequest, client *models.Client) *registrationError 
 	}
 	client.JwksUri = jwksUri
 	return nil
+}
+
+// maxRsaModulusBits is the largest RSA modulus a registered key may have, the
+// limit client assertion verification applies.
+const maxRsaModulusBits = 8192
+
+// hasOversizedRsaKey reports whether keys, the keys member of a JWK Set, holds
+// an RSA key above maxRsaModulusBits. Members it cannot read are left to the
+// assertion verification, which never uses them.
+func hasOversizedRsaKey(keys json.RawMessage) bool {
+	var members []json.RawMessage
+	if json.Unmarshal(keys, &members) != nil {
+		return false
+	}
+	for _, member := range members {
+		var key struct {
+			Modulus string `json:"n"`
+		}
+		if json.Unmarshal(member, &key) != nil {
+			continue
+		}
+		modulus, err := base64.RawURLEncoding.DecodeString(key.Modulus)
+		if err == nil && new(big.Int).SetBytes(modulus).BitLen() > maxRsaModulusBits {
+			return true
+		}
+	}
+	return false
 }
 
 // mapStrings maps the string members that are stored as they are.

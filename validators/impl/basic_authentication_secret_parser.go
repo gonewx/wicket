@@ -6,9 +6,9 @@ package impl
 
 import (
 	"encoding/base64"
-	"html"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/gonewx/wicket"
@@ -55,10 +55,18 @@ func (p *BasicAuthenticationSecretParser) Parse(request *http.Request) (*models.
 		return nil, err
 	}
 
-	clientId, secret, found := strings.Cut(string(pair), ":")
+	encodedId, encodedSecret, found := strings.Cut(string(pair), ":")
 	if !found {
 		p.logger.Warn("Malformed Basic Authentication credential.")
 		return nil, err
+	}
+
+	// RFC 6749 section 2.3.1: both values are form-urlencoded.
+	clientId, idErr := url.QueryUnescape(encodedId)
+	secret, secretErr := url.QueryUnescape(encodedSecret)
+	if idErr != nil || secretErr != nil {
+		p.logger.Warn("Malformed Basic Authentication credential: the client id or secret is not form-urlencoded.")
+		return nil, nil
 	}
 
 	if clientId == "" {
@@ -78,8 +86,8 @@ func (p *BasicAuthenticationSecretParser) Parse(request *http.Request) (*models.
 		}
 
 		parsedSecret := &models.ParsedSecret{
-			Id:         p.Decode(clientId),
-			Credential: p.Decode(secret),
+			Id:         clientId,
+			Credential: secret,
 			Type:       wicket.ParsedSecretTypesSharedSecret,
 		}
 
@@ -89,7 +97,7 @@ func (p *BasicAuthenticationSecretParser) Parse(request *http.Request) (*models.
 		p.logger.Debug("client id without secret found")
 
 		parsedSecret := &models.ParsedSecret{
-			Id:   p.Decode(clientId),
+			Id:   clientId,
 			Type: wicket.ParsedSecretTypesNoSecret,
 		}
 
@@ -102,12 +110,13 @@ func (p *BasicAuthenticationSecretParser) AuthenticationMethod() string {
 	return wicket.EndpointAuthenticationMethodsBasicAuthentication
 }
 
-// RFC6749 says individual values must be application/x-www-form-urlencoded
-// 2.3.1
+// Decode decodes an application/x-www-form-urlencoded value, the encoding RFC
+// 6749 section 2.3.1 gives the client id and the secret. It returns "" for a
+// value that is not validly encoded.
 func (p *BasicAuthenticationSecretParser) Decode(value string) string {
-	if value == "" {
+	decoded, err := url.QueryUnescape(value)
+	if err != nil {
 		return ""
 	}
-
-	return html.UnescapeString(strings.Replace(value, "+", "%20", -1))
+	return decoded
 }

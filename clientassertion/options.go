@@ -25,6 +25,7 @@ const (
 	maxAssertionIdBytes   = 256
 	maxLoggedKeyIdBytes   = 64
 	minRsaModulusBits     = 2048
+	maxRsaModulusBits     = 8192
 	maxNumericDateSeconds = 253402300799
 )
 

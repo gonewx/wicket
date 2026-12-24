@@ -103,7 +103,7 @@ func (k registeredKey) verifies(algorithm string) bool {
 	switch algorithm {
 	case "RS256", "RS384", "RS512", "PS256", "PS384", "PS512":
 		public, ok := k.key.(*rsa.PublicKey)
-		return ok && public.N.BitLen() >= minRsaModulusBits
+		return ok && public.N.BitLen() >= minRsaModulusBits && public.N.BitLen() <= maxRsaModulusBits
 	case "ES256":
 		return k.curve == "P-256"
 	case "ES384":
