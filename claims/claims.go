@@ -5,6 +5,7 @@ package claims
 
 import (
 	"encoding/json"
+	"reflect"
 
 	"github.com/gonewx/wicket"
 )
@@ -71,7 +72,16 @@ func (ClaimComparer) Equal(a, b *Claim) bool {
 	if a == nil || b == nil {
 		return a == b
 	}
-	return a.Type == b.Type && a.Value == b.Value && a.Issuer == b.Issuer
+	return a.Type == b.Type && a.Issuer == b.Issuer && equalValues(a.Value, b.Value)
+}
+
+// equalValues compares claim values, by content when one of them is of a kind
+// == cannot compare, such as a map or a slice.
+func equalValues(a, b any) bool {
+	if reflect.ValueOf(a).Comparable() && reflect.ValueOf(b).Comparable() {
+		return a == b
+	}
+	return reflect.DeepEqual(a, b)
 }
 
 type ClaimsIdentity struct {

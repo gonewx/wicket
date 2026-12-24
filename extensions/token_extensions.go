@@ -6,6 +6,7 @@ package extensions
 
 import (
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"strings"
 
@@ -85,8 +86,11 @@ func CreateJwtPayload(token *storage_models.Token, options *config_options.Wicke
 	// amr claims.
 	amrClaims := utils.Where(token.Claims, func(x *claimspkg.Claim) bool { return x.Type == wicket.JwtClaimTypesAuthenticationMethod })
 	if len(amrClaims) > 0 {
-		amrValues := utils.Distinct(utils.Select(amrClaims, func(x *claimspkg.Claim) string { return x.Value.(string) }))
-		if err := payload.Set(wicket.JwtClaimTypesAuthenticationMethod, amrValues); err != nil {
+		amrValues, err := authenticationMethods(amrClaims)
+		if err != nil {
+			return nil, err
+		}
+		if err := payload.Set(wicket.JwtClaimTypesAuthenticationMethod, utils.Distinct(amrValues)); err != nil {
 			return nil, err
 		}
 	}
@@ -121,4 +125,29 @@ func CreateJwtPayload(token *storage_models.Token, options *config_options.Wicke
 	}
 
 	return payload, nil
+}
+
+// authenticationMethods collects the values of the amr claims, each a string
+// or an array of strings.
+func authenticationMethods(amrClaims []*claimspkg.Claim) ([]string, error) {
+	methods := make([]string, 0, len(amrClaims))
+	for _, claim := range amrClaims {
+		switch value := claim.Value.(type) {
+		case string:
+			methods = append(methods, value)
+		case []string:
+			methods = append(methods, value...)
+		case []any:
+			for _, item := range value {
+				method, ok := item.(string)
+				if !ok {
+					return nil, fmt.Errorf("amr claim: array holds a %T, want strings", item)
+				}
+				methods = append(methods, method)
+			}
+		default:
+			return nil, fmt.Errorf("amr claim: value is a %T, want a string or an array of strings", value)
+		}
+	}
+	return methods, nil
 }

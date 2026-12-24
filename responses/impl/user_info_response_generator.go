@@ -48,7 +48,10 @@ func (g *UserInfoResponseGenerator) Handle(ctx context.Context, validationResult
 		func(c *claimspkg.Claim) string { return c.Value.(string) },
 	)
 
-	validatedResources := g.getRequestedResources(ctx, scopes)
+	validatedResources, err := g.getRequestedResources(ctx, scopes)
+	if err != nil {
+		return nil, err
+	}
 	requestedClaimTypes := g.getRequestedClaimTypes(validatedResources)
 
 	g.logger.Debug("Requested claim types", slog.String("claimTypes", strings.Join(requestedClaimTypes, " ")))
@@ -92,9 +95,9 @@ func (g *UserInfoResponseGenerator) Handle(ctx context.Context, validationResult
 	return extensions.ToClaimsMap(outgoingClaims), nil
 }
 
-func (g *UserInfoResponseGenerator) getRequestedResources(ctx context.Context, scopes []string) *validators_models.ResourceValidationResult {
+func (g *UserInfoResponseGenerator) getRequestedResources(ctx context.Context, scopes []string) (*validators_models.ResourceValidationResult, error) {
 	if len(scopes) == 0 {
-		return nil
+		return nil, nil
 	}
 
 	scopeString := strings.Join(scopes, " ")
@@ -103,7 +106,7 @@ func (g *UserInfoResponseGenerator) getRequestedResources(ctx context.Context, s
 	// if we ever parameterized identity scopes, then we would need to invoke the resource validator's parse API here
 	identityResources, err := extensions.FindEnabledIdentityResourcesByScope(ctx, g.resources, scopes)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 
 	resources := storage_models.NewResources(
@@ -113,7 +116,7 @@ func (g *UserInfoResponseGenerator) getRequestedResources(ctx context.Context, s
 	)
 	result := validators_models.NewResourceValidationResultWithResources(resources)
 
-	return result
+	return result, nil
 }
 
 func (g *UserInfoResponseGenerator) getRequestedClaimTypes(resourceValidationResult *validators_models.ResourceValidationResult) []string {

@@ -11,6 +11,7 @@ import (
 
 	"github.com/gonewx/wicket"
 	"github.com/gonewx/wicket/claims"
+	"github.com/gonewx/wicket/extensions"
 	"github.com/gonewx/wicket/utils"
 	validators_models "github.com/gonewx/wicket/validators/models"
 )
@@ -50,7 +51,7 @@ func (g *IntrospectionResponseGenerator) Handle(ctx context.Context, validationR
 	g.logger.Debug("Creating introspection response for active token.")
 
 	// get all claims. (without scopes)
-	response = utils.ToClaimsMap(utils.Where(validationResult.Claims, func(c *claims.Claim) bool {
+	response = extensions.ToClaimsMap(utils.Where(validationResult.Claims, func(c *claims.Claim) bool {
 		return c.Type != wicket.JwtClaimTypesScope
 	}))
 

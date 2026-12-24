@@ -8,8 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-
-	"github.com/gonewx/wicket/claims"
 )
 
 func RemoveTrailingSlash(value string) string {
@@ -165,16 +163,6 @@ func IsValidResourceGapFormat(value string) bool {
 		return false
 	}
 	return parsed.Fragment == ""
-}
-
-func ToClaimsMap(items []*claims.Claim) map[string]any {
-	out := make(map[string]any, len(items))
-	for _, claim := range items {
-		if claim != nil {
-			out[claim.Type] = claim.Value
-		}
-	}
-	return out
 }
 
 func AppBasePath() string {

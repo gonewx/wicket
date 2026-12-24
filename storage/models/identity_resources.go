@@ -54,7 +54,7 @@ func IdentityResourcesPhone() *IdentityResource {
 	resource.Resource.Name = wicket.StandardScopesPhone
 	resource.Resource.DisplayName = "Your phone number"
 	resource.Emphasize = true
-	resource.UserClaims = append(resource.UserClaims, wicket.StandardScopesPhone)
+	resource.UserClaims = append(resource.UserClaims, wicket.ScopeToClaimsMapping[wicket.StandardScopesPhone]...)
 
 	return resource
 }
@@ -64,9 +64,9 @@ func IdentityResourcesAddress() *IdentityResource {
 	resource := NewIdentityResource()
 
 	resource.Resource.Name = wicket.StandardScopesAddress
-	resource.Resource.DisplayName = "Your postal addressuser identifier"
+	resource.Resource.DisplayName = "Your postal address"
 	resource.Emphasize = true
-	resource.UserClaims = append(resource.UserClaims, wicket.StandardScopesAddress)
+	resource.UserClaims = append(resource.UserClaims, wicket.ScopeToClaimsMapping[wicket.StandardScopesAddress]...)
 
 	return resource
 }

@@ -90,7 +90,8 @@ func TestGetRequestedClaimTypes_when_no_scopes_requested_should_return_empty_cla
 
 	ts := newUserInfoResponseGeneratorTests(t)
 
-	resources := ts.subject.getRequestedResources(context.Background(), nil)
+	resources, err := ts.subject.getRequestedResources(context.Background(), nil)
+	a.NoError(err)
 	claims := ts.subject.getRequestedClaimTypes(resources)
 
 	a.Equal([]string{}, claims)
@@ -126,7 +127,8 @@ func TestGetRequestedClaimTypes_should_return_correct_identity_claims(t *testing
 		resourceStore,
 	)
 
-	resources := ts.subject.getRequestedResources(context.Background(), []string{"id1", "id2", "id3"})
+	resources, err := ts.subject.getRequestedResources(context.Background(), []string{"id1", "id2", "id3"})
+	a.NoError(err)
 	claims := ts.subject.getRequestedClaimTypes(resources)
 
 	a.ElementsMatch([]string{"c1", "c2", "c3"}, claims)
@@ -163,7 +165,8 @@ func TestGetRequestedClaimTypes_should_only_return_enabled_identity_claims(t *te
 		resourceStore,
 	)
 
-	resources := ts.subject.getRequestedResources(context.Background(), []string{"id1", "id2", "id3"})
+	resources, err := ts.subject.getRequestedResources(context.Background(), []string{"id1", "id2", "id3"})
+	a.NoError(err)
 	claims := ts.subject.getRequestedClaimTypes(resources)
 
 	a.ElementsMatch([]string{"c2", "c3"}, claims)
