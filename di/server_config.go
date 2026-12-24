@@ -36,6 +36,10 @@ type ServerConfig struct {
 	frozen                bool
 	allowInMemoryFallback bool
 
+	// unscopedTokenClaimsAllowed puts every claim of the user into every
+	// token, see unscoped_token_claims.go.
+	unscopedTokenClaimsAllowed bool
+
 	// logger is read on every log call through the late-bound core logger
 	// (see newServerConfigLogger), so it is stored atomically to let hosts call
 	// SetLogger after NewRoot() without racing request handling.
@@ -377,6 +381,7 @@ func (c *ServerConfig) Freeze() {
 	}
 	validateStoreSeams(c.storeSeams(), c.allowInMemoryFallback, logger)
 	c.warnIncompleteAssembly(logger)
+	c.warnUnscopedTokenClaims(logger)
 }
 
 func (c *ServerConfig) Frozen() bool {

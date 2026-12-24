@@ -7,6 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+Go interface signatures are unchanged in this release: a host that compiles may still see different tokens. Read "Upgrading" below first.
+
+### Added
+
+- `(*di.ServerConfig).AllowUnscopedTokenClaims()` puts every claim of the signed-in user back into every token, as up to v0.17.0, for the time a host needs to register the claims its APIs and clients read. It holds for the whole server, is off by default, must be called before `Freeze`, and `Freeze` logs a Warn while it is declared. `UnscopedTokenClaimsAllowed()` reports it. An access token issued from a refresh token without `UpdateAccessTokenClaimsOnRefresh` gets back only the claims saved with that refresh token; one issued while the switch was off has saved the narrowed claims only. The high security profile neither forbids nor turns it off.
+- `(*services/impl.TokenService).SetUnscopedClaims` is the same switch for hosts that build the token service themselves.
+- `services.SavedTokenClaimsFilter` is an optional capability of a `TokenService`, used when a refresh token is redeemed. A host that wraps the `TokenService` must forward it; otherwise the saved claims are narrowed by the default rule, and neither its own `ClaimsService` nor `AllowUnscopedTokenClaims` applies to refreshes.
+
+### Changed
+
+- **Breaking**: tokens no longer carry every claim of the signed-in user. An access token carries `sub`, `auth_time`, `acr` and `amr`, and the claims the granted API resources and API scopes register in `UserClaims`; an ID token carries the same four and the claims the granted identity resources register. Any other claim, such as `role`, `email`, `name`, `idp`, `tenant` or `act`, is missing until it is registered. `WithGrantValidationResultSubject` always writes `idp`, so tokens of the password and extension grants that used it lose that claim. This holds for every grant type and for tokens issued by the authorization endpoint. The `UserClaims` of an API scope take effect only when an enabled API resource lists the scope.
+- **Breaking**: redeeming a refresh token narrows the access token the same way, including refresh tokens issued before the upgrade. The stored record is not changed, so registering a claim, or `AllowUnscopedTokenClaims`, brings back the claims it holds.
+- A claim of the subject that has the name of a claim the server writes, such as `iss`, `cnf` or `nonce` left over from an upstream identity token, no longer enters a token, even when it is registered. `sid` behaves as before.
+- Userinfo and introspection work from the claims of the token and see the narrowed subject. A `ProfileService` must look the user up by `sub` instead of reading `email` and the like from `ProfileDataRequestContext.Subject`.
+- The default `services/impl.ClaimsService` selects claims by registration instead of returning all of them, and the token service now asks the injected `ClaimsService`, which it used to ignore. An error it returns refuses the token. When a refresh token is redeemed by a client without `UpdateAccessTokenClaimsOnRefresh`, it is asked again: the subject then holds only the claims saved with the access token, without `sid` and the claims the server writes, so a claim derived from one that was not released at issuance is lost. Set `UpdateAccessTokenClaimsOnRefresh` when it needs the whole subject. Values are compared as JSON, so a store that keeps grants as JSON does not lose numbers or lists; an integer beyond 2^53 that such a store rounds no longer matches and is left out, so release such ids as strings.
+
+### Upgrading
+
+1. List the claims each resource server reads from the access token or from introspection, and register them in the `UserClaims` of its API resource or API scope. For an API scope, check that an enabled API resource lists it; otherwise the registration has no effect.
+2. List the claims each client reads from the ID token and check that it requests the matching identity scope. Register claims outside the standard scopes, such as `role` or `idp`, on an identity resource and let the client request it.
+3. Check whether your `ProfileService` reads anything but `sub` from the subject of the context, in `GetProfileData` or `IsActive`, and look the user up instead.
+4. Check the password and extension grants: custom claims, `act` included, must be registered on the API. So must `idp`, which `WithGrantValidationResultSubject` always writes and which device flow subjects often carry, if a resource server uses it. `sid` needs no registration.
+5. Upgrade. If you cannot finish the steps above in time, call `AllowUnscopedTokenClaims()` first and remove it afterwards.
+6. If you find a missing registration after the upgrade, add it. Refresh tokens issued before the upgrade return the claim on the next refresh. For those issued after it, let the user sign in again, or set `UpdateAccessTokenClaimsOnRefresh` on the client. Before you set it, look at `sid`: the token is then assembled anew, and when the refresh token has recorded no session (the default) the refreshed access token has no `sid`, so it stays valid at userinfo and introspection after the session has ended. A host that relies on the session check must first declare the session binding (`SetRevokeGrantsOnSessionSubjectChange`), which covers only refresh tokens issued from then on; let users holding older ones sign in again.
+7. JWT and reference access tokens issued before the upgrade keep their claims until they expire. Remove the reference tokens from the store if that matters to you.
+
 ## [0.17.0] - 2026-12-24
 
 ### Changed

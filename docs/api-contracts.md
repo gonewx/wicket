@@ -948,7 +948,7 @@ cfg.Freeze()
 
 ## 高安全档位（FAPI 2.0 Security Profile，默认关闭）
 
-`ServerConfig.EnableHighSecurityProfile()` 一个开关把服务端置于面向 FAPI 2.0 Security Profile 的约束组合；查询 `HighSecurityProfileEnabled()`。须在 `Freeze()` 之前调用，之后调用会 panic；重复调用幂等。未开启时任何行为与 discovery 文档都不变。单项收紧仍可独立开启，档位不会关闭任何单项。
+`ServerConfig.EnableHighSecurityProfile()` 一个开关把服务端置于面向 FAPI 2.0 Security Profile 的约束组合；查询 `HighSecurityProfileEnabled()`。须在 `Freeze()` 之前调用，之后调用会 panic；重复调用幂等。未开启时任何行为与 discovery 文档都不变。单项收紧仍可独立开启，档位不会关闭任何单项。档位既不禁止也不关闭过渡开关 `AllowUnscopedTokenClaims()`（见「[令牌里的用户声明](#令牌里的用户声明)」），`Freeze` 仍为它记 WARN。
 
 ```go
 cfg := root.ServerConfig()
@@ -1090,8 +1090,45 @@ grant_type=authorization_code
 
 - `access_token` 的形态由 client 的 `AccessTokenType` 决定，取值为 `wicket.AccessTokenTypeJwt`（默认）或 `wicket.AccessTokenTypeReference`。取 Jwt 时是自包含的 JWT；取 Reference 时是由 64 个大写十六进制字符组成的不透明句柄（不含 `.`），令牌本身写入 `ReferenceTokenStore`。两种形态下 `token_type`、`expires_in`、`scope`、`refresh_token` 的规则相同，`id_token` 恒为 JWT。授权端点在 `response_type` 含 `token` 时签发的 access token 同样随该配置为句柄。
 - 句柄可经内省查询（有效时 `active=true`）、可用于 userinfo、可由所属 client 在撤销端点立即撤销；撤销 refresh token 时，同一用户、同一 client 的全部句柄一并失效（范围按用户与 client 计，含该用户在同一 client 下其他登录取得的句柄）。refresh 换发每次签发新句柄，不撤销此前签发的句柄。资源侧不能在本地验证句柄，须改用内省；`auth/jwt` 的 bearer 认证方案只接受 JWT，不接受句柄。
-- refresh 换发的形态与所属 client 按兑换时 client 的当前配置决定：`UpdateAccessTokenClaimsOnRefresh` 关闭时，换发仍复用随 refresh token 保存的 access token 模型（声明沿用保存值），但其 `AccessTokenType` 与 `ClientId` 取当前 client 的值；开启时每次换发按当前配置重新装配。因此 client 改为 Reference 后，此前（含升级前）签发的 refresh token 下一次兑换即换得句柄，本地验证 JWT 的资源服务器此后会收到句柄、须改用内省；client 改回 Jwt 时同理换得 JWT。切换不追溯已签发的令牌：已签发的 JWT 在过期前继续有效且不可撤销，已入库的句柄在过期或被撤销前继续有效。复用保存模型时 `jti` 是否签发同样按兑换时 client 当前的 `IncludeJwtId` 决定：开启时每次换发生成新的 `jti`，关闭时换发的令牌不带 `jti`（保存模型上此前签发留下的 `jti` 一并去除）；JWT 与句柄（及其内省结果）相同。
+- refresh 换发的形态与所属 client 按兑换时 client 的当前配置决定：`UpdateAccessTokenClaimsOnRefresh` 关闭时，换发仍复用随 refresh token 保存的 access token 模型（声明取自保存值，再按兑换时的登记收窄，见「[令牌里的用户声明](#令牌里的用户声明)」），但其 `AccessTokenType` 与 `ClientId` 取当前 client 的值；开启时每次换发按当前配置重新装配。因此 client 改为 Reference 后，此前（含升级前）签发的 refresh token 下一次兑换即换得句柄，本地验证 JWT 的资源服务器此后会收到句柄、须改用内省；client 改回 Jwt 时同理换得 JWT。切换不追溯已签发的令牌：已签发的 JWT 在过期前继续有效且不可撤销，已入库的句柄在过期或被撤销前继续有效。复用保存模型时 `jti` 是否签发同样按兑换时 client 当前的 `IncludeJwtId` 决定：开启时每次换发生成新的 `jti`，关闭时换发的令牌不带 `jti`（保存模型上此前签发留下的 `jti` 不进令牌）；JWT 与句柄（及其内省结果）相同。换发只改签发出去的副本：`UpdateAccessTokenClaimsOnRefresh` 关闭时，随 refresh token 保存的模型（含声明、`jti` 与各字段）原样写回；开启时写回重新装配的模型。
 - 签发句柄时 `ReferenceTokenStore` 写入失败则不签发任何令牌（不退回 JWT），端点按基础设施错误返回非 200 与固定文本；store 的错误文本不进入响应与 wicket 日志，wicket 只记录 client id、故障分类与错误类型，具体原因须由宿主的 store 自行记录（其错误文本与日志不应包含句柄或记录内容）。access token 入库后同一请求的后续步骤失败时，已入库的记录不回滚，其句柄从未交出。
+
+### 令牌里的用户声明
+
+登录用户的声明不会全部进入令牌。access token 与 ID Token 按下表取主体上的声明；同名的多个值全部保留，顺序、取值与类型不变。
+
+| 主体上的声明 | access token | ID Token |
+|---|---|---|
+| `sub`、`auth_time`、`acr`、`amr` | 有就带，无需登记 | 有就带，无需登记 |
+| `iss`、`aud`、`exp`、`iat`、`nbf`、`jti`、`client_id`、`scope`、`cnf`、`nonce`、`at_hash`、`c_hash`、`s_hash`、`azp`、`reference_token_id` | 不取，登记了也不取；由服务端按本次请求写入 | 同左 |
+| `sid` | 请求属于某个会话时为该会话的标识；否则保留主体的 `sid`，无需登记 | 同左 |
+| 其他（`name`、`email`、`role`、`idp`、`tenant`、`act` 等） | 已授权的 API 资源或 API scope 在 `UserClaims` 里登记了该名称才带 | 已授权的身份资源在 `UserClaims` 里登记了该名称才带 |
+
+- 名称区分大小写。两种令牌的登记互不借用：客户端申请 `email` 只让 ID Token 与 userinfo 带邮箱，access token 要带须在 API 上登记。
+- 规则适用于全部授权类型，以及授权端点直接签发的令牌；`response_type=id_token` 时 ID Token 同样按已授权的身份资源带声明。
+
+```go
+orders := models.NewApiResource()
+orders.Name = "orders"
+orders.Scopes = []string{"orders.read"}
+orders.UserClaims = []string{"role"} // 授权了 orders 的 access token 带 role
+```
+
+- API scope 的 `UserClaims` 只在该 scope 列入某个已启用的 API 资源的 `Scopes` 时生效。没有列入的 scope 仍可授权，也出现在令牌的 `scope` 里，但它登记的声明不进令牌。
+- 用 `resource` 参数（RFC 8707）限定资源时，只有选中的资源的登记起作用。
+- 刷新按兑换时的登记收窄。`UpdateAccessTokenClaimsOnRefresh` 关闭时，令牌只含签发时保存的声明中仍获登记的那些：撤掉登记，下一次刷新就不再带；补上登记，只有保存的声明里本来就有的才会出现。开启时从 refresh token 的主体重新装配，补登记立即生效。
+- 密码授权与扩展授权的结果主体同样适用。`WithGrantValidationResultSubject` 总会写入 `idp`，资源服务器要用须登记。
+
+**自定义选择**：容器里的 `services.ClaimsService` 决定带哪些声明。上表中由服务端写入的名称与 `sid` 不归它决定，返回了也会去掉。它返回错误则不签发令牌。刷新且未开启 `UpdateAccessTokenClaimsOnRefresh` 时，会再调用一次 `GetAccessTokenClaims`，结果与保存的声明取交集：
+
+- 这次的主体已认证，但只含随 access token 保存的声明，不含 `sid` 与由服务端写入的声明。首次签发时没有放行的声明不在其中，由它推导出的声明（例如由 `employee_id` 推出 `department`）这时推不出来，会从令牌里消失。需要完整主体的，对该 client 开启 `UpdateAccessTokenClaimsOnRefresh`。
+- 值按 JSON 语义比较，输出保存的那一份：store 以 JSON 存取后，`int64` 读回为 `float64`、`[]string` 读回为 `[]any`，不影响保留。绝对值超过 2^53 的整数经 JSON 存取可能被舍入，舍入后与原值不等，刷新时会去掉；这类标识应以字符串作为声明的值。
+
+包装 `services.TokenService` 的宿主须转发可选接口 `services.SavedTokenClaimsFilter`；未转发时，刷新按上表的默认规则收窄，自定义的 `ClaimsService` 与下面的过渡开关在刷新时不起作用。
+
+**userinfo 与内省**：两者都以令牌里的声明为准，因此随令牌收窄。userinfo 调用 `ProfileService.GetProfileData` 时，`ctx.Subject` 只保证有 `sub` 与令牌带有的认证声明。宿主应按 `sub` 回查用户库，再把声明交给 `ctx.AddRequestedClaims`，不要从 `ctx.Subject` 读 `email` 等资料；校验 access token 时的 `IsActive` 同理。`RequestedClaimTypes` 仍由令牌的身份 scope 推出。
+
+**过渡开关**：`ServerConfig.AllowUnscopedTokenClaims()` 让每个令牌带上登录用户的全部声明，不看授权了哪些 scope，也不调用 `ClaimsService`；查询用 `UnscopedTokenClaimsAllowed()`。它对整个服务端生效，默认关闭，须在 `Freeze()` 之前调用（之后调用会 panic），重复调用幂等；声明后 `Freeze` 记一条 WARN。刷新且未开启 `UpdateAccessTokenClaimsOnRefresh` 时，access token 只能带回保存的声明里已有的：升级前或开关打开期间签发的 refresh token 保存了全部声明；开关关闭期间签发的只保存了收窄后的声明，补不回其余声明，须让用户重新登录或开启 `UpdateAccessTokenClaimsOnRefresh`。它只供升级过渡：登记好所需的 `UserClaims` 后应去掉。
 
 ### CIBA 令牌兑换
 
@@ -1112,7 +1149,7 @@ grant_type=urn:openid:params:grant-type:ciba
   - 写回 Consumed 以校验时读到的记录版本做带守卫的写入（`UpdateBackchannelAuthenticationRequest` 的 `expectedVersion`）：同一已批准 `auth_req_id` 的多次并发兑换即使都已通过校验，也恰有一次成功签发；其余答 400 `invalid_grant`，不签发也不保存任何令牌。
 - 轮询写回带守卫：请求仍为 pending 时，每次轮询把轮询时刻与节流间隔以读到的版本写回。写回与宿主的批准或拒绝（或另一次轮询）并发而冲突时，该轮询不再写入，重读一次记录并按最新状态作答（已批准则本次兑换签发令牌，已拒绝答 `access_denied`，仍为 pending 则按节流判定答 `slow_down` 或 `authorization_pending`），不会把批准或拒绝覆盖回 pending。
 - 宿主批准或拒绝：`FindBackchannelAuthenticationRequest` 读出记录 → 复制 → 把副本的 `Status` 改为 Approved 或 Denied → 以读到的 `Version` 调 `UpdateBackchannelAuthenticationRequest(ctx, id, &copy, read.Version)`。轮询会推进版本，因此得 `storage.ErrVersionConflict` 时须重读：仍为 pending 则以重读到的版本重新写入，否则请求已被处理（已批准、已拒绝或已兑换），不再写入。request id 不存在时得 `storage.ErrNotFound`，不会新建记录。
-- `id_token` 仅在 CIBA 请求的 scope 含 `openid` 时签发（否则响应中没有 `id_token` 成员）：`iss` 为签发者，`aud` 为 client id，`sub` 及其余声明原样取自随 CIBA 请求保存的主体（即宿主 `BackchannelAuthenticationUserValidator` 给出的主体），复制该主体的全部声明，不按请求的 scope 过滤（`iss`、`aud`、`exp`、`iat`、`nbf` 由服务端设置，覆盖主体中的同名声明）；`at_hash` 按 `id_token` 的签名算法对返回的 access token 计算；不含 `nonce`（CIBA 请求没有 nonce）。
+- `id_token` 仅在 CIBA 请求的 scope 含 `openid` 时签发（否则响应中没有 `id_token` 成员）：`iss` 为签发者，`aud` 为 client id，主体的声明取自随 CIBA 请求保存的主体（即宿主 `BackchannelAuthenticationUserValidator` 给出的主体），与同一次兑换的 access token 一样按「[令牌里的用户声明](#令牌里的用户声明)」收窄：`sub`、`auth_time`、`acr`、`amr` 有就带，其他声明须由已授权的身份资源（access token 为 API 资源或 API scope）登记才带，由服务端写入的名称不取自主体；之后用 refresh token 换发时同样收窄；`at_hash` 按 `id_token` 的签名算法对返回的 access token 计算；不含 `nonce`（CIBA 请求没有 nonce）。
 - refresh token 仅在请求含 `offline_access` 且 client 允许离线访问时签发。
 
 ### 令牌撤销（Revocation Endpoint，RFC 7009）
@@ -1212,7 +1249,7 @@ err = interaction.Deny(ctx, userCode)
 
 - 三个方法按以下顺序判定，先命中者返回：store 读取失败（包装后返回）→ `ErrDeviceFlowUserCodeNotFound`（user code 不存在，或其客户端已不存在、已停用）→ `ErrDeviceFlowUserCodeExpired` → `ErrDeviceFlowUserCodeAlreadyHandled`（每个 user code 只能批准或拒绝一次）。`Approve` 与 `Deny` 以读到的记录版本做带守卫的写入（`DeviceFlowStore.UpdateByUserCode` 的 `expectedVersion`）：同一 user code 上并发的多次决定即使都已通过上述判定，也只有一次写入成功，并发决定中落败的一方同样得 `ErrDeviceFlowUserCodeAlreadyHandled`（哨兵本身，不包装）。
 - `Approve` 另返回 `ErrDeviceFlowInvalidApproval`：主体为 nil 或没有 `sub`；scope 为空；含有未请求的 scope；OpenID Connect 请求的批准范围不含 `openid`。批准范围去重后写入，并同时作为该授权的请求范围，因此 refresh token 不会放宽回原请求。
-- 传入的主体应为已认证用户：`sub` 必需，建议同时带 `auth_time`、`idp`、`amr`。主体的 claim 原样进入 access token 与 id_token。`sessionId` 可以为空。
+- 传入的主体应为已认证用户：`sub` 必需，建议同时带 `auth_time`、`idp`、`amr`。主体的声明按「[令牌里的用户声明](#令牌里的用户声明)」进入 access token 与 id_token：`auth_time`、`amr` 直接带上，`idp` 须由已批准的资源登记才进令牌。`sessionId` 可以为空。
 - 开启 server-side sessions（`ServerSideSessions.Enabled`）且 `sessionId` 非空时，`Approve` 在写入设备码之前先读取该会话，并把设备客户端记入会话的客户端列表（`session.Store.AddClientID`，去重），因此 end-session 收集的客户端与 back-channel logout 都会包含它，设备换出的 id_token 带 `sid`。会话不存在、已过期（按服务时钟判定）或会话主体与批准主体的 `sub` 不符时，丢弃会话标识（设备码记录写空串，id_token 不带 `sid`，登出时不通知该设备客户端），记一条 Warn 日志（带 `clientId` 与 `sessionIdPrefix`，即会话标识的前 6 个字符），批准照常完成（DW-612）。会话存储读写失败（`session.ErrSessionNotFound` 之外的错误）时返回错误，不写设备码；错误文本只点名操作与存储错误的 Go 类型：读失败为 `approve device authorization: get session: <类型>`，写失败为 `approve device authorization: record client in session: <类型>`，不含存储错误原文（原文可能复述会话标识），仍可经 `errors.Is` / `errors.As` 解包到存储原错误（DW-608/610）。未开启 server-side sessions 时 `sessionId` 原样写入，不访问会话存储。
 - wicket 不对 user code 的尝试次数限速（RFC 8628 §5.1）：交互服务对每次查询都如实作答，防暴力猜测的限速由宿主验证页面负责。
 - 不提供"记住同意"：交互服务不读写同意存储，每次设备授权都须用户在页面上明确批准。按 RFC 8628 §5.4，页面应告知用户正在授权一台设备，并显示 `ClientName` 等设备相关信息。

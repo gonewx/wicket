@@ -16,6 +16,7 @@ import (
 	"github.com/gonewx/wicket/claims"
 	config_options "github.com/gonewx/wicket/config/options"
 	"github.com/gonewx/wicket/internal/storeerr"
+	"github.com/gonewx/wicket/internal/tokenclaims"
 	"github.com/gonewx/wicket/models/contexts"
 	"github.com/gonewx/wicket/storage"
 	storage_models "github.com/gonewx/wicket/storage/models"
@@ -196,18 +197,24 @@ type ClaimsService struct{}
 
 func NewClaimsService() ClaimsService { return ClaimsService{} }
 
+// GetIdentityTokenClaims returns the authentication claims of subject (sub,
+// auth_time, acr, amr) and those the granted identity resources register in
+// UserClaims. includeAllIdentityClaims makes no difference.
 func (ClaimsService) GetIdentityTokenClaims(subject *claims.ClaimsPrincipal, resources *validators_models.ResourceValidationResult, includeAllIdentityClaims bool, request *validators_models.ValidatedRequest) ([]*claims.Claim, error) {
 	if subject == nil {
 		return nil, nil
 	}
-	return subject.Claims(), nil
+	return tokenclaims.ForIdentityToken(subject.Claims(), resources), nil
 }
 
+// GetAccessTokenClaims returns the authentication claims of subject (sub,
+// auth_time, acr, amr) and those the granted API resources and API scopes
+// register in UserClaims.
 func (ClaimsService) GetAccessTokenClaims(subject *claims.ClaimsPrincipal, resources *validators_models.ResourceValidationResult, request *validators_models.ValidatedRequest) ([]*claims.Claim, error) {
 	if subject == nil {
 		return nil, nil
 	}
-	return subject.Claims(), nil
+	return tokenclaims.ForAccessToken(subject.Claims(), resources), nil
 }
 
 type PersistedGrantService struct {

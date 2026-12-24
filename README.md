@@ -123,6 +123,7 @@ func newHandler(issuer string) (http.Handler, func() error, error) {
 | `SetIdentityScopes` / `SetApiScopes` | 请求对应 scope 答 `invalid_scope` |
 | cookie handler 或 `AddScheme` | 登录不生效，用户反复回到登录页 |
 | `UserInteraction.LoginUrl` | 未登录用户没有登录页可去；`Freeze` 记 WARN |
+| API 资源或 API scope 的 `UserClaims` | access token 没有角色、邮箱等用户声明，见 [令牌里的用户声明](docs/api-contracts.md#令牌里的用户声明) |
 | 对 secret 取 `utils.Sha256` | 客户端认证失败（存储的是哈希，不是明文） |
 | `Freeze()` | `UseWicket()` panic |
 

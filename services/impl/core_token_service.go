@@ -17,6 +17,7 @@ import (
 	"github.com/gonewx/wicket/claims"
 	config_options "github.com/gonewx/wicket/config/options"
 	"github.com/gonewx/wicket/internal/storeerr"
+	"github.com/gonewx/wicket/internal/tokenclaims"
 	responses_models "github.com/gonewx/wicket/responses/models"
 	"github.com/gonewx/wicket/services"
 	"github.com/gonewx/wicket/storage"
@@ -35,11 +36,15 @@ type TokenService struct {
 	request       *http.Request
 	confirmation  services.AccessTokenConfirmation
 	handles       services.HandleGenerationService
+	// unscopedClaims puts every claim of the subject into the tokens, see
+	// SetUnscopedClaims.
+	unscopedClaims bool
 }
 
-// NewTokenService builds the token service. confirmation decides the
-// confirmation of every access token serialized; nil leaves the
-// confirmation a token model carries untouched.
+// NewTokenService builds the token service. claims selects the claims of the
+// subject a token carries; nil selects them as NewClaimsService does.
+// confirmation decides the confirmation of every access token serialized; nil
+// leaves the confirmation a token model carries untouched.
 func NewTokenService(
 	claims services.ClaimsService,
 	reference storage.ReferenceTokenStore,
@@ -63,6 +68,88 @@ func (s *TokenService) SetHandleGenerationService(handles services.HandleGenerat
 	s.handles = handles
 }
 
+// SetUnscopedClaims declares whether tokens carry every claim of the subject
+// instead of those the claims service selects for the granted resources. Off
+// by default.
+func (s *TokenService) SetUnscopedClaims(unscoped bool) {
+	s.unscopedClaims = unscoped
+}
+
+// accessTokenClaims returns the claims of the subject of request its access
+// token carries. The claims the server writes are not among them, and sid
+// only when the request belongs to no session.
+func (s *TokenService) accessTokenClaims(request *responses_models.TokenCreationRequest) ([]*claims.Claim, error) {
+	if request.Subject == nil {
+		return nil, nil
+	}
+	if s.unscopedClaims {
+		return tokenclaims.WithoutNil(request.Subject.Claims()), nil
+	}
+	selected, err := s.claimsService().GetAccessTokenClaims(request.Subject, request.ValidatedResources, request.ValidatedRequest)
+	if err != nil {
+		return nil, fmt.Errorf("create access token: select claims: %w", err)
+	}
+	return subjectTokenClaims(selected, request), nil
+}
+
+// identityTokenClaims is accessTokenClaims for the identity token.
+func (s *TokenService) identityTokenClaims(request *responses_models.TokenCreationRequest) ([]*claims.Claim, error) {
+	if request.Subject == nil {
+		return nil, nil
+	}
+	if s.unscopedClaims {
+		return tokenclaims.WithoutNil(request.Subject.Claims()), nil
+	}
+	selected, err := s.claimsService().GetIdentityTokenClaims(request.Subject, request.ValidatedResources, request.IncludeAllIdentityClaims, request.ValidatedRequest)
+	if err != nil {
+		return nil, fmt.Errorf("create identity token: select claims: %w", err)
+	}
+	return subjectTokenClaims(selected, request), nil
+}
+
+// subjectTokenClaims takes what only the server decides out of the claims a
+// claims service selected, and keeps the session id of the subject when the
+// request belongs to no session.
+func subjectTokenClaims(selected []*claims.Claim, request *responses_models.TokenCreationRequest) []*claims.Claim {
+	selected = tokenclaims.WithoutServerClaims(selected)
+	if request.ValidatedRequest.SessionId != "" {
+		return selected
+	}
+	return tokenclaims.WithSessionId(selected, request.Subject.Claims())
+}
+
+// claimsService returns the injected claims service, or the default one.
+func (s *TokenService) claimsService() services.ClaimsService {
+	if s.claims == nil {
+		return NewClaimsService()
+	}
+	return s.claims
+}
+
+// FilterSavedTokenClaims implements services.SavedTokenClaimsFilter. The
+// claims service is asked again with the saved claims as the subject, so a
+// claim it no longer releases is left out; what it returns beyond the saved
+// claims is not added.
+func (s *TokenService) FilterSavedTokenClaims(ctx context.Context, saved []*claims.Claim, request *responses_models.TokenCreationRequest) ([]*claims.Claim, error) {
+	if s.unscopedClaims {
+		return tokenclaims.WithoutNil(saved), nil
+	}
+	if request == nil {
+		return nil, errors.New("filter saved token claims: request is required")
+	}
+	// The claims service receives copies, down to nested maps and slices: the
+	// refresh token store may share the saved claims.
+	subject := claims.NewClaimsPrincipal(claims.WithClaimsPrincipalIdentity(claims.NewClaimsIdentity(
+		claims.WithAuthenticationType(wicket.WicketAuthenticationType),
+		claims.WithClaims(tokenclaims.Copies(tokenclaims.WithoutServerClaims(saved))),
+	)))
+	released, err := s.claimsService().GetAccessTokenClaims(subject, request.ValidatedResources, request.ValidatedRequest)
+	if err != nil {
+		return nil, fmt.Errorf("filter saved token claims: select claims: %w", err)
+	}
+	return tokenclaims.Reissuable(saved, released), nil
+}
+
 // CreateAccessToken assembles an access token for request. It requires a
 // non-nil request and ValidatedRequest; ValidatedRequest.Client is optional,
 // and when present its IncludeJwtId is copied onto the token.
@@ -73,14 +160,14 @@ func (s *TokenService) CreateAccessToken(ctx context.Context, request *responses
 	if request.ValidatedRequest == nil {
 		return nil, errors.New("create access token: validated request is required")
 	}
-	tokenClaims := []*claims.Claim(nil)
-	if request.Subject != nil {
-		tokenClaims = request.Subject.Claims()
+	tokenClaims, err := s.accessTokenClaims(request)
+	if err != nil {
+		return nil, err
 	}
 	audiences := []string(nil)
 	if request.ValidatedResources != nil && request.ValidatedResources.Resources != nil {
 		for _, resource := range request.ValidatedResources.Resources.ApiResources() {
-			if resource != nil && resource.Name != "" && !utils.Contains(audiences, resource.Name) {
+			if resource != nil && resource.Resource != nil && resource.Name != "" && !utils.Contains(audiences, resource.Name) {
 				audiences = append(audiences, resource.Name)
 			}
 		}
@@ -148,9 +235,9 @@ func (s *TokenService) CreateIdentityToken(ctx context.Context, request *respons
 	if request.ValidatedRequest.Client == nil {
 		return nil, errors.New("create identity token: client is required")
 	}
-	tokenClaims := []*claims.Claim(nil)
-	if request.Subject != nil {
-		tokenClaims = request.Subject.Claims()
+	tokenClaims, err := s.identityTokenClaims(request)
+	if err != nil {
+		return nil, err
 	}
 	appendClaim := func(claimType string, value string) {
 		if value == "" {

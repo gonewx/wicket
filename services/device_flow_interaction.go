@@ -57,8 +57,9 @@ type DeviceFlowInteractionService interface {
 	GetAuthorizationContext(ctx context.Context, userCode string) (*DeviceFlowAuthorizationContext, error)
 	// Approve authorizes the device for subject with scopes, a non-empty
 	// subset of the requested scopes that includes openid for an OpenID
-	// Connect request. subject must carry a sub claim; its claims flow into
-	// the issued tokens. sessionId may be empty. With server-side sessions
+	// Connect request. subject must carry a sub claim. The issued tokens
+	// carry its sub, auth_time, acr and amr, and of its other claims those
+	// the approved resources register in UserClaims. sessionId may be empty. With server-side sessions
 	// enabled, the client is recorded in that session so that end-session
 	// and back-channel logout reach it; when the session is missing, expired
 	// or held by another subject, the session id is dropped (the identity

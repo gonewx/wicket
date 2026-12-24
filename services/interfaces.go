@@ -79,6 +79,13 @@ type UserSession interface {
 
 // ProfileService supplies profile claims and active-state checks.
 // input: profile/is-active context -> behavior: mutate context -> output: context fields or error.
+//
+// When the call comes from the userinfo endpoint or the validation of an
+// access token, the subject of the context is built from the claims of that
+// token. It holds sub and the authentication claims the token carries;
+// anything else is there only when a granted API registers it. Look the user
+// up by sub and hand the claims to ProfileDataRequestContext.AddRequestedClaims
+// rather than reading them from the subject.
 type ProfileService interface {
 	GetProfileData(*contexts.ProfileDataRequestContext)
 	IsActive(*contexts.IsActiveContext)
@@ -86,6 +93,21 @@ type ProfileService interface {
 
 // ClaimsService creates token claims from current request context.
 // input: subject/resources/request -> behavior: select claims -> output: claims or error.
+//
+// It decides neither the claims only the server writes (iss, aud, exp, iat,
+// nbf, jti, client_id, scope, cnf, nonce, at_hash, c_hash, s_hash, azp,
+// reference_token_id) nor sid: the token service drops them from the result
+// and sets its own. An error refuses issuing the token.
+//
+// When a refresh token is redeemed by a client that does not set
+// UpdateAccessTokenClaimsOnRefresh, GetAccessTokenClaims is asked again. The
+// subject is then authenticated but holds only the claims saved with the
+// access token, without sid and the claims only the server writes: a claim of
+// the user that was not released at issuance is missing, so a claim derived
+// from it cannot be derived again. A saved claim that is not returned with the
+// same value, compared as JSON, is left out of the new token, and one that was
+// not saved is not added. Set UpdateAccessTokenClaimsOnRefresh on the client
+// when the claims service needs the whole subject.
 type ClaimsService interface {
 	GetIdentityTokenClaims(*claims.ClaimsPrincipal, *validators_models.ResourceValidationResult, bool, *validators_models.ValidatedRequest) ([]*claims.Claim, error)
 	GetAccessTokenClaims(*claims.ClaimsPrincipal, *validators_models.ResourceValidationResult, *validators_models.ValidatedRequest) ([]*claims.Claim, error)

@@ -174,6 +174,9 @@ func (g *TokenResponseGenerator) handleRefreshTokenRequest(ctx context.Context, 
 
 	mustUpdate := accessToken == nil || request.ValidatedRequest.Client.UpdateAccessTokenClaimsOnRefresh
 
+	// The model written back with the refresh token.
+	storedAccessToken := accessToken
+
 	var err error
 	if mustUpdate {
 		creationRequest := &responses_models.TokenCreationRequest{
@@ -187,7 +190,12 @@ func (g *TokenResponseGenerator) handleRefreshTokenRequest(ctx context.Context, 
 		if err != nil {
 			return nil, err
 		}
+		storedAccessToken = accessToken
 	} else {
+		accessToken, err = g.reissuedAccessToken(ctx, request.ValidatedRequest, accessToken)
+		if err != nil {
+			return nil, err
+		}
 		// The client's current configuration decides the form, owner and jti of a reissued token.
 		accessToken.AccessTokenType = request.ValidatedRequest.AccessTokenType
 		accessToken.ClientId = request.ValidatedRequest.ClientId
@@ -203,7 +211,7 @@ func (g *TokenResponseGenerator) handleRefreshTokenRequest(ctx context.Context, 
 	if err != nil {
 		return nil, err
 	}
-	request.ValidatedRequest.RefreshToken.SetAccessToken(accessToken, request.ValidatedRequest.RequestedResourceGap)
+	request.ValidatedRequest.RefreshToken.SetAccessToken(storedAccessToken, request.ValidatedRequest.RequestedResourceGap)
 
 	idToken, err := g.CreateIdTokenFromRefreshTokenRequest(ctx, request.ValidatedRequest, accessTokenString)
 	if err != nil {
@@ -216,7 +224,7 @@ func (g *TokenResponseGenerator) handleRefreshTokenRequest(ctx context.Context, 
 			Handle:               request.ValidatedRequest.RefreshTokenHandle,
 			RefreshToken:         request.ValidatedRequest.RefreshToken,
 			Client:               request.ValidatedRequest.Client,
-			AccessToken:          accessToken,
+			AccessToken:          storedAccessToken,
 			RequestedResourceGap: request.ValidatedRequest.RequestedResourceGap,
 			MustUpdate:           mustUpdate,
 		},

@@ -28,6 +28,7 @@ func tokenServiceFromProvider(p godi.Provider) services.TokenService {
 		requestFromProvider(p),
 		accessTokenConfirmationFromProvider(p),
 	)
+	service.SetUnscopedClaims(godi.GetRequired[*ServerConfig](p).UnscopedTokenClaimsAllowed())
 	service.SetHandleGenerationService(godi.GetRequired[services.HandleGenerationService](p))
 	return service
 }
