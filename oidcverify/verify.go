@@ -21,10 +21,17 @@ func (v *verifier) Verify(ctx context.Context, idToken string) (*VerifiedToken, 
 }
 
 func (v *verifier) VerifyWithNonce(ctx context.Context, idToken, nonce string) (*VerifiedToken, error) {
+	if nonce == "" {
+		return nil, fmt.Errorf("%w: the expected nonce is empty", ErrMissingNonce)
+	}
 	return v.verify(ctx, idToken, nonce)
 }
 
 func (v *verifier) verify(ctx context.Context, idToken, nonce string) (*VerifiedToken, error) {
+	if v.lifetime.Err() != nil {
+		return nil, ErrVerifierClosed
+	}
+
 	msg, err := jws.Parse([]byte(idToken))
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrMalformedToken, err)
@@ -61,6 +68,14 @@ func (v *verifier) verify(ctx context.Context, idToken, nonce string) (*Verified
 		return nil, mapParseError(err)
 	}
 
+	// jwx validates exp and iat only when they are present.
+	if _, ok := token.Expiration(); !ok {
+		return nil, fmt.Errorf("%w: no exp claim", ErrMalformedToken)
+	}
+	if _, ok := token.IssuedAt(); !ok {
+		return nil, fmt.Errorf("%w: no iat claim", ErrMalformedToken)
+	}
+
 	iss, _ := token.Issuer()
 	if !containsStr(v.config.effectiveIssuers(), iss) {
 		return nil, fmt.Errorf("%w: got %q", ErrInvalidIssuer, iss)
@@ -77,7 +92,7 @@ func (v *verifier) verify(ctx context.Context, idToken, nonce string) (*Verified
 			return nil, ErrMissingNonce
 		}
 		if nonce != "" && tokenNonce != nonce {
-			return nil, fmt.Errorf("%w: expected %q", ErrInvalidNonce, nonce)
+			return nil, ErrInvalidNonce
 		}
 	}
 
@@ -137,8 +152,12 @@ func (v *verifier) refreshForMissingKid(ctx context.Context, kid string, justRef
 
 	refreshCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), forcedRefreshTimeout)
 	defer cancel()
+	defer context.AfterFunc(v.lifetime, cancel)()
 	set, err := v.cache.Refresh(refreshCtx, v.config.JWKSURI)
 	if err != nil {
+		if v.lifetime.Err() != nil {
+			return nil, ErrVerifierClosed
+		}
 		return nil, fmt.Errorf("%w: %w", ErrKeyNotFound, err)
 	}
 	if _, found := set.LookupKeyID(kid); !found {
@@ -181,7 +200,11 @@ func (v *verifier) recordMissingKidLocked(kid string, now time.Time) {
 // Lookup is always tried first, so a background fetch that succeeds during
 // the failure cooldown takes effect immediately.
 func (v *verifier) loadKeySet(ctx context.Context) (set jwk.Set, refreshed bool, err error) {
-	set, err = v.cache.Lookup(ctx, v.config.JWKSURI)
+	// A closed cache answers no lookup, so closing has to end the wait.
+	lookupCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	defer context.AfterFunc(v.lifetime, cancel)()
+	set, err = v.cache.Lookup(lookupCtx, v.config.JWKSURI)
 	if err == nil {
 		return set, false, nil
 	}
@@ -189,6 +212,9 @@ func (v *verifier) loadKeySet(ctx context.Context) (set jwk.Set, refreshed bool,
 	// failure says nothing about the cache: do not treat it as a cold start.
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return nil, false, ctxErr
+	}
+	if v.lifetime.Err() != nil {
+		return nil, false, ErrVerifierClosed
 	}
 
 	v.refreshMu.Lock()
@@ -208,6 +234,8 @@ func (v *verifier) loadKeySet(ctx context.Context) (set jwk.Set, refreshed bool,
 	select {
 	case <-ctx.Done():
 		return nil, false, ctx.Err()
+	case <-v.lifetime.Done():
+		return nil, false, ErrVerifierClosed
 	case <-f.done:
 		if f.err != nil {
 			return nil, false, f.err
@@ -222,6 +250,7 @@ func (v *verifier) loadKeySet(ctx context.Context) (set jwk.Set, refreshed bool,
 func (v *verifier) runColdFetch(ctx context.Context, f *inflight) {
 	fetchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), forcedRefreshTimeout)
 	defer cancel()
+	defer context.AfterFunc(v.lifetime, cancel)()
 	f.set, f.err = v.cache.Refresh(fetchCtx, v.config.JWKSURI)
 
 	// On success the completed fetch stays in coldFetch, so a caller whose

@@ -15,4 +15,5 @@ var (
 	ErrInvalidAudience  = errors.New("oidcverify: invalid audience")
 	ErrMissingNonce     = errors.New("oidcverify: missing nonce")
 	ErrInvalidNonce     = errors.New("oidcverify: invalid nonce")
+	ErrVerifierClosed   = errors.New("oidcverify: verifier closed")
 )

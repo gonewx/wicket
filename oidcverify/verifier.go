@@ -17,8 +17,14 @@ import (
 	"github.com/gonewx/wicket/services"
 )
 
+// Verifier verifies ID tokens. The verifiers NewVerifier returns also implement
+// io.Closer.
 type Verifier interface {
+	// Verify verifies idToken without comparing its nonce; with
+	// ProviderConfig.NonceRequired it only checks that the token carries one.
 	Verify(ctx context.Context, idToken string) (*VerifiedToken, error)
+	// VerifyWithNonce also requires the token's nonce to equal nonce. An
+	// empty nonce fails with ErrMissingNonce.
 	VerifyWithNonce(ctx context.Context, idToken, nonce string) (*VerifiedToken, error)
 }
 
@@ -115,6 +121,12 @@ type verifier struct {
 	config ProviderConfig
 	clock  services.SystemClock
 
+	// lifetime ends when Close is called.
+	lifetime  context.Context
+	end       context.CancelFunc
+	closeOnce sync.Once
+	closeErr  error
+
 	// refreshMu guards lastForcedRefresh, missingKids, coldFetch and
 	// lastColdFailure. It is never held across network I/O.
 	refreshMu         sync.Mutex
@@ -146,6 +158,12 @@ type inflight struct {
 // (which Verify's exact comparison could never match). Degenerate configs such
 // as AppleConfig(""), AppleConfig(" web ") and GoogleConfig() are therefore
 // rejected here rather than on every Verify.
+//
+// ctx bounds the construction only: ending it later does not affect the
+// verifier. The verifier keeps background goroutines that refresh the JWKS;
+// a host that discards a verifier before the process ends releases them by
+// closing it (verifier.(io.Closer).Close()), after which Verify fails with
+// ErrVerifierClosed.
 func NewVerifier(ctx context.Context, cfg ProviderConfig, clock services.SystemClock) (Verifier, error) {
 	return newVerifier(ctx, cfg, clock, jwksHTTPTimeout)
 }
@@ -188,7 +206,7 @@ func newVerifier(ctx context.Context, cfg ProviderConfig, clock services.SystemC
 		cfg.ClockSkew = 5 * time.Minute
 	}
 
-	cache, err := jwk.NewCache(ctx, httprc.NewClient())
+	cache, err := jwk.NewCache(context.WithoutCancel(ctx), httprc.NewClient())
 	if err != nil {
 		return nil, err
 	}
@@ -206,14 +224,38 @@ func newVerifier(ctx context.Context, cfg ProviderConfig, clock services.SystemC
 		jwk.WithMinInterval(15*time.Minute),
 		jwk.WithWaitReady(false),
 		jwk.WithHTTPClient(httpClient),
+		// RFC 7517 section 5: a key of an unknown type stays in the set as a
+		// placeholder that verifies nothing instead of spoiling the whole set.
+		jwk.WithStrictKeySetParsing(false),
 	); err != nil {
+		_ = shutdown(cache)
 		return nil, err
 	}
+
+	lifetime, end := context.WithCancel(context.Background())
 
 	return &verifier{
 		cache:       cache,
 		config:      cfg,
 		clock:       clock,
 		missingKids: make(map[string]time.Time),
+		lifetime:    lifetime,
+		end:         end,
 	}, nil
+}
+
+// Close stops the background refresh of the JWKS. Calls to Verify under way
+// and later ones fail. It may be called more than once.
+func (v *verifier) Close() error {
+	v.closeOnce.Do(func() {
+		v.end()
+		v.closeErr = shutdown(v.cache)
+	})
+	return v.closeErr
+}
+
+func shutdown(cache *jwk.Cache) error {
+	ctx, cancel := context.WithTimeout(context.Background(), forcedRefreshTimeout)
+	defer cancel()
+	return cache.Shutdown(ctx)
 }
