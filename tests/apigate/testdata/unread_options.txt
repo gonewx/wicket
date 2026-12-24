@@ -1,0 +1,40 @@
+# Options a host can set that no product code reads. TestOptionsAreReadByProductCode
+# keeps this list exact. Do not add an option here to get a new one past the
+# test: wire it.
+
+# Setting these has no effect. Each has to be wired or deprecated.
+auth/jwt.Options.Authority
+auth/jwt.Options.AutomaticRefreshInterval
+auth/jwt.Options.BackchannelHttpHandler
+auth/jwt.Options.MetadataAddress
+auth/jwt.Options.RefreshInterval
+auth/jwt.Options.RefreshOnIssuerKeyNotFound
+auth/jwt.Options.RequireHttpsMetadata
+auth/jwt.Options.ValidateOptions
+config/options.AuthenticationOptions.CheckSessionCookieDomain
+config/options.AuthenticationOptions.CheckSessionCookieSameSiteMode
+config/options.AuthenticationOptions.CoordinateClientLifetimesWithUserSession
+config/options.BackchannelAuthenticationOptions.Enabled
+config/options.CorsOptions.CorsPaths
+config/options.CorsOptions.PreflightCacheDuration
+config/options.InputLengthRestrictions.CspReport
+config/options.InputLengthRestrictions.ExternalError
+config/options.InputLengthRestrictions.IdentityProvider
+config/options.WicketOptions.EmitStaticAudienceClaim
+config/options.WicketOptions.LowerCaseIssuerUri
+config/options.WicketOptions.ValidateTenantOnAuthorization
+storage/models.Client.AlwaysIncludeUserClaimsInIdToken
+storage/models.Client.AlwaysSendClientClaims
+storage/models.Client.BackchannelUserCodeParameter
+storage/models.Client.ClientClaimsPrefix
+storage/models.Client.ClientNotificationToken
+storage/models.Client.CoordinateLifetimeWithUserSession
+storage/models.Client.PairWiseSubjectSalt
+
+# Data for the host's own pages and code; the server does not interpret it.
+storage/models.ApiScope.Emphasize
+storage/models.Client.Properties
+storage/models.IdentityResource.Emphasize
+storage/models.Resource.Description
+storage/models.Resource.DisplayName
+storage/models.Resource.Properties

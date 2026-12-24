@@ -228,6 +228,7 @@ type(scope): description
 | 单元测试 | 各包 `*_test.go` | 直接构造 struct | 快速反馈 |
 | 集成测试 | `test/integration/` | `di.NewRoot()` + `t.Cleanup` | 完整容器 |
 | 协议回归 | `tests/protocol/` | 完整 HTTP 管道 / 一致性套件子进程 | 协议与契约回归（CI 执行） |
+| 公开接口门禁 | `tests/apigate/` | 按类型信息扫描源码、解析文档示例 | 公开选项须有产品代码读取（已知未接线的登记在 `testdata/unread_options.txt`，接线后须删除登记）；文档 Go 示例所用接口须存在；README 示例须是 `examples/quickstart/main.go` 的原文（CI 执行） |
 | 门禁脚本验证 | `tests/cigate/` | 临时模块夹具 + 脚本子进程 | CI 按名门禁与归类检查脚本的正向与负向验证（CI 执行） |
 | 端到端 | `tests/e2e/` | 读本仓与证据仓 | 溯源与命名卫生（整包在本地发布窗口执行；CI 不运行整包，只按名执行其中 29 个无证据仓依赖的测试） |
 
