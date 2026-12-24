@@ -22,6 +22,7 @@ import (
 	claimspkg "github.com/gonewx/wicket/claims"
 	config_options "github.com/gonewx/wicket/config/options"
 	"github.com/gonewx/wicket/extensions"
+	"github.com/gonewx/wicket/internal/publickey"
 	"github.com/gonewx/wicket/internal/storeerr"
 	"github.com/gonewx/wicket/models"
 	"github.com/gonewx/wicket/models/contexts"
@@ -308,11 +309,7 @@ func (v *TokenValidator) parseJwt(jwtString string, validationKeys []*models.Sec
 
 	set := jwk.NewSet()
 	for _, key := range validationKeys {
-		k, err := jwk.Import(key.Key)
-		if err != nil {
-			return nil, fmt.Errorf("%w: %w", errValidationKeySetup, err)
-		}
-		err = jwk.AssignKeyID(k)
+		k, err := publickey.JWK(key)
 		if err != nil {
 			return nil, fmt.Errorf("%w: %w", errValidationKeySetup, err)
 		}
@@ -330,13 +327,10 @@ func (v *TokenValidator) parseJwt(jwtString string, validationKeys []*models.Sec
 		}
 	}
 
-	pubSet, err := jwk.PublicSetOf(set)
-	if err != nil {
-		v.logger.Error("Key set public key error", slog.String("error", err.Error()))
-		return nil, fmt.Errorf("%w: %w", errValidationKeySetup, err)
-	}
-
-	opts = append(opts, jwt.WithKeySet(pubSet))
+	// Every key of the set is the server's own, so the signature decides alone:
+	// a host may sign without a key id, or under one its validation keys do not
+	// carry.
+	opts = append(opts, jwt.WithKeySet(set, jws.WithRequireKid(false)))
 
 	if audience != "" {
 		opts = append(opts, jwt.WithAudience(audience))

@@ -9,11 +9,13 @@ import (
 )
 
 type SecurityKeyInfo struct {
-	// The key
+	// Key is the validation key, meant to be a public key. Of a private key
+	// only the public part is published and used; a symmetric key is left out
+	// of the key set document and cannot validate tokens.
 	Key              tokens.SecurityKey
 	SigningAlgorithm string
 	// KeyId is the stable public JWKS key id. When set it is published verbatim
-	// so a token header kid resolves through JWKS; when empty the JWK serializer
-	// derives one from the key material.
+	// so a token header kid resolves through JWKS; when empty the RFC 7638
+	// thumbprint of the key is published.
 	KeyId string
 }

@@ -6,6 +6,7 @@ package impl
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/gonewx/wicket"
 	config_options "github.com/gonewx/wicket/config/options"
+	"github.com/gonewx/wicket/internal/publickey"
 	"github.com/gonewx/wicket/internal/storeerr"
 	"github.com/gonewx/wicket/models"
 	"github.com/gonewx/wicket/services"
@@ -382,14 +384,13 @@ func (g *DiscoveryResponseGenerator) CreateJwkDocument(ctx context.Context) ([]*
 	}
 
 	for _, key := range validationKeys {
-		k, err := jwk.Import(key.Key)
+		k, err := publickey.JWK(key)
+		if errors.Is(err, publickey.ErrSymmetric) {
+			g.logger.Error("Validation key left out of the key set document: a symmetric key must not be published", slog.String("kid", key.KeyId))
+			continue
+		}
 		if err != nil {
 			return nil, err
-		}
-		if key.KeyId == "" || k.Set(jwk.KeyIDKey, key.KeyId) != nil {
-			// No stable kid, or it could not be applied: derive one so no key is
-			// ever published without a kid the token header can reference.
-			_ = jwk.AssignKeyID(k)
 		}
 		_ = k.Set(jwk.AlgorithmKey, key.SigningAlgorithm)
 		webKeys = append(webKeys, &models.JsonWebKey{Key: k})
