@@ -20,28 +20,111 @@ Wicket 作为中间件嵌入宿主 HTTP 应用，提供 OIDC/OAuth 2.0 协议端
 
 ## 快速开始
 
-```go
-root, err := di.NewRoot()
-if err != nil {
-    return err
-}
-defer root.Close()
+[examples/quickstart](examples/quickstart) 是一个能直接运行的完整宿主（一个 Web 客户端、一个 API、一个用户 alice / alice，全部在内存中），有端到端测试覆盖授权码流、userinfo、内省、刷新与登出：
 
-cfg := godi.GetRequired[*di.ServerConfig](root)
-cfg.SetClients(...)
-cfg.SetSigningCredentialStores(...)
-
-cfg.AllowInMemoryFallback() // 仅开发环境：生产应注入全部必需 store 并去掉此调用
-cfg.Freeze()                // 执行启动期校验（store 注入、数据保护、高安全档位等），不满足即 panic；之后 ServerConfig 除 SetLogger 外的 setter 均 panic，SetLogger 也须在此前调用才能收到 Freeze 的告警
-
-srv, err := server.DefaultServer(root)
-if err != nil {
-    return err
-}
-mux := http.NewServeMux()
-mux.Handle("/", srv.UseWicket()(yourAppHandler))
-http.ListenAndServe(":8080", mux)
+```bash
+GOWORK=off go run ./examples/quickstart
 ```
+
+装配部分如下；登录、同意、登出、错误页与登录 cookie 由宿主提供，见同目录的 `pages.go` 与 `cookie.go`：
+
+```go
+// newHandler assembles the server for issuer, the base URL clients reach it at.
+func newHandler(issuer string) (http.Handler, func() error, error) {
+	root, err := di.NewRoot()
+	if err != nil {
+		return nil, nil, err
+	}
+	cfg := root.ServerConfig()
+
+	// 签名密钥：签名凭据与验证公钥须成对注入。生产环境从安全存储加载，不要每次启动生成。
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		return nil, nil, err
+	}
+	credential, err := tokens.NewSigningCredentials(key, tokens.WithAlgorithm("RS256"), tokens.WithKid("key-1"))
+	if err != nil {
+		return nil, nil, err
+	}
+	cfg.SetSigningCredentialStores([]storage.SigningCredentialStore{storage_memory.NewMemorySigningCredentialStore(credential)})
+	cfg.SetValidationKeysStores([]storage.ValidationKeysStore{storage_memory.NewMemoryValidationKeysStore([]*models.SecurityKeyInfo{
+		{Key: &key.PublicKey, SigningAlgorithm: "RS256", KeyId: "key-1"},
+	})})
+
+	// scope 与 API：客户端只能申请这里登记过的 scope。
+	cfg.SetIdentityScopes([]*storage_models.IdentityResource{
+		storage_models.IdentityResourcesOpenId(),
+		storage_models.IdentityResourcesProfile(),
+	})
+	scope := storage_models.NewApiScope()
+	scope.Name = "api"
+	cfg.SetApiScopes([]*storage_models.ApiScope{scope})
+	api := storage_models.NewApiResource()
+	api.Name = apiName
+	api.Scopes = []string{"api"}
+	api.ApiSecrets = []*storage_models.Secret{sharedSecret(apiSecret)} // API 调用内省端点的凭据
+	cfg.SetApiResources([]*storage_models.ApiResource{api})
+
+	// 客户端
+	client := storage_models.NewClient()
+	client.ClientId = clientId
+	client.ClientSecrets = []*storage_models.Secret{sharedSecret(clientSecret)}
+	client.RedirectUris = []string{redirectUri}
+	client.AllowedScopes = []string{"openid", "profile", "api", "offline_access"}
+	client.AllowOfflineAccess = true
+	client.RequireConsent = true // 每次授权都经过同意页，默认为 false
+	if err := client.SetAllowedGrantTypes(wicket.GrantTypesCode); err != nil {
+		return nil, nil, err
+	}
+	cfg.SetClients([]*storage_models.Client{client})
+
+	// 登录 cookie 由宿主提供：注入 handler，并登记同名方案。
+	sessions := newSessions()
+	cfg.SetAuthenticationHandlerProvider(wicket.DefaultCookieAuthenticationScheme, func(godi.Provider) auth.Handler {
+		return &cookieHandler{sessions: sessions}
+	})
+	if err := godi.GetRequired[*authcore.SchemeProvider](root).AddScheme(
+		auth.NewScheme(wicket.DefaultCookieAuthenticationScheme, "cookie"),
+	); err != nil {
+		return nil, nil, err
+	}
+
+	// 签发者与宿主页面的地址
+	options := godi.GetRequired[*config_options.WicketOptions](root)
+	options.IssuerUri = issuer
+	options.UserInteraction.LoginUrl = loginPath
+	options.UserInteraction.LoginReturnUrlParameter = returnUrlParameter
+	options.UserInteraction.LogoutUrl = logoutPath
+	options.UserInteraction.ConsentUrl = consentPath
+	options.UserInteraction.ConsentReturnUrlParameter = returnUrlParameter
+	options.UserInteraction.ErrorUrl = errorPath
+
+	cfg.AllowInMemoryFallback() // 仅开发环境：生产应注入全部必需 store 并去掉此调用
+	cfg.Freeze()                // 启动期校验，不满足即 panic；之后不能再改配置，未调用则 UseWicket 会 panic
+
+	srv, err := server.DefaultServer(root)
+	if err != nil {
+		return nil, nil, err
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc(loginPath, login)
+	mux.HandleFunc(consentPath, consent)
+	mux.HandleFunc(logoutPath, logout)
+	mux.HandleFunc(errorPath, showError)
+	return srv.UseWicket()(mux), root.Close, nil
+}
+```
+
+少了其中一项时的现象：
+
+| 缺少 | 现象 |
+|---|---|
+| `SetValidationKeysStores` | JWKS 为空，userinfo 与内省不认本服务签发的 JWT；`Freeze` 记 WARN |
+| `SetIdentityScopes` / `SetApiScopes` | 请求对应 scope 答 `invalid_scope` |
+| cookie handler 或 `AddScheme` | 登录不生效，用户反复回到登录页 |
+| `UserInteraction.LoginUrl` | 未登录用户没有登录页可去；`Freeze` 记 WARN |
+| 对 secret 取 `utils.Sha256` | 客户端认证失败（存储的是哈希，不是明文） |
+| `Freeze()` | `UseWicket()` panic |
 
 ## 文档
 

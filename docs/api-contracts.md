@@ -848,7 +848,7 @@ cfg.Freeze()
 
 ### 未支持
 
-RAT 轮换；`client_secret` 过期（恒为 0）；软件声明；`tos_uri`、`policy_uri`、`contacts`、`software_id`、`software_version` 等其余成员（忽略，不存储、不回显）。开放注册时 `backchannel_logout_uri` 可指向任意地址，back-channel 通知的外呼过滤尚未提供。
+RAT 轮换；`client_secret` 过期（恒为 0）；软件声明；`tos_uri`、`policy_uri`、`contacts`、`software_id`、`software_version` 等其余成员（忽略，不存储、不回显）。未开启外呼地址过滤（见上文「外呼地址过滤」）时，开放注册的 `backchannel_logout_uri` 可指向任意地址。
 
 ## Discovery 文档结构
 

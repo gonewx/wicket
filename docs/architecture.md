@@ -58,7 +58,8 @@ Wicket 采用分层服务架构，以 godi 依赖注入组合根为核心装配�
 
 `Server` 结构体是宿主与 wicket 的唯一交互点：
 - `UseWicket()` — 返回 `func(http.Handler) http.Handler` 中间件
-- 中间件链：动态方案认证 → 核心认证 → 端点路由
+- 中间件链：请求作用域（宿主未用 `hosting.ScopeMiddleware` 打开时自动打开）→ 动态方案认证 → 核心认证 → 端点路由
+- 配置未经 `ServerConfig.Freeze()` 时 `UseWicket()` panic，避免启动期校验被静默跳过
 - `Validate()` — 启动期装配校验（未注入 store 且未声明内存回退时启动失败）
 
 ### 端点路由（hosting/）
@@ -95,7 +96,7 @@ Wicket 采用分层服务架构，以 godi 依赖注入组合根为核心装配�
 - **session 族**：`session.Store` — 服务端会话记录（`SessionID` 键，按 subject 批量吊销）
 - **keymgmt 族**：`keymgmt.RecordStore` — 签名密钥记录（乐观并发 + 四阶段生命周期）
 
-每个端口都有 `ServerConfig` 注入缝，未注入时回退内存实现（生产装配须显式声明 `AllowInMemoryFallback()`，否则启动失败）。契约合规通过 `storagetest`、`sessiontest`、`keymgmttest` 三套件校验。
+每个端口都有 `ServerConfig` 注入缝，必需缝未注入时 `Freeze()` panic；只有开发环境可声明 `AllowInMemoryFallback()` 改为回退内存实现，生产装配不得声明。契约合规通过 `storagetest`、`sessiontest`、`keymgmttest` 三套件校验。
 
 ### 认证子系统（auth/）
 
@@ -128,10 +129,13 @@ Wicket 采用分层服务架构，以 godi 依赖注入组合根为核心装配�
 HTTP Request
     │
     ▼
-hosting.Middleware（路径匹配）
+hosting.ScopeMiddleware（创建 godi 请求作用域）
     │
     ▼
-godi 请求作用域创建
+动态方案认证 → 核心认证
+    │
+    ▼
+hosting.Middleware（匹配端点，不匹配则交给宿主 handler）
     │
     ▼
 EndpointRouter.Resolve(path) → Endpoint
@@ -164,6 +168,7 @@ HTTP Response
 - **契约测试：** `storage/storagetest`、`session/sessiontest`、`keymgmt/keymgmttest` — 供适配器作者校验端口合规（含 `SuiteVersion` / `ConformsTo()` 版本凭证）
 - **集成测试：** `test/integration/`，通过 `di.NewRoot()` 组装完整容器
 - **协议回归：** `tests/protocol/`，协议/契约回归（HTTP 管道、一致性套件子进程、工具链守卫；不读证据仓，CI 执行）
+- **公开接口门禁：** `tests/apigate/`，公开选项须有产品代码读取、文档 Go 示例须能解析且所用接口存在、README 示例须与 `examples/quickstart` 一致（CI 执行）
 - **门禁脚本验证：** `tests/cigate/`，CI 按名门禁与归类检查脚本的正向与负向验证（临时模块夹具；不读证据仓，CI 执行）
 - **端到端测试：** `tests/e2e/`，溯源与命名卫生门禁（溯源类测试依赖私有证据仓，整包在本地发布窗口执行；CI 不运行整包，只按名执行其中 29 个无证据仓依赖的测试）
 - **测试辅助：** `test/common/`（mock/stub）、`test/integration/clients/setup/`（测试客户端配置）

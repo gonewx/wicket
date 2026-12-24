@@ -956,54 +956,8 @@ Cookie 选项类型 `authcookies.AuthenticationOptions` 由默认装配注册（
 
 ## 完整集成示例
 
+可直接运行、有端到端测试的完整宿主见 [examples/quickstart](../examples/quickstart)，装配说明见 README 的[快速开始](../README.md#快速开始)。在其基础上接入外部提供者时，在 `cfg.Freeze()` 之前按上文各节配置，并设置外部认证失败路径：
+
 ```go
-package main
-
-import (
-    "log"
-    "log/slog"
-    "net/http"
-
-    "github.com/gonewx/godi"
-    "github.com/gonewx/wicket/config/options"
-    "github.com/gonewx/wicket/di"
-    "github.com/gonewx/wicket/server"
-)
-
-func main() {
-    root, err := di.NewRoot()
-    if err != nil {
-        log.Fatal(err)
-    }
-    defer root.Close()
-
-    cfg := godi.GetRequired[*di.ServerConfig](root)
-
-    // 基础配置
-    cfg.SetLogger(slog.Default())
-    cfg.SetClients(myClients())
-    cfg.SetSigningCredentialStores(mySigningKeys())
-
-    // 外部认证失败路径
-    cfg.SetExternalFailurePath("/account/external-failure")
-
-    // 登录/登出地址：默认为空，须在 Freeze 前显式设置
-    wicketOptions := godi.GetRequired[*options.WicketOptions](root)
-    wicketOptions.UserInteraction.LoginUrl = "/account/login"
-    wicketOptions.UserInteraction.LoginReturnUrlParameter = "returnUrl"
-    wicketOptions.UserInteraction.LogoutUrl = "/account/logout"
-
-    cfg.AllowInMemoryFallback() // 仅开发环境：生产应注入全部必需 store 并去掉此调用
-    cfg.Freeze()                // 执行启动期校验（store 注入、数据保护、高安全档位等），不满足即 panic；之后 ServerConfig 除 SetLogger 外的 setter 均 panic，SetLogger 也须在此前调用才能收到 Freeze 的告警
-
-    // 启动服务器
-    srv, err := server.DefaultServer(root)
-    if err != nil {
-        root.Close() // log.Fatal 会调用 os.Exit，跳过 defer
-        log.Fatal(err)
-    }
-    handler := srv.UseWicket()(myAppHandler())
-
-    http.ListenAndServe(":8080", handler)
-}
+cfg.SetExternalFailurePath("/account/external-failure")
 ```

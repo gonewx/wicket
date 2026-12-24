@@ -7,8 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `examples/quickstart` is a complete, runnable host with an end-to-end test of the code flow, userinfo, introspection, refresh and logout.
+- `ServerConfig.Freeze` logs a Warn when no signing credential or no validation key is configured (and automatic key management is off), and when a static client uses the authorize endpoint while `UserInteraction.LoginUrl` is empty.
+- `(*di.Root).ConfigurationFrozen()` reports whether `ServerConfig.Freeze` has run.
+
 ### Changed
 
+- **Breaking**: `(*server.Server).UseWicket` panics when the `ServerConfig` of its root is not frozen. A host that forgot `Freeze` used to serve requests without any startup check, with in-memory stores and unprotected data. Call `Freeze` before `UseWicket`; `DefaultServer` may still be called earlier.
 - The token response leaves out `id_token` and `refresh_token` when they were not issued (RFC 6749 §5.1) instead of writing empty strings. Clients that read the empty string must treat a missing member the same way.
 - `auth/jwt.Options.Audience` now takes effect: it is the valid audience while `TokenValidationParameters.ValidAudience` is empty. It used to be ignored, so an API that set only this option accepted tokens issued for other APIs; such tokens now fail authentication (401). While both are empty the audience is still not checked.
 - `client_secret_basic` decodes the client id and the secret from `application/x-www-form-urlencoded` (RFC 6749 §2.3.1), and the length limits apply to the decoded values. Clients that encode as the standard asks can now use secrets containing characters such as `+ / = : %`. A client that sends such a secret unencoded is affected: a bare `%` that is no valid escape is refused, and `+` is read as a space. HTML entities are no longer decoded.
@@ -20,6 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `UseWicket` opens the request scope itself when the host did not wrap it in `hosting.ScopeMiddleware`; without that wrapper, which the README did not mention, every protocol endpoint silently fell through to the host's handler. Hosts that use `ScopeMiddleware` are unaffected.
 - The refresh token grant asks the profile service whether the user is still active (caller `ProfileIsActiveCallersRefreshTokenValidation`) and answers `invalid_grant` when not. A disabled user could go on refreshing until the refresh token expired.
 - The key set document publishes only public keys. A private key registered as a validation key was published with its private members, and a symmetric key with its secret; the former is now reduced to its public part, the latter left out with an Error log. Hosts that registered such a key should replace it.
 - The server accepts the tokens it signed itself when the host chose its own key id, set none, or registered one key for several algorithms; userinfo and introspection refused them. The signature must still verify with a registered validation key.
@@ -35,6 +43,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Documentation
 
+- The quick start of the README is now the code of `examples/quickstart`. The storage guide injects stores into `root.ServerConfig()` instead of an unrelated `di.NewServerConfig()`, names the existing `SetRecordStore`, and covers the required `SetDistributedCache`; the architecture document no longer says that production must declare `AllowInMemoryFallback()`.
 - The storage persistence guide, README and project overview now state the current PostgreSQL adapter: `github.com/gonewx/wicket-pg` v0.5.0 targets wicket v0.15.0 (suite `6.0.0`), v0.4.0 serves wicket v0.10.0 through v0.12.0, and an upgrade from v0.4.x must stop every v0.4.x writer before migration `000007`; they no longer say that only v0.2.x (suite `3.0.0`) exists. The host-side notes for suite `5.0.0` now cover hosts that wrap `DeviceFlowStore` or `BackchannelAuthenticationRequestStore` (pass `expectedVersion` through, keep the written-back `data.Version` and `ErrVersionConflict`, forward `TakeByDeviceCode`), and those for suite `6.0.0` cover the redacted storage error text (match store errors with `errors.Is` / `errors.As`).
 
 ## [0.15.0] - 2026-11-27

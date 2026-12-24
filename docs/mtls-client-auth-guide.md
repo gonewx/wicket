@@ -60,7 +60,7 @@ ClientCertificates(request *http.Request) []*x509.Certificate // 叶子在前，
 直连部署时，服务器的 `tls.Config` 必须请求客户端证书，否则请求中不会有对端证书：
 
 ```go
-server.TLSConfig = &tls.Config{
+httpServer.TLSConfig = &tls.Config{
 	// 自签证书无法通过 TLS 层的链校验，因此不能用 RequireAndVerifyClientCert；
 	// 用 RequestClientCert 或 RequireAnyClientCert，链校验由 wicket 完成。
 	ClientAuth: tls.RequestClientCert,

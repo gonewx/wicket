@@ -56,10 +56,10 @@ wicket 主模块
 
 ### 注入 store
 
-每个 store 端口都有 `ServerConfig` 注入缝，未注入则回退内存实现：
+每个 store 端口都有 `ServerConfig` 注入缝。须在 root 自己的配置上注入（`root.ServerConfig()`）；`di.NewServerConfig()` 得到的是与任何 root 无关的配置，注入到它上面不起作用：
 
 ```go
-cfg := di.NewServerConfig()
+cfg := root.ServerConfig() // root 由 di.NewRoot() 得到
 
 cfg.SetAuthorizationCodeStore(pgadapter.NewAuthorizationCodeStore(pool))
 cfg.SetRefreshTokenStore(pgadapter.NewRefreshTokenStore(pool))
@@ -69,8 +69,11 @@ cfg.SetPersistedGrantStore(pgadapter.NewPersistedGrantStore(pool))
 cfg.SetDeviceFlowStore(pgadapter.NewDeviceFlowStore(pool))
 cfg.SetBackchannelAuthenticationRequestStore(pgadapter.NewBackchannelAuthenticationRequestStore(pool))
 cfg.SetSessionStore(pgadapter.NewSessionStore(pool))
-cfg.SetKeyRecordStore(pgadapter.NewKeyRecordStore(pool))
+cfg.SetRecordStore(pgadapter.NewKeyRecordStore(pool)) // 签名密钥记录
+cfg.SetDistributedCache(cache)                        // 设备码轮询节流用，见下
 ```
+
+`SetDistributedCache` 也是必需缝：设备授权流用它记录每个设备码的上次轮询时刻，以判定 `slow_down`。它接受实现 `services.DistributedCache`（`Get` / `Set` / `Remove`）的共享缓存，如 Redis 的薄封装；PostgreSQL 适配器不提供它，由宿主注入。漏掉它时，即使其余 store 都已注入，`Freeze()` 也会以 `store seam "distributed cache" not injected by host …` panic。单实例部署可显式注入 `services/memory.NewMemoryDistributedCache()`。
 
 ### 禁止混合注入
 
@@ -377,7 +380,7 @@ import (
 var pool *pgxpool.Pool  // host-owned
 var logger *slog.Logger // may be nil; falls back to slog.Default()
 
-cfg := di.NewServerConfig()
+cfg := root.ServerConfig() // root 由 di.NewRoot() 得到
 
 cfg.SetAuthorizationCodeStore(store.NewAuthorizationCodeStore(pool, logger))
 cfg.SetRefreshTokenStore(store.NewRefreshTokenStore(pool, logger))
@@ -389,6 +392,8 @@ cfg.SetBackchannelAuthenticationRequestStore(store.NewBackchannelAuthenticationR
 cfg.SetSessionStore(store.NewSessionStore(pool, logger))
 cfg.SetRecordStore(store.NewKeyRecordStore(pool, logger))
 ```
+
+另须注入 `SetDistributedCache`（适配器不提供，见上文[注入 store](#注入-store)），否则 `Freeze()` panic。
 
 每个 store 均暴露 `ConformsTo()` 版本凭证，可按下节方式校验；`v0.5.0` 的凭证等于 wicket v0.15.0 的 `storagetest.SuiteVersion`（`6.0.0`），其余版本的对应关系见本节开头的版本注意。过期数据的回收由宿主驱动（store 暴露显式回收入口，如 `RemoveExpired` / `DeleteExpired`），wicket 不自起后台任务（AD-12）。
 
