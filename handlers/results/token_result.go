@@ -26,9 +26,14 @@ func (tr *TokenResult) Execute(w http.ResponseWriter, r *http.Request) error {
 	HttpRespSetNoCache(w)
 
 	dto := make(map[string]interface{})
-	dto["id_token"] = tr.Response.IdentityToken
+	// RFC 6749 section 5.1: a token that was not issued is left out.
+	if tr.Response.IdentityToken != "" {
+		dto["id_token"] = tr.Response.IdentityToken
+	}
 	dto["access_token"] = tr.Response.AccessToken
-	dto["refresh_token"] = tr.Response.RefreshToken
+	if tr.Response.RefreshToken != "" {
+		dto["refresh_token"] = tr.Response.RefreshToken
+	}
 	dto["expires_in"] = tr.Response.AccessTokenLifetime
 	tokenType := tr.Response.TokenType
 	if tokenType == "" {

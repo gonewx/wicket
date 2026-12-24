@@ -6,13 +6,16 @@ package impl
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"time"
 
 	"github.com/gonewx/wicket"
 	"github.com/gonewx/wicket/extensions"
+	"github.com/gonewx/wicket/internal/storeerr"
 	models_contexts "github.com/gonewx/wicket/models/contexts"
 	"github.com/gonewx/wicket/services"
+	"github.com/gonewx/wicket/storage"
 	validators_models "github.com/gonewx/wicket/validators/models"
 )
 
@@ -45,6 +48,9 @@ func NewDeviceCodeValidator(
 // Custom validation logic for a token request.
 func (v *DeviceCodeValidator) Validate(ctx context.Context, validation *validators_models.DeviceCodeValidationContext) error {
 	deviceCode, err := v.devices.FindByDeviceCode(ctx, validation.DeviceCode)
+	if err != nil && !errors.Is(err, storage.ErrNotFound) {
+		return err
+	}
 	if err != nil || deviceCode == nil {
 		v.logger.Error("Invalid device code")
 		validation.Result = validators_models.NewTokenRequestValidationResult(
@@ -67,7 +73,11 @@ func (v *DeviceCodeValidator) Validate(ctx context.Context, validation *validato
 	shouldSlowDown, err := v.throttlingService.ShouldSlowDown(ctx, validation.DeviceCode, deviceCode)
 
 	if err != nil || shouldSlowDown {
-		v.logger.Error("Client is polling too fast", slog.String("client", deviceCode.ClientId))
+		if err != nil {
+			v.logger.Error("Device code throttling failed, answering slow_down", slog.String("client", deviceCode.ClientId), storeerr.ErrorAttr(err))
+		} else {
+			v.logger.Error("Client is polling too fast", slog.String("client", deviceCode.ClientId))
+		}
 		validation.Result = validators_models.NewTokenRequestValidationResult(
 			validation.Request,
 			validators_models.WithTokenRequestValidationResultError(wicket.TokenErrorsSlowDown),
@@ -122,8 +132,11 @@ func (v *DeviceCodeValidator) Validate(ctx context.Context, validation *validato
 
 	validation.Result = validators_models.NewTokenRequestValidationResult(validation.Request)
 	_, err = v.devices.TakeByDeviceCode(ctx, validation.DeviceCode)
+	if err != nil && !errors.Is(err, storage.ErrNotFound) {
+		return err
+	}
 	if err != nil {
-		v.logger.Error("Error removing device code", slog.String("err", err.Error()))
+		v.logger.Error("Device code was already redeemed")
 		validation.Result = validators_models.NewTokenRequestValidationResult(
 			validation.Request,
 			validators_models.WithTokenRequestValidationResultError(wicket.TokenErrorsInvalidGrant),

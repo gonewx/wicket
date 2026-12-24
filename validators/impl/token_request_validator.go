@@ -493,6 +493,16 @@ func (s *TokenRequestValidator) validateRefreshTokenRequest(ctx context.Context,
 	s.validatedRequest.Subject = result.RefreshToken.Subject
 	s.validatedRequest.SessionId = result.RefreshToken.SessionId
 
+	// make sure user is enabled
+	if subject := s.validatedRequest.Subject; subject != nil {
+		isActiveCtx := models_contexts.NewIsActiveContext(subject, s.validatedRequest.Client, wicket.ProfileIsActiveCallersRefreshTokenValidation)
+		s.Profile.IsActive(isActiveCtx)
+		if !isActiveCtx.IsActive {
+			s.Logger.Error("User has been disabled", slog.String("subjectId", extensions.GetSubjectIdFromPrincipal(subject)))
+			return s.invalid(wicket.TokenErrorsInvalidGrant, ""), nil
+		}
+	}
+
 	// resource gap
 	resourceIndicators := s.validatedRequest.RefreshToken.AuthorizedResourceGaps
 	if s.validatedRequest.RefreshToken.AuthorizedResourceGaps != nil {
@@ -744,6 +754,10 @@ func (s *TokenRequestValidator) validateExtensionGrantRequest(ctx context.Contex
 // also seems like other workflows other than CC clients can omit scopes?
 func (s *TokenRequestValidator) validateRequestedScopesAndResources(ctx context.Context, parameters url.Values, ignoreImplicitIdentityScopes bool, ignoreImplicitOfflineAccess bool) error {
 	scopes := parameters.Get(wicket.TokenRequestScope)
+	if len(scopes) > s.Options.InputLengthRestrictions.Scope {
+		s.Logger.Error("Scope parameter exceeds max allowed length")
+		return wicket.TokenErrorsInvalidScope
+	}
 	if scopes == "" {
 		s.Logger.Debug("Client provided no scopes - checking allowed scopes list")
 
@@ -784,11 +798,6 @@ func (s *TokenRequestValidator) validateRequestedScopesAndResources(ctx context.
 			s.Logger.Error("No allowed scopes configured for client", slog.String("clientId", s.validatedRequest.Client.ClientId))
 			return wicket.TokenErrorsInvalidScope
 		}
-	}
-
-	if len(scopes) > s.Options.InputLengthRestrictions.ClientSecret {
-		s.Logger.Error("Scope parameter exceeds max allowed length")
-		return wicket.TokenErrorsInvalidScope
 	}
 
 	requestedScopes := utils.ParseScopesString(scopes)
