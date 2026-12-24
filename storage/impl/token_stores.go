@@ -72,6 +72,21 @@ func (s *AuthorizationCodeStore) RemoveAuthorizationCodesBySession(ctx context.C
 	return s.removeMatching(sessionId, func(code *models.AuthorizationCode) string { return code.SessionId })
 }
 
+func (s *AuthorizationCodeStore) RemoveAuthorizationCodesBySubject(ctx context.Context, subjectId string) (int, error) {
+	return s.removeMatching(subjectId, func(code *models.AuthorizationCode) string { return code.SubjectId() })
+}
+
+func (s *AuthorizationCodeStore) RemoveAuthorizationCodesBySubjectAndClient(ctx context.Context, subjectId, clientId string) (int, error) {
+	if subjectId == "" || clientId == "" {
+		return 0, nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return deleteWhere(s.items, func(code *models.AuthorizationCode) bool {
+		return code.SubjectId() == subjectId && code.ClientId == clientId
+	}), nil
+}
+
 func (s *AuthorizationCodeStore) removeMatching(value string, field func(*models.AuthorizationCode) string) (int, error) {
 	if value == "" {
 		return 0, nil
@@ -169,6 +184,23 @@ func (s *RefreshTokenStore) RemoveOnlineRefreshTokensBySession(ctx context.Conte
 	}), nil
 }
 
+// RemoveRefreshTokensBySubject holds the lock that every write takes, so the
+// removal and the writes of a concurrent rotation run one after the other.
+func (s *RefreshTokenStore) RemoveRefreshTokensBySubject(ctx context.Context, subjectId string) (int, error) {
+	return s.removeMatching(subjectId, func(token *models.RefreshToken) string { return token.SubjectId() })
+}
+
+func (s *RefreshTokenStore) RemoveRefreshTokensBySubjectAndClient(ctx context.Context, subjectId, clientId string) (int, error) {
+	if subjectId == "" || clientId == "" {
+		return 0, nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return deleteWhere(s.items, func(token *models.RefreshToken) bool {
+		return token.SubjectId() == subjectId && token.ClientId == clientId
+	}), nil
+}
+
 func (s *RefreshTokenStore) removeMatching(value string, field func(*models.RefreshToken) string) (int, error) {
 	if value == "" {
 		return 0, nil
@@ -231,7 +263,7 @@ func (s *ReferenceTokenStore) RemoveReferenceTokens(ctx context.Context, subject
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for key, token := range s.items {
-		if token.SubjectId() == subjectId && token.ClientId == clientId {
+		if token.GrantSubjectId() == subjectId && token.ClientId == clientId {
 			delete(s.items, key)
 		}
 	}
@@ -244,6 +276,10 @@ func (s *ReferenceTokenStore) RemoveReferenceTokensByClient(ctx context.Context,
 
 func (s *ReferenceTokenStore) RemoveReferenceTokensBySession(ctx context.Context, sessionId string) (int, error) {
 	return s.removeMatching(sessionId, func(token *models.Token) string { return token.SessionId() })
+}
+
+func (s *ReferenceTokenStore) RemoveReferenceTokensBySubject(ctx context.Context, subjectId string) (int, error) {
+	return s.removeMatching(subjectId, func(token *models.Token) string { return token.GrantSubjectId() })
 }
 
 func (s *ReferenceTokenStore) removeMatching(value string, field func(*models.Token) string) (int, error) {
@@ -323,6 +359,15 @@ func (s *UserConsentStore) RemoveUserConsentsByClient(ctx context.Context, clien
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return deleteWhere(s.items, func(consent *models.Consent) bool { return consent.ClientId == clientId }), nil
+}
+
+func (s *UserConsentStore) RemoveUserConsentsBySubject(ctx context.Context, subjectId string) (int, error) {
+	if subjectId == "" {
+		return 0, nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return deleteWhere(s.items, func(consent *models.Consent) bool { return consent.SubjectId == subjectId }), nil
 }
 
 func (s *UserConsentStore) RemoveExpired(ctx context.Context, cutoff time.Time) (int, error) {

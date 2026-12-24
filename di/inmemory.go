@@ -131,6 +131,14 @@ func (s *lazyDeviceFlowStore) RemoveDeviceCodesBySession(ctx context.Context, se
 	return s.store().RemoveDeviceCodesBySession(ctx, sessionId)
 }
 
+func (s *lazyDeviceFlowStore) RemoveDeviceCodesBySubject(ctx context.Context, subjectId string) (int, error) {
+	return s.store().RemoveDeviceCodesBySubject(ctx, subjectId)
+}
+
+func (s *lazyDeviceFlowStore) RemoveDeviceCodesBySubjectAndClient(ctx context.Context, subjectId, clientId string) (int, error) {
+	return s.store().RemoveDeviceCodesBySubjectAndClient(ctx, subjectId, clientId)
+}
+
 func (s *lazyDeviceFlowStore) RemoveExpired(ctx context.Context, cutoff time.Time) (int, error) {
 	return s.store().RemoveExpired(ctx, cutoff)
 }
@@ -217,6 +225,14 @@ func (s *lazyAuthorizationCodeStore) RemoveAuthorizationCodesBySession(ctx conte
 	return s.store().RemoveAuthorizationCodesBySession(ctx, sessionId)
 }
 
+func (s *lazyAuthorizationCodeStore) RemoveAuthorizationCodesBySubject(ctx context.Context, subjectId string) (int, error) {
+	return s.store().RemoveAuthorizationCodesBySubject(ctx, subjectId)
+}
+
+func (s *lazyAuthorizationCodeStore) RemoveAuthorizationCodesBySubjectAndClient(ctx context.Context, subjectId, clientId string) (int, error) {
+	return s.store().RemoveAuthorizationCodesBySubjectAndClient(ctx, subjectId, clientId)
+}
+
 func (s *lazyAuthorizationCodeStore) RemoveExpired(ctx context.Context, cutoff time.Time) (int, error) {
 	return s.store().RemoveExpired(ctx, cutoff)
 }
@@ -268,6 +284,14 @@ func (s *lazyRefreshTokenStore) RemoveOnlineRefreshTokensBySession(ctx context.C
 	return s.store().RemoveOnlineRefreshTokensBySession(ctx, sessionId)
 }
 
+func (s *lazyRefreshTokenStore) RemoveRefreshTokensBySubject(ctx context.Context, subjectId string) (int, error) {
+	return s.store().RemoveRefreshTokensBySubject(ctx, subjectId)
+}
+
+func (s *lazyRefreshTokenStore) RemoveRefreshTokensBySubjectAndClient(ctx context.Context, subjectId, clientId string) (int, error) {
+	return s.store().RemoveRefreshTokensBySubjectAndClient(ctx, subjectId, clientId)
+}
+
 func (s *lazyRefreshTokenStore) RemoveExpired(ctx context.Context, cutoff time.Time) (int, error) {
 	return s.store().RemoveExpired(ctx, cutoff)
 }
@@ -315,6 +339,10 @@ func (s *lazyReferenceTokenStore) RemoveReferenceTokensBySession(ctx context.Con
 	return s.store().RemoveReferenceTokensBySession(ctx, sessionId)
 }
 
+func (s *lazyReferenceTokenStore) RemoveReferenceTokensBySubject(ctx context.Context, subjectId string) (int, error) {
+	return s.store().RemoveReferenceTokensBySubject(ctx, subjectId)
+}
+
 func (s *lazyReferenceTokenStore) RemoveExpired(ctx context.Context, cutoff time.Time) (int, error) {
 	return s.store().RemoveExpired(ctx, cutoff)
 }
@@ -356,6 +384,10 @@ func (s *lazyUserConsentStore) RemoveUserConsent(ctx context.Context, subjectId,
 
 func (s *lazyUserConsentStore) RemoveUserConsentsByClient(ctx context.Context, clientId string) (int, error) {
 	return s.store().RemoveUserConsentsByClient(ctx, clientId)
+}
+
+func (s *lazyUserConsentStore) RemoveUserConsentsBySubject(ctx context.Context, subjectId string) (int, error) {
+	return s.store().RemoveUserConsentsBySubject(ctx, subjectId)
 }
 
 func (s *lazyUserConsentStore) RemoveExpired(ctx context.Context, cutoff time.Time) (int, error) {

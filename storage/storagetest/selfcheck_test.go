@@ -23,13 +23,14 @@ import (
 // the suite rejects flawed doubles cannot run it in this process. They run
 // this test binary again instead, selecting TestDoubleRunsSuite and naming
 // the double through doubleEnv, and read the child's exit status and output.
-// Each flawed double carries exactly one defect, and the MUST cases that fail
-// on it must be exactly the ones listed for it.
+// Each flawed double carries exactly one defect, and the cases that fail on it
+// must be exactly the ones listed for it.
 
 const (
 	doubleEnv        = "WICKET_STORAGETEST_DOUBLE"
 	childEntry       = "TestDoubleRunsSuite"
 	failedMustPrefix = "--- FAIL: " + childEntry + "/MUST/"
+	failedMayPrefix  = "--- FAIL: " + childEntry + "/MAY/"
 )
 
 // suiteDouble names a store double and how the child runs the suite on it.
@@ -37,8 +38,11 @@ type suiteDouble struct {
 	name string
 	run  func(t *testing.T)
 	// rejectedBy is the exact set of MUST cases that fail on the double, in
-	// any order; empty for a reference double, which must pass.
+	// any order. A reference double lists no case and must pass.
 	rejectedBy []string
+	// rejectedByMay is the same for the MAY cases, of a double whose run
+	// enables them.
+	rejectedByMay []string
 }
 
 // refreshRoundTripCases are the MUST cases a refresh token double that loses
@@ -121,6 +125,19 @@ var suiteDoubles = []suiteDouble{
 		RunPersistedGrantStoreSuite(t, func() storage.PersistedGrantStore { return newFakePersistedGrantStore() }, WithMay(true))
 	}},
 
+	{name: "reference-reference-token", run: func(t *testing.T) {
+		RunReferenceTokenStoreSuite(t, func() storage.ReferenceTokenStore { return newFakeReferenceTokenStore() })
+	}},
+	{name: "reference-reference-token-with-may", run: func(t *testing.T) {
+		RunReferenceTokenStoreSuite(t, func() storage.ReferenceTokenStore { return newFakeReferenceTokenStore() }, WithMay(true))
+	}},
+	{name: "reference-user-consent", run: func(t *testing.T) {
+		RunUserConsentStoreSuite(t, func() storage.UserConsentStore { return newFakeUserConsentStore() })
+	}},
+	{name: "reference-user-consent-with-may", run: func(t *testing.T) {
+		RunUserConsentStoreSuite(t, func() storage.UserConsentStore { return newFakeUserConsentStore() }, WithMay(true))
+	}},
+
 	// Refresh token doubles that lose one field.
 	{name: "refresh-drops-consumed-time", run: flawedRefresh(func(token *models.RefreshToken) {
 		token.ConsumedTime = nil
@@ -166,17 +183,17 @@ var suiteDoubles = []suiteDouble{
 		RunRefreshTokenStoreSuite(t, func() storage.RefreshTokenStore {
 			return &upsertingRefreshTokenStore{fakeRefreshTokenStore: newFakeRefreshTokenStore()}
 		})
-	}, rejectedBy: []string{"UpdateMissingHandleNotFound"}},
+	}, rejectedBy: []string{"UpdateMissingHandleNotFound", "RemoveBySubjectIsolated"}},
 	{name: "refresh-update-missing-returns-opaque-error", run: func(t *testing.T) {
 		RunRefreshTokenStoreSuite(t, func() storage.RefreshTokenStore {
 			return &opaqueMissingRefreshTokenStore{fakeRefreshTokenStore: newFakeRefreshTokenStore()}
 		})
-	}, rejectedBy: []string{"UpdateMissingHandleNotFound"}},
+	}, rejectedBy: []string{"UpdateMissingHandleNotFound", "RemoveBySubjectIsolated"}},
 	{name: "refresh-update-missing-returns-version-conflict", run: func(t *testing.T) {
 		RunRefreshTokenStoreSuite(t, func() storage.RefreshTokenStore {
 			return &conflictMissingRefreshTokenStore{fakeRefreshTokenStore: newFakeRefreshTokenStore()}
 		})
-	}, rejectedBy: []string{"UpdateMissingHandleNotFound"}},
+	}, rejectedBy: []string{"UpdateMissingHandleNotFound", "RemoveBySubjectIsolated"}},
 	// A refresh token double that checks the version and writes in two steps.
 	{name: "refresh-check-then-write", run: func(t *testing.T) {
 		RunRefreshTokenStoreSuite(t, func() storage.RefreshTokenStore {
@@ -250,7 +267,7 @@ var suiteDoubles = []suiteDouble{
 		return &ignoringFilterPersistedGrantStore{fakePersistedGrantStore: newFakePersistedGrantStore(), ignore: func(f *storage.PersistedGrantFilter) {
 			f.ClientId = ""
 		}}
-	}), rejectedBy: []string{"RemoveAllByClientOnly"}},
+	}), rejectedBy: []string{"RemoveAllByClientOnly", "RemoveAllBySubjectAndClient", "ClientMatchIsExact"}},
 	{name: "persisted-grant-removal-ignores-session-id", run: flawedPersistedGrants(func() storage.PersistedGrantStore {
 		return &ignoringFilterPersistedGrantStore{fakePersistedGrantStore: newFakePersistedGrantStore(), ignore: func(f *storage.PersistedGrantFilter) {
 			f.SessionId = ""
@@ -258,21 +275,83 @@ var suiteDoubles = []suiteDouble{
 	}), rejectedBy: []string{"RemoveAllBySessionOnly"}},
 	{name: "persisted-grant-removal-binds-unset-session-id-as-empty", run: flawedPersistedGrants(func() storage.PersistedGrantStore {
 		return &emptySessionBindingPersistedGrantStore{fakePersistedGrantStore: newFakePersistedGrantStore()}
-	}), rejectedBy: []string{"RemoveAllRevokesByFilter", "RemoveAllByClientOnly", "RemoveAllBySubjectOnly"}},
+	}), rejectedBy: []string{"RemoveAllRevokesByFilter", "RemoveAllByClientOnly", "RemoveAllBySubjectOnly", "RemoveAllBySubjectAndClient"}},
 	{name: "persisted-grant-removal-validates-like-before-0-8-0", run: flawedPersistedGrants(func() storage.PersistedGrantStore {
 		return &legacyValidatePersistedGrantStore{fakePersistedGrantStore: newFakePersistedGrantStore()}
 	}), rejectedBy: []string{"RemoveAllByClientOnly"}},
 	{name: "persisted-grant-removal-removes-everything", run: flawedPersistedGrants(func() storage.PersistedGrantStore {
 		return &removeEverythingPersistedGrantStore{fakePersistedGrantStore: newFakePersistedGrantStore()}
-	}), rejectedBy: []string{"RemoveAllRevokesByFilter", "RemoveAllByClientOnly", "RemoveAllBySessionOnly", "RemoveAllBySubjectOnly"}},
+	}), rejectedBy: []string{"RemoveAllRevokesByFilter", "RemoveAllByClientOnly", "RemoveAllBySessionOnly", "RemoveAllBySubjectOnly", "RemoveAllBySubjectAndClient", "SubjectMatchIsExact", "ClientMatchIsExact"}},
 	{name: "persisted-grant-removal-ignores-subject-id", run: flawedPersistedGrants(func() storage.PersistedGrantStore {
 		return &ignoringFilterPersistedGrantStore{fakePersistedGrantStore: newFakePersistedGrantStore(), ignore: func(f *storage.PersistedGrantFilter) {
 			f.SubjectId = ""
 		}}
-	}), rejectedBy: []string{"RemoveAllBySubjectOnly"}},
+	}), rejectedBy: []string{"RemoveAllBySubjectOnly", "RemoveAllBySubjectAndClient", "SubjectMatchIsExact"}},
 	{name: "persisted-grant-removal-binds-unset-client-id-as-empty", run: flawedPersistedGrants(func() storage.PersistedGrantStore {
 		return &emptyClientBindingPersistedGrantStore{fakePersistedGrantStore: newFakePersistedGrantStore()}
-	}), rejectedBy: []string{"RemoveAllBySessionOnly", "RemoveAllBySubjectOnly"}},
+	}), rejectedBy: []string{"RemoveAllBySessionOnly", "RemoveAllBySubjectOnly", "SubjectMatchIsExact"}},
+	{name: "persisted-grant-removal-ignores-case-of-subject", run: flawedPersistedGrantOwners(ignoresCase), rejectedBy: []string{"SubjectMatchIsExact"}},
+	{name: "persisted-grant-removal-ignores-trailing-spaces-of-subject", run: flawedPersistedGrantOwners(ignoresTrailingSpaces), rejectedBy: []string{"SubjectMatchIsExact"}},
+	{name: "persisted-grant-removal-ignores-case-of-client", run: flawedPersistedGrantOwners(ignoresCaseOfClient), rejectedBy: []string{"ClientMatchIsExact"}},
+	{name: "persisted-grant-removal-ignores-trailing-spaces-of-client", run: flawedPersistedGrantOwners(ignoresTrailingSpacesOfClient), rejectedBy: []string{"ClientMatchIsExact"}},
+
+	// Doubles whose removals by subject are wrong, for every family.
+	{name: "authorization-code-subject-removal-ignores-subject", run: flawedCodeSubjects(ignoresSubject), rejectedBy: []string{"RemoveBySubjectIsolated", "RemoveBySubjectAndClientIsolated", "SubjectMatchIsExact"}},
+	{name: "authorization-code-subject-removal-ignores-client", run: flawedCodeSubjects(ignoresClient), rejectedBy: []string{"RemoveBySubjectAndClientIsolated", "ClientMatchIsExact"}},
+	{name: "authorization-code-subject-removal-matches-empty-fields", run: flawedCodeSubjects(matchesEmptyFields), rejectedBy: []string{"ScopedRemoveEmptyArgumentMatchesNothing"}},
+	{name: "authorization-code-subject-removal-ignores-case", run: flawedCodeSubjects(ignoresCase), rejectedBy: []string{"SubjectMatchIsExact"}},
+	{name: "authorization-code-subject-removal-ignores-trailing-spaces", run: flawedCodeSubjects(ignoresTrailingSpaces), rejectedBy: []string{"SubjectMatchIsExact"}},
+	{name: "authorization-code-subject-removal-ignores-case-of-client", run: flawedCodeSubjects(ignoresCaseOfClient), rejectedBy: []string{"ClientMatchIsExact"}},
+	{name: "authorization-code-subject-removal-ignores-trailing-spaces-of-client", run: flawedCodeSubjects(ignoresTrailingSpacesOfClient), rejectedBy: []string{"ClientMatchIsExact"}},
+	{name: "refresh-subject-removal-ignores-subject", run: flawedRefreshSubjects(ignoresSubject), rejectedBy: []string{"RemoveBySubjectIsolated", "RemoveBySubjectAndClientIsolated", "SubjectMatchIsExact"}},
+	{name: "refresh-subject-removal-ignores-client", run: flawedRefreshSubjects(ignoresClient), rejectedBy: []string{"RemoveBySubjectAndClientIsolated", "ClientMatchIsExact"}},
+	{name: "refresh-subject-removal-matches-empty-fields", run: flawedRefreshSubjects(matchesEmptyFields), rejectedBy: []string{"ScopedRemoveEmptyArgumentMatchesNothing"}},
+	{name: "refresh-subject-removal-ignores-case", run: flawedRefreshSubjects(ignoresCase), rejectedBy: []string{"SubjectMatchIsExact"}},
+	{name: "refresh-subject-removal-ignores-trailing-spaces", run: flawedRefreshSubjects(ignoresTrailingSpaces), rejectedBy: []string{"SubjectMatchIsExact"}},
+	{name: "refresh-subject-removal-ignores-case-of-client", run: flawedRefreshSubjects(ignoresCaseOfClient), rejectedBy: []string{"ClientMatchIsExact"}},
+	{name: "refresh-subject-removal-ignores-trailing-spaces-of-client", run: flawedRefreshSubjects(ignoresTrailingSpacesOfClient), rejectedBy: []string{"ClientMatchIsExact"}},
+	{name: "device-subject-removal-ignores-subject", run: flawedDeviceSubjects(ignoresSubject), rejectedBy: []string{"RemoveBySubjectIsolated", "RemoveBySubjectAndClientIsolated", "SubjectMatchIsExact"}},
+	{name: "device-subject-removal-ignores-client", run: flawedDeviceSubjects(ignoresClient), rejectedBy: []string{"RemoveBySubjectAndClientIsolated", "ClientMatchIsExact"}},
+	{name: "device-subject-removal-matches-empty-fields", run: flawedDeviceSubjects(matchesEmptyFields), rejectedBy: []string{"ScopedRemoveEmptyArgumentMatchesNothing"}},
+	{name: "device-subject-removal-ignores-case", run: flawedDeviceSubjects(ignoresCase), rejectedBy: []string{"SubjectMatchIsExact"}},
+	{name: "device-subject-removal-ignores-trailing-spaces", run: flawedDeviceSubjects(ignoresTrailingSpaces), rejectedBy: []string{"SubjectMatchIsExact"}},
+	{name: "device-subject-removal-ignores-case-of-client", run: flawedDeviceSubjects(ignoresCaseOfClient), rejectedBy: []string{"ClientMatchIsExact"}},
+	{name: "device-subject-removal-ignores-trailing-spaces-of-client", run: flawedDeviceSubjects(ignoresTrailingSpacesOfClient), rejectedBy: []string{"ClientMatchIsExact"}},
+	{name: "reference-subject-removal-ignores-subject", run: flawedReferenceSubjects(ignoresSubject), rejectedBy: []string{"RemoveBySubjectIsolated", "RemoveBySubjectAndClientIsolated", "SubjectMatchIsExact", "RemoveBySubjectUsesFirstSubject", "RemoveReferenceTokensRevokesPair"}},
+	{name: "reference-subject-removal-ignores-client", run: flawedReferenceSubjects(ignoresClient), rejectedBy: []string{"RemoveBySubjectAndClientIsolated", "ClientMatchIsExact"}},
+	{name: "reference-subject-removal-matches-empty-fields", run: flawedReferenceSubjects(matchesEmptyFields), rejectedBy: []string{"ScopedRemoveEmptyArgumentMatchesNothing"}},
+	{name: "reference-subject-removal-ignores-case", run: flawedReferenceSubjects(ignoresCase), rejectedBy: []string{"SubjectMatchIsExact"}},
+	{name: "reference-subject-removal-ignores-trailing-spaces", run: flawedReferenceSubjects(ignoresTrailingSpaces), rejectedBy: []string{"SubjectMatchIsExact"}},
+	{name: "reference-subject-removal-ignores-case-of-client", run: flawedReferenceSubjects(ignoresCaseOfClient), rejectedBy: []string{"ClientMatchIsExact"}},
+	{name: "reference-subject-removal-ignores-trailing-spaces-of-client", run: flawedReferenceSubjects(ignoresTrailingSpacesOfClient), rejectedBy: []string{"ClientMatchIsExact"}},
+	{name: "consent-subject-removal-ignores-subject", run: flawedConsentSubjects(ignoresSubject), rejectedBy: []string{"RemoveBySubjectIsolated", "RemoveBySubjectAndClientIsolated", "SubjectMatchIsExact"}},
+	{name: "consent-subject-removal-ignores-client", run: flawedConsentSubjects(ignoresClient), rejectedBy: []string{"RemoveBySubjectAndClientIsolated", "ClientMatchIsExact"}},
+	{name: "consent-subject-removal-matches-empty-fields", run: flawedConsentSubjects(matchesEmptyFields), rejectedBy: []string{"ScopedRemoveEmptyArgumentMatchesNothing"}},
+	{name: "consent-subject-removal-ignores-case", run: flawedConsentSubjects(ignoresCase), rejectedBy: []string{"SubjectMatchIsExact"}},
+	{name: "consent-subject-removal-ignores-trailing-spaces", run: flawedConsentSubjects(ignoresTrailingSpaces), rejectedBy: []string{"SubjectMatchIsExact"}},
+	{name: "consent-subject-removal-ignores-case-of-client", run: flawedConsentSubjects(ignoresCaseOfClient), rejectedBy: []string{"ClientMatchIsExact"}},
+	{name: "consent-subject-removal-ignores-trailing-spaces-of-client", run: flawedConsentSubjects(ignoresTrailingSpacesOfClient), rejectedBy: []string{"ClientMatchIsExact"}},
+	{name: "authorization-code-subject-removal-find-then-remove", run: func(t *testing.T) {
+		RunAuthorizationCodeStoreSuite(t, func() storage.AuthorizationCodeStore {
+			return &findThenRemoveBySubjectCodeStore{fakeAuthorizationCodeStore: newFakeAuthorizationCodeStore()}
+		}, WithMay(true))
+	}, rejectedByMay: []string{"TakeAndRemoveBySubjectExclusive"}},
+	{name: "device-subject-removal-find-then-remove", run: func(t *testing.T) {
+		RunDeviceFlowStoreSuite(t, func() storage.DeviceFlowStore {
+			return &findThenRemoveBySubjectDeviceStore{fakeDeviceFlowStore: newFakeDeviceFlowStore()}
+		}, WithMay(true))
+	}, rejectedByMay: []string{"TakeAndRemoveBySubjectExclusive"}},
+	{name: "device-subject-removal-ignores-approval-subject", run: flawedDevices(func() storage.DeviceFlowStore {
+		return newStoredSubjectDeviceFlowStore()
+	}), rejectedBy: []string{"RemoveBySubjectIsolated", "RemoveBySubjectAndClientIsolated"}},
+	{name: "device-subject-removal-keeps-user-code", run: flawedDevices(func() storage.DeviceFlowStore {
+		return &userCodeKeepingDeviceFlowStore{fakeDeviceFlowStore: newFakeDeviceFlowStore(), orphans: map[string]models.DeviceCode{}}
+	}), rejectedBy: []string{"RemoveBySubjectIsolated", "RemoveBySubjectAndClientIsolated"}},
+	{name: "reference-subject-removal-needs-single-subject", run: func(t *testing.T) {
+		RunReferenceTokenStoreSuite(t, func() storage.ReferenceTokenStore {
+			return &singleSubjectReferenceTokenStore{fakeReferenceTokenStore: newFakeReferenceTokenStore()}
+		})
+	}, rejectedBy: []string{"RemoveBySubjectUsesFirstSubject"}},
 }
 
 // TestDoubleRunsSuite is the child entry. Run normally it does nothing; with
@@ -308,12 +387,12 @@ func runChildSuite(t *testing.T, double string) (output string, failed bool) {
 	return string(out), true
 }
 
-// failedMustCases returns the sorted names of the MUST cases the child's
-// verbose output reports as failed.
-func failedMustCases(output string) []string {
+// failedCases returns the sorted names of the cases the child's verbose
+// output reports as failed in lines that start with prefix.
+func failedCases(output, prefix string) []string {
 	var names []string
 	for _, line := range strings.Split(output, "\n") {
-		rest, ok := strings.CutPrefix(strings.TrimSpace(line), failedMustPrefix)
+		rest, ok := strings.CutPrefix(strings.TrimSpace(line), prefix)
 		if !ok {
 			continue
 		}
@@ -330,7 +409,7 @@ func TestSelfCheckSuiteJudgesEveryDouble(t *testing.T) {
 		t.Run(double.name, func(t *testing.T) {
 			t.Parallel()
 			output, failed := runChildSuite(t, double.name)
-			if len(double.rejectedBy) == 0 {
+			if len(double.rejectedBy)+len(double.rejectedByMay) == 0 {
 				if failed {
 					t.Fatalf("the suite rejected %s; child output:\n%s", double.name, output)
 				}
@@ -339,10 +418,12 @@ func TestSelfCheckSuiteJudgesEveryDouble(t *testing.T) {
 			if !failed {
 				t.Fatalf("the suite accepted %s; child output:\n%s", double.name, output)
 			}
-			want := slices.Clone(double.rejectedBy)
-			slices.Sort(want)
-			if got := failedMustCases(output); !slices.Equal(got, want) {
-				t.Fatalf("failing MUST cases for %s = %v, want %v; child output:\n%s", double.name, got, want, output)
+			for prefix, listed := range map[string][]string{failedMustPrefix: double.rejectedBy, failedMayPrefix: double.rejectedByMay} {
+				want := slices.Clone(listed)
+				slices.Sort(want)
+				if got := failedCases(output, prefix); !slices.Equal(got, want) {
+					t.Fatalf("cases of %s failing with %q = %v, want %v; child output:\n%s", double.name, prefix, got, want, output)
+				}
 			}
 		})
 	}
@@ -862,4 +943,403 @@ func (s *conflictMissingRefreshTokenStore) UpdateRefreshToken(ctx context.Contex
 		return storage.ErrVersionConflict
 	}
 	return err
+}
+
+// flawedOwnerPersistedGrantStore applies matches to the subject and client of
+// a filter that sets a subject, the way a column with a lenient collation
+// would compare them.
+type flawedOwnerPersistedGrantStore struct {
+	*fakePersistedGrantStore
+	matches ownerMatch
+}
+
+func flawedPersistedGrantOwners(matches ownerMatch) func(t *testing.T) {
+	return flawedPersistedGrants(func() storage.PersistedGrantStore {
+		return &flawedOwnerPersistedGrantStore{fakePersistedGrantStore: newFakePersistedGrantStore(), matches: matches}
+	})
+}
+
+func (s *flawedOwnerPersistedGrantStore) RemoveAll(ctx context.Context, filter *storage.PersistedGrantFilter) error {
+	if filter.SubjectId == "" {
+		return s.fakePersistedGrantStore.RemoveAll(ctx, filter)
+	}
+	wanted := grantOwner{subjectId: filter.SubjectId, clientId: filter.ClientId, anyClient: filter.ClientId == ""}
+	rest := *filter
+	rest.SubjectId, rest.ClientId = "", ""
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for key, row := range s.rows {
+		if s.matches(grantOwner{subjectId: row.SubjectId, clientId: row.ClientId}, wanted) && fakeGrantMatches(&rest, &row) {
+			delete(s.rows, key)
+		}
+	}
+	return nil
+}
+
+// grantOwner is the subject and client of a record, or those a removal by
+// subject asks for. anyClient marks the removal for every client.
+type grantOwner struct {
+	subjectId, clientId string
+	anyClient           bool
+}
+
+func (o grantOwner) complete() bool {
+	return o.subjectId != "" && (o.anyClient || o.clientId != "")
+}
+
+func (o grantOwner) allowsClient(record grantOwner) bool {
+	return o.anyClient || record.clientId == o.clientId
+}
+
+// ownerMatch decides whether a removal by subject takes a record. Each of
+// the functions below carries one defect; the doubles apply it to both
+// removals of a store.
+type ownerMatch func(record, wanted grantOwner) bool
+
+func ignoresSubject(record, wanted grantOwner) bool {
+	return wanted.complete() && wanted.allowsClient(record)
+}
+
+func ignoresClient(record, wanted grantOwner) bool {
+	return wanted.complete() && record.subjectId == wanted.subjectId
+}
+
+func matchesEmptyFields(record, wanted grantOwner) bool {
+	return record.subjectId == wanted.subjectId && wanted.allowsClient(record)
+}
+
+func ignoresCase(record, wanted grantOwner) bool {
+	return wanted.complete() && strings.EqualFold(record.subjectId, wanted.subjectId) && wanted.allowsClient(record)
+}
+
+func ignoresTrailingSpaces(record, wanted grantOwner) bool {
+	return wanted.complete() && equalPadded(record.subjectId, wanted.subjectId) && wanted.allowsClient(record)
+}
+
+func ignoresCaseOfClient(record, wanted grantOwner) bool {
+	return wanted.complete() && record.subjectId == wanted.subjectId &&
+		(wanted.anyClient || strings.EqualFold(record.clientId, wanted.clientId))
+}
+
+func ignoresTrailingSpacesOfClient(record, wanted grantOwner) bool {
+	return wanted.complete() && record.subjectId == wanted.subjectId &&
+		(wanted.anyClient || equalPadded(record.clientId, wanted.clientId))
+}
+
+func equalPadded(a, b string) bool { return strings.TrimRight(a, " ") == strings.TrimRight(b, " ") }
+
+type flawedSubjectCodeStore struct {
+	*fakeAuthorizationCodeStore
+	matches ownerMatch
+}
+
+func flawedCodeSubjects(matches ownerMatch) func(t *testing.T) {
+	return func(t *testing.T) {
+		RunAuthorizationCodeStoreSuite(t, func() storage.AuthorizationCodeStore {
+			return &flawedSubjectCodeStore{fakeAuthorizationCodeStore: newFakeAuthorizationCodeStore(), matches: matches}
+		})
+	}
+}
+
+func (s *flawedSubjectCodeStore) RemoveAuthorizationCodesBySubject(ctx context.Context, subjectId string) (int, error) {
+	return s.removeOwned(grantOwner{subjectId: subjectId, anyClient: true}), nil
+}
+
+func (s *flawedSubjectCodeStore) RemoveAuthorizationCodesBySubjectAndClient(ctx context.Context, subjectId, clientId string) (int, error) {
+	return s.removeOwned(grantOwner{subjectId: subjectId, clientId: clientId}), nil
+}
+
+func (s *flawedSubjectCodeStore) removeOwned(wanted grantOwner) int {
+	return s.removeWhere(func(code *models.AuthorizationCode) bool {
+		return s.matches(grantOwner{subjectId: code.SubjectId(), clientId: code.ClientId}, wanted)
+	})
+}
+
+type flawedSubjectRefreshStore struct {
+	*fakeRefreshTokenStore
+	matches ownerMatch
+}
+
+func flawedRefreshSubjects(matches ownerMatch) func(t *testing.T) {
+	return func(t *testing.T) {
+		RunRefreshTokenStoreSuite(t, func() storage.RefreshTokenStore {
+			return &flawedSubjectRefreshStore{fakeRefreshTokenStore: newFakeRefreshTokenStore(), matches: matches}
+		})
+	}
+}
+
+func (s *flawedSubjectRefreshStore) RemoveRefreshTokensBySubject(ctx context.Context, subjectId string) (int, error) {
+	return s.removeOwned(grantOwner{subjectId: subjectId, anyClient: true}), nil
+}
+
+func (s *flawedSubjectRefreshStore) RemoveRefreshTokensBySubjectAndClient(ctx context.Context, subjectId, clientId string) (int, error) {
+	return s.removeOwned(grantOwner{subjectId: subjectId, clientId: clientId}), nil
+}
+
+func (s *flawedSubjectRefreshStore) removeOwned(wanted grantOwner) int {
+	return s.removeWhere(func(token *models.RefreshToken) bool {
+		return s.matches(grantOwner{subjectId: token.SubjectId(), clientId: token.ClientId}, wanted)
+	})
+}
+
+type flawedSubjectDeviceStore struct {
+	*fakeDeviceFlowStore
+	matches ownerMatch
+}
+
+func flawedDeviceSubjects(matches ownerMatch) func(t *testing.T) {
+	return flawedDevices(func() storage.DeviceFlowStore {
+		return &flawedSubjectDeviceStore{fakeDeviceFlowStore: newFakeDeviceFlowStore(), matches: matches}
+	})
+}
+
+func (s *flawedSubjectDeviceStore) RemoveDeviceCodesBySubject(ctx context.Context, subjectId string) (int, error) {
+	return s.removeOwned(grantOwner{subjectId: subjectId, anyClient: true}), nil
+}
+
+func (s *flawedSubjectDeviceStore) RemoveDeviceCodesBySubjectAndClient(ctx context.Context, subjectId, clientId string) (int, error) {
+	return s.removeOwned(grantOwner{subjectId: subjectId, clientId: clientId}), nil
+}
+
+func (s *flawedSubjectDeviceStore) removeOwned(wanted grantOwner) int {
+	return s.removeWhere(func(data *models.DeviceCode) bool {
+		return s.matches(grantOwner{subjectId: data.SubjectId(), clientId: data.ClientId}, wanted)
+	})
+}
+
+// flawedSubjectReferenceStore leaves the removal of a client's tokens without
+// a subject to the fake: that one is right.
+type flawedSubjectReferenceStore struct {
+	*fakeReferenceTokenStore
+	matches ownerMatch
+}
+
+func flawedReferenceSubjects(matches ownerMatch) func(t *testing.T) {
+	return func(t *testing.T) {
+		RunReferenceTokenStoreSuite(t, func() storage.ReferenceTokenStore {
+			return &flawedSubjectReferenceStore{fakeReferenceTokenStore: newFakeReferenceTokenStore(), matches: matches}
+		})
+	}
+}
+
+func (s *flawedSubjectReferenceStore) RemoveReferenceTokensBySubject(ctx context.Context, subjectId string) (int, error) {
+	return s.removeOwned(grantOwner{subjectId: subjectId, anyClient: true}), nil
+}
+
+func (s *flawedSubjectReferenceStore) RemoveReferenceTokens(ctx context.Context, subjectId, clientId string) error {
+	if subjectId == "" {
+		return s.fakeReferenceTokenStore.RemoveReferenceTokens(ctx, subjectId, clientId)
+	}
+	s.removeOwned(grantOwner{subjectId: subjectId, clientId: clientId})
+	return nil
+}
+
+func (s *flawedSubjectReferenceStore) removeOwned(wanted grantOwner) int {
+	return s.removeWhere(func(row fakeReferenceTokenRow) bool {
+		return s.matches(grantOwner{subjectId: row.subjectId, clientId: row.clientId}, wanted)
+	})
+}
+
+type flawedSubjectConsentStore struct {
+	*fakeUserConsentStore
+	matches ownerMatch
+}
+
+func flawedConsentSubjects(matches ownerMatch) func(t *testing.T) {
+	return func(t *testing.T) {
+		RunUserConsentStoreSuite(t, func() storage.UserConsentStore {
+			return &flawedSubjectConsentStore{fakeUserConsentStore: newFakeUserConsentStore(), matches: matches}
+		})
+	}
+}
+
+func (s *flawedSubjectConsentStore) RemoveUserConsentsBySubject(ctx context.Context, subjectId string) (int, error) {
+	return s.removeOwned(grantOwner{subjectId: subjectId, anyClient: true}), nil
+}
+
+func (s *flawedSubjectConsentStore) RemoveUserConsent(ctx context.Context, subjectId, clientId string) error {
+	s.removeOwned(grantOwner{subjectId: subjectId, clientId: clientId})
+	return nil
+}
+
+func (s *flawedSubjectConsentStore) removeOwned(wanted grantOwner) int {
+	return s.removeWhere(func(key fakeConsentKey, _ models.Consent) bool {
+		return s.matches(grantOwner{subjectId: key.subjectId, clientId: key.clientId}, wanted)
+	})
+}
+
+// storedSubjectDeviceFlowStore notes the subject a record carries when it is
+// stored and removes by that note only, missing the subject written when the
+// flow is approved.
+type storedSubjectDeviceFlowStore struct {
+	*fakeDeviceFlowStore
+	noteMu    sync.Mutex
+	subjectOf map[string]grantOwner // by device code
+}
+
+func newStoredSubjectDeviceFlowStore() *storedSubjectDeviceFlowStore {
+	return &storedSubjectDeviceFlowStore{fakeDeviceFlowStore: newFakeDeviceFlowStore(), subjectOf: map[string]grantOwner{}}
+}
+
+func (s *storedSubjectDeviceFlowStore) StoreDeviceAuthorization(ctx context.Context, deviceCode string, userCode string, data *models.DeviceCode) error {
+	if err := s.fakeDeviceFlowStore.StoreDeviceAuthorization(ctx, deviceCode, userCode, data); err != nil {
+		return err
+	}
+	s.noteMu.Lock()
+	defer s.noteMu.Unlock()
+	s.subjectOf[deviceCode] = grantOwner{subjectId: data.SubjectId(), clientId: data.ClientId}
+	return nil
+}
+
+func (s *storedSubjectDeviceFlowStore) RemoveDeviceCodesBySubject(ctx context.Context, subjectId string) (int, error) {
+	return s.removeNoted(ctx, grantOwner{subjectId: subjectId, anyClient: true})
+}
+
+func (s *storedSubjectDeviceFlowStore) RemoveDeviceCodesBySubjectAndClient(ctx context.Context, subjectId, clientId string) (int, error) {
+	return s.removeNoted(ctx, grantOwner{subjectId: subjectId, clientId: clientId})
+}
+
+func (s *storedSubjectDeviceFlowStore) removeNoted(ctx context.Context, wanted grantOwner) (int, error) {
+	if !wanted.complete() {
+		return 0, nil
+	}
+	s.noteMu.Lock()
+	defer s.noteMu.Unlock()
+	count := 0
+	for deviceCode, noted := range s.subjectOf {
+		if noted.subjectId != wanted.subjectId || !wanted.allowsClient(noted) {
+			continue
+		}
+		delete(s.subjectOf, deviceCode)
+		if err := s.RemoveByDeviceCode(ctx, deviceCode); err != nil {
+			return count, err
+		}
+		count++
+	}
+	return count, nil
+}
+
+// userCodeKeepingDeviceFlowStore removes the device codes of a subject and
+// leaves their user codes behind.
+type userCodeKeepingDeviceFlowStore struct {
+	*fakeDeviceFlowStore
+	orphanMu sync.Mutex
+	orphans  map[string]models.DeviceCode // by user code
+}
+
+func (s *userCodeKeepingDeviceFlowStore) RemoveDeviceCodesBySubject(ctx context.Context, subjectId string) (int, error) {
+	s.keepUserCodes(grantOwner{subjectId: subjectId, anyClient: true})
+	return s.fakeDeviceFlowStore.RemoveDeviceCodesBySubject(ctx, subjectId)
+}
+
+func (s *userCodeKeepingDeviceFlowStore) RemoveDeviceCodesBySubjectAndClient(ctx context.Context, subjectId, clientId string) (int, error) {
+	s.keepUserCodes(grantOwner{subjectId: subjectId, clientId: clientId})
+	return s.fakeDeviceFlowStore.RemoveDeviceCodesBySubjectAndClient(ctx, subjectId, clientId)
+}
+
+func (s *userCodeKeepingDeviceFlowStore) keepUserCodes(wanted grantOwner) {
+	if !wanted.complete() {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.orphanMu.Lock()
+	defer s.orphanMu.Unlock()
+	for _, row := range s.rows {
+		if row.data.SubjectId() == wanted.subjectId && wanted.allowsClient(grantOwner{clientId: row.data.ClientId}) {
+			s.orphans[row.userCode] = row.data
+		}
+	}
+}
+
+func (s *userCodeKeepingDeviceFlowStore) FindByUserCode(ctx context.Context, userCode string) (*models.DeviceCode, error) {
+	s.orphanMu.Lock()
+	orphan, ok := s.orphans[userCode]
+	s.orphanMu.Unlock()
+	if ok {
+		return &orphan, nil
+	}
+	return s.fakeDeviceFlowStore.FindByUserCode(ctx, userCode)
+}
+
+// singleSubjectReferenceTokenStore fills its subject column with
+// Token.SubjectId, which is empty for a token with several sub claims, so
+// neither removal by subject finds such a token.
+type singleSubjectReferenceTokenStore struct {
+	*fakeReferenceTokenStore
+}
+
+func (s *singleSubjectReferenceTokenStore) StoreReferenceToken(ctx context.Context, handle string, token *models.Token) error {
+	if err := s.fakeReferenceTokenStore.StoreReferenceToken(ctx, handle, token); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	row := s.rows[handle]
+	row.subjectId = token.SubjectId()
+	s.rows[handle] = row
+	return nil
+}
+
+// findThenRemoveBySubjectCodeStore looks the codes of a subject up, lets other
+// callers run, and then deletes them, counting those it found.
+type findThenRemoveBySubjectCodeStore struct {
+	*fakeAuthorizationCodeStore
+}
+
+func (s *findThenRemoveBySubjectCodeStore) RemoveAuthorizationCodesBySubject(ctx context.Context, subjectId string) (int, error) {
+	return s.removeFound(ctx, grantOwner{subjectId: subjectId, anyClient: true})
+}
+
+func (s *findThenRemoveBySubjectCodeStore) RemoveAuthorizationCodesBySubjectAndClient(ctx context.Context, subjectId, clientId string) (int, error) {
+	return s.removeFound(ctx, grantOwner{subjectId: subjectId, clientId: clientId})
+}
+
+func (s *findThenRemoveBySubjectCodeStore) removeFound(ctx context.Context, wanted grantOwner) (int, error) {
+	var found []string
+	s.mu.Lock()
+	for handle, code := range s.items {
+		if wanted.complete() && code.SubjectId() == wanted.subjectId && wanted.allowsClient(grantOwner{clientId: code.ClientId}) {
+			found = append(found, handle)
+		}
+	}
+	s.mu.Unlock()
+	runtime.Gosched()
+	for _, handle := range found {
+		if err := s.RemoveAuthorizationCode(ctx, handle); err != nil {
+			return 0, err
+		}
+	}
+	return len(found), nil
+}
+
+// findThenRemoveBySubjectDeviceStore is the same for device-flow records.
+type findThenRemoveBySubjectDeviceStore struct {
+	*fakeDeviceFlowStore
+}
+
+func (s *findThenRemoveBySubjectDeviceStore) RemoveDeviceCodesBySubject(ctx context.Context, subjectId string) (int, error) {
+	return s.removeFound(ctx, grantOwner{subjectId: subjectId, anyClient: true})
+}
+
+func (s *findThenRemoveBySubjectDeviceStore) RemoveDeviceCodesBySubjectAndClient(ctx context.Context, subjectId, clientId string) (int, error) {
+	return s.removeFound(ctx, grantOwner{subjectId: subjectId, clientId: clientId})
+}
+
+func (s *findThenRemoveBySubjectDeviceStore) removeFound(ctx context.Context, wanted grantOwner) (int, error) {
+	var found []string
+	s.mu.Lock()
+	for deviceCode, row := range s.rows {
+		if wanted.complete() && row.data.SubjectId() == wanted.subjectId && wanted.allowsClient(grantOwner{clientId: row.data.ClientId}) {
+			found = append(found, deviceCode)
+		}
+	}
+	s.mu.Unlock()
+	runtime.Gosched()
+	for _, deviceCode := range found {
+		if err := s.RemoveByDeviceCode(ctx, deviceCode); err != nil {
+			return 0, err
+		}
+	}
+	return len(found), nil
 }

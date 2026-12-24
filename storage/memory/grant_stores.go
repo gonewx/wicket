@@ -245,6 +245,47 @@ func (s *MemoryDeviceFlowStore) RemoveDeviceCodesBySession(ctx context.Context, 
 	return count, nil
 }
 
+// RemoveDeviceCodesBySubject deletes every record whose subject is subjectId,
+// removing its device code and user code together, and returns how many
+// records were removed. An empty subjectId matches nothing.
+func (s *MemoryDeviceFlowStore) RemoveDeviceCodesBySubject(ctx context.Context, subjectId string) (int, error) {
+	if subjectId == "" {
+		return 0, nil
+	}
+	return s.removeWhere(func(data *models.DeviceCode) bool { return data.SubjectId() == subjectId }), nil
+}
+
+// RemoveDeviceCodesBySubjectAndClient deletes the records of subjectId that
+// belong to clientId, the way RemoveDeviceCodesBySubject does. An empty
+// argument matches nothing.
+func (s *MemoryDeviceFlowStore) RemoveDeviceCodesBySubjectAndClient(ctx context.Context, subjectId, clientId string) (int, error) {
+	if subjectId == "" || clientId == "" {
+		return 0, nil
+	}
+	return s.removeWhere(func(data *models.DeviceCode) bool {
+		return data.SubjectId() == subjectId && data.ClientId == clientId
+	}), nil
+}
+
+// removeWhere deletes every record match reports, with both of its codes,
+// under one lock acquisition and returns how many records were removed.
+func (s *MemoryDeviceFlowStore) removeWhere(match func(*models.DeviceCode) bool) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	count := 0
+	for deviceCode, userCode := range s.userByDevice {
+		data := s.byDeviceCode[deviceCode]
+		if data == nil || !match(data) {
+			continue
+		}
+		delete(s.byDeviceCode, deviceCode)
+		delete(s.userByDevice, deviceCode)
+		delete(s.byUserCode, userCode)
+		count++
+	}
+	return count
+}
+
 func (s *MemoryDeviceFlowStore) RemoveExpired(ctx context.Context, cutoff time.Time) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

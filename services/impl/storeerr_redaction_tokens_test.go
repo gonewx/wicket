@@ -255,8 +255,37 @@ func TestStoreErrRedactionTokensKeyMaterialService(t *testing.T) {
 
 func TestStoreErrRedactionTokensPersistedGrantService(t *testing.T) {
 	t.Parallel()
-	const subject, client, session = "subject-storeerr-0123", "client-storeerr-0123", "session-storeerr-0123"
-	store := &storeerrecho.PersistedGrantStore{Fail: storeerrecho.All}
-	err := NewPersistedGrantService(store).RemoveAllGrantsAsync(context.Background(), subject, client, session)
-	requireStoreErrRedactedTokens(t, err, "", "remove persisted grants: *storeerrecho.Error", subject, client, session)
+	const subject = "subject-storeerr-0123"
+	stores := []string{"user consents", "authorization codes", "device codes", "refresh tokens", "reference tokens", "persisted grants"}
+	for name, client := range map[string]string{"every client": "", "one client": "client-storeerr-0123"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			logger, logs := storeErrRedactionTokensLogger()
+			err := NewPersistedGrantService(
+				&storeerrecho.AuthorizationCodeStore{Fail: storeerrecho.All},
+				&storeerrecho.DeviceFlowStore{Fail: storeerrecho.All},
+				&storeerrecho.RefreshTokenStore{Fail: storeerrecho.All},
+				&storeerrecho.ReferenceTokenStore{Fail: storeerrecho.All},
+				&storeerrecho.UserConsentStore{Fail: storeerrecho.All},
+				&storeerrecho.PersistedGrantStore{Fail: storeerrecho.All},
+				logger,
+			).RemoveAllGrantsAsync(context.Background(), subject, client, "")
+
+			var lines, failures []string
+			for _, store := range stores {
+				lines = append(lines, store+": *storeerrecho.Error")
+				failures = append(failures, store+" (*storeerrecho.Error)")
+			}
+			// The log names the subject and the client itself, the error does not.
+			secrets := []string{subject}
+			if client != "" {
+				secrets = append(secrets, client)
+			}
+			requireStoreErrRedactedTokens(t, err, "", strings.Join(lines, "\n"), secrets...)
+			requireStoreErrLogRedactedTokens(t, logs.String())
+			if want := `failures="` + strings.Join(failures, ", ") + `"`; !strings.Contains(logs.String(), want) {
+				t.Fatalf("log lacks %s:\n%s", want, logs)
+			}
+		})
+	}
 }

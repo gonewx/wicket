@@ -106,8 +106,8 @@ func (c credentialCarrier) ConformsTo() string { return c.version }
 func TestGrantStoreConformanceSuiteVersionAndCredentialE2E(t *testing.T) {
 	t.Parallel()
 
-	if storagetest.SuiteVersion != "6.0.0" {
-		t.Fatalf("SuiteVersion = %q, want %q", storagetest.SuiteVersion, "6.0.0")
+	if storagetest.SuiteVersion != "7.0.0" {
+		t.Fatalf("SuiteVersion = %q, want %q", storagetest.SuiteVersion, "7.0.0")
 	}
 
 	// A credentialed adapter whose version matches runs the full suite,
@@ -228,6 +228,22 @@ func (s *overwritingStore) RemoveAuthorizationCodesByClient(_ context.Context, c
 
 func (s *overwritingStore) RemoveAuthorizationCodesBySession(_ context.Context, sessionId string) (int, error) {
 	return s.removeWhere(sessionId, func(code *models.AuthorizationCode) string { return code.SessionId })
+}
+
+func (s *overwritingStore) RemoveAuthorizationCodesBySubject(_ context.Context, subjectId string) (int, error) {
+	return s.removeWhere(subjectId, func(code *models.AuthorizationCode) string { return code.SubjectId() })
+}
+
+func (s *overwritingStore) RemoveAuthorizationCodesBySubjectAndClient(_ context.Context, subjectId, clientId string) (int, error) {
+	if clientId == "" {
+		return 0, nil
+	}
+	return s.removeWhere(subjectId, func(code *models.AuthorizationCode) string {
+		if code.ClientId != clientId {
+			return ""
+		}
+		return code.SubjectId()
+	})
 }
 
 func (s *overwritingStore) removeWhere(value string, field func(*models.AuthorizationCode) string) (int, error) {

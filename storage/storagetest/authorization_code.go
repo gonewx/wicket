@@ -275,6 +275,67 @@ func RunAuthorizationCodeStoreSuite(t *testing.T, newStore func() storage.Author
 		count, err = store.RemoveAuthorizationCodesBySession(context.Background(), "session-1")
 		expectRemovedCount(t, count, err, 0)
 	})
+	// The subject of a code is AuthorizationCode.SubjectId(). A removal by
+	// subject takes the codes of every client and session, expired ones
+	// included; the codes cannot be redeemed afterwards.
+	mustCase(t, "RemoveBySubjectIsolated", func(t *testing.T) {
+		t.Parallel()
+		store := newStore()
+		storeSubjectCodes(t, store)
+		count, err := store.RemoveAuthorizationCodesBySubject(context.Background(), "subject-1")
+		expectRemovedCount(t, count, err, 3)
+		expectAuthorizationCodes(t, store, []string{"s1-a", "s1-a-expired", "s1-b"}, []string{"s2-a", "none-a"})
+		count, err = store.RemoveAuthorizationCodesBySubject(context.Background(), "subject-1")
+		expectRemovedCount(t, count, err, 0)
+	})
+	mustCase(t, "RemoveBySubjectAndClientIsolated", func(t *testing.T) {
+		t.Parallel()
+		store := newStore()
+		storeSubjectCodes(t, store)
+		count, err := store.RemoveAuthorizationCodesBySubjectAndClient(context.Background(), "subject-1", "client-a")
+		expectRemovedCount(t, count, err, 2)
+		expectAuthorizationCodes(t, store, []string{"s1-a", "s1-a-expired"}, []string{"s1-b", "s2-a", "none-a"})
+		count, err = store.RemoveAuthorizationCodesBySubjectAndClient(context.Background(), "subject-1", "client-a")
+		expectRemovedCount(t, count, err, 0)
+	})
+	mustCase(t, "SubjectMatchIsExact", func(t *testing.T) {
+		t.Parallel()
+		expectMatchIsExact(t, newStore, similarSubjects,
+			func(store storage.AuthorizationCodeStore, handle, subjectId string) error {
+				return store.StoreAuthorizationCode(context.Background(), handle, newSubjectAuthorizationCode(subjectId, "client-a"))
+			},
+			func(store storage.AuthorizationCodeStore, handle, _ string) error {
+				_, err := store.GetAuthorizationCode(context.Background(), handle)
+				return err
+			},
+			map[string]func(storage.AuthorizationCodeStore, string) error{
+				"RemoveAuthorizationCodesBySubject": func(store storage.AuthorizationCodeStore, subjectId string) error {
+					_, err := store.RemoveAuthorizationCodesBySubject(context.Background(), subjectId)
+					return err
+				},
+				"RemoveAuthorizationCodesBySubjectAndClient": func(store storage.AuthorizationCodeStore, subjectId string) error {
+					_, err := store.RemoveAuthorizationCodesBySubjectAndClient(context.Background(), subjectId, "client-a")
+					return err
+				},
+			})
+	})
+	mustCase(t, "ClientMatchIsExact", func(t *testing.T) {
+		t.Parallel()
+		expectMatchIsExact(t, newStore, similarClients,
+			func(store storage.AuthorizationCodeStore, handle, clientId string) error {
+				return store.StoreAuthorizationCode(context.Background(), handle, newSubjectAuthorizationCode("subject-1", clientId))
+			},
+			func(store storage.AuthorizationCodeStore, handle, _ string) error {
+				_, err := store.GetAuthorizationCode(context.Background(), handle)
+				return err
+			},
+			map[string]func(storage.AuthorizationCodeStore, string) error{
+				"RemoveAuthorizationCodesBySubjectAndClient": func(store storage.AuthorizationCodeStore, clientId string) error {
+					_, err := store.RemoveAuthorizationCodesBySubjectAndClient(context.Background(), "subject-1", clientId)
+					return err
+				},
+			})
+	})
 	mustCase(t, "ScopedRemoveEmptyArgumentMatchesNothing", func(t *testing.T) {
 		t.Parallel()
 		store := newStore()
@@ -290,6 +351,21 @@ func RunAuthorizationCodeStoreSuite(t *testing.T, newStore func() storage.Author
 		if _, err := store.GetAuthorizationCode(context.Background(), "blank"); err != nil {
 			t.Fatalf("code with empty fields removed by empty argument: %v", err)
 		}
+		for handle, code := range map[string]*models.AuthorizationCode{
+			"no-subject": newSubjectAuthorizationCode("", "client-a"),
+			"no-client":  newSubjectAuthorizationCode("subject-1", ""),
+		} {
+			if err := store.StoreAuthorizationCode(context.Background(), handle, code); err != nil {
+				t.Fatalf("store %s: %v", handle, err)
+			}
+		}
+		count, err = store.RemoveAuthorizationCodesBySubject(context.Background(), "")
+		expectRemovedCount(t, count, err, 0)
+		for _, pair := range emptySubjectClientPairs {
+			count, err = store.RemoveAuthorizationCodesBySubjectAndClient(context.Background(), pair[0], pair[1])
+			expectRemovedCount(t, count, err, 0)
+		}
+		expectAuthorizationCodes(t, store, nil, []string{"blank", "no-subject", "no-client"})
 	})
 	mustCase(t, "RemoveMissingHandleSucceeds", func(t *testing.T) {
 		t.Parallel()
@@ -317,6 +393,10 @@ func RunAuthorizationCodeStoreSuite(t *testing.T, newStore func() storage.Author
 			_, _ = store.RemoveAuthorizationCodesBySession(context.Background(), "session-1")
 			_ = store.StoreAuthorizationCode(context.Background(), "handle-3", code)
 			_, _ = store.RemoveAuthorizationCodesByClient(context.Background(), "client-a")
+			_ = store.StoreAuthorizationCode(context.Background(), "handle-4", newSubjectAuthorizationCode("subject-1", "client-a"))
+			_, _ = store.RemoveAuthorizationCodesBySubject(context.Background(), "subject-1")
+			_ = store.StoreAuthorizationCode(context.Background(), "handle-5", newSubjectAuthorizationCode("subject-1", "client-a"))
+			_, _ = store.RemoveAuthorizationCodesBySubjectAndClient(context.Background(), "subject-1", "client-a")
 		})
 	})
 	// Derived from: https://www.rfc-editor.org/rfc/rfc9449#section-10
@@ -346,7 +426,78 @@ func RunAuthorizationCodeStoreSuite(t *testing.T, newStore func() storage.Author
 			t.Fatalf("Take DPoPKeyThumbprint = %q, want %q", taken.DPoPKeyThumbprint, "code-key-thumbprint")
 		}
 	})
+	// A credential that is being redeemed while the grants of its user are
+	// revoked goes to one of the two: a redemption that obtained the record
+	// after the removal counted it would issue tokens the revocation believes
+	// prevented.
+	cfg.mayCase(t, "TakeAndRemoveBySubjectExclusive", func(t *testing.T) {
+		t.Parallel()
+		expectOneTakeOrRemoval(t, newStore,
+			func(store storage.AuthorizationCodeStore) error {
+				return store.StoreAuthorizationCode(context.Background(), "handle-1", newSubjectAuthorizationCode("subject-1", "client-a"))
+			},
+			func(store storage.AuthorizationCodeStore) error {
+				_, err := store.TakeAuthorizationCode(context.Background(), "handle-1")
+				return err
+			},
+			func(store storage.AuthorizationCodeStore) (int, error) {
+				return store.RemoveAuthorizationCodesBySubject(context.Background(), "subject-1")
+			},
+			func(store storage.AuthorizationCodeStore) (int, error) {
+				return store.RemoveAuthorizationCodesBySubjectAndClient(context.Background(), "subject-1", "client-a")
+			})
+	})
 	cfg.maybeAssertConformsTo(t, "ConformsToCredential", newStore())
+}
+
+// storeSubjectCodes stores codes of subject-1 for two clients, one of them
+// expired, a code of subject-2 for the same client and session, and a code
+// without a subject.
+func storeSubjectCodes(t *testing.T, store storage.AuthorizationCodeStore) {
+	t.Helper()
+	sameSession := newSubjectAuthorizationCode("subject-1", "client-a")
+	sameSession.SessionId = "session-1"
+	expired := newSubjectAuthorizationCode("subject-1", "client-a")
+	expired.CreationTime = fixedExpired
+	expired.Lifetime = 60
+	otherSubject := newSubjectAuthorizationCode("subject-2", "client-a")
+	otherSubject.SessionId = "session-1"
+	for handle, code := range map[string]*models.AuthorizationCode{
+		"s1-a":         sameSession,
+		"s1-a-expired": expired,
+		"s1-b":         newSubjectAuthorizationCode("subject-1", "client-b"),
+		"s2-a":         otherSubject,
+		"none-a":       newSubjectAuthorizationCode("", "client-a"),
+	} {
+		if err := store.StoreAuthorizationCode(context.Background(), handle, code); err != nil {
+			t.Fatalf("store %s: %v", handle, err)
+		}
+	}
+}
+
+// expectAuthorizationCodes checks that the removed handles miss, for a read
+// and for a take, and that the kept ones are still readable.
+func expectAuthorizationCodes(t *testing.T, store storage.AuthorizationCodeStore, removed, kept []string) {
+	t.Helper()
+	for _, handle := range removed {
+		if _, err := store.GetAuthorizationCode(context.Background(), handle); !errors.Is(err, storage.ErrNotFound) {
+			t.Fatalf("Get(%s) after the removal = %v, want ErrNotFound", handle, err)
+		}
+		if _, err := store.TakeAuthorizationCode(context.Background(), handle); !errors.Is(err, storage.ErrNotFound) {
+			t.Fatalf("Take(%s) after the removal = %v, want ErrNotFound", handle, err)
+		}
+	}
+	for _, handle := range kept {
+		if _, err := store.GetAuthorizationCode(context.Background(), handle); err != nil {
+			t.Fatalf("code %s outside the scope removed: %v", handle, err)
+		}
+	}
+}
+
+func newSubjectAuthorizationCode(subjectId, clientId string) *models.AuthorizationCode {
+	code := newAuthorizationCode(clientId)
+	code.Subject = subjectPrincipal(subjectId)
+	return code
 }
 
 func newAuthorizationCode(clientId string) *models.AuthorizationCode {

@@ -5,6 +5,7 @@ package services
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/gonewx/wicket/auth"
@@ -151,9 +152,37 @@ type RefreshTokenService interface {
 	ValidateRefreshToken(ctx context.Context, handle string, client *models.Client) *validators_models.TokenValidationResult
 }
 
-// PersistedGrantService removes persisted grants for subjects and clients.
-// input: subject/client/session -> behavior: remove grants -> output: error.
+// ErrInvalidRevocationScope reports a call of
+// PersistedGrantService.RemoveAllGrantsAsync whose arguments do not name a
+// scope it revokes. Nothing was removed, and repeating the call does not help.
+var ErrInvalidRevocationScope = errors.New("revocation scope is invalid: a subject id is required and a session id is not supported")
+
+// PersistedGrantService revokes what a user granted.
+// input: subject, optional client -> behavior: remove the grants -> output: error.
 type PersistedGrantService interface {
+	// RemoveAllGrantsAsync removes the grants of a user: remembered consents,
+	// unredeemed authorization codes, approved device codes, refresh tokens,
+	// reference access tokens and persisted grants. With an empty clientId it
+	// removes them for every client, otherwise for that client only. The
+	// identifiers are compared exactly as given.
+	//
+	// An empty subjectId or a non-empty sessionId fails with
+	// ErrInvalidRevocationScope and removes nothing.
+	//
+	// A nil error means that every such record stored before the call started
+	// is gone. Any other error means that some may be left: the stores are
+	// asked independently of one another, nothing is rolled back, and calling
+	// again with the same arguments removes the rest.
+	//
+	// Once started, the removals run to their end: neither the cancellation
+	// nor the deadline of ctx stops them.
+	//
+	// The revocation does not reach JWT access tokens already issued, which
+	// stay valid until they expire; the user's sign-in and server-side
+	// sessions, which the host ends itself; backchannel authentication (CIBA)
+	// requests, from which a client may still obtain tokens; a consent answer
+	// the user has submitted and no authorization request has used yet; and
+	// records that requests in progress write while or after it runs.
 	RemoveAllGrantsAsync(ctx context.Context, subjectId, clientId, sessionId string) error
 }
 

@@ -527,6 +527,68 @@ func RunDeviceFlowStoreSuite(t *testing.T, newStore func() storage.DeviceFlowSto
 		count, err = store.RemoveDeviceCodesBySession(context.Background(), "session-1")
 		expectRemovedCount(t, count, err, 0)
 	})
+	// The subject of a device-flow record is DeviceCode.SubjectId(). It is
+	// usually written when the user approves the flow, through
+	// UpdateByUserCode; a store that notes the subject only when the record
+	// is first stored misses the approved record.
+	mustCase(t, "RemoveBySubjectIsolated", func(t *testing.T) {
+		t.Parallel()
+		store := newStore()
+		storeSubjectDeviceCodes(t, store)
+		count, err := store.RemoveDeviceCodesBySubject(context.Background(), "subject-1")
+		expectRemovedCount(t, count, err, 3)
+		expectDeviceCodes(t, store, []string{"s1-a-approved", "s1-a-stored", "s1-b"}, []string{"s2-a", "pending-a"})
+		count, err = store.RemoveDeviceCodesBySubject(context.Background(), "subject-1")
+		expectRemovedCount(t, count, err, 0)
+	})
+	mustCase(t, "RemoveBySubjectAndClientIsolated", func(t *testing.T) {
+		t.Parallel()
+		store := newStore()
+		storeSubjectDeviceCodes(t, store)
+		count, err := store.RemoveDeviceCodesBySubjectAndClient(context.Background(), "subject-1", "client-a")
+		expectRemovedCount(t, count, err, 2)
+		expectDeviceCodes(t, store, []string{"s1-a-approved", "s1-a-stored"}, []string{"s1-b", "s2-a", "pending-a"})
+		count, err = store.RemoveDeviceCodesBySubjectAndClient(context.Background(), "subject-1", "client-a")
+		expectRemovedCount(t, count, err, 0)
+	})
+	mustCase(t, "SubjectMatchIsExact", func(t *testing.T) {
+		t.Parallel()
+		expectMatchIsExact(t, newStore, similarSubjects,
+			func(store storage.DeviceFlowStore, key, subjectId string) error {
+				return store.StoreDeviceAuthorization(context.Background(), "device-"+key, "user-"+key, newSubjectDeviceCode(subjectId, "client-a"))
+			},
+			func(store storage.DeviceFlowStore, key, _ string) error {
+				_, err := store.FindByDeviceCode(context.Background(), "device-"+key)
+				return err
+			},
+			map[string]func(storage.DeviceFlowStore, string) error{
+				"RemoveDeviceCodesBySubject": func(store storage.DeviceFlowStore, subjectId string) error {
+					_, err := store.RemoveDeviceCodesBySubject(context.Background(), subjectId)
+					return err
+				},
+				"RemoveDeviceCodesBySubjectAndClient": func(store storage.DeviceFlowStore, subjectId string) error {
+					_, err := store.RemoveDeviceCodesBySubjectAndClient(context.Background(), subjectId, "client-a")
+					return err
+				},
+			})
+	})
+	mustCase(t, "ClientMatchIsExact", func(t *testing.T) {
+		t.Parallel()
+		expectMatchIsExact(t, newStore, similarClients,
+			func(store storage.DeviceFlowStore, key, clientId string) error {
+				return store.StoreDeviceAuthorization(context.Background(), "device-"+key, "user-"+key, newSubjectDeviceCode("subject-1", clientId))
+			},
+			func(store storage.DeviceFlowStore, key, _ string) error {
+				_, err := store.FindByDeviceCode(context.Background(), "device-"+key)
+				return err
+			},
+			map[string]func(storage.DeviceFlowStore, string) error{
+				"RemoveDeviceCodesBySubjectAndClient": func(store storage.DeviceFlowStore, clientId string) error {
+					_, err := store.RemoveDeviceCodesBySubjectAndClient(context.Background(), "subject-1", clientId)
+					return err
+				},
+			})
+	})
 	mustCase(t, "ScopedRemoveEmptyArgumentMatchesNothing", func(t *testing.T) {
 		t.Parallel()
 		store := newStore()
@@ -543,6 +605,21 @@ func RunDeviceFlowStoreSuite(t *testing.T, newStore func() storage.DeviceFlowSto
 		if _, err := store.FindByUserCode(context.Background(), "user-blank"); err != nil {
 			t.Fatalf("record without a session removed by an empty argument (user code): %v", err)
 		}
+		for suffix, data := range map[string]*models.DeviceCode{
+			"no-client": newSubjectDeviceCode("subject-1", ""),
+			"no-fields": newDeviceCode(""),
+		} {
+			if err := store.StoreDeviceAuthorization(context.Background(), "device-"+suffix, "user-"+suffix, data); err != nil {
+				t.Fatalf("store %s: %v", suffix, err)
+			}
+		}
+		count, err = store.RemoveDeviceCodesBySubject(context.Background(), "")
+		expectRemovedCount(t, count, err, 0)
+		for _, pair := range emptySubjectClientPairs {
+			count, err = store.RemoveDeviceCodesBySubjectAndClient(context.Background(), pair[0], pair[1])
+			expectRemovedCount(t, count, err, 0)
+		}
+		expectDeviceCodes(t, store, nil, []string{"blank", "no-client", "no-fields"})
 	})
 	mustCase(t, "NoBackgroundGoroutinesScopedRemoval", func(t *testing.T) {
 		runNoBackgroundGoroutinesCase(t, newStore, func(store storage.DeviceFlowStore) {
@@ -550,9 +627,108 @@ func RunDeviceFlowStoreSuite(t *testing.T, newStore func() storage.DeviceFlowSto
 			data.SessionId = "session-1"
 			_ = store.StoreDeviceAuthorization(context.Background(), "dev-1", "user-1", data)
 			_, _ = store.RemoveDeviceCodesBySession(context.Background(), "session-1")
+			_ = store.StoreDeviceAuthorization(context.Background(), "dev-2", "user-2", newSubjectDeviceCode("subject-1", "client-a"))
+			_, _ = store.RemoveDeviceCodesBySubject(context.Background(), "subject-1")
+			_ = store.StoreDeviceAuthorization(context.Background(), "dev-3", "user-3", newSubjectDeviceCode("subject-1", "client-a"))
+			_, _ = store.RemoveDeviceCodesBySubjectAndClient(context.Background(), "subject-1", "client-a")
 		})
 	})
+	// A credential that is being redeemed while the grants of its user are
+	// revoked goes to one of the two: a redemption that obtained the record
+	// after the removal counted it would issue tokens the revocation believes
+	// prevented.
+	cfg.mayCase(t, "TakeAndRemoveBySubjectExclusive", func(t *testing.T) {
+		t.Parallel()
+		expectOneTakeOrRemoval(t, newStore,
+			func(store storage.DeviceFlowStore) error {
+				return store.StoreDeviceAuthorization(context.Background(), "device-1", "user-1", newSubjectDeviceCode("subject-1", "client-a"))
+			},
+			func(store storage.DeviceFlowStore) error {
+				_, err := store.TakeByDeviceCode(context.Background(), "device-1")
+				return err
+			},
+			func(store storage.DeviceFlowStore) (int, error) {
+				return store.RemoveDeviceCodesBySubject(context.Background(), "subject-1")
+			},
+			func(store storage.DeviceFlowStore) (int, error) {
+				return store.RemoveDeviceCodesBySubjectAndClient(context.Background(), "subject-1", "client-a")
+			})
+	})
 	cfg.maybeAssertConformsTo(t, "ConformsToCredential", newStore())
+}
+
+// storeSubjectDeviceCodes stores records of subject-1 for two clients, with
+// the subject written by the approval or already present when the record is
+// stored, an approved record of subject-2 for the same client, and a record
+// nobody has approved. The codes of a record share the suffix used as key.
+func storeSubjectDeviceCodes(t *testing.T, store storage.DeviceFlowStore) {
+	t.Helper()
+	put := func(suffix string, data *models.DeviceCode) {
+		if err := store.StoreDeviceAuthorization(context.Background(), "device-"+suffix, "user-"+suffix, data); err != nil {
+			t.Fatalf("store %s: %v", suffix, err)
+		}
+	}
+	approve := func(suffix, subjectId, clientId string) {
+		put(suffix, newDeviceCode(clientId))
+		pending, err := store.FindByUserCode(context.Background(), "user-"+suffix)
+		if err != nil {
+			t.Fatalf("find %s: %v", suffix, err)
+		}
+		approved := newSubjectDeviceCode(subjectId, clientId)
+		approved.IsAuthorized = true
+		approved.AuthorizedScopes = []string{"openid"}
+		if err := store.UpdateByUserCode(context.Background(), "user-"+suffix, approved, pending.Version); err != nil {
+			t.Fatalf("approve %s: %v", suffix, err)
+		}
+	}
+	approve("s1-a-approved", "subject-1", "client-a")
+	put("s1-a-stored", newSubjectDeviceCode("subject-1", "client-a"))
+	approve("s1-b", "subject-1", "client-b")
+	approve("s2-a", "subject-2", "client-a")
+	put("pending-a", newDeviceCode("client-a"))
+}
+
+// expectDeviceCodes checks that both codes of the removed records miss and
+// that an update does not create them again, and that both codes of the kept
+// records are still found.
+func expectDeviceCodes(t *testing.T, store storage.DeviceFlowStore, removed, kept []string) {
+	t.Helper()
+	for _, suffix := range removed {
+		expectDeviceCodesMiss(t, store, suffix)
+		if _, err := store.TakeByDeviceCode(context.Background(), "device-"+suffix); !errors.Is(err, storage.ErrNotFound) {
+			t.Fatalf("TakeByDeviceCode(device-%s) after the removal = %v, want ErrNotFound", suffix, err)
+		}
+		for _, version := range []int{1, 2} {
+			if err := store.UpdateByUserCode(context.Background(), "user-"+suffix, newDeviceCode("client-a"), version); !errors.Is(err, storage.ErrNotFound) {
+				t.Fatalf("UpdateByUserCode(user-%s, version %d) after the removal = %v, want ErrNotFound", suffix, version, err)
+			}
+		}
+		expectDeviceCodesMiss(t, store, suffix)
+	}
+	for _, suffix := range kept {
+		if _, err := store.FindByDeviceCode(context.Background(), "device-"+suffix); err != nil {
+			t.Fatalf("device code device-%s outside the scope removed: %v", suffix, err)
+		}
+		if _, err := store.FindByUserCode(context.Background(), "user-"+suffix); err != nil {
+			t.Fatalf("user code user-%s outside the scope removed: %v", suffix, err)
+		}
+	}
+}
+
+func expectDeviceCodesMiss(t *testing.T, store storage.DeviceFlowStore, suffix string) {
+	t.Helper()
+	if _, err := store.FindByDeviceCode(context.Background(), "device-"+suffix); !errors.Is(err, storage.ErrNotFound) {
+		t.Fatalf("FindByDeviceCode(device-%s) after the removal = %v, want ErrNotFound", suffix, err)
+	}
+	if _, err := store.FindByUserCode(context.Background(), "user-"+suffix); !errors.Is(err, storage.ErrNotFound) {
+		t.Fatalf("FindByUserCode(user-%s) after the removal = %v, want ErrNotFound", suffix, err)
+	}
+}
+
+func newSubjectDeviceCode(subjectId, clientId string) *models.DeviceCode {
+	data := newDeviceCode(clientId)
+	data.Subject = subjectPrincipal(subjectId)
+	return data
 }
 
 func newDeviceCode(clientId string) *models.DeviceCode {

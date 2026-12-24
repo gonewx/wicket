@@ -63,6 +63,10 @@ func (s *retainingReferenceStore) RemoveReferenceTokensBySession(ctx context.Con
 	return 0, nil
 }
 
+func (s *retainingReferenceStore) RemoveReferenceTokensBySubject(ctx context.Context, subjectId string) (int, error) {
+	return 0, nil
+}
+
 func (s *retainingReferenceStore) RemoveExpired(ctx context.Context, cutoff time.Time) (int, error) {
 	return 0, nil
 }

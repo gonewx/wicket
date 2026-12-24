@@ -186,6 +186,65 @@ func RunUserConsentStoreSuite(t *testing.T, newStore func() storage.UserConsentS
 		count, err = store.RemoveUserConsentsByClient(context.Background(), "client-a")
 		expectRemovedCount(t, count, err, 0)
 	})
+	mustCase(t, "RemoveBySubjectIsolated", func(t *testing.T) {
+		t.Parallel()
+		store := newStore()
+		storeSubjectConsents(t, store)
+		count, err := store.RemoveUserConsentsBySubject(context.Background(), "subject-1")
+		expectRemovedCount(t, count, err, 2)
+		expectConsents(t, store,
+			[][2]string{{"subject-1", "client-a"}, {"subject-1", "client-b"}},
+			[][2]string{{"subject-2", "client-a"}})
+		count, err = store.RemoveUserConsentsBySubject(context.Background(), "subject-1")
+		expectRemovedCount(t, count, err, 0)
+	})
+	mustCase(t, "RemoveBySubjectAndClientIsolated", func(t *testing.T) {
+		t.Parallel()
+		store := newStore()
+		storeSubjectConsents(t, store)
+		if err := store.RemoveUserConsent(context.Background(), "subject-1", "client-a"); err != nil {
+			t.Fatalf("RemoveUserConsent: %v", err)
+		}
+		expectConsents(t, store,
+			[][2]string{{"subject-1", "client-a"}},
+			[][2]string{{"subject-1", "client-b"}, {"subject-2", "client-a"}})
+	})
+	mustCase(t, "SubjectMatchIsExact", func(t *testing.T) {
+		t.Parallel()
+		expectMatchIsExact(t, newStore, similarSubjects,
+			func(store storage.UserConsentStore, _, subjectId string) error {
+				return store.StoreUserConsent(context.Background(), newConsent(subjectId, "client-a"))
+			},
+			func(store storage.UserConsentStore, _, subjectId string) error {
+				_, err := store.GetUserConsent(context.Background(), subjectId, "client-a")
+				return err
+			},
+			map[string]func(storage.UserConsentStore, string) error{
+				"RemoveUserConsentsBySubject": func(store storage.UserConsentStore, subjectId string) error {
+					_, err := store.RemoveUserConsentsBySubject(context.Background(), subjectId)
+					return err
+				},
+				"RemoveUserConsent": func(store storage.UserConsentStore, subjectId string) error {
+					return store.RemoveUserConsent(context.Background(), subjectId, "client-a")
+				},
+			})
+	})
+	mustCase(t, "ClientMatchIsExact", func(t *testing.T) {
+		t.Parallel()
+		expectMatchIsExact(t, newStore, similarClients,
+			func(store storage.UserConsentStore, _, clientId string) error {
+				return store.StoreUserConsent(context.Background(), newConsent("subject-1", clientId))
+			},
+			func(store storage.UserConsentStore, _, clientId string) error {
+				_, err := store.GetUserConsent(context.Background(), "subject-1", clientId)
+				return err
+			},
+			map[string]func(storage.UserConsentStore, string) error{
+				"RemoveUserConsent": func(store storage.UserConsentStore, clientId string) error {
+					return store.RemoveUserConsent(context.Background(), "subject-1", clientId)
+				},
+			})
+	})
 	mustCase(t, "ScopedRemoveEmptyArgumentMatchesNothing", func(t *testing.T) {
 		t.Parallel()
 		store := newStore()
@@ -197,6 +256,12 @@ func RunUserConsentStoreSuite(t *testing.T, newStore func() storage.UserConsentS
 		if _, err := store.GetUserConsent(context.Background(), "subject-1", ""); err != nil {
 			t.Fatalf("consent with empty client removed by empty argument: %v", err)
 		}
+		if err := store.StoreUserConsent(context.Background(), newConsent("", "client-a")); err != nil {
+			t.Fatalf("store: %v", err)
+		}
+		count, err = store.RemoveUserConsentsBySubject(context.Background(), "")
+		expectRemovedCount(t, count, err, 0)
+		expectConsents(t, store, nil, [][2]string{{"subject-1", ""}, {"", "client-a"}})
 	})
 	mustCase(t, "RemoveMissingHandleSucceeds", func(t *testing.T) {
 		t.Parallel()
@@ -218,6 +283,8 @@ func RunUserConsentStoreSuite(t *testing.T, newStore func() storage.UserConsentS
 		runNoBackgroundGoroutinesCase(t, newStore, func(store storage.UserConsentStore) {
 			_ = store.StoreUserConsent(context.Background(), newConsent("subject-1", "client-a"))
 			_, _ = store.RemoveUserConsentsByClient(context.Background(), "client-a")
+			_ = store.StoreUserConsent(context.Background(), newConsent("subject-1", "client-a"))
+			_, _ = store.RemoveUserConsentsBySubject(context.Background(), "subject-1")
 		})
 	})
 	cfg.mayCase(t, "ScopesAndTimesRoundTrip", func(t *testing.T) {
@@ -266,6 +333,33 @@ func RunUserConsentStoreSuite(t *testing.T, newStore func() storage.UserConsentS
 		}
 	})
 	cfg.maybeAssertConformsTo(t, "ConformsToCredential", newStore())
+}
+
+// storeSubjectConsents stores consents of subject-1 for two clients and one of
+// subject-2 for the first of them.
+func storeSubjectConsents(t *testing.T, store storage.UserConsentStore) {
+	t.Helper()
+	for _, pair := range [][2]string{{"subject-1", "client-a"}, {"subject-1", "client-b"}, {"subject-2", "client-a"}} {
+		if err := store.StoreUserConsent(context.Background(), newConsent(pair[0], pair[1])); err != nil {
+			t.Fatalf("store %v: %v", pair, err)
+		}
+	}
+}
+
+// expectConsents checks that the consents of the removed subject and client
+// pairs miss and that those of the kept pairs are still readable.
+func expectConsents(t *testing.T, store storage.UserConsentStore, removed, kept [][2]string) {
+	t.Helper()
+	for _, pair := range removed {
+		if _, err := store.GetUserConsent(context.Background(), pair[0], pair[1]); !errors.Is(err, storage.ErrNotFound) {
+			t.Fatalf("Get(%v) after the removal = %v, want ErrNotFound", pair, err)
+		}
+	}
+	for _, pair := range kept {
+		if _, err := store.GetUserConsent(context.Background(), pair[0], pair[1]); err != nil {
+			t.Fatalf("consent %v outside the scope removed: %v", pair, err)
+		}
+	}
 }
 
 func newConsent(subjectId, clientId string) *models.Consent {

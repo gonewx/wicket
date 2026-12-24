@@ -517,6 +517,82 @@ func RunRefreshTokenStoreSuite(t *testing.T, newStore func() storage.RefreshToke
 		count, err = store.RemoveOnlineRefreshTokensBySession(context.Background(), "session-1")
 		expectRemovedCount(t, count, err, 0)
 	})
+	// The subject of a refresh token is RefreshToken.SubjectId(). A removal by
+	// subject takes the tokens of every client and session, including tokens
+	// that have expired, are marked consumed or were updated since they were
+	// stored. A rotation that runs while the subject's tokens are removed
+	// updates the rotated token last; that update must fail with ErrNotFound
+	// and must not create the token again.
+	mustCase(t, "RemoveBySubjectIsolated", func(t *testing.T) {
+		t.Parallel()
+		store := newStore()
+		storeSubjectRefreshTokens(t, store)
+		count, err := store.RemoveRefreshTokensBySubject(context.Background(), "subject-1")
+		expectRemovedCount(t, count, err, 5)
+		removed := []string{"s1-a", "s1-a-expired", "s1-a-consumed", "s1-a-updated", "s1-b"}
+		expectRefreshTokens(t, store, removed, []string{"s2-a", "none-a"})
+		for _, handle := range removed {
+			for _, version := range []int{1, 2} {
+				err := store.UpdateRefreshToken(context.Background(), handle, newSubjectRefreshToken("subject-1", "client-a"), version)
+				if !errors.Is(err, storage.ErrNotFound) {
+					t.Fatalf("Update(%s, version %d) after the removal = %v, want ErrNotFound", handle, version, err)
+				}
+			}
+		}
+		expectRefreshTokens(t, store, removed, []string{"s2-a", "none-a"})
+		count, err = store.RemoveRefreshTokensBySubject(context.Background(), "subject-1")
+		expectRemovedCount(t, count, err, 0)
+	})
+	mustCase(t, "RemoveBySubjectAndClientIsolated", func(t *testing.T) {
+		t.Parallel()
+		store := newStore()
+		storeSubjectRefreshTokens(t, store)
+		count, err := store.RemoveRefreshTokensBySubjectAndClient(context.Background(), "subject-1", "client-a")
+		expectRemovedCount(t, count, err, 4)
+		expectRefreshTokens(t, store,
+			[]string{"s1-a", "s1-a-expired", "s1-a-consumed", "s1-a-updated"},
+			[]string{"s1-b", "s2-a", "none-a"})
+		count, err = store.RemoveRefreshTokensBySubjectAndClient(context.Background(), "subject-1", "client-a")
+		expectRemovedCount(t, count, err, 0)
+	})
+	mustCase(t, "SubjectMatchIsExact", func(t *testing.T) {
+		t.Parallel()
+		expectMatchIsExact(t, newStore, similarSubjects,
+			func(store storage.RefreshTokenStore, handle, subjectId string) error {
+				return store.StoreRefreshToken(context.Background(), handle, newSubjectRefreshToken(subjectId, "client-a"))
+			},
+			func(store storage.RefreshTokenStore, handle, _ string) error {
+				_, err := store.GetRefreshToken(context.Background(), handle)
+				return err
+			},
+			map[string]func(storage.RefreshTokenStore, string) error{
+				"RemoveRefreshTokensBySubject": func(store storage.RefreshTokenStore, subjectId string) error {
+					_, err := store.RemoveRefreshTokensBySubject(context.Background(), subjectId)
+					return err
+				},
+				"RemoveRefreshTokensBySubjectAndClient": func(store storage.RefreshTokenStore, subjectId string) error {
+					_, err := store.RemoveRefreshTokensBySubjectAndClient(context.Background(), subjectId, "client-a")
+					return err
+				},
+			})
+	})
+	mustCase(t, "ClientMatchIsExact", func(t *testing.T) {
+		t.Parallel()
+		expectMatchIsExact(t, newStore, similarClients,
+			func(store storage.RefreshTokenStore, handle, clientId string) error {
+				return store.StoreRefreshToken(context.Background(), handle, newSubjectRefreshToken("subject-1", clientId))
+			},
+			func(store storage.RefreshTokenStore, handle, _ string) error {
+				_, err := store.GetRefreshToken(context.Background(), handle)
+				return err
+			},
+			map[string]func(storage.RefreshTokenStore, string) error{
+				"RemoveRefreshTokensBySubjectAndClient": func(store storage.RefreshTokenStore, clientId string) error {
+					_, err := store.RemoveRefreshTokensBySubjectAndClient(context.Background(), "subject-1", clientId)
+					return err
+				},
+			})
+	})
 	mustCase(t, "ScopedRemoveEmptyArgumentMatchesNothing", func(t *testing.T) {
 		t.Parallel()
 		store := newStore()
@@ -534,6 +610,21 @@ func RunRefreshTokenStoreSuite(t *testing.T, newStore func() storage.RefreshToke
 		if _, err := store.GetRefreshToken(context.Background(), "blank"); err != nil {
 			t.Fatalf("token with empty fields removed by empty argument: %v", err)
 		}
+		for handle, token := range map[string]*models.RefreshToken{
+			"no-subject": newSubjectRefreshToken("", "client-a"),
+			"no-client":  newSubjectRefreshToken("subject-1", ""),
+		} {
+			if err := store.StoreRefreshToken(context.Background(), handle, token); err != nil {
+				t.Fatalf("store %s: %v", handle, err)
+			}
+		}
+		count, err = store.RemoveRefreshTokensBySubject(context.Background(), "")
+		expectRemovedCount(t, count, err, 0)
+		for _, pair := range emptySubjectClientPairs {
+			count, err = store.RemoveRefreshTokensBySubjectAndClient(context.Background(), pair[0], pair[1])
+			expectRemovedCount(t, count, err, 0)
+		}
+		expectRefreshTokens(t, store, nil, []string{"blank", "no-subject", "no-client"})
 	})
 	// Concurrent duplicate revocations race to remove the same handle; the
 	// loser must see success, not a failure the endpoint would surface.
@@ -563,6 +654,10 @@ func RunRefreshTokenStoreSuite(t *testing.T, newStore func() storage.RefreshToke
 			_, _ = store.RemoveRefreshTokensByClient(context.Background(), "client-a")
 			_ = store.StoreRefreshToken(context.Background(), "handle-3", token)
 			_, _ = store.RemoveOnlineRefreshTokensBySession(context.Background(), "session-1")
+			_ = store.StoreRefreshToken(context.Background(), "handle-4", newSubjectRefreshToken("subject-1", "client-a"))
+			_, _ = store.RemoveRefreshTokensBySubject(context.Background(), "subject-1")
+			_ = store.StoreRefreshToken(context.Background(), "handle-5", newSubjectRefreshToken("subject-1", "client-a"))
+			_, _ = store.RemoveRefreshTokensBySubjectAndClient(context.Background(), "subject-1", "client-a")
 		})
 	})
 	cfg.maybeAssertConformsTo(t, "ConformsToCredential", newStore())
@@ -585,6 +680,67 @@ func assertRefreshAccessToken(t *testing.T, when string, got *models.RefreshToke
 	if token.IncludeJwtId != includeJwtId {
 		t.Fatalf("AccessTokens[%q].IncludeJwtId %s = %v, want %v", resource, when, token.IncludeJwtId, includeJwtId)
 	}
+}
+
+// storeSubjectRefreshTokens stores tokens of subject-1 for two clients, among
+// them an expired one, one marked consumed and one updated since it was
+// stored, a token of subject-2 for the same client and session, and a token
+// without a subject.
+func storeSubjectRefreshTokens(t *testing.T, store storage.RefreshTokenStore) {
+	t.Helper()
+	inSession := newSubjectRefreshToken("subject-1", "client-a")
+	inSession.SessionId = "session-1"
+	expired := newSubjectRefreshToken("subject-1", "client-a")
+	expired.CreationTime = fixedExpired
+	expired.Lifetime = 60
+	otherSubject := newSubjectRefreshToken("subject-2", "client-a")
+	otherSubject.SessionId = "session-1"
+	for handle, token := range map[string]*models.RefreshToken{
+		"s1-a":          inSession,
+		"s1-a-expired":  expired,
+		"s1-a-consumed": newSubjectRefreshToken("subject-1", "client-a"),
+		"s1-a-updated":  newSubjectRefreshToken("subject-1", "client-a"),
+		"s1-b":          newSubjectRefreshToken("subject-1", "client-b"),
+		"s2-a":          otherSubject,
+		"none-a":        newSubjectRefreshToken("", "client-a"),
+	} {
+		if err := store.StoreRefreshToken(context.Background(), handle, token); err != nil {
+			t.Fatalf("store %s: %v", handle, err)
+		}
+	}
+	consumedAt := fixedNow.Add(90 * time.Second)
+	consumed := newSubjectRefreshToken("subject-1", "client-a")
+	consumed.ConsumedTime = &consumedAt
+	consumed.RotatedTo = "s1-a-updated"
+	updated := newSubjectRefreshToken("subject-1", "client-a")
+	updated.Lifetime = 7200
+	for handle, token := range map[string]*models.RefreshToken{"s1-a-consumed": consumed, "s1-a-updated": updated} {
+		if err := store.UpdateRefreshToken(context.Background(), handle, token, 1); err != nil {
+			t.Fatalf("update %s: %v", handle, err)
+		}
+	}
+}
+
+// expectRefreshTokens checks that the removed handles miss and that the kept
+// ones are still readable.
+func expectRefreshTokens(t *testing.T, store storage.RefreshTokenStore, removed, kept []string) {
+	t.Helper()
+	for _, handle := range removed {
+		if _, err := store.GetRefreshToken(context.Background(), handle); !errors.Is(err, storage.ErrNotFound) {
+			t.Fatalf("Get(%s) after the removal = %v, want ErrNotFound", handle, err)
+		}
+	}
+	for _, handle := range kept {
+		if _, err := store.GetRefreshToken(context.Background(), handle); err != nil {
+			t.Fatalf("token %s outside the scope removed: %v", handle, err)
+		}
+	}
+}
+
+func newSubjectRefreshToken(subjectId, clientId string) *models.RefreshToken {
+	token := newRefreshToken(clientId)
+	token.Subject = subjectPrincipal(subjectId)
+	return token
 }
 
 func newRefreshToken(clientId string) *models.RefreshToken {

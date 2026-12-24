@@ -15,10 +15,8 @@ import (
 	"github.com/gonewx/wicket/accessor"
 	"github.com/gonewx/wicket/claims"
 	config_options "github.com/gonewx/wicket/config/options"
-	"github.com/gonewx/wicket/internal/storeerr"
 	"github.com/gonewx/wicket/internal/tokenclaims"
 	"github.com/gonewx/wicket/models/contexts"
-	"github.com/gonewx/wicket/storage"
 	storage_models "github.com/gonewx/wicket/storage/models"
 	"github.com/gonewx/wicket/trustedproxy"
 	"github.com/gonewx/wicket/utils"
@@ -215,19 +213,6 @@ func (ClaimsService) GetAccessTokenClaims(subject *claims.ClaimsPrincipal, resou
 		return nil, nil
 	}
 	return tokenclaims.ForAccessToken(subject.Claims(), resources), nil
-}
-
-type PersistedGrantService struct {
-	store storage.PersistedGrantStore
-}
-
-func NewPersistedGrantService(store storage.PersistedGrantStore) *PersistedGrantService {
-	return &PersistedGrantService{store: store}
-}
-
-func (s *PersistedGrantService) RemoveAllGrantsAsync(ctx context.Context, subjectId, clientId, sessionId string) error {
-	err := s.store.RemoveAll(ctx, &storage.PersistedGrantFilter{SubjectId: subjectId, ClientId: clientId, SessionId: sessionId})
-	return storeerr.Wrap("remove persisted grants", err)
 }
 
 type HandleGenerationService struct{}

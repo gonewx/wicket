@@ -127,6 +127,35 @@ func (s *fakeDeviceFlowStore) RemoveDeviceCodesBySession(ctx context.Context, se
 	return count, nil
 }
 
+func (s *fakeDeviceFlowStore) RemoveDeviceCodesBySubject(ctx context.Context, subjectId string) (int, error) {
+	if subjectId == "" {
+		return 0, nil
+	}
+	return s.removeWhere(func(data *models.DeviceCode) bool { return data.SubjectId() == subjectId }), nil
+}
+
+func (s *fakeDeviceFlowStore) RemoveDeviceCodesBySubjectAndClient(ctx context.Context, subjectId, clientId string) (int, error) {
+	if subjectId == "" || clientId == "" {
+		return 0, nil
+	}
+	return s.removeWhere(func(data *models.DeviceCode) bool {
+		return data.SubjectId() == subjectId && data.ClientId == clientId
+	}), nil
+}
+
+func (s *fakeDeviceFlowStore) removeWhere(match func(*models.DeviceCode) bool) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	count := 0
+	for deviceCode, row := range s.rows {
+		if match(&row.data) {
+			delete(s.rows, deviceCode)
+			count++
+		}
+	}
+	return count
+}
+
 func (s *fakeDeviceFlowStore) RemoveExpired(ctx context.Context, cutoff time.Time) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

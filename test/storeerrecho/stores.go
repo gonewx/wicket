@@ -100,6 +100,28 @@ func (s *AuthorizationCodeStore) RemoveAuthorizationCodesBySession(a0 context.Co
 	return s.Inner.RemoveAuthorizationCodesBySession(a0, a1)
 }
 
+func (s *AuthorizationCodeStore) RemoveAuthorizationCodesBySubject(a0 context.Context, a1 string) (r0 int, err error) {
+	if s.record("RemoveAuthorizationCodesBySubject", s.Fail) {
+		err = echo("AuthorizationCodeStore.RemoveAuthorizationCodesBySubject", a1)
+		return
+	}
+	if s.Inner == nil {
+		return
+	}
+	return s.Inner.RemoveAuthorizationCodesBySubject(a0, a1)
+}
+
+func (s *AuthorizationCodeStore) RemoveAuthorizationCodesBySubjectAndClient(a0 context.Context, a1 string, a2 string) (r0 int, err error) {
+	if s.record("RemoveAuthorizationCodesBySubjectAndClient", s.Fail) {
+		err = echo("AuthorizationCodeStore.RemoveAuthorizationCodesBySubjectAndClient", a1, a2)
+		return
+	}
+	if s.Inner == nil {
+		return
+	}
+	return s.Inner.RemoveAuthorizationCodesBySubjectAndClient(a0, a1, a2)
+}
+
 func (s *AuthorizationCodeStore) RemoveExpired(a0 context.Context, a1 time.Time) (r0 int, err error) {
 	if s.record("RemoveExpired", s.Fail) {
 		err = echo("AuthorizationCodeStore.RemoveExpired", a1)
@@ -438,6 +460,28 @@ func (s *DeviceFlowStore) RemoveDeviceCodesBySession(a0 context.Context, a1 stri
 	return s.Inner.RemoveDeviceCodesBySession(a0, a1)
 }
 
+func (s *DeviceFlowStore) RemoveDeviceCodesBySubject(a0 context.Context, a1 string) (r0 int, err error) {
+	if s.record("RemoveDeviceCodesBySubject", s.Fail) {
+		err = echo("DeviceFlowStore.RemoveDeviceCodesBySubject", a1)
+		return
+	}
+	if s.Inner == nil {
+		return
+	}
+	return s.Inner.RemoveDeviceCodesBySubject(a0, a1)
+}
+
+func (s *DeviceFlowStore) RemoveDeviceCodesBySubjectAndClient(a0 context.Context, a1 string, a2 string) (r0 int, err error) {
+	if s.record("RemoveDeviceCodesBySubjectAndClient", s.Fail) {
+		err = echo("DeviceFlowStore.RemoveDeviceCodesBySubjectAndClient", a1, a2)
+		return
+	}
+	if s.Inner == nil {
+		return
+	}
+	return s.Inner.RemoveDeviceCodesBySubjectAndClient(a0, a1, a2)
+}
+
 func (s *DeviceFlowStore) RemoveExpired(a0 context.Context, a1 time.Time) (r0 int, err error) {
 	if s.record("RemoveExpired", s.Fail) {
 		err = echo("DeviceFlowStore.RemoveExpired", a1)
@@ -716,6 +760,17 @@ func (s *ReferenceTokenStore) RemoveReferenceTokensBySession(a0 context.Context,
 	return s.Inner.RemoveReferenceTokensBySession(a0, a1)
 }
 
+func (s *ReferenceTokenStore) RemoveReferenceTokensBySubject(a0 context.Context, a1 string) (r0 int, err error) {
+	if s.record("RemoveReferenceTokensBySubject", s.Fail) {
+		err = echo("ReferenceTokenStore.RemoveReferenceTokensBySubject", a1)
+		return
+	}
+	if s.Inner == nil {
+		return
+	}
+	return s.Inner.RemoveReferenceTokensBySubject(a0, a1)
+}
+
 func (s *ReferenceTokenStore) StoreReferenceToken(a0 context.Context, a1 string, a2 *storage_models.Token) (err error) {
 	if s.record("StoreReferenceToken", s.Fail) {
 		err = echo("ReferenceTokenStore.StoreReferenceToken", a1, a2)
@@ -800,6 +855,28 @@ func (s *RefreshTokenStore) RemoveRefreshTokensBySession(a0 context.Context, a1 
 		return
 	}
 	return s.Inner.RemoveRefreshTokensBySession(a0, a1)
+}
+
+func (s *RefreshTokenStore) RemoveRefreshTokensBySubject(a0 context.Context, a1 string) (r0 int, err error) {
+	if s.record("RemoveRefreshTokensBySubject", s.Fail) {
+		err = echo("RefreshTokenStore.RemoveRefreshTokensBySubject", a1)
+		return
+	}
+	if s.Inner == nil {
+		return
+	}
+	return s.Inner.RemoveRefreshTokensBySubject(a0, a1)
+}
+
+func (s *RefreshTokenStore) RemoveRefreshTokensBySubjectAndClient(a0 context.Context, a1 string, a2 string) (r0 int, err error) {
+	if s.record("RemoveRefreshTokensBySubjectAndClient", s.Fail) {
+		err = echo("RefreshTokenStore.RemoveRefreshTokensBySubjectAndClient", a1, a2)
+		return
+	}
+	if s.Inner == nil {
+		return
+	}
+	return s.Inner.RemoveRefreshTokensBySubjectAndClient(a0, a1, a2)
 }
 
 func (s *RefreshTokenStore) StoreRefreshToken(a0 context.Context, a1 string, a2 *storage_models.RefreshToken) (err error) {
@@ -970,6 +1047,17 @@ func (s *UserConsentStore) RemoveUserConsentsByClient(a0 context.Context, a1 str
 		return
 	}
 	return s.Inner.RemoveUserConsentsByClient(a0, a1)
+}
+
+func (s *UserConsentStore) RemoveUserConsentsBySubject(a0 context.Context, a1 string) (r0 int, err error) {
+	if s.record("RemoveUserConsentsBySubject", s.Fail) {
+		err = echo("UserConsentStore.RemoveUserConsentsBySubject", a1)
+		return
+	}
+	if s.Inner == nil {
+		return
+	}
+	return s.Inner.RemoveUserConsentsBySubject(a0, a1)
 }
 
 func (s *UserConsentStore) StoreUserConsent(a0 context.Context, a1 *storage_models.Consent) (err error) {

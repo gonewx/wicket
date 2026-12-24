@@ -946,6 +946,10 @@ func (s *recordingReferenceTokens) RemoveReferenceTokensBySession(context.Contex
 	return 0, errors.New("unexpected call")
 }
 
+func (s *recordingReferenceTokens) RemoveReferenceTokensBySubject(context.Context, string) (int, error) {
+	return 0, errors.New("unexpected call")
+}
+
 func (s *recordingReferenceTokens) RemoveExpired(context.Context, time.Time) (int, error) {
 	return 0, errors.New("unexpected call")
 }

@@ -111,6 +111,14 @@ func (s *resourceRefreshTokenStore) RemoveOnlineRefreshTokensBySession(ctx conte
 	return 0, nil
 }
 
+func (s *resourceRefreshTokenStore) RemoveRefreshTokensBySubject(ctx context.Context, subjectId string) (int, error) {
+	return 0, nil
+}
+
+func (s *resourceRefreshTokenStore) RemoveRefreshTokensBySubjectAndClient(ctx context.Context, subjectId, clientId string) (int, error) {
+	return 0, nil
+}
+
 func (s *resourceRefreshTokenStore) RemoveExpired(ctx context.Context, cutoff time.Time) (int, error) {
 	return 0, nil
 }

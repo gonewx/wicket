@@ -1,6 +1,6 @@
 # 存储持久化接入指南
 
-> 状态：**目标形态已落地**。本文对应 wicket `v0.17.0`，契约套件 `storagetest` / `sessiontest` / `keymgmttest` 为 `6.0.0`（`v0.15.0` 起；`replaytest` 单独计版本，为 `1.0.0`；`v0.13.0` 至 `v0.14.0` 为 `5.0.0`，`v0.10.0` 至 `v0.12.0` 为 `4.0.0`，`v0.8.0` 至 `v0.9.1` 为 `3.0.0`）；从 `5.0.0` 升级见「升级到契约套件 6.0.0（v0.15.0）」，从 `4.0.0` 升级见「升级到契约套件 5.0.0（v0.13.0）」，从 `3.0.0` 升级见「升级到契约套件 4.0.0（v0.10.0）」，从 `2.0.0` 升级见「升级到契约套件 3.0.0（v0.8.0）」，更早的 `1.1.0` 升级见「升级到契约套件 2.0.0（v0.5.0）」；从 `v0.13.0` 升级到 `v0.14.0` 契约套件不变、适配器无须改动，宿主侧变化（过期会话记录只由 `DeleteExpired` 回收、开启撤销开关时 `cutoff` 对齐保留期）见「驱动清理」与 `CHANGELOG.md` 的 `[0.14.0]`；从 `v0.15.0` 升级到 `v0.16.0`、`v0.17.0` 契约套件与存储端口均不变，宿主侧变化见 `CHANGELOG.md` 的 `[0.16.0]` 与 `[0.17.0]`。使用 Go 1.27 工具链时适配器仓即可直接 `require github.com/gonewx/wicket`。
+> 状态：**目标形态已落地**。本文对应 wicket `v0.17.0` 之后尚未发布的下一版本，契约套件 `storagetest` / `sessiontest` / `keymgmttest` 为 `7.0.0`（`v0.15.0` 至 `v0.17.0` 为 `6.0.0`；`replaytest` 单独计版本，为 `1.0.0`；`v0.13.0` 至 `v0.14.0` 为 `5.0.0`，`v0.10.0` 至 `v0.12.0` 为 `4.0.0`，`v0.8.0` 至 `v0.9.1` 为 `3.0.0`）；从 `6.0.0` 升级见「升级到契约套件 7.0.0」，从 `5.0.0` 升级见「升级到契约套件 6.0.0（v0.15.0）」，从 `4.0.0` 升级见「升级到契约套件 5.0.0（v0.13.0）」，从 `3.0.0` 升级见「升级到契约套件 4.0.0（v0.10.0）」，从 `2.0.0` 升级见「升级到契约套件 3.0.0（v0.8.0）」，更早的 `1.1.0` 升级见「升级到契约套件 2.0.0（v0.5.0）」；从 `v0.13.0` 升级到 `v0.14.0` 契约套件不变、适配器无须改动，宿主侧变化（过期会话记录只由 `DeleteExpired` 回收、开启撤销开关时 `cutoff` 对齐保留期）见「驱动清理」与 `CHANGELOG.md` 的 `[0.14.0]`；从 `v0.15.0` 升级到 `v0.16.0`、`v0.17.0` 契约套件与存储端口均不变，宿主侧变化见 `CHANGELOG.md` 的 `[0.16.0]` 与 `[0.17.0]`。使用 Go 1.27 工具链时适配器仓即可直接 `require github.com/gonewx/wicket`。
 > 权威约束见 ARCHITECTURE-SPINE（AD-2 至 AD-22；该文档位于开发工作区 `_bmad-output/` 下，不随发布产物分发，适配器作者如需查阅请自开发仓库获取）。
 
 ## 概述
@@ -332,7 +332,7 @@ defer root.Close()
 
 `github.com/gonewx/wicket-pg` 是官方 PostgreSQL 适配器：十一个 store（基础的九个，加上 PAR 与动态 client 注册各一个）已全部实现并随发布版本分发，宿主无需阅读适配器源码即可按本节装配。
 
-> **版本注意：** wicket-pg 各版本与 wicket、契约套件的对应：`v0.5.0` 要求 wicket v0.15.0，每个 store 的 `ConformsTo()` 返回 `6.0.0`；`v0.4.0` 要求 wicket v0.10.0（套件 `4.0.0`，用于 wicket v0.10.0 至 v0.12.0）；`v0.2.x`、`v0.3.0` 要求 wicket v0.8.0（套件 `3.0.0`）；`v0.1.x` 只能与 wicket v0.1.x 组合，仍在 wicket v0.1.x 的宿主停留在 wicket-pg `v0.1.3`。契约套件为 `5.0.0` 的 wicket v0.13.0、v0.14.0 没有对应的适配器版本，从 v0.12.0 及以前升级的宿主直接升到 wicket v0.15.0 + wicket-pg v0.5.0。新安装用 `v0.5.0`。**从 wicket-pg v0.4.x 升级不能滚动发布**：须先停掉所有 v0.4.x 写入方，再以 `migrations.Up` 应用迁移 `000007`，之后才启动 v0.5.0（v0.4.x 只在 payload 中读写会话时间，v0.5.0 以新增的列为准，混跑会丢续期，设备流与 CIBA 的版本守卫也会被削弱），详见适配器仓 README「Upgrading from v0.4.x」。从 wicket-pg v0.1.x 升级须先停旧写入方并执行迁移 `000004`；wicket v0.1.x 签发的 refresh token 记录 `CreationTime` 为零值（见上文「既有 refresh token 记录的迁移」），回填前不要对其调用 `RefreshTokenStore.RemoveExpired`。步骤与回填配方见适配器仓 `docs/deployment-guide.md` 第六节。
+> **版本注意：** wicket-pg 各版本与 wicket、契约套件的对应：`v0.5.0` 要求 wicket v0.15.0，每个 store 的 `ConformsTo()` 返回 `6.0.0`；`v0.4.0` 要求 wicket v0.10.0（套件 `4.0.0`，用于 wicket v0.10.0 至 v0.12.0）；`v0.2.x`、`v0.3.0` 要求 wicket v0.8.0（套件 `3.0.0`）；`v0.1.x` 只能与 wicket v0.1.x 组合，仍在 wicket v0.1.x 的宿主停留在 wicket-pg `v0.1.3`。契约套件为 `5.0.0` 的 wicket v0.13.0、v0.14.0 没有对应的适配器版本，从 v0.12.0 及以前升级的宿主直接升到 wicket v0.15.0 + wicket-pg v0.5.0。**`v0.5.0` 对应契约套件 `6.0.0`，不能用于契约套件为 `7.0.0` 的 wicket**（`v0.17.0` 之后的下一版本）：它没有该套件要求的新方法，编译即失败。适配器发布对应 `7.0.0` 的版本之前，使用 wicket-pg 的宿主须留在 wicket `v0.17.0` 及以前（见「升级到契约套件 7.0.0」）。在 wicket v0.15.0 至 v0.17.0 上新安装用 `v0.5.0`。**从 wicket-pg v0.4.x 升级不能滚动发布**：须先停掉所有 v0.4.x 写入方，再以 `migrations.Up` 应用迁移 `000007`，之后才启动 v0.5.0（v0.4.x 只在 payload 中读写会话时间，v0.5.0 以新增的列为准，混跑会丢续期，设备流与 CIBA 的版本守卫也会被削弱），详见适配器仓 README「Upgrading from v0.4.x」。从 wicket-pg v0.1.x 升级须先停旧写入方并执行迁移 `000004`；wicket v0.1.x 签发的 refresh token 记录 `CreationTime` 为零值（见上文「既有 refresh token 记录的迁移」），回填前不要对其调用 `RefreshTokenStore.RemoveExpired`。步骤与回填配方见适配器仓 `docs/deployment-guide.md` 第六节。
 
 ### 安装
 
@@ -433,17 +433,17 @@ PAR 存储的契约套件入口为 `storagetest.RunPushedAuthorizationRequestSto
 
 **一次性兑换靠原子取出。** 授权码兑换走 `AuthorizationCodeStore.TakeAuthorizationCode`：命中即删除并返回独立副本，未命中返回 `ErrNotFound`；同一句柄的并发取出恰一个成功，其余均得 `ErrNotFound`。适配器须在单条原子操作内完成"查找 + 删除"（如 `DELETE ... RETURNING`、Redis `GETDEL`），不得拆成先读后删两步。介质没有这类原语时（如 MySQL、Redis < 6.2），在事务内先 `SELECT ... FOR UPDATE` 再 `DELETE`，以影响行数 == 1 判定命中（Redis 则用 Lua 脚本完成查找加删除）；READ COMMITTED 下普通的先读后删不是原子的。取出不判过期，过期码照样取出（核心随后判过期并拒绝，码已作废）。token 端点先取出再做 client 绑定、过期、redirect_uri、PKCE 等全部授权码校验，所以校验失败的码也已作废。
 
-**删除不存在的句柄返回 nil。** 全部单句柄删除（`RemoveAuthorizationCode`、`RemoveRefreshToken`、`RemoveReferenceToken`、`RemoveUserConsent`、`PersistedGrantStore.Remove`、`DeviceFlowStore.RemoveByDeviceCode`、`RemoveBackchannelAuthenticationRequest`）对不存在或已删除的句柄必须返回 nil；`RemoveReferenceTokens(subjectId, clientId)` 零匹配同样返回 nil。并发重复撤销时，后到的请求会删一个已不存在的句柄，若适配器报错，撤销端点会以服务器错误应答。
+**删除不存在的句柄返回 nil。** 全部单句柄删除（`RemoveAuthorizationCode`、`RemoveRefreshToken`、`RemoveReferenceToken`、`RemoveUserConsent`、`PersistedGrantStore.Remove`、`DeviceFlowStore.RemoveByDeviceCode`、`RemoveBackchannelAuthenticationRequest`）对不存在或已删除的句柄必须返回 nil；`RemoveReferenceTokens(subjectId, clientId)` 零匹配同样返回 nil；它按 `Token.GrantSubjectId()`（第一个 `sub` 声明）匹配用户，`subjectId` 为空时匹配该 client 下没有用户的令牌，这与下文各批量删除方法对空参数的处理不同。并发重复撤销时，后到的请求会删一个已不存在的句柄，若适配器报错，撤销端点会以服务器错误应答。
 
-**按 client、按会话批量删除。** 以下方法返回删除条数：
+**按 client、按会话、按用户批量删除。** 以下方法返回删除条数，只有两个例外：`RemoveUserConsent` 与 `RemoveReferenceTokens` 是已有方法，只返回错误。
 
-| 端口 | 按 `client_id` | 按会话标识 |
-|------|---------------|-----------|
-| `AuthorizationCodeStore` | `RemoveAuthorizationCodesByClient` | `RemoveAuthorizationCodesBySession`（`SessionId` 字段） |
-| `RefreshTokenStore` | `RemoveRefreshTokensByClient` | `RemoveRefreshTokensBySession`（`SessionId` 字段）；`RemoveOnlineRefreshTokensBySession`（`SessionId` 字段，且 `AuthorizedScopes` 不含精确元素 `offline_access`） |
-| `ReferenceTokenStore` | `RemoveReferenceTokensByClient` | `RemoveReferenceTokensBySession`（`Token.SessionId()`，即 `sid` claim） |
-| `UserConsentStore` | `RemoveUserConsentsByClient` | — |
-| `DeviceFlowStore` | — | `RemoveDeviceCodesBySession`（`DeviceCode.SessionId` 字段，批准时经 `UpdateByUserCode` 写入；按授权记录计数，设备码与用户码一并删除） |
+| 端口 | 按 `client_id` | 按会话标识 | 按用户 | 按用户加 client | 用户标识 |
+|------|---------------|-----------|--------|----------------|---------|
+| `AuthorizationCodeStore` | `RemoveAuthorizationCodesByClient` | `RemoveAuthorizationCodesBySession`（`SessionId` 字段） | `RemoveAuthorizationCodesBySubject` | `RemoveAuthorizationCodesBySubjectAndClient` | `AuthorizationCode.SubjectId()` |
+| `RefreshTokenStore` | `RemoveRefreshTokensByClient` | `RemoveRefreshTokensBySession`（`SessionId` 字段）；`RemoveOnlineRefreshTokensBySession`（`SessionId` 字段，且 `AuthorizedScopes` 不含精确元素 `offline_access`） | `RemoveRefreshTokensBySubject` | `RemoveRefreshTokensBySubjectAndClient` | `RefreshToken.SubjectId()` |
+| `ReferenceTokenStore` | `RemoveReferenceTokensByClient` | `RemoveReferenceTokensBySession`（`Token.SessionId()`，即 `sid` claim） | `RemoveReferenceTokensBySubject` | `RemoveReferenceTokens` | `Token.GrantSubjectId()`，不是 `Token.SubjectId()` |
+| `UserConsentStore` | `RemoveUserConsentsByClient` | — | `RemoveUserConsentsBySubject` | `RemoveUserConsent` | `Consent.SubjectId` |
+| `DeviceFlowStore` | — | `RemoveDeviceCodesBySession`（`DeviceCode.SessionId` 字段，批准时经 `UpdateByUserCode` 写入；按授权记录计数，设备码与用户码一并删除） | `RemoveDeviceCodesBySubject` | `RemoveDeviceCodesBySubjectAndClient` | `DeviceCode.SubjectId()`，通常在批准时经 `UpdateByUserCode` 写入 |
 
 经 RFC 7592 删除 client 时，核心在删除注册记录之后依次调用四个按 client 删除与 `PersistedGrantStore.RemoveAll`（只设 `ClientId` 的过滤器，适配器须按此过滤形态删除）；任一失败都不回滚注册删除，删除请求回 500，宿主以同一组 store 构造 `services/impl.NewClientGrantRevoker(...)` 再调 `Revoke(ctx, clientId)` 重试，已完成的删除重复执行无害。
 
@@ -451,7 +451,45 @@ PAR 存储的契约套件入口为 `storagetest.RunPushedAuthorizationRequestSto
 
 声明了登出时撤销在线 refresh token（`ServerConfig.SetRevokeOnlineRefreshTokensOnLogout`，或开启高安全档位，见 [API 契约 · 登出时撤销在线 refresh token](./api-contracts.md#登出时撤销在线-refresh-token)）时，核心在浏览器加载 end-session 回调时调用 `RefreshTokenStore.RemoveOnlineRefreshTokensBySession`。它只删 `AuthorizedScopes` 不含精确元素 `offline_access` 的记录：含 `offline_access` 的保留，`offline_access_extended` 这类只含该文本的 scope 不算离线，须按数组元素精确比较，不得做子串匹配（如 SQL 的 `LIKE '%offline_access%'`）。
 
-删零条返回 `(0, nil)`，不算错误；参数为空串时不匹配任何记录、返回 `(0, nil)`，不得清掉"字段为空"的记录。不支持事务的介质可以部分完成，但必须返回错误。适配器须把 `client_id` 与会话标识存成可见、可索引的列，不得只藏在序列化载荷里——否则批量删除只能全表扫描并逐条反序列化。`PersistedGrantStore` 继续用 `RemoveAll` 的 `ClientId` / `SessionId` 过滤。
+删零条返回 `(0, nil)`，不算错误；参数为空串时不匹配任何记录、返回 `(0, nil)`，不得清掉"字段为空"的记录。不支持事务的介质可以部分完成，但必须返回错误。适配器须把 `client_id`、用户标识与会话标识存成可见、可索引的列，不得只藏在序列化载荷里——否则批量删除只能全表扫描并逐条反序列化。`PersistedGrantStore` 继续用 `RemoveAll` 的 `SubjectId` / `ClientId` / `SessionId` 过滤，同时设置的条件须全部满足。
+
+**按用户删除的匹配规则。** 用户标识与 `client_id` 都逐字节精确比较，不得忽略大小写或尾随空格、按前缀或通配符匹配；没有用户的记录（client credentials 的 reference token、未批准的设备码）永不匹配。是否过期、是否已标记消费、是否带会话标识都不影响匹配。返回 nil 错误表示调用开始前已写入的匹配记录全部删除，此后对它们的取出或更新得 `ErrNotFound`，不得重建记录；取出与删除并发时，一条记录只由其中一方得到。
+
+**按用户删除 refresh token 应与续期可串行化（SHOULD）。** `RemoveRefreshTokensBySubject` 与 `RemoveRefreshTokensBySubjectAndClient` 应与同一用户的 `StoreRefreshToken`、`UpdateRefreshToken`、`RemoveRefreshToken` 可串行化，即效果等同于逐个执行。轮换先写入后继、再更新旧记录；只看得到语句开始时数据的删除，可能漏掉执行期间写入的后继。核心会重复删除，直到连续两轮为 0（最多 8 轮），但这只缩小窗口。契约套件无法对任意介质验证这一条，不满足的适配器须在自己的文档写明后果，见「升级到契约套件 7.0.0」第 6 项。
+
+撤销一个用户的授权时（`services.PersistedGrantService.RemoveAllGrantsAsync`，见 [API 契约 · 按用户撤销授权](./api-contracts.md#按用户撤销授权)），核心依次调用上表按用户或按用户加 client 的方法与 `PersistedGrantStore.RemoveAll`。
+
+## 升级到契约套件 7.0.0
+
+本版本做端口契约的第六次统一升版：`storagetest`、`sessiontest`、`keymgmttest` 三套 lockstep 由 `6.0.0` 升至 `7.0.0`。判定依据是五个存储端口共新增 8 个方法（改了既有接口），`RemoveReferenceTokens` 的匹配规则也有变化，属大版本；`sessiontest` 与 `keymgmttest` 没有用例变化，只因 lockstep 同步，宿主仍只比一个数。只实现旧端口的适配器与本版本编译即失败。wicket 本身不检查 `ConformsTo()`；按相等比较 `ConformsTo()` 与 `SuiteVersion` 的宿主，会在自己的装配校验中拒绝仍返回 `6.0.0` 的适配器。
+
+**旧记录的用户列必须回填。** 用户列为空的旧行不会被按用户删除命中，而删除仍返回 nil：撤销会漏掉它们，不会有任何报错。见第 4 项。
+
+适配器逐项清单：
+
+1. **实现 8 个新方法。** `RemoveAuthorizationCodesBySubject`、`RemoveAuthorizationCodesBySubjectAndClient`、`RemoveDeviceCodesBySubject`、`RemoveDeviceCodesBySubjectAndClient`、`RemoveRefreshTokensBySubject`、`RemoveRefreshTokensBySubjectAndClient`、`RemoveReferenceTokensBySubject`、`RemoveUserConsentsBySubject`。语义见「按 client、按会话、按用户批量删除」。任一参数为空时须在访问介质之前返回 `(0, nil)`。PostgreSQL 形态的示意：
+
+   ```sql
+   DELETE FROM refresh_tokens WHERE subject_id = $1;
+   DELETE FROM refresh_tokens WHERE subject_id = $1 AND client_id = $2;
+   ```
+
+   MUST 用例 `RemoveBySubjectIsolated`、`RemoveBySubjectAndClientIsolated`、`SubjectMatchIsExact`、`ClientMatchIsExact` 检查以上语义，后两个用只差大小写、尾随空格、前缀或通配符的用户标识与 `client_id`；`ScopedRemoveEmptyArgumentMatchesNothing` 与 `NoBackgroundGoroutinesScopedRemoval` 也调用新方法。授权码与设备流另有 MAY 用例 `TakeAndRemoveBySubjectExclusive`：取出与按用户删除并发时，一条记录只能被其中一方得到（取出成功数加删除条数为 1）。它只能查出运行时撞上的竞争，原子性仍由适配器自己负责，不得先查后删并按查到的条数计数。
+2. **用户标识列。** 授权码、设备码、refresh token 用模型的 `SubjectId()` 填充；reference token 用 `Token.GrantSubjectId()`，不要用 `Token.SubjectId()`——后者在令牌带多个 `sub` 声明时返回空串。已有的 `RemoveReferenceTokens` 改查同一列（单个 `sub` 或没有 `sub` 的令牌行为不变），MUST 用例 `RemoveBySubjectUsesFirstSubject` 对两个方法都做检查。设备码须在 `UpdateByUserCode` 时更新该列。同意表本来就以用户加 client 为键。
+3. **索引与比较规则。** 建 `(subject_id, client_id)` 复合索引，两种范围都能用。两列都必须逐字节比较：只差大小写或尾随空格的值是不同的值。只选用区分大小写的规则不一定够，它可能仍忽略尾随空格或把不同的字节序列视为相等；须选用能保证逐字节比较的列类型或比较规则，并对照所用数据库的文档确认，MUST 用例 `SubjectMatchIsExact` 与 `ClientMatchIsExact` 会检查。
+4. **回填旧数据。** 上线新方法之前，从载荷回填 refresh token 与 reference token 的用户列。已有用户列但按 `Token.SubjectId()` 填写的，带多个 `sub` 的行为空值，也要回填。做不到时删除这些旧行，让用户重新登录。授权码和设备码寿命短，也可以等全部过期。
+5. **滚动升级。** 旧版本实例仍会写入空的用户列，须在旧实例全部停止之后再做最后一次回填。
+6. **按用户删除 refresh token 的隔离（SHOULD）。** 让它与同一用户的写入、更新、单条删除可串行化，例如这几个操作都在事务内先取同一个按用户的锁；只把删除放进事务通常不够。做不到时，须在适配器文档写明：宿主声明 `RefreshTokenRemovedOnRedemption` 时，与撤销同时进行的续期可能留下一个已交付的 refresh token；改用 `RefreshTokenMarkedOnRedemption` 可以避开。
+7. **`PersistedGrantStore.RemoveAll`。** 端口不变。新增 MUST 用例 `RemoveAllBySubjectAndClient`（同时设 `SubjectId` 与 `ClientId` 时，只差其中一项的记录都保留）、`SubjectMatchIsExact` 与 `ClientMatchIsExact`，漏掉一个条件、忽略大小写或忽略尾随空格的实现会被拒。这些要求写在 `RemoveAll` 的端口注释里。
+8. **`session` / `keymgmt`：无用例变化。** 对应实现无须改动。
+9. **`ConformsTo()` 改返回 `7.0.0`。** 通过 7.0.0 套件后，每个 `storage` / `session` / `keymgmt` store 类型都改返回 `7.0.0`。
+10. **`replaytest` 不变。** 重放登记适配器继续返回 `replaytest.SuiteVersion`（`1.0.0`），宿主对它单独比较。
+
+宿主侧（不涉及适配器）：
+
+- 按相等比较 `ConformsTo()` 的宿主，比较值随 `storagetest.SuiteVersion` 变为 `7.0.0`；在适配器仓发布对应版本前，须暂留在与其凭证相符的 wicket 版本。
+- 自行包装 store 的宿主（例如加指标、审计的装饰器）须补上新方法的转发；内嵌端口接口的包装无须改动即可编译，但要确认其指标或审计逻辑覆盖新方法。
+- `RemoveAllGrantsAsync` 现在真的撤销令牌，`services/impl.NewPersistedGrantService` 的参数也变了，见 [API 契约 · 按用户撤销授权](./api-contracts.md#按用户撤销授权)与 `CHANGELOG.md` 的 `[Unreleased]`。
 
 ## 升级到契约套件 6.0.0（v0.15.0）
 
@@ -480,7 +518,7 @@ PAR 存储的契约套件入口为 `storagetest.RunPushedAuthorizationRequestSto
 
 1. **`DeviceFlowStore`：版本守卫与原子取出。** `models.DeviceCode` 新增 `Version int`，适配器须持久化它；`StoreDeviceAuthorization` 写入版本 1 并回写调用方的 `data.Version`。`UpdateByUserCode(ctx, userCode, data, expectedVersion)` 只在存储的版本等于 `expectedVersion` 时替换记录，新记录版本为 `expectedVersion+1` 并回写调用方的 `data.Version`；版本不符返回 `ErrVersionConflict` 且记录不变，user code 不存在返回 `ErrNotFound` 且不新建记录（见「存储契约要点」的「并发更新需要版本号」）。新增 `TakeByDeviceCode(ctx, deviceCode)`：原子地取出 device code 下的记录并连同其 user code 一并删除，返回该记录；未命中返回 `(nil, ErrNotFound)`，同一 device code 的并发取出恰一个成功、其余均得 `ErrNotFound`，取出后经 `FindByDeviceCode` 与 `FindByUserCode` 均查不到；取出不判过期。须在单条原子操作内完成，不得拆成先读后删两步（做法同「一次性兑换靠原子取出」）。`RemoveByDeviceCode` 不变。MUST 用例 `UpdateVersionGuarded`、`ConcurrentUpdatesExactlyOnce`、`TakeExactlyOnceUnderConcurrency` 检查以上语义，既有的设备流用例改为带读到的版本调用 `UpdateByUserCode`。
 2. **`BackchannelAuthenticationRequestStore`：版本守卫。** `models.BackchannelAuthenticationRequest` 新增 `Version int`，适配器须持久化它；`StoreBackchannelAuthenticationRequest` 写入版本 1 并回写调用方的 `data.Version`。`UpdateBackchannelAuthenticationRequest(ctx, requestID, data, expectedVersion)` 与上一项同一形态：版本相等才替换、成功时版本加一并回写，不符返回 `ErrVersionConflict` 且记录不变，request id 不存在返回 `ErrNotFound` 且不新建记录。MUST 用例 `UpdateVersionGuarded`、`ConcurrentUpdatesExactlyOnce` 检查以上语义；`StateMigrationUpdatesReadBack` 改为对读到的记录副本、带读到的版本更新。
-3. **`PersistedGrantStore.RemoveAll`：只按主体删除。** 只设 `SubjectId` 的过滤器（`PersistedGrantService.RemoveAllGrantsAsync(ctx, subjectId, "", "")` 使用的形态）删除该主体的全部授权，不论其 client、会话与类型，不动其他主体的授权；未设的过滤字段不得按空值绑定参与匹配。MUST 用例 `RemoveAllBySubjectOnly` 检查该语义（按 client、按会话的过滤形态见「按 client、按会话批量删除」）。
+3. **`PersistedGrantStore.RemoveAll`：只按主体删除。** 只设 `SubjectId` 的过滤器（`PersistedGrantService.RemoveAllGrantsAsync(ctx, subjectId, "", "")` 当时使用的形态，现在仍用于第六个 store）删除该主体的全部授权，不论其 client、会话与类型，不动其他主体的授权；未设的过滤字段不得按空值绑定参与匹配。MUST 用例 `RemoveAllBySubjectOnly` 检查该语义（按 client、按会话的过滤形态见「按 client、按会话、按用户批量删除」）。
 4. **`RefreshTokenStore.UpdateRefreshToken`：句柄不存在即失败。** 对不存在或已删除的句柄返回包装 `ErrNotFound` 的错误，且不新建记录，不得实现成 upsert。MUST 用例 `UpdateMissingHandleNotFound` 检查该语义；`AccessTokenAndProofBindingRoundTrip` 另查 refresh token 内嵌的每个 access token 模型的 `IncludeJwtId` 经存储与更新后不变。
 5. **client 存储与 client 注册存储：新字段往返。** `models.Client` 新增 `BackchannelAuthenticationRequestSigningAlgorithm`，读回的 client 须保留它（丢失时该 client 的签名 CIBA 请求一律被拒）。client 注册套件的夹具已设该字段，既有 client 往返 MUST 用例（如 `RegisterRoundTrip`）据此检查。按 `storage.EncodeClient` / `DecodeClient` 存取不透明字节的适配器无须改动；自行逐字段映射 client 的实现须补上该字段。
 6. **`session.Store`：读路径不判过期。** `GetSession` 照常返回过期记录，`GetSessionsBySubjectID` 照常列出过期记录，读路径不回收；过期判定在核心侧。MUST 用例 `ExpiredRecordStillReadable`、`ExpiredRecordStillListedBySubject` 检查该语义；与之矛盾的 MAY 用例 `LazyExpiryReclaimsOnRead` 已删除。`AddClientID` 不判过期：对过期记录同样（去重）追加 client id，对不存在的记录仍为空操作。过期记录只经 `DeleteExpired` 回收；`v0.14.0` 起，核心的 `Coordinator.ValidateSession` 判定过期后也不删除记录（MUST 用例 `ExpiryJudgementLivesInCoordinator` 检查过期记录在校验后仍可读，这是核心行为断言，适配器无须改动）。`v0.14.0` 起，开启撤销开关的宿主，`DeleteExpired` 的 `cutoff` 应不晚于 `now − ExpiredSessionRetention`（见「驱动清理」）。
@@ -502,7 +540,7 @@ PAR 存储的契约套件入口为 `storagetest.RunPushedAuthorizationRequestSto
 
 适配器逐项清单：
 
-1. **`RefreshTokenStore.RemoveOnlineRefreshTokensBySession`。** 删除 `SessionId` 等于参数、且 `AuthorizedScopes` 不含精确元素 `offline_access` 的全部 refresh token，返回删除条数；零匹配与空参数返回 `(0, nil)`，空参数不得删 `SessionId` 为空的记录；含 `offline_access` 的、其他会话的、无会话标识的记录不动；`offline_access_extended` 这类 scope 不算离线，须按元素精确比较；不支持事务的介质可以部分完成但须返回错误（见「按 client、按会话批量删除」）。MUST 用例 `RemoveOnlineBySessionIsolated` 检查以上语义，忽略 scope（删整个会话）或按子串匹配 `offline_access` 的实现都会被拒；`ScopedRemoveEmptyArgumentMatchesNothing` 与 `NoBackgroundGoroutinesScopedRemoval` 也调用该方法。`AuthorizedScopes` 为 nil 或空的记录不含 `offline_access`，算在线、须删除。scope 存为数组列（如 PostgreSQL `text[]`，以 `scopes IS NULL OR NOT ('offline_access' = ANY(scopes))` 判定——单写 `NOT ('offline_access' = ANY(scopes))` 对 NULL 列得 NULL，会漏删）或序列化载荷时都须保证元素级比较。
+1. **`RefreshTokenStore.RemoveOnlineRefreshTokensBySession`。** 删除 `SessionId` 等于参数、且 `AuthorizedScopes` 不含精确元素 `offline_access` 的全部 refresh token，返回删除条数；零匹配与空参数返回 `(0, nil)`，空参数不得删 `SessionId` 为空的记录；含 `offline_access` 的、其他会话的、无会话标识的记录不动；`offline_access_extended` 这类 scope 不算离线，须按元素精确比较；不支持事务的介质可以部分完成但须返回错误（见「按 client、按会话、按用户批量删除」）。MUST 用例 `RemoveOnlineBySessionIsolated` 检查以上语义，忽略 scope（删整个会话）或按子串匹配 `offline_access` 的实现都会被拒；`ScopedRemoveEmptyArgumentMatchesNothing` 与 `NoBackgroundGoroutinesScopedRemoval` 也调用该方法。`AuthorizedScopes` 为 nil 或空的记录不含 `offline_access`，算在线、须删除。scope 存为数组列（如 PostgreSQL `text[]`，以 `scopes IS NULL OR NOT ('offline_access' = ANY(scopes))` 判定——单写 `NOT ('offline_access' = ANY(scopes))` 对 NULL 列得 NULL，会漏删）或序列化载荷时都须保证元素级比较。
 2. **`ConformsTo()` 改返回 `4.0.0`。** 通过 4.0.0 套件后，每个 `storage` / `session` / `keymgmt` store 类型都改返回 `4.0.0`。
 3. **`replaytest` 不变。** 重放登记适配器继续返回 `replaytest.SuiteVersion`（`1.0.0`），宿主对它单独比较。
 
@@ -517,7 +555,7 @@ v0.8.0 做端口契约的第二次统一升版：`storagetest`、`sessiontest`�
 
 适配器逐项清单：
 
-1. **`DeviceFlowStore.RemoveDeviceCodesBySession`。** 删除 `SessionId` 等于参数的全部设备流记录并返回删除的授权记录条数（一条记录含设备码与用户码，计 1）；零匹配与空参数返回 `(0, nil)`；被删记录经 `FindByDeviceCode` 与 `FindByUserCode` 均返回 `ErrNotFound`；不支持事务的介质可以部分完成但须返回错误（见「按 client、按会话批量删除」）。会话标识通常在批准时经 `UpdateByUserCode` 写入，而不是在 `StoreDeviceAuthorization` 时：适配器须在更新时同步可索引的会话列，只在插入时建立会话索引的实现会被 `MUST/RemoveBySessionIsolated` 拒绝。
+1. **`DeviceFlowStore.RemoveDeviceCodesBySession`。** 删除 `SessionId` 等于参数的全部设备流记录并返回删除的授权记录条数（一条记录含设备码与用户码，计 1）；零匹配与空参数返回 `(0, nil)`；被删记录经 `FindByDeviceCode` 与 `FindByUserCode` 均返回 `ErrNotFound`；不支持事务的介质可以部分完成但须返回错误（见「按 client、按会话、按用户批量删除」）。会话标识通常在批准时经 `UpdateByUserCode` 写入，而不是在 `StoreDeviceAuthorization` 时：适配器须在更新时同步可索引的会话列，只在插入时建立会话索引的实现会被 `MUST/RemoveBySessionIsolated` 拒绝。
 2. **字段往返。** `RefreshToken.ConsumedTime` 与 `RotatedTo`（`MUST/ConsumedMarkRoundTrips`）；`RefreshToken.AccessTokens` 每一项（含资源键项）的 `ClientId` 与 `AccessTokenType`，以及 `RefreshToken.DPoPKeyThumbprint`，经存储与更新两条路径（`MUST/AccessTokenAndProofBindingRoundTrip`）；`AuthorizationCode.DPoPKeyThumbprint`，经读取与原子取出（`MUST/ProofBindingRoundTrips`）；`Client.InitiateLoginUri` 与 `Client.RequireDPoP`（client 注册套件逐字段比对 client 的 MUST 用例）。按 `storage.EncodeClient` / `DecodeClient` 存不透明字节的 client 适配器无须改动。
 3. **`PersistedGrantStore.RemoveAll` 单条件过滤。** 只设 `ClientId` 的过滤器（删除 client 的级联撤销用的形态）删除该 client 的全部授权，不论 subject（`MUST/RemoveAllByClientOnly`）；只设 `SessionId` 的过滤器（会话主体变化撤销用的形态）删除该会话的全部授权，不论 subject 与 client，`SessionId` 为空的授权不动（`MUST/RemoveAllBySessionOnly`）。两者都只删匹配的授权。用 `PersistedGrantFilter.Validate()` 守卫查询的适配器依赖 v0.8.0 对它的订正：此前只设 `ClientId`、`ClientIds`、`Type` 或 `Types` 之一的过滤器会被判为未设过滤值，现在只有六个条件都为空（空串、零长切片）才报错。
 4. **`UpdateRefreshToken` 原子版本比较。** 同一 `expectedVersion` 的并发更新恰一个成功、其余得 `ErrVersionConflict`（`MUST/ConcurrentUpdateSucceedsOnce`）。先读版本再写的实现可能被该用例拒绝，但用例只能检出它能复现的竞争，实际适配器的竞争窗口未必被命中，原子性仍由适配器自己负责：比较与写入须是一次原子操作，如带版本条件的 `UPDATE ... WHERE version = $n` 并以影响行数判定。
@@ -535,7 +573,7 @@ v0.5.0 把一批端口变更合在一个大版本里发出：`storagetest`、`se
 
 适配器逐项清单：
 
-1. **既有端口的新增方法。** `AuthorizationCodeStore.TakeAuthorizationCode`（原子取出，见「存储契约要点」）；`RemoveAuthorizationCodesByClient` / `BySession`、`RemoveRefreshTokensByClient` / `BySession`、`RemoveReferenceTokensByClient` / `BySession`、`RemoveUserConsentsByClient`（见「按 client、按会话批量删除」）。
+1. **既有端口的新增方法。** `AuthorizationCodeStore.TakeAuthorizationCode`（原子取出，见「存储契约要点」）；`RemoveAuthorizationCodesByClient` / `BySession`、`RemoveRefreshTokensByClient` / `BySession`、`RemoveReferenceTokensByClient` / `BySession`、`RemoveUserConsentsByClient`（见「按 client、按会话、按用户批量删除」）。
 2. **新端口（按需实现）。** 提供 PAR 时实现 `storage.PushedAuthorizationRequestStore`（见「注入 PAR 存储与 PAR 数据保护」）；提供 client 注册时实现 `storage.ClientRegistrationStore` 并同时实现 `storage.ClientOriginLookup`（见「注入可写 client 注册存储」）；提供 client 读取时，注入 `SetClientStore` 的值须实现 `storage.ClientOriginLookup`，且 client 不存在时返回 `storage.ErrNotFound`（不得返回 `(nil, nil)`），基础设施故障原样返回、不包成 `ErrNotFound`（见「注入可写 client 注册存储」节末的 `FindClientById` 错误语义表）。各端口分别跑 `RunPushedAuthorizationRequestStoreSuite` / `RunClientRegistrationStoreSuite`。
 3. **单句柄删除对缺失返回 nil。** 全部单句柄删除与 `RemoveReferenceTokens` 零匹配都返回 nil（见「删除不存在的句柄返回 nil」）；之前把缺失报成错误的适配器须改。
 4. **可见、可索引字段。** 授权码、refresh token、reference token 的 `client_id` 与会话标识，用户同意的 `client_id`；PAR 记录的 `ClientId` 与三个时间字段；注册记录的 client id、修订号、注册访问令牌摘要与注册时间。载荷（PAR 参数、`*models.Client`）一律只存不透明字节。

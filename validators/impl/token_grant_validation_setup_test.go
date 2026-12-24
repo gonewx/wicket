@@ -312,6 +312,12 @@ func (failingAuthorizationCodeStore) RemoveAuthorizationCodesByClient(context.Co
 func (failingAuthorizationCodeStore) RemoveAuthorizationCodesBySession(context.Context, string) (int, error) {
 	return 0, errors.New("store unavailable")
 }
+func (failingAuthorizationCodeStore) RemoveAuthorizationCodesBySubject(context.Context, string) (int, error) {
+	return 0, errors.New("store unavailable")
+}
+func (failingAuthorizationCodeStore) RemoveAuthorizationCodesBySubjectAndClient(context.Context, string, string) (int, error) {
+	return 0, errors.New("store unavailable")
+}
 func (failingAuthorizationCodeStore) RemoveExpired(context.Context, time.Time) (int, error) {
 	return 0, errors.New("store unavailable")
 }

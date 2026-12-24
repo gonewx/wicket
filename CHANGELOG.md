@@ -7,23 +7,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-Go interface signatures are unchanged in this release: a host that compiles may still see different tokens. Read "Upgrading" below first.
+Two changes need attention before you upgrade. Read "Upgrading" below first.
+
+- Tokens carry fewer claims. This changes no Go signature: a host that compiles may still see different tokens.
+- Revoking the grants of a user now really revokes them. Storage adapters must implement eight new methods **and backfill the subject column of the records they already hold: a record without it is missed by the revocation, and no error is reported.**
 
 ### Added
 
 - `(*di.ServerConfig).AllowUnscopedTokenClaims()` puts every claim of the signed-in user back into every token, as up to v0.17.0, for the time a host needs to register the claims its APIs and clients read. It holds for the whole server, is off by default, must be called before `Freeze`, and `Freeze` logs a Warn while it is declared. `UnscopedTokenClaimsAllowed()` reports it. An access token issued from a refresh token without `UpdateAccessTokenClaimsOnRefresh` gets back only the claims saved with that refresh token; one issued while the switch was off has saved the narrowed claims only. The high security profile neither forbids nor turns it off.
 - `(*services/impl.TokenService).SetUnscopedClaims` is the same switch for hosts that build the token service themselves.
 - `services.SavedTokenClaimsFilter` is an optional capability of a `TokenService`, used when a refresh token is redeemed. A host that wraps the `TokenService` must forward it; otherwise the saved claims are narrowed by the default rule, and neither its own `ClaimsService` nor `AllowUnscopedTokenClaims` applies to refreshes.
+- `(*storage/models.AuthorizationCode).SubjectId()`, `(*storage/models.DeviceCode).SubjectId()` and `(*storage/models.Token).GrantSubjectId()` return the subject a record was issued for: its first `sub` claim, as `RefreshToken.SubjectId()` does. Adapters fill their subject columns with them.
+- `services.ErrInvalidRevocationScope`, see below.
 
 ### Changed
 
+- **Breaking**: `RemoveAllGrantsAsync` returns `services.ErrInvalidRevocationScope`, and removes nothing, when the subject is empty or a session id is given. A call with three empty arguments used to remove every persisted grant of every user. To revoke by client use `services/impl.ClientGrantRevoker`, which is meant for deleted clients and does not remove device codes; by session, `services/impl.SessionGrantRevoker`; to clear only persisted grants of your own, `storage.PersistedGrantStore.RemoveAll`.
+- **Breaking**: `services/impl.NewPersistedGrantService` takes `(codes, devices, refresh, reference, consents, persisted, logger)`. A store left nil is reported as a failure. Hosts that resolve the service from the root need no change.
+- **Breaking**: five storage ports gain methods, eight in all: `AuthorizationCodeStore.RemoveAuthorizationCodesBySubject` and `RemoveAuthorizationCodesBySubjectAndClient`, `DeviceFlowStore.RemoveDeviceCodesBySubject` and `RemoveDeviceCodesBySubjectAndClient`, `RefreshTokenStore.RemoveRefreshTokensBySubject` and `RemoveRefreshTokensBySubjectAndClient`, `ReferenceTokenStore.RemoveReferenceTokensBySubject`, and `UserConsentStore.RemoveUserConsentsBySubject`. Adapters implement them, decorators forward them.
+- **Breaking**: `ReferenceTokenStore.RemoveReferenceTokens` matches `Token.GrantSubjectId()` instead of `Token.SubjectId()`. Only tokens with more than one `sub` claim are affected. Adapters must change the column they write and backfill it.
+- **Breaking**: the conformance suites `storagetest`, `sessiontest` and `keymgmttest` are at `7.0.0` (`replaytest` stays at `1.0.0`). New MUST cases of `storagetest`: `RemoveBySubjectIsolated`, `RemoveBySubjectAndClientIsolated`, `SubjectMatchIsExact` and `ClientMatchIsExact` for authorization codes, device flow, refresh tokens, reference tokens and user consents; `RemoveBySubjectUsesFirstSubject` for reference tokens; `RemoveAllBySubjectAndClient`, `SubjectMatchIsExact` and `ClientMatchIsExact` for persisted grants. The two exact-match cases refuse a store that ignores case or trailing spaces. New MAY case: `TakeAndRemoveBySubjectExclusive` for authorization codes and device flow. `ScopedRemoveEmptyArgumentMatchesNothing` and `NoBackgroundGoroutinesScopedRemoval` call the new methods too. The other two suites have no new case.
+- The error text of `RemoveAllGrantsAsync` changes from `remove persisted grants: <type>` to one line per failing store, `<store>: <type>`. It still unwraps to the errors of the stores.
 - **Breaking**: tokens no longer carry every claim of the signed-in user. An access token carries `sub`, `auth_time`, `acr` and `amr`, and the claims the granted API resources and API scopes register in `UserClaims`; an ID token carries the same four and the claims the granted identity resources register. Any other claim, such as `role`, `email`, `name`, `idp`, `tenant` or `act`, is missing until it is registered. `WithGrantValidationResultSubject` always writes `idp`, so tokens of the password and extension grants that used it lose that claim. This holds for every grant type and for tokens issued by the authorization endpoint. The `UserClaims` of an API scope take effect only when an enabled API resource lists the scope.
 - **Breaking**: redeeming a refresh token narrows the access token the same way, including refresh tokens issued before the upgrade. The stored record is not changed, so registering a claim, or `AllowUnscopedTokenClaims`, brings back the claims it holds.
 - A claim of the subject that has the name of a claim the server writes, such as `iss`, `cnf` or `nonce` left over from an upstream identity token, no longer enters a token, even when it is registered. `sid` behaves as before.
 - Userinfo and introspection work from the claims of the token and see the narrowed subject. A `ProfileService` must look the user up by `sub` instead of reading `email` and the like from `ProfileDataRequestContext.Subject`.
 - The default `services/impl.ClaimsService` selects claims by registration instead of returning all of them, and the token service now asks the injected `ClaimsService`, which it used to ignore. An error it returns refuses the token. When a refresh token is redeemed by a client without `UpdateAccessTokenClaimsOnRefresh`, it is asked again: the subject then holds only the claims saved with the access token, without `sid` and the claims the server writes, so a claim derived from one that was not released at issuance is lost. Set `UpdateAccessTokenClaimsOnRefresh` when it needs the whole subject. Values are compared as JSON, so a store that keeps grants as JSON does not lose numbers or lists; an integer beyond 2^53 that such a store rounds no longer matches and is left out, so release such ids as strings.
 
+### Fixed
+
+- **Security**: `services.PersistedGrantService.RemoveAllGrantsAsync` revokes what the user granted. It removed only the records of `PersistedGrantStore`, where wicket keeps none of its tokens, and returned nil while refresh tokens, reference tokens, unredeemed codes and remembered consents went on working. It now removes user consents, authorization codes, device codes, refresh tokens, reference tokens and persisted grants, in that order, for every client or for the one given. Every store is asked even when another fails, the removals are not cancelled with the context (a deadline of the caller has no effect either), and the call may be repeated after an error.
+- Reference tokens that carry more than one `sub` claim are matched by the first one. They belonged to no user before, so revoking a refresh token at `/connect/revocation` left them valid; it now removes them with the others of the same user and client.
+
 ### Upgrading
+
+Claims in tokens:
 
 1. List the claims each resource server reads from the access token or from introspection, and register them in the `UserClaims` of its API resource or API scope. For an API scope, check that an enabled API resource lists it; otherwise the registration has no effect.
 2. List the claims each client reads from the ID token and check that it requests the matching identity scope. Register claims outside the standard scopes, such as `role` or `idp`, on an identity resource and let the client request it.
@@ -32,6 +50,14 @@ Go interface signatures are unchanged in this release: a host that compiles may 
 5. Upgrade. If you cannot finish the steps above in time, call `AllowUnscopedTokenClaims()` first and remove it afterwards.
 6. If you find a missing registration after the upgrade, add it. Refresh tokens issued before the upgrade return the claim on the next refresh. For those issued after it, let the user sign in again, or set `UpdateAccessTokenClaimsOnRefresh` on the client. Before you set it, look at `sid`: the token is then assembled anew, and when the refresh token has recorded no session (the default) the refreshed access token has no `sid`, so it stays valid at userinfo and introspection after the session has ended. A host that relies on the session check must first declare the session binding (`SetRevokeGrantsOnSessionSubjectChange`), which covers only refresh tokens issued from then on; let users holding older ones sign in again.
 7. JWT and reference access tokens issued before the upgrade keep their claims until they expire. Remove the reference tokens from the store if that matters to you.
+
+Revoking the grants of a user:
+
+1. Expect the behavior to change if you already call `RemoveAllGrantsAsync`: users have to authorize their clients again. Check that every call passes a subject and no session id.
+2. Storage adapters: store the subject of authorization codes, device codes, refresh tokens and reference tokens in an indexed column compared byte by byte (case and trailing spaces count, for the client id too), and **backfill it for the existing records**. A record whose subject column is empty is never matched, and the revocation still returns nil. During a rolling upgrade old instances keep writing empty columns, so run the last backfill after they have stopped. Delete the records you cannot backfill. The whole list is in `docs/storage-persistence-guide.md`, "升级到契约套件 7.0.0". Until your adapter supports suite `7.0.0`, stay on the wicket version it was built for.
+3. Tokens of users you revoked before the upgrade are still valid. Revoke those users again.
+4. The revocation does not reach JWT access tokens, which stay valid until they expire; the user's sign-in and server-side sessions; backchannel authentication (CIBA) requests, from which a client may still obtain tokens; a consent answer the user has submitted and no authorization request has used yet; and what requests in progress write while or after it runs.
+5. Therefore, to lock a user out: change the credentials or disable the account (`ProfileService.IsActive` returns false); end the sign-in by invalidating the host's cookie or ticket, send back-channel logout if you use it, and only then call `session.Store.DeleteSessionsBySubjectID`, which alone does not end a sign-in; set `UserInteraction.ConsentAnswerLifetime` to a short positive value; revoke, and retry on an error. After an account takeover, revoke once more when the longest request your host allows has ended. That narrows the window for requests in progress, it does not close it.
 
 ## [0.17.0] - 2026-12-24
 

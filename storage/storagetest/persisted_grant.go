@@ -265,6 +265,68 @@ func RunPersistedGrantStoreSuite(t *testing.T, newStore func() storage.Persisted
 			[]*models.PersistedGrant{target1, target2, target3},
 			[]*models.PersistedGrant{otherSubjectSame, otherSubjectClient})
 	})
+	// The host revokes what a user granted one client through
+	// PersistedGrantService.RemoveAllGrantsAsync(ctx, subjectId, clientId, ""),
+	// which sets SubjectId and ClientId. Each kept grant differs from the
+	// removed ones in one of the two only, so a store that leaves out either
+	// condition is caught.
+	mustCase(t, "RemoveAllBySubjectAndClient", func(t *testing.T) {
+		t.Parallel()
+		store := newStore()
+		target := newPersistedGrant("target", "subject-1")
+		target.ClientId = "client-a"
+		targetInSession := newPersistedGrant("target-session", "subject-1")
+		targetInSession.ClientId = "client-a"
+		targetInSession.SessionId = "session-a"
+		targetInSession.Type = "authorization_code"
+		otherClient := newPersistedGrant("keep-other-client", "subject-1")
+		otherClient.ClientId = "client-b"
+		otherSubject := newPersistedGrant("keep-other-subject", "subject-2")
+		otherSubject.ClientId = "client-a"
+		assertRemoveAllExactly(t, store,
+			&storage.PersistedGrantFilter{SubjectId: "subject-1", ClientId: "client-a"},
+			[]*models.PersistedGrant{target, targetInSession},
+			[]*models.PersistedGrant{otherClient, otherSubject})
+	})
+	mustCase(t, "SubjectMatchIsExact", func(t *testing.T) {
+		t.Parallel()
+		expectMatchIsExact(t, newStore, similarSubjects,
+			func(store storage.PersistedGrantStore, key, subjectId string) error {
+				grant := newPersistedGrant(key, subjectId)
+				grant.ClientId = "client-a"
+				return store.Store(context.Background(), grant)
+			},
+			func(store storage.PersistedGrantStore, key, _ string) error {
+				_, err := store.Get(context.Background(), key)
+				return err
+			},
+			map[string]func(storage.PersistedGrantStore, string) error{
+				"RemoveAll by subject": func(store storage.PersistedGrantStore, subjectId string) error {
+					return store.RemoveAll(context.Background(), &storage.PersistedGrantFilter{SubjectId: subjectId})
+				},
+				"RemoveAll by subject and client": func(store storage.PersistedGrantStore, subjectId string) error {
+					return store.RemoveAll(context.Background(), &storage.PersistedGrantFilter{SubjectId: subjectId, ClientId: "client-a"})
+				},
+			})
+	})
+	mustCase(t, "ClientMatchIsExact", func(t *testing.T) {
+		t.Parallel()
+		expectMatchIsExact(t, newStore, similarClients,
+			func(store storage.PersistedGrantStore, key, clientId string) error {
+				grant := newPersistedGrant(key, "subject-1")
+				grant.ClientId = clientId
+				return store.Store(context.Background(), grant)
+			},
+			func(store storage.PersistedGrantStore, key, _ string) error {
+				_, err := store.Get(context.Background(), key)
+				return err
+			},
+			map[string]func(storage.PersistedGrantStore, string) error{
+				"RemoveAll by subject and client": func(store storage.PersistedGrantStore, clientId string) error {
+					return store.RemoveAll(context.Background(), &storage.PersistedGrantFilter{SubjectId: "subject-1", ClientId: clientId})
+				},
+			})
+	})
 	cfg.mayCase(t, "CombinedFilter", func(t *testing.T) {
 		t.Parallel()
 		store := newStore()

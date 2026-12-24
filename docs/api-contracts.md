@@ -553,7 +553,7 @@ refresh token 签发时记下创建时刻（`RefreshToken.CreationTime`）与按
 - **返回的错误**：端口错误经导出函数或方法返回宿主、写入 HTTP 响应时，文本只能是「操作名 + 存储错误的 Go 类型」（`<op>: <%T>`，如 `remove online refresh tokens: *errors.errorString`），或不随存储错误变化的固定文案（如 refresh token 与 reference token 存储失败的既有固定文案）。外层可以再加前缀（如 `approve device authorization: …`），但不会出现存储错误原文。宿主替换的服务（如 `services.DeviceFlowCodeService`、`ResourceValidator`）返回的错误经 wicket 带出时同样只保留其中已脱敏的文本，或只记其 Go 类型（如 `approve device authorization: <类型>`、`resource store: <类型>`）。本文没有逐一写明的导出入口，其 `<op>` 文本见 CHANGELOG 的 DW-614 条目。
 - **可解包**：两种形态都可经 `errors.Is` / `errors.As` 解包到存储原错误，宿主照旧以 `errors.Is(err, storage.ErrNotFound)` 等判断哨兵。原先直接返回存储错误（文本即原文）的入口，现在返回包装后的错误：以 `==` 比较哨兵的宿主代码须改用 `errors.Is`。
 - **日志**：wicket 记录端口错误时只记 `errorType`（存储错误的 Go 类型），不记其文本；记录其他代码（helper、宿主替换的服务）返回的错误时，错误链中含已脱敏的存储错误则同样只记 `errorType`，否则记 `error`（错误文本）；日志原有的其他属性（`clientId`、`category`、`sessionIdPrefix` 等）不变。
-- **既有文案不变**：下文写明的字面文本（`load session: <类型>`、`create session: <类型>`、`create session: renew session: <类型>`、`approve device authorization: get session: <类型>`、`approve device authorization: record client in session: <类型>`、`SessionGrantRevoker.Revoke` 的分段文本，以及 refresh token、reference token 存储失败的固定文案）保持原样。
+- **既有文案不变**：下文写明的字面文本（`load session: <类型>`、`create session: <类型>`、`create session: renew session: <类型>`、`approve device authorization: get session: <类型>`、`approve device authorization: record client in session: <类型>`、`SessionGrantRevoker.Revoke` 与 `PersistedGrantService.RemoveAllGrantsAsync` 的分段文本，以及 refresh token、reference token 存储失败的固定文案）保持原样。
 - **门禁**：`internal/storeerr` 的测试按类型识别每个端口调用，端口错误被直接返回、交给其他调用（`%w`、`errors.Join`、日志等）或与哨兵 `==` 比较时失败；转发型装饰器（与被调端口方法同名、接收者实现该端口，且错误原样返回、除与 nil 比较及 `errors.Is` / `errors.As` 外不作他用）自动豁免，其余豁免须写 `//storeerr:allow <理由>`。端口方法值、方法表达式不当场调用时同样报违规；`storeerr.Wrap` / `storeerr.Fixed` 的操作名或固定文案须为常量表达式。门禁另按登记表核对每个可到达端口调用的导出入口都有回显测试（`test/storeerrecho` 的回显存储让端口失败，断言返回错误与日志都不含回显内容）或写明排除理由。
 
 ## 会话主体变化时撤销原会话授权
@@ -667,6 +667,67 @@ cfg.Freeze()
 - **内置签发不受影响**：内置签发只在请求含 `offline_access` 时才发 refresh token，这些 token 都带 `offline_access`，不会被绑定、也不会被撤销。本开关只作用于宿主自定义服务、扩展授权（extension grant）或迁移数据写入的在线 refresh token。
 - **失败语义**：store 删除（`RemoveOnlineRefreshTokensBySession`）不随请求取消（`context.WithoutCancel`）；此前的登出上下文读取与会话查询仍用请求的 context，请求取消时可能不撤销。删除失败记恰好一条 Warn（只记错误类型与会话标识前 6 个字符），回调照常渲染（200 HTML），back-channel logout 照常投递；成功记一条 Info，含删除条数。
 - 构件路径：组合根在每次解析 `*handlers.EndSessionCallbackHandler` 时读取生效值，生效时调用 `SetOnlineRefreshTokenRevoker(services/impl.NewLogoutRefreshTokenRevoker(refresh, sessions, clock, logger))`；每次解析 `services.RefreshTokenService` 时调用 `(*services/impl.RefreshTokenService).SetOnlineSessionBinding(生效值)`。`(*services/impl.SessionGrantRevoker).RevokeOnlineRefreshTokens(ctx, sessionId)` 是不做会话校验的底层删除，refresh store 为 nil 或会话标识为空时什么都不做；删除失败时它与 `(*services/impl.LogoutRefreshTokenRevoker).RevokeOnlineRefreshTokens` 都返回 `remove online refresh tokens: <存储错误的 Go 类型>`（logger 为 nil 时同样如此），不含存储错误原文（原文可能复述会话标识），可经 `errors.Is` / `errors.As` 解包；Warn 只记 `errorType` 与 `sessionIdPrefix`（DW-611）。
+
+## 按用户撤销授权
+
+`services.PersistedGrantService.RemoveAllGrantsAsync(ctx, subjectId, clientId, sessionId)` 撤销一个用户授出的全部授权，或只撤销他授给某个 client 的授权。适用于停用账号、更改凭据、用户自己取消某个应用的授权。
+
+```go
+grants := godi.GetRequired[services.PersistedGrantService](root)
+if err := grants.RemoveAllGrantsAsync(ctx, subjectId, "", ""); err != nil {
+    if errors.Is(err, services.ErrInvalidRevocationScope) {
+        // 参数错误：什么都没有删除，重试无用。
+    }
+    // 其余错误：可能有剩余，用相同参数再次调用。
+}
+```
+
+### 参数
+
+| `subjectId` | `clientId` | `sessionId` | 行为 |
+|-------------|------------|-------------|------|
+| 非空 | 空 | 空 | 撤销该用户的全部授权 |
+| 非空 | 非空 | 空 | 撤销该用户在该 client 上的授权 |
+| 空 | 任意 | 任意 | 返回 `services.ErrInvalidRevocationScope`，不调用任何 store |
+| 任意 | 任意 | 非空 | 同上 |
+
+参数按原样精确比较，不裁剪空白、不转换大小写。用户取主体的第一个 `sub` 声明。只按 client 或只按会话撤销时改用：
+
+- `services/impl.ClientGrantRevoker`：按 client，用于已删除的 client。**它不删除设备码**，对仍启用的 client 使用时，已批准的设备码还能兑换。
+- `services/impl.SessionGrantRevoker`：按会话，见「[会话主体变化时撤销原会话授权](#会话主体变化时撤销原会话授权)」。
+- `storage.PersistedGrantStore.RemoveAll`：只清理宿主自己写入的持久化 grant。
+
+### 撤销什么
+
+按固定顺序删除：用户同意、授权码、设备码（连同用户码）、refresh token、reference access token、持久化 grant。同意最先，否则静默授权请求还能凭它取得新的授权码；未兑换的码先于兑换后产生的令牌；refresh token 先于 reference token，这样与撤销同时进行的续期要么被拒，要么其交付的令牌随后也被删除（前提是存储满足[存储契约要点](./storage-persistence-guide.md#存储契约要点)中按用户删除 refresh token 的可串行化要求）。refresh token 的删除会重复，直到连续两轮没有删到记录，最多 8 轮。
+
+撤销之后：未兑换的授权码与设备码、refresh token 在令牌端点得 `invalid_grant`；reference token 内省得 `active=false`，userinfo 拒绝；需要同意的 client 再次征求同意。
+
+### 失败语义
+
+- 六个 store 互不短路，也不回滚。返回的错误按上述顺序每个失败的 store 一行：`<store 名>: <存储错误的 Go 类型>`（store 名为 `user consents`、`authorization codes`、`device codes`、`refresh tokens`、`reference tokens`、`persisted grants`），不含存储错误原文，可经 `errors.Is` / `errors.As` 解包。refresh token 在 8 轮内没有删净时为 `refresh tokens: removal did not settle`；手工构造服务时漏给的 store 为 `<store 名>: store is not configured`，其余 store 照删。
+- 用相同参数再次调用是安全的，只会补删剩余的记录。
+- 参数校验通过后，删除不随 `ctx` 取消，**调用方设的截止时间也不起作用**；超时须由 store 自己限定。
+- 成功记一条 Info，失败记一条 Error 并附 `failures`。日志含 `subjectId`、指定时的 `client_id` 与端口报告的删除条数，不含存储错误原文、句柄或用户码；参数错误不记日志。
+- 手工构造用 `services/impl.NewPersistedGrantService(codes, devices, refresh, reference, consents, persisted, logger)`；从组合根或请求作用域取得的服务使用服务器的同一组 store。
+
+### 管不到什么
+
+- **JWT access token**：没有服务端状态，到期前仍然有效。需要立即失效的 API 应使用 reference token 或较短的 JWT 寿命。
+- **登录与服务端会话**：用户仍处于登录状态，浏览器可以立即发起新的授权请求。
+- **CIBA 请求**：该用户未过期的 CIBA 请求仍可能兑换出新令牌。已经兑换得到的 refresh token 与 reference token 会被撤销。
+- **已提交、尚未使用的同意答案**：只要登录仍有效，授权回调读取它之后仍会签发授权码，用户勾选过记住时还会重新写入同意。
+- **正在处理的请求**：撤销时已取出码而未写令牌的兑换、密码模式与扩展授权、已判定登录与同意而未写码的授权请求、正在提交的同意、正在批准的设备码，以及 CIBA 兑换，都可能在删除之后写入新的记录。声明了 `RefreshTokenRemovedOnRedemption` 且存储不满足上述可串行化要求时，续期也可能留下一个 refresh token。
+
+### 宿主步骤
+
+1. 先更改凭据，或停用账号（`ProfileService.IsActive` 返回 false）。
+2. 结束该用户的登录。授权端点从宿主的认证方案取得当前用户，会话存储只用来恢复会话标识，所以必须让宿主的登录 cookie 或票据失效：
+   - **启用服务端会话时**，先使登录票据失效，再调用 `session.Store.DeleteSessionsBySubjectID`。只删会话记录**不能**结束登录。删除后，带该 `sid` 的令牌不再通过 wicket 自身的校验，自行离线验签的 API 不受影响。需要 back-channel logout 时，须在删除记录之前发送。
+   - **只用 cookie 登录时**，wicket 没有按用户结束登录的手段。宿主的认证处理器须能按用户拒绝旧票据，例如在票据中记录凭据版本，每次认证时比对；做不到时，只能用第 1 步停用账号来阻止新的授权请求。
+   - 登录结束后，未使用的同意答案不能立即使用；但同一用户在同一浏览器重新登录并带相同授权参数时仍会命中，建议把 `UserInteraction.ConsentAnswerLifetime` 设为较短的正值。
+3. 调用撤销，返回存储错误时重试。
+4. 账号被盗等高风险场景，等宿主允许的最长请求处理时间过后再调用一次。第二次也会撤销用户这期间重新登录取得的授权。这一步只缩小窗口，不能保证关闭。
 
 ## 支持的授权类型（Grant Types）
 
@@ -1169,7 +1230,7 @@ token=<refresh_token_or_reference_access_token>
 - 撤销端点的其他 400 错误响应（表单解析失败、`token` 缺失、请求体为空、校验失败、`unsupported_token_type`）均为 `application/json`，带 `Cache-Control: no-store` 等禁止缓存的头。
 - 认证通过后 `token` 缺失：400 `invalid_request`。请求体为空时，只有凭据放在 `Authorization` 头中才返回 400 `invalid_request`；未带该头时请求体中没有凭据，按上一条返回 400 `invalid_client`。
 - `token_type_hint` 只接受 `access_token`、`refresh_token`，其他值返回 400 `unsupported_token_type`。这是对 RFC 7009 §2.2 的已知偏离（该节规定服务端忽略无效的 hint 值），为与现有请求校验器保持兼容而保留。`unsupported_token_type` 还有第二个来源：JWT 形态的令牌，见下条。
-- 撤销 refresh token 时，同一用户、同一客户端的 reference access token 一并失效；撤销 reference access token 后，内省返回 `active=false`。reference access token 指配置了 `AccessTokenType=Reference` 的 client 取得的句柄（见上文"令牌响应"），以及宿主自行写入 store 的令牌；默认形态的 client 取得的是 JWT。JWT access token 无服务端状态，不能撤销：提交 JWT 形态的令牌返回 400 `unsupported_token_type`，不改动任何令牌 store，该令牌在过期前仍然有效。判定方式：令牌字符串含 `.` 即视为 JWT 形态，与 access token 校验区分 JWT 与 reference 句柄的规则相同；不验证签名。例外是含 `.` 的 refresh 句柄（宿主自行写入或迁移来的句柄，令牌端点照常可兑换）：`token_type_hint` 为 `refresh_token` 或缺省时，端点先按该字符串查 refresh token store，查到且属于请求 client 即按 refresh token 撤销（连带同一用户、同一客户端的 reference access token），返回 200；未查到、属于其他客户端，或 hint 为 `access_token`（此时不查 store），仍按 JWT 形态返回 400，不改动任何令牌 store，其他客户端的含 `.` 句柄与不存在的含 `.` 字符串得到相同的回答。refresh token store 查找故障按基础设施错误处理（见下文），不答 400。除上述属于请求 client 的含 `.` refresh 句柄（store 中仍存在的，包括已过期的）外，其他客户端的、已过期的、伪造的含 `.` 字符串同样得到 400。对无效、伪造、过期的含 `.` 字符串返回 400，是对 RFC 7009 §2.2 的已知偏离（该节规定客户端提交无效令牌时返回 200），范围仅限含 `.` 的字符串。已知限制：宿主自行写入 store 的 reference 句柄若含 `.`，无论 hint 为何都得到 400（含 `.` 时只查 refresh token store），无法经此端点撤销；含 `.` 的 refresh 句柄以 `token_type_hint=access_token` 提交时同样得到 400。默认装配生成的句柄不含 `.`，不受影响。
+- 撤销 refresh token 时，同一用户、同一客户端的 reference access token 一并失效，用户取令牌的第一个 `sub` 声明，因此带多个 `sub` 的令牌也包括在内；撤销 reference access token 后，内省返回 `active=false`。reference access token 指配置了 `AccessTokenType=Reference` 的 client 取得的句柄（见上文"令牌响应"），以及宿主自行写入 store 的令牌；默认形态的 client 取得的是 JWT。JWT access token 无服务端状态，不能撤销：提交 JWT 形态的令牌返回 400 `unsupported_token_type`，不改动任何令牌 store，该令牌在过期前仍然有效。判定方式：令牌字符串含 `.` 即视为 JWT 形态，与 access token 校验区分 JWT 与 reference 句柄的规则相同；不验证签名。例外是含 `.` 的 refresh 句柄（宿主自行写入或迁移来的句柄，令牌端点照常可兑换）：`token_type_hint` 为 `refresh_token` 或缺省时，端点先按该字符串查 refresh token store，查到且属于请求 client 即按 refresh token 撤销（连带同一用户、同一客户端的 reference access token），返回 200；未查到、属于其他客户端，或 hint 为 `access_token`（此时不查 store），仍按 JWT 形态返回 400，不改动任何令牌 store，其他客户端的含 `.` 句柄与不存在的含 `.` 字符串得到相同的回答。refresh token store 查找故障按基础设施错误处理（见下文），不答 400。除上述属于请求 client 的含 `.` refresh 句柄（store 中仍存在的，包括已过期的）外，其他客户端的、已过期的、伪造的含 `.` 字符串同样得到 400。对无效、伪造、过期的含 `.` 字符串返回 400，是对 RFC 7009 §2.2 的已知偏离（该节规定客户端提交无效令牌时返回 200），范围仅限含 `.` 的字符串。已知限制：宿主自行写入 store 的 reference 句柄若含 `.`，无论 hint 为何都得到 400（含 `.` 时只查 refresh token store），无法经此端点撤销；含 `.` 的 refresh 句柄以 `token_type_hint=access_token` 提交时同样得到 400。默认装配生成的句柄不含 `.`，不受影响。
 - 以下查找规则只适用于不含 `.` 的令牌。不带 `token_type_hint` 时，先按 reference access token 查找，未找到再按 refresh token 查找。带 hint 时先在 hint 所指类型中查找，未找到再查另一类型（RFC 7009 §2.1）：hint 与令牌实际类型不符时令牌照样被撤销，撤销 refresh token 同样连带 reference access token。在 hint 所指类型中查到其他客户端的令牌即停止查找，不撤销。
 - 成功响应为 200、空响应体，带 `Cache-Control: no-store` 等禁止缓存的头。不含 `.` 的未知令牌、已撤销令牌、属于其他客户端的令牌同样返回 200；属于其他客户端的令牌静默不撤销。
 - 请求校验与撤销阶段的存储故障等基础设施错误不按协议错误处理，由中间件统一写出。客户端认证基础设施不可用（读取客户端存储失败，或 `private_key_jwt` 断言 `jti` 重放登记失败）时，由端点直接写出 500 固定体，不经中间件（`text/plain; charset=utf-8`，响应体 `Internal Server Error` 且末尾带换行，带 `Cache-Control: no-store`），不看 `Authorization` 头，不带 `WWW-Authenticate`；client 不存在、已停用或配置校验失败（被拒 client）仍按认证失败答 `invalid_client`。
@@ -1368,7 +1429,7 @@ func logout(w http.ResponseWriter, r *http.Request) {
 | `AuthorizationCodeStore` | 授权码（带句柄、版本化轮换） |
 | `RefreshTokenStore` | 刷新令牌（带句柄、版本化轮换） |
 | `ReferenceTokenStore` | 引用令牌 |
-| `PersistedGrantStore` | 持久化 grant（按 subject 批量吊销） |
+| `PersistedGrantStore` | 宿主自行写入的持久化 grant（`RemoveAll` 按用户、client、会话、类型过滤删除）；wicket 签发的令牌不在其中，撤销一个用户的全部授权见「[按用户撤销授权](#按用户撤销授权)」 |
 | `DeviceFlowStore` | 设备流记录 |
 | `BackchannelAuthenticationRequestStore` | CIBA 请求状态 |
 | `UserConsentStore` | 用户同意 |

@@ -13,6 +13,8 @@ di lazyAuthorizationCodeStore.GetAuthorizationCode excluded: 转发装饰器：l
 di lazyAuthorizationCodeStore.RemoveAuthorizationCode excluded: 转发装饰器：lazy store 自身实现同一端口，方法体只把调用原样转给内层 store，错误交还给端口调用方，由其就地脱敏
 di lazyAuthorizationCodeStore.RemoveAuthorizationCodesByClient excluded: 转发装饰器：lazy store 自身实现同一端口，方法体只把调用原样转给内层 store，错误交还给端口调用方，由其就地脱敏
 di lazyAuthorizationCodeStore.RemoveAuthorizationCodesBySession excluded: 转发装饰器：lazy store 自身实现同一端口，方法体只把调用原样转给内层 store，错误交还给端口调用方，由其就地脱敏
+di lazyAuthorizationCodeStore.RemoveAuthorizationCodesBySubjectAndClient excluded: 转发装饰器：lazy store 自身实现同一端口，方法体只把调用原样转给内层 store，错误交还给端口调用方，由其就地脱敏
+di lazyAuthorizationCodeStore.RemoveAuthorizationCodesBySubject excluded: 转发装饰器：lazy store 自身实现同一端口，方法体只把调用原样转给内层 store，错误交还给端口调用方，由其就地脱敏
 di lazyAuthorizationCodeStore.RemoveExpired excluded: 转发装饰器：lazy store 自身实现同一端口，方法体只把调用原样转给内层 store，错误交还给端口调用方，由其就地脱敏
 di lazyAuthorizationCodeStore.StoreAuthorizationCode excluded: 转发装饰器：lazy store 自身实现同一端口，方法体只把调用原样转给内层 store，错误交还给端口调用方，由其就地脱敏
 di lazyAuthorizationCodeStore.TakeAuthorizationCode excluded: 转发装饰器：lazy store 自身实现同一端口，方法体只把调用原样转给内层 store，错误交还给端口调用方，由其就地脱敏
@@ -25,6 +27,8 @@ di lazyDeviceFlowStore.FindByDeviceCode excluded: 转发装饰器：lazy store �
 di lazyDeviceFlowStore.FindByUserCode excluded: 转发装饰器：lazy store 自身实现同一端口，方法体只把调用原样转给内层 store，错误交还给端口调用方，由其就地脱敏
 di lazyDeviceFlowStore.RemoveByDeviceCode excluded: 转发装饰器：lazy store 自身实现同一端口，方法体只把调用原样转给内层 store，错误交还给端口调用方，由其就地脱敏
 di lazyDeviceFlowStore.RemoveDeviceCodesBySession excluded: 转发装饰器：lazy store 自身实现同一端口，方法体只把调用原样转给内层 store，错误交还给端口调用方，由其就地脱敏
+di lazyDeviceFlowStore.RemoveDeviceCodesBySubjectAndClient excluded: 转发装饰器：lazy store 自身实现同一端口，方法体只把调用原样转给内层 store，错误交还给端口调用方，由其就地脱敏
+di lazyDeviceFlowStore.RemoveDeviceCodesBySubject excluded: 转发装饰器：lazy store 自身实现同一端口，方法体只把调用原样转给内层 store，错误交还给端口调用方，由其就地脱敏
 di lazyDeviceFlowStore.RemoveExpired excluded: 转发装饰器：lazy store 自身实现同一端口，方法体只把调用原样转给内层 store，错误交还给端口调用方，由其就地脱敏
 di lazyDeviceFlowStore.StoreDeviceAuthorization excluded: 转发装饰器：lazy store 自身实现同一端口，方法体只把调用原样转给内层 store，错误交还给端口调用方，由其就地脱敏
 di lazyDeviceFlowStore.TakeByDeviceCode excluded: 转发装饰器：lazy store 自身实现同一端口，方法体只把调用原样转给内层 store，错误交还给端口调用方，由其就地脱敏
@@ -45,6 +49,7 @@ di lazyReferenceTokenStore.RemoveExpired excluded: 转发装饰器：lazy store 
 di lazyReferenceTokenStore.RemoveReferenceToken excluded: 转发装饰器：lazy store 自身实现同一端口，方法体只把调用原样转给内层 store，错误交还给端口调用方，由其就地脱敏
 di lazyReferenceTokenStore.RemoveReferenceTokensByClient excluded: 转发装饰器：lazy store 自身实现同一端口，方法体只把调用原样转给内层 store，错误交还给端口调用方，由其就地脱敏
 di lazyReferenceTokenStore.RemoveReferenceTokensBySession excluded: 转发装饰器：lazy store 自身实现同一端口，方法体只把调用原样转给内层 store，错误交还给端口调用方，由其就地脱敏
+di lazyReferenceTokenStore.RemoveReferenceTokensBySubject excluded: 转发装饰器：lazy store 自身实现同一端口，方法体只把调用原样转给内层 store，错误交还给端口调用方，由其就地脱敏
 di lazyReferenceTokenStore.RemoveReferenceTokens excluded: 转发装饰器：lazy store 自身实现同一端口，方法体只把调用原样转给内层 store，错误交还给端口调用方，由其就地脱敏
 di lazyReferenceTokenStore.StoreReferenceToken excluded: 转发装饰器：lazy store 自身实现同一端口，方法体只把调用原样转给内层 store，错误交还给端口调用方，由其就地脱敏
 di lazyRefreshTokenStore.GetRefreshToken excluded: 转发装饰器：lazy store 自身实现同一端口，方法体只把调用原样转给内层 store，错误交还给端口调用方，由其就地脱敏
@@ -53,6 +58,8 @@ di lazyRefreshTokenStore.RemoveOnlineRefreshTokensBySession excluded: 转发装�
 di lazyRefreshTokenStore.RemoveRefreshToken excluded: 转发装饰器：lazy store 自身实现同一端口，方法体只把调用原样转给内层 store，错误交还给端口调用方，由其就地脱敏
 di lazyRefreshTokenStore.RemoveRefreshTokensByClient excluded: 转发装饰器：lazy store 自身实现同一端口，方法体只把调用原样转给内层 store，错误交还给端口调用方，由其就地脱敏
 di lazyRefreshTokenStore.RemoveRefreshTokensBySession excluded: 转发装饰器：lazy store 自身实现同一端口，方法体只把调用原样转给内层 store，错误交还给端口调用方，由其就地脱敏
+di lazyRefreshTokenStore.RemoveRefreshTokensBySubjectAndClient excluded: 转发装饰器：lazy store 自身实现同一端口，方法体只把调用原样转给内层 store，错误交还给端口调用方，由其就地脱敏
+di lazyRefreshTokenStore.RemoveRefreshTokensBySubject excluded: 转发装饰器：lazy store 自身实现同一端口，方法体只把调用原样转给内层 store，错误交还给端口调用方，由其就地脱敏
 di lazyRefreshTokenStore.StoreRefreshToken excluded: 转发装饰器：lazy store 自身实现同一端口，方法体只把调用原样转给内层 store，错误交还给端口调用方，由其就地脱敏
 di lazyRefreshTokenStore.UpdateRefreshToken excluded: 转发装饰器：lazy store 自身实现同一端口，方法体只把调用原样转给内层 store，错误交还给端口调用方，由其就地脱敏
 di lazySessionStore.AddClientID excluded: 转发装饰器：lazy store 自身实现同一端口，方法体只把调用原样转给内层 store，错误交还给端口调用方，由其就地脱敏
@@ -70,6 +77,7 @@ di lazyUserConsentStore.GetUserConsent excluded: 转发装饰器：lazy store �
 di lazyUserConsentStore.RemoveExpired excluded: 转发装饰器：lazy store 自身实现同一端口，方法体只把调用原样转给内层 store，错误交还给端口调用方，由其就地脱敏
 di lazyUserConsentStore.RemoveUserConsent excluded: 转发装饰器：lazy store 自身实现同一端口，方法体只把调用原样转给内层 store，错误交还给端口调用方，由其就地脱敏
 di lazyUserConsentStore.RemoveUserConsentsByClient excluded: 转发装饰器：lazy store 自身实现同一端口，方法体只把调用原样转给内层 store，错误交还给端口调用方，由其就地脱敏
+di lazyUserConsentStore.RemoveUserConsentsBySubject excluded: 转发装饰器：lazy store 自身实现同一端口，方法体只把调用原样转给内层 store，错误交还给端口调用方，由其就地脱敏
 di lazyUserConsentStore.StoreUserConsent excluded: 转发装饰器：lazy store 自身实现同一端口，方法体只把调用原样转给内层 store，错误交还给端口调用方，由其就地脱敏
 di ServerConfig.Freeze excluded: 唯一可达的端口调用 SigningCredentialStore.GetSigningCredentials（high_security_profile.go）的错误只与 nil 比较，失败时记固定文案（含 store 序号、不含错误原文）
 dynamicscheme Resolver.All TestStoreErrRedactionResolver

@@ -30,14 +30,31 @@
 // PersistedGrantStore.Remove, DeviceFlowStore.RemoveByDeviceCode,
 // RemoveBackchannelAuthenticationRequest) is idempotent: removing a handle that
 // does not exist returns nil, so concurrent duplicate revocations do not
-// surface as failures. Scoped removals (the ...ByClient and ...BySession
-// methods) return how many records were removed; removing zero records is not
-// an error and returns (0, nil). An empty scope argument matches no record and
-// returns (0, nil); it never selects the records whose field is empty. An
-// adapter without transactions may complete a scoped removal partially, but
-// must then return a non-nil error. Adapters must persist client_id and the
-// session identifier as visible, indexable fields so scoped removals do not
-// scan opaque payloads. Consumable records (authorization codes) are redeemed
+// surface as failures. Scoped removals (the ...ByClient, ...BySession,
+// ...BySubject and ...BySubjectAndClient methods) return how many records were
+// removed; removing zero records is not an error and returns (0, nil). An
+// empty scope argument matches no record and returns (0, nil); it never
+// selects the records whose field is empty. An adapter without transactions
+// may complete a scoped removal partially, but must then return a non-nil
+// error and the number of records it knows it removed. Adapters must persist
+// client_id, the session identifier and the subject identifier as visible,
+// indexable fields so scoped removals do not scan opaque payloads.
+//
+// Removal by subject. The subject of a record is what the record's model
+// reports: AuthorizationCode.SubjectId, DeviceCode.SubjectId,
+// RefreshToken.SubjectId, Token.GrantSubjectId for a reference token (not
+// Token.SubjectId, which is empty for a token with several sub claims) and
+// Consent.SubjectId. Subjects and client ids are compared byte for byte: an
+// adapter must not ignore case or trailing spaces, match prefixes or interpret
+// wildcards. A record without a subject is never selected. Whether a record has
+// expired, is marked consumed or belongs to a session does not matter. A nil error means
+// that every matching record written before the call started is gone; a record
+// written while the call runs may remain. The removals may be repeated and may
+// run concurrently. A removed record stays removed: a take or an update of it
+// fails with ErrNotFound and does not create it again, and of a take and a
+// concurrent removal by subject only one obtains the record.
+//
+// Consumable records (authorization codes) are redeemed
 // with an atomic take: of any number of concurrent takes of one handle,
 // exactly one returns the record and the rest miss with ErrNotFound. Pushed
 // authorization requests are consumable the same way, through
@@ -170,6 +187,14 @@ type PersistedGrantStore interface {
 	// Remove deletes the grant stored under key. Removing a key that does not
 	// exist returns nil.
 	Remove(ctx context.Context, key string) error
+	// RemoveAll deletes every grant that meets all conditions filter sets, and
+	// no other. A field left empty is no condition: it must not be matched
+	// against grants whose own field is empty. SubjectId, ClientId, SessionId
+	// and Type are equal to the grant's field, ClientIds and Types contain it.
+	// Values are compared byte for byte: an adapter must not ignore case or
+	// trailing spaces, match prefixes or interpret wildcards. Whether a grant
+	// has expired does not matter. A filter that matches no grant removes
+	// nothing and returns nil.
 	RemoveAll(ctx context.Context, filter *PersistedGrantFilter) error
 	// RemoveExpired removes grants whose Expiration is set and precedes cutoff,
 	// returning how many were removed. It reclaims space only; expiry judgement
@@ -223,6 +248,19 @@ type DeviceFlowStore interface {
 	// partially but must then return an error. Context semantics are those of
 	// every other method.
 	RemoveDeviceCodesBySession(ctx context.Context, sessionId string) (int, error)
+	// RemoveDeviceCodesBySubject deletes every device-flow record whose
+	// SubjectId() equals subjectId, for every client, and returns how many
+	// were removed, counted as RemoveDeviceCodesBySession counts them. The
+	// subject is usually written when the flow is approved (through
+	// UpdateByUserCode), so an adapter must update its subject field then. A
+	// removed record misses with ErrNotFound through both FindByDeviceCode
+	// and FindByUserCode. Zero matches return (0, nil); an empty subjectId
+	// matches nothing (records nobody has approved are never selected).
+	RemoveDeviceCodesBySubject(ctx context.Context, subjectId string) (int, error)
+	// RemoveDeviceCodesBySubjectAndClient is RemoveDeviceCodesBySubject
+	// limited to the records whose ClientId equals clientId. If either
+	// argument is empty, nothing matches.
+	RemoveDeviceCodesBySubjectAndClient(ctx context.Context, subjectId, clientId string) (int, error)
 	// RemoveExpired removes device-flow records whose creation time plus
 	// lifetime precedes cutoff, returning how many were removed. It reclaims
 	// space only; expiry judgement remains on the core side.
@@ -298,6 +336,14 @@ type AuthorizationCodeStore interface {
 	// partially but must then return an error. Context semantics are those of
 	// every other method.
 	RemoveAuthorizationCodesBySession(ctx context.Context, sessionId string) (int, error)
+	// RemoveAuthorizationCodesBySubject deletes every code whose SubjectId()
+	// equals subjectId, for every client, and returns how many were removed.
+	// Zero matches return (0, nil); an empty subjectId matches nothing.
+	RemoveAuthorizationCodesBySubject(ctx context.Context, subjectId string) (int, error)
+	// RemoveAuthorizationCodesBySubjectAndClient is
+	// RemoveAuthorizationCodesBySubject limited to the codes whose ClientId
+	// equals clientId. If either argument is empty, nothing matches.
+	RemoveAuthorizationCodesBySubjectAndClient(ctx context.Context, subjectId, clientId string) (int, error)
 	// RemoveExpired removes codes whose creation time plus lifetime precedes
 	// cutoff, returning how many were removed. It reclaims space only; expiry
 	// judgement remains on the core side.
@@ -381,6 +427,23 @@ type RefreshTokenStore interface {
 	// transactions may complete partially but must then return an error.
 	// Context semantics are those of every other method.
 	RemoveOnlineRefreshTokensBySession(ctx context.Context, sessionId string) (int, error)
+	// RemoveRefreshTokensBySubject deletes every token whose SubjectId()
+	// equals subjectId, for every client, and returns how many were removed.
+	// Expired tokens and tokens marked consumed are removed too. Zero matches
+	// return (0, nil); an empty subjectId matches nothing.
+	//
+	// The removal should be serializable with StoreRefreshToken,
+	// UpdateRefreshToken and RemoveRefreshToken for the same subject, that
+	// is, have the effect of running them one after the other. A rotation
+	// stores the successor before it updates the rotated token, so a removal
+	// that only sees the records present when its statement started can miss
+	// a successor that is then delivered to the client. The caller repeats
+	// the removal to narrow that gap; only a serializable removal closes it.
+	RemoveRefreshTokensBySubject(ctx context.Context, subjectId string) (int, error)
+	// RemoveRefreshTokensBySubjectAndClient is RemoveRefreshTokensBySubject
+	// limited to the tokens whose ClientId equals clientId. If either
+	// argument is empty, nothing matches.
+	RemoveRefreshTokensBySubjectAndClient(ctx context.Context, subjectId, clientId string) (int, error)
 	// RemoveExpired removes tokens whose creation time plus lifetime precedes
 	// cutoff, returning how many were removed. It reclaims space only; expiry
 	// judgement remains on the core side.
@@ -399,12 +462,18 @@ type ReferenceTokenStore interface {
 	// RemoveReferenceToken deletes the token stored under handle. Removing a
 	// handle that does not exist returns nil.
 	RemoveReferenceToken(ctx context.Context, handle string) error
-	// RemoveReferenceTokens deletes every token whose SubjectId() and
+	// RemoveReferenceTokens deletes every token whose GrantSubjectId() and
 	// ClientId match the pair. A pair that matches nothing returns nil:
 	// refresh-token revocation calls this before removing the refresh token,
 	// and under concurrent revocation or a retried revocation the tokens may
-	// already be gone.
+	// already be gone. Unlike the scoped removals, an empty subjectId matches
+	// the client's tokens whose GrantSubjectId() is empty.
 	RemoveReferenceTokens(ctx context.Context, subjectId, clientId string) error
+	// RemoveReferenceTokensBySubject deletes every token whose
+	// GrantSubjectId() equals subjectId, for every client, and returns how
+	// many were removed. Zero matches return (0, nil); an empty subjectId
+	// matches nothing (tokens issued without a user are never selected).
+	RemoveReferenceTokensBySubject(ctx context.Context, subjectId string) (int, error)
 	// RemoveReferenceTokensByClient deletes every token whose ClientId equals
 	// clientId and returns how many were removed. Zero matches return (0,
 	// nil); an empty clientId matches nothing. An adapter without
@@ -443,6 +512,10 @@ type UserConsentStore interface {
 	// transactions may complete partially but must then return an error.
 	// Context semantics are those of every other method.
 	RemoveUserConsentsByClient(ctx context.Context, clientId string) (int, error)
+	// RemoveUserConsentsBySubject deletes every consent whose SubjectId
+	// equals subjectId, for every client, and returns how many were removed.
+	// Zero matches return (0, nil); an empty subjectId matches nothing.
+	RemoveUserConsentsBySubject(ctx context.Context, subjectId string) (int, error)
 	// RemoveExpired removes consents whose Expiration is set and precedes
 	// cutoff, returning how many were removed. It reclaims space only; expiry
 	// judgement remains on the core side.

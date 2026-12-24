@@ -129,6 +129,14 @@ func (s *scriptedTakeStore) RemoveAuthorizationCodesBySession(context.Context, s
 	return 0, errors.New("unexpected scoped removal")
 }
 
+func (s *scriptedTakeStore) RemoveAuthorizationCodesBySubject(context.Context, string) (int, error) {
+	return 0, errors.New("unexpected scoped removal")
+}
+
+func (s *scriptedTakeStore) RemoveAuthorizationCodesBySubjectAndClient(context.Context, string, string) (int, error) {
+	return 0, errors.New("unexpected scoped removal")
+}
+
 func (s *scriptedTakeStore) RemoveExpired(context.Context, time.Time) (int, error) {
 	return 0, errors.New("unexpected reclamation")
 }
