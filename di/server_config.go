@@ -376,6 +376,7 @@ func (c *ServerConfig) Freeze() {
 		logger = defaultLogger()
 	}
 	validateStoreSeams(c.storeSeams(), c.allowInMemoryFallback, logger)
+	c.warnIncompleteAssembly(logger)
 }
 
 func (c *ServerConfig) Frozen() bool {

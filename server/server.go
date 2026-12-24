@@ -73,7 +73,18 @@ func DefaultServer(p godi.Provider, opts ...wicket.Option[Server]) (*Server, err
 	return s, nil
 }
 
+// UseWicket returns the middleware that serves the protocol endpoints and
+// passes every other request on. It opens the request scope itself unless the
+// host already did with hosting.ScopeMiddleware, so next can always resolve
+// services from hosting.ScopeFrom(r.Context()).
+//
+// It panics when the startup configuration is unusable, in particular when the
+// provider is a di.Root whose ServerConfig is not frozen: the checks Freeze
+// makes would otherwise be skipped silently.
 func (s *Server) UseWicket() func(http.Handler) http.Handler {
+	if root, ok := s.provider.(interface{ ConfigurationFrozen() bool }); ok && !root.ConfigurationFrozen() {
+		panic("server: UseWicket called before ServerConfig.Freeze; the startup checks have not run")
+	}
 	s.Validate()
 
 	opts := godi.GetRequired[*config_options.WicketOptions](s.provider)
@@ -97,12 +108,22 @@ func (s *Server) UseWicket() func(http.Handler) http.Handler {
 		router,
 	)
 
+	openScope := hosting.ScopeMiddleware(s.provider)
+
 	return func(next http.Handler) http.Handler {
-		return schemeAuthMiddleware(
+		scoped := schemeAuthMiddleware(
 			authCoreMiddleware(
 				wicketMiddleware.Use(next),
 			),
 		)
+		unscoped := openScope(scoped)
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if hosting.ScopeFrom(r.Context()) == nil {
+				unscoped.ServeHTTP(w, r)
+				return
+			}
+			scoped.ServeHTTP(w, r)
+		})
 	}
 }
 
