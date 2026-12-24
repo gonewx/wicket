@@ -7,6 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The token response leaves out `id_token` and `refresh_token` when they were not issued (RFC 6749 §5.1) instead of writing empty strings. Clients that read the empty string must treat a missing member the same way.
+- `auth/jwt.Options.Audience` now takes effect: it is the valid audience while `TokenValidationParameters.ValidAudience` is empty. It used to be ignored, so an API that set only this option accepted tokens issued for other APIs; such tokens now fail authentication (401). While both are empty the audience is still not checked.
+- `client_secret_basic` decodes the client id and the secret from `application/x-www-form-urlencoded` (RFC 6749 §2.3.1), and the length limits apply to the decoded values. Clients that encode as the standard asks can now use secrets containing characters such as `+ / = : %`. A client that sends such a secret unencoded is affected: a bare `%` that is no valid escape is refused, and `+` is read as a space. HTML entities are no longer decoded.
+- **Breaking**: `utils.ToClaimsMap` is removed; it kept only the last value of a repeated claim. Use `extensions.ToClaimsMap`.
+- `oidcverify`: an ID token without `exp` or `iat` fails with `ErrMalformedToken`; one without `exp` used to be valid for ever. `VerifyWithNonce` with an empty expected nonce fails with `ErrMissingNonce` instead of skipping the comparison, and a nonce mismatch no longer repeats the expected nonce in its error text.
+- `oidcverify`: the context given to `NewVerifier` bounds the construction only; ending it later used to break every `Verify`. It therefore no longer releases the background goroutines either: the returned verifier implements `io.Closer`, and `Verify` fails with the new `ErrVerifierClosed` once it is closed.
+- Client assertions are not verified with RSA keys above 8192 bits, and dynamic client registration refuses a `jwks` that holds one (`invalid_client_metadata`). Verifying with a key of a size the client picks let a small request cost seconds of CPU time.
+- `models/messages.AuthorizationRequest` and `validators/models.ValidatedAuthorizeRequest` gain `OriginalParameters`, the authorize parameters before the values of a request object are merged in.
+
+### Fixed
+
+- The refresh token grant asks the profile service whether the user is still active (caller `ProfileIsActiveCallersRefreshTokenValidation`) and answers `invalid_grant` when not. A disabled user could go on refreshing until the refresh token expired.
+- The key set document publishes only public keys. A private key registered as a validation key was published with its private members, and a symmetric key with its secret; the former is now reduced to its public part, the latter left out with an Error log. Hosts that registered such a key should replace it.
+- The server accepts the tokens it signed itself when the host chose its own key id, set none, or registered one key for several algorithms; userinfo and introspection refused them. The signature must still verify with a registered validation key.
+- An authorization request with a request object finishes after the user answered the consent page or cancelled the login page; the browser was sent back to that page again and again.
+- Introspection reports every value of a repeated claim (such as `aud` or `role`) as an array instead of only the last one.
+- Userinfo answers a server error when the resource store fails, instead of a response that has lost the user's claims.
+- The device code grant answers a server error when the device flow store fails, instead of `invalid_grant`, which made the device give up. A throttling failure still answers `slow_down` but is logged as such.
+- The `scope` parameter of the token endpoint is limited by `InputLengthRestrictions.Scope` instead of the client secret limit, and the limit no longer applies to the default built from the client's allowed scopes.
+- Logout notifications log a Warn (`clientId`, `errorType`) when a client cannot be read from its store; the client was skipped silently.
+- Creating a token no longer panics on an `amr` claim that holds an array: arrays of strings are expanded, other values are an error. `claims.ClaimComparer` no longer panics on claim values such as maps and slices.
+- `IdentityResourcesPhone` requests `phone_number` and `phone_number_verified` instead of the non-existent `phone`, and the display name of `IdentityResourcesAddress` is corrected.
+- `oidcverify`: a key of an unknown type in the provider's JWKS no longer makes the whole key set unusable.
+
 ### Documentation
 
 - The storage persistence guide, README and project overview now state the current PostgreSQL adapter: `github.com/gonewx/wicket-pg` v0.5.0 targets wicket v0.15.0 (suite `6.0.0`), v0.4.0 serves wicket v0.10.0 through v0.12.0, and an upgrade from v0.4.x must stop every v0.4.x writer before migration `000007`; they no longer say that only v0.2.x (suite `3.0.0`) exists. The host-side notes for suite `5.0.0` now cover hosts that wrap `DeviceFlowStore` or `BackchannelAuthenticationRequestStore` (pass `expectedVersion` through, keep the written-back `data.Version` and `ErrVersionConflict`, forward `TakeByDeviceCode`), and those for suite `6.0.0` cover the redacted storage error text (match store errors with `errors.Is` / `errors.As`).

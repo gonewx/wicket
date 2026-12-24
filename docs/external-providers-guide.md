@@ -198,7 +198,7 @@ opts.SetAppSecret("your-facebook-app-secret")
 |------|------|------|------|
 | `Authority` | `string` | — | OIDC 发行者 URL（自动发现 JWKS） |
 | `MetadataAddress` | `string` | — | 元数据端点（覆盖 Authority 发现） |
-| `Audience` | `string` | — | 有效受众值 |
+| `Audience` | `string` | — | 有效受众值；`TokenValidationParameters.ValidAudience` 为空时生效，非空时以后者为准。二者都为空则**不检查受众**，会接受同一签发者发给其他 API 的 token，资源服务器应设置其一 |
 | `RequireHttpsMetadata` | `bool` | `true` | 是否要求 HTTPS 元数据 |
 | `Challenge` | `string` | 空（即 `Bearer`） | Bearer 质询的方案部分；空或全空白即 `Bearer`，可带参数（如 `Bearer realm="api"`，此时 error 等参数以 `, ` 追加）；仅 `IncludeBearerChallenge` 开启且 `DPoP` 为 nil 时使用 |
 | `SaveToken` | `bool` | — | 验证后是否存储令牌到 Properties |
@@ -444,7 +444,25 @@ verifier, err := oidcverify.NewVerifier(ctx, cfg, clock)
 
 ### JWKS 缓存
 
-验证器内部使用 `jwk.Cache`，每 15 分钟自动刷新 JWKS 密钥集。
+验证器内部使用 `jwk.Cache`，每 15 分钟自动刷新 JWKS 密钥集。JWKS 中类型未知或无法解析的单个密钥不影响其余密钥（RFC 7517 §5）；token 指名这样的密钥时验证失败。
+
+### 生命周期
+
+传给 `NewVerifier` 的 `ctx` 只约束构造过程，之后取消它不影响验证器。验证器持有后台刷新 goroutine：与进程同寿命时无需处理；提前弃用时须关闭：
+
+```go
+if closer, ok := verifier.(io.Closer); ok {
+    _ = closer.Close()
+}
+```
+
+关闭后进行中与后续的 `Verify` 均以 `oidcverify.ErrVerifierClosed` 失败。
+
+### 时间声明与 Nonce
+
+- `exp` 与 `iat` 必须存在（OIDC Core §2），缺任一个以 `ErrMalformedToken` 失败。
+- `VerifyWithNonce` 的期望 nonce 为空时以 `ErrMissingNonce` 失败，不会退化为不比对；nonce 不符的错误文本不含期望值。
+- `NonceRequired` 配合 `Verify` 只检查 token 带有 nonce，不比对其值；防重放须用 `VerifyWithNonce`。
 
 > 本地验签（`oidcverify`）与服务端交换（`wechatverify` / `phoneverify`）是两类不同机制，选用依据见下文[本地验签 vs 服务端交换](#本地验签-vs-服务端交换)。
 

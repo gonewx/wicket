@@ -95,7 +95,7 @@ introspection 认证的主体是 API 资源而不是 client。API 资源以其�
 | --- | --- |
 | 形式 | JWS Compact（三段），长度不超过 `MaxAssertionBytes` |
 | `alg` | 必须在 `SigningAlgorithms` 内；只有非对称算法 `RS256/384/512`、`PS256/384/512`、`ES256/384/512`。`none`、`HS*` 与其他值一律拒绝 |
-| 密钥 | `RS*` / `PS*` 配不小于 2048 位的 RSA 公钥；`ES256/384/512` 分别配 P-256 / P-384 / P-521。JWK 带 `use` 且不为 `sig`、或带 `alg` 且与断言头不同，不作候选 |
+| 密钥 | `RS*` / `PS*` 配 2048 至 8192 位的 RSA 公钥（超出范围的不作候选；动态注册时 `jwks` 含超过 8192 位的 RSA 密钥即答 `invalid_client_metadata`）；`ES256/384/512` 分别配 P-256 / P-384 / P-521。JWK 带 `use` 且不为 `sig`、或带 `alg` 且与断言头不同，不作候选 |
 | `kid` | 有 `kid` 时按 `kid` 选密钥；没有 `kid` 时登记的可用密钥必须恰好一把 |
 | 头部其他成员 | `typ` 不参与判定；带 `crit` 拒绝；`jwk`、`jku`、`x5u`、`x5c` 一律忽略，绝不作为密钥来源 |
 | `iss`、`sub` | 都必须逐字节等于 client id（introspection 为 API 资源名） |

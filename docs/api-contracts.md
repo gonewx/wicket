@@ -920,6 +920,8 @@ RAT 轮换；`client_secret` 过期（恒为 0）；软件声明；`tos_uri`、`
 | `client_secret_post` | `PostBodySecretParser` |
 | `client_secret_hashed` | `HashedSharedSecretValidator` |
 
+`client_secret_basic` 的 client id 与 secret 按 RFC 6749 §2.3.1 各自做 form-urlencode（`application/x-www-form-urlencoded`）后再用 `:` 连接、Base64 编码；服务端按同一规则解码，长度上限作用于解码后的值。编码不合法（如裸 `%`）按未提供凭据处理，认证失败；未编码直接发送的 `+` 会被解码为空格。
+
 `Authorization` 头的方案名不区分大小写（RFC 9110 §11.1）：`basic`、`BASIC` 与 `Basic` 同样按 `client_secret_basic` 解析，令牌、CIBA、撤销、设备授权、PAR 与内省端点都适用。
 
 ## 收紧选项（默认全关）
@@ -1110,7 +1112,7 @@ grant_type=urn:openid:params:grant-type:ciba
   - 写回 Consumed 以校验时读到的记录版本做带守卫的写入（`UpdateBackchannelAuthenticationRequest` 的 `expectedVersion`）：同一已批准 `auth_req_id` 的多次并发兑换即使都已通过校验，也恰有一次成功签发；其余答 400 `invalid_grant`，不签发也不保存任何令牌。
 - 轮询写回带守卫：请求仍为 pending 时，每次轮询把轮询时刻与节流间隔以读到的版本写回。写回与宿主的批准或拒绝（或另一次轮询）并发而冲突时，该轮询不再写入，重读一次记录并按最新状态作答（已批准则本次兑换签发令牌，已拒绝答 `access_denied`，仍为 pending 则按节流判定答 `slow_down` 或 `authorization_pending`），不会把批准或拒绝覆盖回 pending。
 - 宿主批准或拒绝：`FindBackchannelAuthenticationRequest` 读出记录 → 复制 → 把副本的 `Status` 改为 Approved 或 Denied → 以读到的 `Version` 调 `UpdateBackchannelAuthenticationRequest(ctx, id, &copy, read.Version)`。轮询会推进版本，因此得 `storage.ErrVersionConflict` 时须重读：仍为 pending 则以重读到的版本重新写入，否则请求已被处理（已批准、已拒绝或已兑换），不再写入。request id 不存在时得 `storage.ErrNotFound`，不会新建记录。
-- `id_token` 仅在 CIBA 请求的 scope 含 `openid` 时签发（否则响应中 `id_token` 为空）：`iss` 为签发者，`aud` 为 client id，`sub` 及其余声明原样取自随 CIBA 请求保存的主体（即宿主 `BackchannelAuthenticationUserValidator` 给出的主体），复制该主体的全部声明，不按请求的 scope 过滤（`iss`、`aud`、`exp`、`iat`、`nbf` 由服务端设置，覆盖主体中的同名声明）；`at_hash` 按 `id_token` 的签名算法对返回的 access token 计算；不含 `nonce`（CIBA 请求没有 nonce）。
+- `id_token` 仅在 CIBA 请求的 scope 含 `openid` 时签发（否则响应中没有 `id_token` 成员）：`iss` 为签发者，`aud` 为 client id，`sub` 及其余声明原样取自随 CIBA 请求保存的主体（即宿主 `BackchannelAuthenticationUserValidator` 给出的主体），复制该主体的全部声明，不按请求的 scope 过滤（`iss`、`aud`、`exp`、`iat`、`nbf` 由服务端设置，覆盖主体中的同名声明）；`at_hash` 按 `id_token` 的签名算法对返回的 access token 计算；不含 `nonce`（CIBA 请求没有 nonce）。
 - refresh token 仅在请求含 `offline_access` 且 client 允许离线访问时签发。
 
 ### 令牌撤销（Revocation Endpoint，RFC 7009）
@@ -1220,7 +1222,6 @@ err = interaction.Deny(ctx, userCode)
 #### 已知限制
 
 - 落败的 `Approve` 不回滚会话记录：`Approve` 在写入设备码之前已把设备客户端记入批准所用的会话，若随后在带版本守卫的写入中输给并发决定（返回 `ErrDeviceFlowUserCodeAlreadyHandled`），该会话（可能属于与胜者不同的主体）的客户端列表仍含该设备客户端，其 end-session 与 back-channel logout 也会通知该设备客户端。
-- 令牌响应对所有授权类型都写出 `refresh_token` 成员，未签发时为空字符串。
 
 ### Back-Channel Logout 发送（OIDC Back-Channel Logout 1.0）
 
