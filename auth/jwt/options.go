@@ -28,6 +28,7 @@ type Options struct {
 
 	// Gets or sets a single valid audience value for any received OpenIdConnect token.
 	// This value is passed into TokenValidationParameters.ValidAudience if that property is empty.
+	// While both are empty the audience of a token is not checked.
 	Audience string
 
 	// Gets or sets the challenge to put in the "WWW-Authenticate" header.

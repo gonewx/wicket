@@ -132,6 +132,18 @@ func (h *Handler) HandleAuthenticate() (*auth.Result, error) {
 		validationParameters = &effective
 	}
 
+	// Options.Audience stands in for a ValidAudience left empty, again on a copy.
+	if h.Options.Audience != "" && (validationParameters == nil || validationParameters.ValidAudience == "") {
+		effective := NewTokenValidationParameters()
+		if validationParameters != nil {
+			*effective = *validationParameters
+		} else {
+			effective.Clock = h.Clock
+		}
+		effective.ValidAudience = h.Options.Audience
+		validationParameters = effective
+	}
+
 	// lastErr records the most recent genuine validation failure so it can be
 	// reported instead of the generic "no validator" message.
 	var lastErr error
