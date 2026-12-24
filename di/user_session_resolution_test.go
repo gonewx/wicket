@@ -26,7 +26,7 @@ var userSessionPaths = map[string]func(t *testing.T, root *Root) (godi.Provider,
 		return root, root.UserSession
 	},
 	"scope accessor": func(t *testing.T, root *Root) (godi.Provider, func() services.UserSession) {
-		s, ok := root.CreateScope().(*scope)
+		s, ok := root.CreateScope().(*RootScope)
 		if !ok {
 			t.Fatal("the scope is not the generated scope")
 		}

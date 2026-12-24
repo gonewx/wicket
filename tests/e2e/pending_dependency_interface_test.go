@@ -174,7 +174,7 @@ func TestGeneratedContainerIncludesPendingInterfacesE2E(t *testing.T) {
 		"func (r *Root) NewBackchannelAuthenticationRequestIdValidator()",
 		"func (r *Root) NewSessionCoordinationService()",
 		"func (r *Root) NewPtr_TokenHandler()",
-		"func (s *scope) NewSessionCoordinationService()",
+		"func (s *RootScope) NewSessionCoordinationService()",
 	} {
 		if !strings.Contains(content, want) {
 			t.Fatalf("di/container_gen.go missing generated seam surface %q", want)

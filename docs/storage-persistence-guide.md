@@ -326,6 +326,8 @@ reference access token 也在须回收之列：client 配置 `AccessTokenType=Re
 defer root.Close()
 ```
 
+关停时先调用 `http.Server.Shutdown` 等请求处理完，再关闭容器：`Close` 不等待请求，关闭后再从容器或已打开的 scope 取服务会 panic（`godi.ErrProviderClosed`）。`Shutdown` 因超时返回时可能仍有请求在处理，此时关闭容器，这些请求会失败。
+
 ## PostgreSQL 适配器
 
 `github.com/gonewx/wicket-pg` 是官方 PostgreSQL 适配器：十一个 store（基础的九个，加上 PAR 与动态 client 注册各一个）已全部实现并随发布版本分发，宿主无需阅读适配器源码即可按本节装配。

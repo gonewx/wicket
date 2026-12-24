@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Dependency: `github.com/gonewx/godi` is upgraded from v0.2.0 to v0.3.0 and the composition root (`di/container_gen.go`) is regenerated. The storage, session and key management ports and their conformance suites are unchanged. Hosts that use godi in their own code should read its v0.3.0 release notes too.
+- **Breaking**: once `(*di.Root).Close` has run, the typed accessors of singletons and the `New<Name>()` methods panic with `godi.ErrProviderClosed`, on the root and on scopes that are still open, as `godi.GetRequired` and `CreateScope` already did. `Close` does not wait for requests: call `http.Server.Shutdown` first and close the root after it returned. If `Shutdown` gives up on its deadline, the requests still running can fail this way.
+- **Breaking**: `di.Root` no longer has typed accessors for services registered more than once under the same name and type: `Ptr_Endpoint` to `Ptr_Endpoint__21`, `PostConfigureOptions__cookies_AuthenticationOptions`, `ValidateOptions__cookies_AuthenticationOptions`, `NewAuthorizeInteractionResponseGenerator`, `NewAuthorizeRequestValidator`, `NewJwtRequestValidator`, `NewRefreshTokenService` and `NewSecretParser`, with their `__N` variants. Use `godi.GetRequired` for the registration in effect or `godi.GetServices` for all of them in registration order. Where a later registration replaces an earlier one, the accessor without a suffix returned the earlier one, not the one in effect.
+
+### Added
+
+- `(*di.Root).NewScope()` returns the request scope as the exported type `*di.RootScope` with its typed accessors; `CreateScope()` still returns `godi.Scope`.
+
 ## [0.16.0] - 2026-12-24
 
 ### Added

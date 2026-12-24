@@ -522,9 +522,15 @@ func TestAccountCreationFactoryFingerprintsMatchCore(t *testing.T) {
 			accountCreation := cell&accountCreationSwitchAccountCreation != 0
 			requestedAcr := cell&accountCreationSwitchRequestedAcr != 0
 
-			coreValidator, ok := root.NewAuthorizeRequestValidator().(*validators_impl.AuthorizeRequestValidator)
+			// The core factory is registered first, its replacement second;
+			// GetRequired would return the replacement.
+			validatorRegistrations := godi.GetServices[validators.AuthorizeRequestValidator](root)
+			if len(validatorRegistrations) != 2 {
+				t.Fatalf("%d authorize request validator registrations, want the core one and its replacement", len(validatorRegistrations))
+			}
+			coreValidator, ok := validatorRegistrations[0].(*validators_impl.AuthorizeRequestValidator)
 			if !ok {
-				t.Fatalf("core validator is %T, want *AuthorizeRequestValidator", root.NewAuthorizeRequestValidator())
+				t.Fatalf("core validator is %T, want *AuthorizeRequestValidator", validatorRegistrations[0])
 			}
 			replacement := authorizeRequestValidatorFromProvider(root)
 			decorator, ok := replacement.(*validators_impl.AuthorizePromptCreateValidator)
@@ -544,9 +550,13 @@ func TestAccountCreationFactoryFingerprintsMatchCore(t *testing.T) {
 			}
 			coreValidators[cell] = coreFingerprint
 
-			coreGenerator, ok := root.NewAuthorizeInteractionResponseGenerator().(*responses_impl.AuthorizeInteractionResponseGenerator)
+			generatorRegistrations := godi.GetServices[responses.AuthorizeInteractionResponseGenerator](root)
+			if len(generatorRegistrations) != 2 {
+				t.Fatalf("%d authorize interaction response generator registrations, want the core one and its replacement", len(generatorRegistrations))
+			}
+			coreGenerator, ok := generatorRegistrations[0].(*responses_impl.AuthorizeInteractionResponseGenerator)
 			if !ok {
-				t.Fatalf("core generator is %T", root.NewAuthorizeInteractionResponseGenerator())
+				t.Fatalf("core generator is %T", generatorRegistrations[0])
 			}
 			generator, ok := authorizeInteractionResponseGeneratorFromProvider(root).(*responses_impl.AuthorizeInteractionResponseGenerator)
 			if !ok {

@@ -10,7 +10,7 @@
 ## 快速参考
 
 - **Module：** `github.com/gonewx/wicket`（已发布至 v0.16.0，明细见 [CHANGELOG](../CHANGELOG.md)）
-- **DI 框架：** godi v0.2.0（以 `go.mod` 为准；生成器经 `go tool godi-gen` 调用，生成指令自带 `GOWORK=off`）
+- **DI 框架：** godi v0.3.0（以 `go.mod` 为准；生成器经 `go tool godi-gen` 调用，生成指令自带 `GOWORK=off`）
 - **入口点：** `server.UseWicket()` → 中间件链
 - **组合根：** `di/root.go` → `di/container_gen.go`
 - **配置缝：** `di/server_config.go`（ServerConfig）

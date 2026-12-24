@@ -101,7 +101,7 @@ func TestGeneratedTokenServiceFactoriesUseTokenServiceFromProvider(t *testing.T)
 		})
 		found[receiver.Name] = calls
 	}
-	for _, receiver := range []string{"Root", "scope"} {
+	for _, receiver := range []string{"Root", "RootScope"} {
 		calls, ok := found[receiver]
 		if !ok {
 			t.Fatalf("(*%s).NewTokenService not found in container_gen.go", receiver)

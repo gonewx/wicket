@@ -10,7 +10,7 @@ Wicket 是一个用 Go 编写的 OpenID Connect (OIDC) / OAuth 2.0 身份认证�
 |------|------|------|------|
 | 语言 | Go | 1.27.x（mise pin `1.27`，跟随最新补丁版） | 通过 mise 管理；`go.mod` 声明 `go 1.27`（无 rc 指令） |
 | Module | `github.com/gonewx/wicket` | — | 库模式，非独立可执行文件 |
-| DI 框架 | `github.com/gonewx/godi` | v0.2.0（以 `go.mod` 为准） | 已发布，编译期代码生成；生成器经 `go tool godi-gen` 调用 |
+| DI 框架 | `github.com/gonewx/godi` | v0.3.0（以 `go.mod` 为准） | 已发布，编译期代码生成；生成器经 `go tool godi-gen` 调用 |
 | JWT | `github.com/lestrrat-go/jwx/v3` | 3.2.0 | 令牌签发与验证 |
 | JSON 解析 | `github.com/tidwall/gjson` | 1.19.0 | 高性能 JSON 路径查询 |
 | UUID | `github.com/google/uuid` | 1.6.0 | 唯一标识生成 |
