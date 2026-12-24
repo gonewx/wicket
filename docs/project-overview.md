@@ -76,6 +76,6 @@ wicket/                  # Go 库根目录
 
 ## 发布状态
 
-- 已发布 `v0.1.0` 至 `v0.16.0`（最新 `v0.16.0`；Go 1.27 工具链）
+- 已发布 `v0.1.0` 至 `v0.17.0`（最新 `v0.17.0`；Go 1.27 工具链）
 - 存储适配器：官方 PostgreSQL 适配器仓 `github.com/gonewx/wicket-pg`；当前 `v0.5.0` 面向 wicket v0.15.0（`ConformsTo()` 返回 `6.0.0`），wicket v0.10.0 至 v0.12.0 用其 `v0.4.0`，wicket v0.8.0 用 `v0.3.0`；从 v0.4.x 升级须停机迁移，见「[PostgreSQL 适配器](./storage-persistence-guide.md#postgresql-适配器)」与「[升级到契约套件 6.0.0（v0.15.0）](./storage-persistence-guide.md#升级到契约套件-600v0150)」
 - 详见 [存储持久化接入指南](./storage-persistence-guide.md) 与 [CHANGELOG](../CHANGELOG.md)
