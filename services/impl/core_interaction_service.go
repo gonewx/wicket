@@ -137,7 +137,11 @@ func (s *InteractionService) recordConsentAnswer(ctx context.Context, request *m
 	if subjectId == "" && s.user != nil {
 		subjectId = extensions.GetSubjectIdFromPrincipal(s.user.GetUser())
 	}
-	key := storage.ConsentMessageKey(subjectId, request.Parameters)
+	parameters := request.OriginalParameters
+	if parameters == nil {
+		parameters = request.Parameters
+	}
+	key := storage.ConsentMessageKey(subjectId, parameters)
 	message := messages.NewMessage(response)
 	if s.clock != nil {
 		message.Created = s.clock.Now().Unix()

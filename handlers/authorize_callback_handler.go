@@ -4,8 +4,6 @@
 package handlers
 
 import (
-	"crypto/sha256"
-	"encoding/base64"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -222,6 +220,5 @@ func consentRequestKey(subject *claims.ClaimsPrincipal, values url.Values) strin
 	if subject != nil {
 		subjectId = extensions.GetSubjectIdFromPrincipal(subject)
 	}
-	sum := sha256.Sum256([]byte(subjectId + "|" + values.Encode()))
-	return base64.RawURLEncoding.EncodeToString(sum[:])
+	return storage.ConsentMessageKey(subjectId, values)
 }

@@ -96,6 +96,7 @@ func (v *AuthorizeRequestValidator) Validate(ctx context.Context, values url.Val
 			Subject:    subject,
 			Raw:        values,
 		},
+		OriginalParameters: values.Clone(),
 	}
 
 	var err error

@@ -19,6 +19,9 @@ import (
 
 type ValidatedAuthorizeRequest struct {
 	*ValidatedRequest
+	// OriginalParameters are the parameters as the endpoint received them,
+	// before the values of a request object are merged into Raw.
+	OriginalParameters                    url.Values
 	ResponseType                          string
 	ResponseMode                          string
 	GrantType                             string

@@ -57,6 +57,12 @@ type AuthorizationRequest struct {
 	// The parameters.
 	Parameters url.Values
 
+	// OriginalParameters are the parameters as the authorize endpoint received
+	// them, before the values of a request object were merged in. The answer to
+	// the request is stored under a key derived from them; when nil, Parameters
+	// are used.
+	OriginalParameters url.Values
+
 	// Gets the validated contents of the request object (if present)
 	// The request object values
 	RequestObjectValues []*claims.Claim
@@ -78,6 +84,7 @@ func NewAuthorizationRequest(request *validators_models.ValidatedAuthorizeReques
 	r.AcrValues = request.GetAcrValues()
 	r.ValidatedResources = request.ValidatedResources
 	r.Parameters = request.Raw
+	r.OriginalParameters = request.OriginalParameters
 	r.RequestObjectValues = request.RequestObjectValues
 
 	return r
