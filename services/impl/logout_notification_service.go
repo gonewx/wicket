@@ -14,10 +14,12 @@ import (
 
 	config_options "github.com/gonewx/wicket/config/options"
 	"github.com/gonewx/wicket/extensions"
+	"github.com/gonewx/wicket/internal/storeerr"
 	"github.com/gonewx/wicket/models/contexts"
 	"github.com/gonewx/wicket/services"
 	sessionpkg "github.com/gonewx/wicket/session"
 	storage "github.com/gonewx/wicket/storage"
+	storage_models "github.com/gonewx/wicket/storage/models"
 	"github.com/gonewx/wicket/utils"
 )
 
@@ -77,9 +79,8 @@ func (s *LogoutNotificationService) GetFrontChannelLogoutNotificationsUrls(ctx c
 	notification = verified
 
 	for _, clientId := range notification.ClientIds {
-		client, err := extensions.FindEnabledClientById(ctx, s.clientStore, clientId)
-
-		if err != nil || client == nil {
+		client := s.findClient(ctx, clientId)
+		if client == nil {
 			continue
 		}
 
@@ -126,9 +127,8 @@ func (s *LogoutNotificationService) GetFrontChannelLogoutNotificationsUrls(ctx c
 func (s *LogoutNotificationService) GetBackchannelLogoutNotifications(ctx context.Context, notification *contexts.LogoutNotificationContext) ([]*services.BackchannelLogoutRequest, error) {
 	backChannelLogouts := make([]*services.BackchannelLogoutRequest, 0)
 	for _, clientId := range notification.ClientIds {
-		client, err := extensions.FindEnabledClientById(ctx, s.clientStore, clientId)
-
-		if err != nil || client == nil {
+		client := s.findClient(ctx, clientId)
+		if client == nil {
 			continue
 		}
 
@@ -157,6 +157,20 @@ func (s *LogoutNotificationService) GetBackchannelLogoutNotifications(ctx contex
 	}
 
 	return backChannelLogouts, nil
+}
+
+// findClient returns the client to notify, or nil to skip it. A client that is
+// unknown, disabled or invalid is skipped silently; one the store failed to
+// read is skipped with a warning, since it misses its notification.
+func (s *LogoutNotificationService) findClient(ctx context.Context, clientId string) *storage_models.Client {
+	client, err := extensions.FindEnabledClientById(ctx, s.clientStore, clientId)
+	if err != nil {
+		if !extensions.IsClientRejected(err) {
+			s.log().Warn("logout notification: skipped a client that cannot be read", slog.String("clientId", clientId), storeerr.Attr(err))
+		}
+		return nil
+	}
+	return client
 }
 
 // serverSideSessionsEnabled reports whether server-side sessions record the
