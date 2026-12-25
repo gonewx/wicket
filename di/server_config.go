@@ -155,6 +155,11 @@ type ServerConfig struct {
 	// account_creation.go. Empty means account creation is not offered.
 	accountCreationUrl string
 
+	// loginReceiptProcessKey authenticates login receipts of a server
+	// without signing credentials, see login_receipt_key.go.
+	loginReceiptProcessKeyOnce  sync.Once
+	loginReceiptProcessKeyValue []byte
+
 	// Pushed authorization seams, see pushed_authorization.go. Both are
 	// required exactly when pushedAuthorizationEnabled is set.
 	pushedAuthorizationEnabled                bool

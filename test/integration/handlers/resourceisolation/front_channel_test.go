@@ -92,7 +92,7 @@ func TestFrontChannelIdentityTokenIsUnchanged(t *testing.T) {
 		for name := range identity {
 			names = append(names, name)
 		}
-		require.Equal(t, []string{"at_hash", "aud", "c_hash", "exp", "iat", "iss", "nbf", "nonce", "sub"}, sorted(names))
+		require.Equal(t, []string{"at_hash", "aud", "auth_time", "c_hash", "exp", "iat", "iss", "nbf", "nonce", "sub"}, sorted(names))
 	}
 }
 

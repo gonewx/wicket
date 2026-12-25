@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -64,11 +65,19 @@ func newRequestedAcrPipelineWith(t *testing.T, enforced bool, creation string) *
 	return p
 }
 
-// acrPrincipal is the subject the host signs in, with the given acr claim;
+// acrPrincipal is the subject the host signs in now, with the given acr claim;
 // an empty acr leaves the claim out.
 func acrPrincipal(t *testing.T, acr string) *claims.ClaimsPrincipal {
 	t.Helper()
+	return acrPrincipalAt(t, acr, time.Now())
+}
+
+// acrPrincipalAt is acrPrincipal for a subject that authenticated at the given
+// time.
+func acrPrincipalAt(t *testing.T, acr string, authenticated time.Time) *claims.ClaimsPrincipal {
+	t.Helper()
 	user := models.NewLocalUser(models.WithLocalUserSubjectId(acrSubject))
+	user.AuthenticationTime = &authenticated
 	user.IdentityProvider = wicket.LocalIdentityProvider
 	if acr != "" {
 		user.AdditionalClaims = []*claims.Claim{claims.NewClaim(
@@ -218,7 +227,7 @@ func TestRequestedAcrStepUp(t *testing.T) {
 			a := require.New(t)
 			p := newRequestedAcrPipeline(t, true)
 			if tc.session != "-" {
-				a.NoError(p.LoginWithPrincipal(acrPrincipal(t, tc.session)))
+				a.NoError(p.LoginWithPrincipal(acrPrincipalAt(t, tc.session, time.Now().Add(-10*time.Minute))))
 			}
 
 			first := authorizeAcr(t, p, "urn:a", tc.prompt)

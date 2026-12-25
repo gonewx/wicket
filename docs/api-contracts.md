@@ -170,8 +170,8 @@ client 元数据（`models.ClientPushedAuthorizationMetadata`，嵌入 `models.C
 
 - `request_uri` 以 `urn:ietf:params:oauth:request_uri:` 开头即按 PAR 句柄解析，**不会**进入 `request_uri` 远程抓取；PAR 未启用时直接 `invalid_request_uri`。
 - 记录缺失、属于其他 client、时限已过或载荷无法还原 → `invalid_request_uri`，记录不消费；存储故障 → `server_error`。
-- 解析成功后，推送的参数作为工作集参与全部后续校验；外层 URL 上的其他参数被忽略。校验后的请求在 `PushedRequestUri` / `PushedParameters`（`validators/models.PushedAuthorizationRequestValues`）中携带展开结果，`Raw`、登录 / 同意的 returnUrl 与 `AuthorizationParametersMessageStore` 中只有 `client_id`、`request_uri`、`par_entry_receipt`（以及 wicket 内部的 `suppressed_prompt`）。因此交互页经 `GetAuthorizationContext` 取得的 `messages.AuthorizationRequest.Parameters` 也只有这组最小参数，不含推送的授权参数（该类型没有 `PushedParameters` 字段）；交互页应读取 `AuthorizationRequest` 的类型化字段（`Client`、`RedirectUri`、`PromptModes`、`ValidatedResources` 等），需要原始推送参数的宿主代码改读校验后请求的 `PushedParameters`。
-- **两种时限与进入回执。** 首次进入按入口有效期判定，通过后签发 `par_entry_receipt`（PAR 保护器保护的回执，绑定 `request_uri` 与进入时间）随 returnUrl 往返；callback 与 `OidcReturnUrlParser` 只有带有效回执时才按保留期判定，无回执或回执无效一律按首次进入判定，所以直接访问 callback 绕不过 `expires_in`。
+- 解析成功后，推送的参数作为工作集参与全部后续校验；外层 URL 上的其他参数被忽略。校验后的请求在 `PushedRequestUri` / `PushedParameters`（`validators/models.PushedAuthorizationRequestValues`）中携带展开结果，`Raw`、登录 / 同意的 returnUrl 与 `AuthorizationParametersMessageStore` 中只有 `client_id`、`request_uri`、`par_entry_receipt`（以及 wicket 内部的 `suppressed_prompt` 与 `login_entry_receipt`，后者见「[重新登录](#重新登录)」）。因此交互页经 `GetAuthorizationContext` 取得的 `messages.AuthorizationRequest.Parameters` 也只有这组最小参数，不含推送的授权参数（该类型没有 `PushedParameters` 字段）；交互页应读取 `AuthorizationRequest` 的类型化字段（`Client`、`RedirectUri`、`PromptModes`、`ValidatedResources` 等），需要原始推送参数的宿主代码改读校验后请求的 `PushedParameters`。
+- **两种时限与进入回执。** 首次进入按入口有效期判定，通过后签发 `par_entry_receipt`（PAR 保护器保护的回执，绑定 `request_uri` 与进入时间）随 returnUrl 往返；callback 与 `OidcReturnUrlParser` 只有带有效回执时才按保留期判定，无回执或回执无效一律按首次进入判定，所以直接访问 callback 绕不过 `expires_in`。交互宽限默认 10 分钟，短于登录回执的 30 分钟：用户在登录页或注册页停留更久，回来时得到 `invalid_request_uri`，不会再送登录页。注册或登录可能较久的部署应调大 `pushedauth.Options.InteractionGracePeriod`。
 - **一次性。** 交互往返期间只读取用。authorize 向 client 产出响应（授权码或错误重定向）时，先重新加载 client，再原子取出记录；授权码只在取出成功后签发。并发中落败或 client 已不存在 → `invalid_request`、不签发授权码；取出的其他故障 → 5xx。登录、同意、自定义交互重定向不消费。
 - 未经 PAR 的请求：client 要求 PAR 或 `RequireForAllClients` 时 → `invalid_request`。
 
@@ -396,8 +396,8 @@ cfg.Freeze()
 ### authorize 行为
 
 - **已配置**：`prompt` 含 `create` 的请求（无论用户是否已登录）经既有自定义重定向交互结果被送到账户创建页，地址后附 `UserInteraction.CustomRedirectReturnUrlParameter`（默认 `returnUrl`）指向 `connect/authorize/callback` 的返回 URL，参数携带方式与登录页、同意页相同（内联或经 `AuthorizationParametersMessageStore` 句柄）。返回 URL 是相对 wicket base URL 的服务器相对路径；账户创建页若声明为其他主机上的绝对 URL，须自行按 wicket 的 base URL 解析该路径，并能在 wicket 所在站点签发登录会话。账户创建页经 `InteractionService.GetAuthorizationContext(returnUrl)` 取得请求，其 `PromptModes` 含 `create`。
-- **宿主页职责**：创建账户并让用户登录（签发登录会话），然后跳回 returnUrl。回到 callback 时不再进入账户创建页。
-- **组合**：跳转前，`prompt` 中的 `create`、`login`、`select_account` 并入 `suppressed_prompt` 随 returnUrl 往返，所以 `create login`、`create select_account` 回来后不再强制登录 / 选择账户；`consent` 不属认证，`create consent` 回来后照常进入同意页。已配置时，`none` 与 `create`（或任何其他值）同时出现返回 `invalid_request`（`Invalid prompt`）；未配置时含 `create` 的列表先按下条拒绝。
+- **宿主页职责**：创建账户并让用户登录（签发登录会话），然后跳回 returnUrl。须原样带回 returnUrl。回到 callback 时不再进入账户创建页，注册花了多久都一样；取消仍得 `access_denied`。
+- **组合**：跳转前，`prompt` 中的 `create`、`login`、`select_account` 并入 `suppressed_prompt` 随 returnUrl 往返。单独的 `create` 回来后不要求登录证据。`create login` 回来时，会话须是新登录的，否则 `login_required`；`create select_account` 回来时只需有效的登录回执，否则 `account_selection_required`。登录回执超过 30 分钟时，两者送**登录页**，不送账户创建页，见「[重新登录](#重新登录)」。`consent` 不属认证，`create consent` 回来后照常进入同意页。已配置时，`none` 与 `create`（或任何其他值）同时出现返回 `invalid_request`（`Invalid prompt`）；未配置时含 `create` 的列表先按下条拒绝。
 - **未配置**：`prompt` 含 `create` 时返回 `invalid_request`，`error_description` 为 `prompt value create is not supported`，经既有 authorize 错误分发（错误页，错误消息中带回 client 的重定向地址；PAR 端点为 400）。**行为变化**：此前未知的 `create` 使整条 `prompt` 被静默忽略。
 - 含其他未知值的列表（如 `create foo`）仍按以往整条忽略；不含 `create` 的请求行为不变。
 - PAR：推送的 `prompt=create` 同样生效；未配置时推送端点直接返回 400 `invalid_request`。
@@ -434,12 +434,122 @@ cfg.Freeze()
 - **不满足，已经过登录页**（`suppressed_prompt` 含 `login`）：返回 `unmet_authentication_requirements`，`error_description` 为 `requested acr_values could not be satisfied`。登录页只经过一次。
 - **`prompt=none`**：会话存在但不满足时直接返回 `unmet_authentication_requirements`；没有会话时仍是 `login_required`。
 - 错误投递到 client 的 `redirect_uri`，遵守 response_mode（query、fragment、form_post），带 `state`（以及在开启 `EmitIssuerIdentificationResponseParameter` 且响应带签发者时的 `iss`），不进入错误页。
-- `max_age` 的既有处理不变：会话超龄时强制登录，`prompt=none` 下返回 `login_required`。`claims` 请求参数不受支持，ID token 中 `acr` 的签发不变。
+- 「已经过登录页」的标记只在登录回执有效时成立。返回时回执缺失或无法核实，而 `acr` 仍不满足，直接返回 `unmet_authentication_requirements`，不再送登录页；回执过期时再登录一次。
+- 提升认证强度时可以保留原来的 `auth_time`：强制 acr 本身不要求重新登录。请求另带 `prompt=login` 或 `max_age` 时，它们各自判定，见「[重新登录](#重新登录)」。`claims` 请求参数不受支持，ID token 中 `acr` 的签发不变。
 - PAR：推送的 `acr_values` 同样生效；返回该错误时 `request_uri` 被消费。
 - 强制只作用于 authorize 端点（含经 PAR 推送的请求），不作用于 backchannel authentication（CIBA）。
 - **宿主登录页职责**：登录页须经 `GetAuthorizationContext` 读取 `AuthorizationRequest.AcrValues` 并真正重新认证，签入满足要求的 `acr`；对已登录用户直接跳回 returnUrl 的登录页会让请求以 `unmet_authentication_requirements` 结束。
 - `prompt=create` 的账户创建往返只抑制请求中出现过的 `create`、`login`、`select_account`。单独的 `prompt=create` 不会抑制 `login`：账户创建后 `acr` 仍不满足时照常 step-up 一次，`create` 保持抑制，不会再进注册页。`prompt=create login` 已抑制 `login`，视为已经过交互登录，此时直接返回该错误。
-- client 自行携带 `suppressed_prompt=login` 时不会经过 step-up，不满足即返回该错误，不会因此拿到授权码。
+- client 自行携带的 `suppressed_prompt` 不起作用：首次进入时照常 step-up 一次。
+
+## 重新登录
+
+适用于带 `prompt=login`、`prompt=select_account`、`max_age` 或 `id_token_hint` 的请求，以及设了 `UserSsoLifetime` 的 client。
+
+### 登录回执
+
+授权端点把这类请求的用户送往登录页、账户创建页或其他自定义交互页时，在 returnUrl 中加入参数 `login_entry_receipt`。它是一个签名的回执，记录发起时间、发起时的会话和其余回跳参数的摘要，30 分钟内有效。用户回来时，授权端点按回执与当前会话判断是否登录过。
+
+**登录页必须真正认证用户，再经 `auth.Service.SignIn` 写入会话，并原样带回 returnUrl。** 不要去掉不认识的参数，也不要追加参数。
+
+### 保证
+
+请求要求重新登录时：
+
+- 发码时，会话的认证发生在请求发起之后，或者是发起时那个用户在发起前 60 秒内的一次更新的认证。
+- 不保证认证是**为这次请求**做的：发起后因别的原因完成的登录同样算数，例如在另一个标签页登录。
+
+`prompt=select_account` 只要求用户到过登录页，**不证明用户重新认证过**，也不证明用户作过选择。需要重新认证的 client 应使用 `prompt=login` 或 `max_age`。
+
+会话起初就满足 `max_age` 或 `UserSsoLifetime` 的请求不经过登录页。用户在同意页停留到超龄后才作答时，会再登录一次、再同意一次。
+
+### 回答
+
+| 情形 | 回答 |
+| --- | --- |
+| 首次进入，会话不满足请求 | 送登录页；`prompt=none` 时答 `login_required` |
+| 从登录页回来，仍不满足 | `login_required`，不再送登录页 |
+| `prompt=select_account`，回执缺失或无法核实 | `account_selection_required` |
+| 回执超过 30 分钟 | 再登录一次 |
+| 回执缺失、重复、无法核实或参数被改，且仍有未满足的要求 | `login_required`；要求已满足则照常继续 |
+| request object 中含 `suppressed_prompt` 或 `login_entry_receipt` | `invalid_request_object` |
+| 首次进入或推送的表单中含这两个参数 | 忽略 |
+| 回执签不出来，或读不到验证公钥 | 500，PAR 请求不消费，恢复后同一地址仍可用 |
+
+PAR 请求答协议错误后即被消费，client 须重新推送。
+
+### 拒绝日志
+
+每次因为没有重新登录而拒绝，记一条 WARN `Authorization request refused, the required login did not take place`。属性 `receipt` 是回执的状态（`missing`、`repeated`、`not verified`、`issued for other parameters`、`valid`、`expired`），`reason` 是原因。日志含 `clientId`，不含用户标识、hint 与回执。
+
+| `reason` | 宿主应检查 |
+| --- | --- |
+| `auth_time unknown` | 登录页调用 `SignIn` 时要写 `auth_time` |
+| `auth_time not newer than the previous session` | 登录页没有重新认证，或重写票据时带回了旧的 `auth_time` |
+| `auth_time before the request` | 会话在请求发起之前建立，或登录页的时钟慢 |
+| `no sub` | 票据要含 `sub` |
+| `no idp` | 登录页调用 `SignIn` 时要写 `idp` |
+| `other user than id_token_hint` | 登录的不是 hint 指明的用户 |
+| `session too old` | 会话超过 `max_age` 或 `UserSsoLifetime` |
+
+`receipt` 总是 `missing` 时，多半是登录页或代理改写了 returnUrl。
+
+### `id_token_hint`
+
+- 有效的 hint 是本服务端签给该 client 的 ID Token：签名、签发者、`aud` 都相符，有字符串类型的 `sub`，长度不超过 `InputLengthRestrictions.IdTokenHint`（默认 4000）。**已过期的仍然有效。**
+- 会话属于另一个用户时，送登录页一次，回来仍不是该用户则 `login_required`；`prompt=none` 时直接答 `login_required`。
+- 无效的 hint 立即答 `login_required`，`error_description` 为 `id_token_hint is not valid`，不送登录页。签名密钥已从验证公钥中移除的也算无效。**client 收到该错误后，应去掉 hint 再试。**
+- 推送时不验证 hint，进入授权端点时才验证。验证时的服务端故障，包括读不到验证公钥、配置了来源却没有公钥，答 500，不当作 hint 无效，PAR 请求不消费。
+- 完全没有密钥来源的部署（没有启用自动密钥管理，也没有配置签名凭据存储与验证公钥存储，例如只发引用令牌）没有签发过可验证的 ID Token，任何 hint 都算无效，答 `login_required`，日志 `reason` 为 `no_validation_key_source`。
+- 不支持加密的 hint，也不支持 `claims` 参数中指定的 `sub`。宿主若让 ID Token 的 `sub` 与会话的 `sub` 不同，hint 永远不符，须让 client 停止发送。
+
+### 时钟
+
+- 各实例与登录页的时钟须相差 60 秒以内。登录页的时钟慢得更多时，重新登录会被拒绝。
+- 登录页时钟稍慢，而发起时没有会话或是另一个用户时，用户可能要登录两次。
+- `auth_time` 只精确到秒：会话建立、发起请求、再次登录都在同一秒内时，答 `login_required`。自动化测试须间隔 1 秒。
+
+### 签名密钥与限流
+
+- 回执用签发令牌的签名凭据签名，用已发布的验证公钥核实，所以**每个签名密钥都要有对应的验证公钥**。共用密钥的多个实例互认，重启不失效。
+- 既没有启用自动密钥管理、也没有配置签名凭据存储时（例如只发引用令牌），使用进程内的随机密钥，启动时记一条 WARN。单实例无须任何配置；重启后进行中的登录失效；多实例须配置共用的签名凭据及其验证公钥，或让同一浏览器固定到同一实例。
+- 配置了来源却取不到凭据时，例如存储返回空，这类请求在送往登录页之前就答 500，不会改用进程内密钥。
+- 知道 client 标识的人都能让授权端点签一次名。应在授权端点前按来源限流，并用 ES256 或 RSA-2048；用远程签名服务时，注意它与签发令牌共用配额。
+- returnUrl 因回执变长：RSA-2048 签名时，普通请求约 900 个字符，带 request object 的约 1500 个。对长度敏感的部署可用 `AuthorizationParametersMessageStore`。
+
+自行构造 `AuthorizeInteractionResponseGenerator` 的宿主，须调用 `RecordLoginEntry`，并用 `NewAuthorizeLoginEvidenceValidator` 包装请求校验器，否则没有上述保证。没有任何密钥来源的，另须对该校验器调用 `ServeWithoutValidationKeySource`，否则带 hint 的请求答 500。
+
+## 登录票据的声明
+
+宿主以缺省登录方案调用 `auth.Service.SignIn` 时，wicket 在写 cookie 之前核对主体的第一个身份。登录到其他方案（例如外部登录的临时 cookie）不受影响。
+
+| 声明 | 宿主写了 | 宿主没写 |
+| --- | --- | --- |
+| `sub` | 须为非空字符串 | 返回 `server.ErrSignInWithoutSubject`，不写 cookie，不建会话 |
+| `auth_time` | 须为正的秒数，且不晚于现在一天以上，否则返回 `server.ErrSignInAuthenticationTime`；统一为 `int64`，有多个时取第一个 | 当前没有会话：补当前时间。同一用户的会话：沿用原来的时间，原来没有就不写。另一用户的会话，或读取会话出错：不写 |
+| `idp` | 原样保留 | 身份的认证类型等于已注册的外部方案名时填该名，否则不写 |
+
+补齐作用于副本，不改宿主传入的对象。没有写 `auth_time` 时，采用的处理记一条 DEBUG 日志。
+
+宿主职责：
+
+- **刚认证过就写当前时间。不经认证而重写票据（例如改了角色）、恢复“记住我”会话时，必须带回原来的 `auth_time`。** wicket 分不清“记住我”与真正的登录：当前没有会话又没写时间，会补当前时间。
+- 同一请求内先登出再登录时，也要自己写 `auth_time`：请求里的旧 cookie 仍在，可能沿用旧会话的时间。
+- 写明 `idp`：本地登录写 `local`（`wicket.LocalIdentityProvider`），外部登录写外部方案名。wicket 不会自动填 `local`。
+
+```go
+now := time.Now()
+local := models.NewLocalUser(models.WithLocalUserSubjectId("alice"))
+local.AuthenticationTime = &now
+local.IdentityProvider = wicket.LocalIdentityProvider
+user, err := local.CreatePrincipal()
+```
+
+没有这些声明的会话：
+
+- `auth_time` 未知：没有时限要求的请求照常签发，令牌不带该声明；带 `max_age` 的请求或设了 `UserSsoLifetime` 的 client 送登录页，宿主仍不写则 `login_required`。
+- `idp` 未知：不满足任何限制。请求用 `acr_values` 指定了 `idp`，或 client 设了 `IdentityProviderRestrictions`、关闭了 `EnableLocalLogin` 时，送登录页一次，仍未知则 `login_required`。
+- 只写 `sub` 的宿主，首次登录照常得码；但用户已登录时，`prompt=login` 与 `max_age=0` 总是 `login_required`。
 
 ## 第三方发起登录（OpenID Connect Core §4）
 
@@ -616,7 +726,7 @@ server-side sessions 开启时，同一主体在同一浏览器重新登录沿�
 - 经 `session.Store.RenewSession` 原子续期原记录（沿用已过期的记录时同样续期）：`Renewed` 置为当前时刻，`Expires` 置为当前时刻加一个会话寿命（`ServerSideSessions.SessionLifetime`）；其他字段保持存储中的当前值（不以读出时的副本整条写回），不删除、不撤销任何东西。
 - 续期后记录的 `ClientIDs`（含读出之后、续期之前经 `AddClientID` 并发加入的 client）成为本次请求的 client 列表，登出通知（front-channel 与 back-channel）覆盖首次登录及此后加入该会话的全部 client。
 - 续期失败（`RenewSession` 返回 `ErrSessionNotFound` 以外的错误）时 `CreateSessionId` 返回错误，登录失败，不写会话 cookie，也不退回新建会话：那样会使此前登录的 RP 都收不到登出通知。此时宿主的认证 cookie 可能已经写入，应提示用户重试，不要当作密码错误；未过期的原会话在下一请求照常恢复。错误文本为 `create session: renew session: <存储错误的 Go 类型>`，只含存储错误类型、不含其原文（原文可能复述会话标识），可经 `errors.Is`/`errors.As` 解包取回存储错误。新建会话时 `CreateSession` 失败同样只返回 `create session: <存储错误的 Go 类型>`，同样可解包（DW-606）。
-- 认证信息不属于会话：`auth_time`、`amr`、`acr`、`idp` 取自宿主本次写入的认证 ticket，重新登录后签发的令牌用新值。记录的 `Created` 仍是首次登录的时刻，宿主可据此限制会话总时长。
+- 认证信息不属于会话：`amr`、`acr`、`idp` 取自宿主本次写入的认证 ticket，重新登录后签发的令牌用新值。`auth_time` 也取自该 ticket；宿主没有写时沿用原会话的时间，不当作重新认证，见「[登录票据的声明](#登录票据的声明)」。记录的 `Created` 仍是首次登录的时刻，宿主可据此限制会话总时长。
 
 开关开启时，A 登录、A 重新登录、B 再在同一浏览器登录，A 此前各次登录取得的授权都随该会话撤销。
 
@@ -1752,7 +1862,7 @@ err = interaction.Deny(ctx, userCode)
 
 - 三个方法按以下顺序判定，先命中者返回：store 读取失败（包装后返回）→ `ErrDeviceFlowUserCodeNotFound`（user code 不存在，或其客户端已不存在、已停用）→ `ErrDeviceFlowUserCodeExpired` → `ErrDeviceFlowUserCodeAlreadyHandled`（每个 user code 只能批准或拒绝一次）。`Approve` 与 `Deny` 以读到的记录版本做带守卫的写入（`DeviceFlowStore.UpdateByUserCode` 的 `expectedVersion`）：同一 user code 上并发的多次决定即使都已通过上述判定，也只有一次写入成功，并发决定中落败的一方同样得 `ErrDeviceFlowUserCodeAlreadyHandled`（哨兵本身，不包装）。
 - `Approve` 另返回 `ErrDeviceFlowInvalidApproval`：主体为 nil 或没有 `sub`；scope 为空；含有未请求的 scope；OpenID Connect 请求的批准范围不含 `openid`。批准范围去重后写入，并同时作为该授权的请求范围，因此 refresh token 不会放宽回原请求。
-- 传入的主体应为已认证用户：`sub` 必需，建议同时带 `auth_time`、`idp`、`amr`。主体的声明按「[令牌里的用户声明](#令牌里的用户声明)」进入 access token 与 id_token：`auth_time`、`amr` 直接带上，`idp` 须由已批准的资源登记才进令牌。`sessionId` 可以为空。
+- 传入的主体应为已认证用户：`sub` 必需，建议同时带 `auth_time`、`idp`、`amr`。直接传入当前会话的主体时，其中可能没有 `auth_time` 与 `idp`，见「[登录票据的声明](#登录票据的声明)」。主体的声明按「[令牌里的用户声明](#令牌里的用户声明)」进入 access token 与 id_token：`auth_time`、`amr` 直接带上，`idp` 须由已批准的资源登记才进令牌。`sessionId` 可以为空。
 - 开启 server-side sessions（`ServerSideSessions.Enabled`）且 `sessionId` 非空时，`Approve` 在写入设备码之前先读取该会话，并把设备客户端记入会话的客户端列表（`session.Store.AddClientID`，去重），因此 end-session 收集的客户端与 back-channel logout 都会包含它，设备换出的 id_token 带 `sid`。会话不存在、已过期（按服务时钟判定）或会话主体与批准主体的 `sub` 不符时，丢弃会话标识（设备码记录写空串，id_token 不带 `sid`，登出时不通知该设备客户端），记一条 Warn 日志（带 `clientId` 与 `sessionIdPrefix`，即会话标识的前 6 个字符），批准照常完成（DW-612）。会话存储读写失败（`session.ErrSessionNotFound` 之外的错误）时返回错误，不写设备码；错误文本只点名操作与存储错误的 Go 类型：读失败为 `approve device authorization: get session: <类型>`，写失败为 `approve device authorization: record client in session: <类型>`，不含存储错误原文（原文可能复述会话标识），仍可经 `errors.Is` / `errors.As` 解包到存储原错误（DW-608/610）。未开启 server-side sessions 时 `sessionId` 原样写入，不访问会话存储。
 - wicket 不对 user code 的尝试次数限速（RFC 8628 §5.1）：交互服务对每次查询都如实作答，防暴力猜测的限速由宿主验证页面负责。
 - 不提供"记住同意"：交互服务不读写同意存储，每次设备授权都须用户在页面上明确批准。按 RFC 8628 §5.4，页面应告知用户正在授权一台设备，并显示 `ClientName` 等设备相关信息。
@@ -1768,7 +1878,7 @@ err = interaction.Deny(ctx, userCode)
 **启用条件**：`ServerSideSessions.Enabled=true` 且 `Endpoints.EnableCheckSessionEndpoint=true`（后者默认开启）。只有这时 wicket 才跨请求记住会话与其登录过的客户端，ID Token 才带 `sid`。条件不满足时 discovery 不宣告，服务也不发送任何通知。
 
 **宿主要求**：
-- 登录时以缺省登录方案（`scheme` 等于 `GetDefaultSignInScheme()`，或 `scheme` 为空且 `GetDefaultSignInScheme()` 可解析到方案）调用 `auth.Service.SignIn`：内层 `SignIn` 成功后，wicket 自动经 `services.UserSession.CreateSessionId` 建立会话并写会话 cookie；建立失败时 `SignIn` 返回 `sign-in: create session: …` 包装的错误（认证 cookie 此时已写入响应，如何呈现失败由宿主决定）；会话存储失败时其文本只含存储错误的 Go 类型（如以 `errors.New` 构造的存储错误为 `sign-in: create session: create session: *errors.errorString`），不含存储错误原文，可经 `errors.Is`/`errors.As` 解包（DW-606）。对其他方案（如外部登录的临时方案）的 `SignIn` 不建立会话；`scheme` 为空且 `GetDefaultSignInScheme()` 为 nil 时也不建立：标准内层服务在未配置缺省方案、配置名仅由动态 provider 提供或动态查询失败时返回 nil 但未登录；配置名确定未注册时则返回错误（DW-547），该错误原样返回；未开启 server-side sessions 时也不建立。宿主仍可自行调用 `CreateSessionId`：同一请求内对同一 subject 重复调用返回同一会话 id，不再读写会话存储、不再写 cookie，因此只有一份会话（换成另一 subject 则新建会话；`RemoveSessionIdCookie` 后再调用也新建）。同一 subject 在同一浏览器重新登录沿用未过期的原会话，`sid` 不变，此前登录的 RP 登出时照常收到通知；续期会话记录失败时登录返回错误（见「[同一主体重新登录沿用会话](#同一主体重新登录沿用会话)」）。之后的请求中，wicket 按会话 cookie 从会话存储恢复会话，但只在当前请求的已认证主体（缺省认证方案）与会话记录的 subject 相同时才采用；没有已认证主体的请求按无会话处理并保留会话 cookie，主体不同或记录缺失、过期时按无会话处理并清除会话 cookie（撤销开关开启时过期会话的处理见「[同一主体重新登录沿用会话](#同一主体重新登录沿用会话)」）。
+- 登录时以缺省登录方案（`scheme` 等于 `GetDefaultSignInScheme()`，或 `scheme` 为空且 `GetDefaultSignInScheme()` 可解析到方案）调用 `auth.Service.SignIn`：先核对并补齐主体（没有 `sub` 返回 `server.ErrSignInWithoutSubject`，`auth_time` 无效返回 `server.ErrSignInAuthenticationTime`，此时都不写 cookie，见「[登录票据的声明](#登录票据的声明)」）；内层 `SignIn` 成功后，wicket 自动经 `services.UserSession.CreateSessionId` 建立会话并写会话 cookie；建立失败时 `SignIn` 返回 `sign-in: create session: …` 包装的错误（认证 cookie 此时已写入响应，如何呈现失败由宿主决定）；会话存储失败时其文本只含存储错误的 Go 类型（如以 `errors.New` 构造的存储错误为 `sign-in: create session: create session: *errors.errorString`），不含存储错误原文，可经 `errors.Is`/`errors.As` 解包（DW-606）。对其他方案（如外部登录的临时方案）的 `SignIn` 不建立会话；`scheme` 为空且 `GetDefaultSignInScheme()` 为 nil 时也不建立：标准内层服务在未配置缺省方案、配置名仅由动态 provider 提供或动态查询失败时返回 nil 但未登录；配置名确定未注册时则返回错误（DW-547），该错误原样返回；未开启 server-side sessions 时也不建立。宿主仍可自行调用 `CreateSessionId`：同一请求内对同一 subject 重复调用返回同一会话 id，不再读写会话存储、不再写 cookie，因此只有一份会话（换成另一 subject 则新建会话；`RemoveSessionIdCookie` 后再调用也新建）。同一 subject 在同一浏览器重新登录沿用未过期的原会话，`sid` 不变，此前登录的 RP 登出时照常收到通知；续期会话记录失败时登录返回错误（见「[同一主体重新登录沿用会话](#同一主体重新登录沿用会话)」）。之后的请求中，wicket 按会话 cookie 从会话存储恢复会话，但只在当前请求的已认证主体（缺省认证方案）与会话记录的 subject 相同时才采用；没有已认证主体的请求按无会话处理并保留会话 cookie，主体不同或记录缺失、过期时按无会话处理并清除会话 cookie（撤销开关开启时过期会话的处理见「[同一主体重新登录沿用会话](#同一主体重新登录沿用会话)」）。
 - 对缺省登出方案（`scheme` 为空或等于 `GetDefaultSignOutScheme()`）调用 `SignOut` 会同时清除会话 cookie；对其他方案（如外部登录的临时方案）的 `SignOut` 不影响会话。登出须经这条路径（或自行调用 `RemoveSessionIdCookie`）：只清认证 cookie 而留下会话 cookie 的宿主，同一用户下次登录会沿用已登出的会话，RP 再次得到同一个 `sid`。
 - 宿主登出页经 `InteractionService.GetLogoutContext` 取得 `SignOutIFrameUrl`，在登出之后渲染为 iframe，见下文[「宿主登出页」](#宿主登出页)。
 - 经 `ServerConfig.SetBackChannelLogoutHttpClient` 注入的 HTTP client 不必自设超时：每次投递以 5 秒为上界（client 自身超时更短时以其为准），响应体总会被有界排空并关闭。未注入时使用缺省 client：5 秒超时，不跟随重定向（避免 logout token 被转发到预注册地址之外）。注入的 client 同样不跟随重定向：wicket 在构造时浅拷贝该 client（保留 Transport、Timeout、Jar 等字段），并把拷贝的 `CheckRedirect` 设为返回 `http.ErrUseLastResponse`，因此 3xx（含 307 / 308）一律按投递失败处理，表单（含 logout token）不会被重发到预注册地址之外；宿主自设的 `CheckRedirect` 被忽略（不再调用），宿主的 client 对象本身不被修改。

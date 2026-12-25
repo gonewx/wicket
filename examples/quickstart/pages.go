@@ -6,6 +6,7 @@ package main
 import (
 	"html/template"
 	"net/http"
+	"time"
 
 	"github.com/gonewx/godi"
 
@@ -60,7 +61,13 @@ func login(w http.ResponseWriter, r *http.Request) {
 		render(w, http.StatusUnauthorized, "login", "Wrong username or password.")
 		return
 	}
-	user, err := models.NewLocalUser(models.WithLocalUserSubjectId("alice")).CreatePrincipal()
+	// The password was checked just now, and here: a request that asks for a new
+	// login or for a certain identity provider is refused without the two.
+	now := time.Now()
+	local := models.NewLocalUser(models.WithLocalUserSubjectId("alice"))
+	local.AuthenticationTime = &now
+	local.IdentityProvider = wicket.LocalIdentityProvider
+	user, err := local.CreatePrincipal()
 	if err != nil {
 		http.Error(w, "sign-in failed", http.StatusInternalServerError)
 		return

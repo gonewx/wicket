@@ -181,7 +181,7 @@ func TestReauthenticationKeepsEarlierRelyingPartiesNotified(t *testing.T) {
 
 			signIn(t, pipeline, user("bob", signedInAt, "pwd", "local"))
 			_, sid := identityClaims(t, issueIdentityToken(t, pipeline, "rp1"))
-			idToken := reauthenticate(t, pipeline, "rp2", "openid", user("bob", signedInAt.Add(5*time.Minute), "otp", "local"))
+			idToken := reauthenticate(t, pipeline, "rp2", "openid", user("bob", time.Now(), "otp", "local"))
 			_, again := identityClaims(t, idToken)
 			require.Equal(t, sid, again, "signing in again continues the session")
 			require.Len(t, sessionsOf(t, pipeline, "bob"), 1)
@@ -203,7 +203,7 @@ func TestReauthenticationUpdatesAuthenticationClaims(t *testing.T) {
 			require.Equal(t, float64(signedInAt.Unix()), before["auth_time"])
 			require.Equal(t, []any{"pwd"}, before["amr"])
 
-			at := signedInAt.Add(5 * time.Minute)
+			at := time.Now()
 			after, again := identityClaims(t, reauthenticate(t, pipeline, "rp1", "openid", user("bob", at, "otp", "local")))
 			require.Equal(t, sid, again)
 			require.Equal(t, float64(at.Unix()), after["auth_time"])
@@ -237,10 +237,10 @@ func TestReauthenticationWithAnotherIdentityProviderKeepsTheSession(t *testing.T
 			pipeline.Profile = subjectProfile{ProfileService: pipeline.Profile}
 
 			signIn(t, pipeline, user("bob", signedInAt, "pwd", "first"))
-			before, sid := identityClaims(t, reauthenticate(t, pipeline, "rp1", "openid provider", user("bob", signedInAt, "pwd", "first")))
+			before, sid := identityClaims(t, reauthenticate(t, pipeline, "rp1", "openid provider", user("bob", time.Now().Add(-time.Second), "pwd", "first")))
 			require.Equal(t, "first", before["idp"])
 
-			idToken := reauthenticate(t, pipeline, "rp2", "openid provider", user("bob", signedInAt.Add(5*time.Minute), "external", "second"))
+			idToken := reauthenticate(t, pipeline, "rp2", "openid provider", user("bob", time.Now(), "external", "second"))
 			after, again := identityClaims(t, idToken)
 			require.Equal(t, sid, again, "the session does not depend on the identity provider")
 			require.Equal(t, "second", after["idp"])

@@ -841,6 +841,22 @@ type ProviderStore interface {
 
 ---
 
+## 登录方案与用户映射
+
+外部登录处理器（Google、Facebook 等）须设置独立的 `SignInScheme`，例如 `wicket.ExternalCookieAuthenticationScheme`。处理器把外部身份写入这个临时方案，宿主的回调页读出它，映射为本地用户，再登录到缺省方案。外部身份通常没有 `sub`：没有独立 `SignInScheme` 的处理器会直接登录到缺省方案，此时 `SignIn` 返回 `server.ErrSignInWithoutSubject`，回调走下文的失败处理，不建会话。
+
+```go
+options.SetSignInScheme(wicket.ExternalCookieAuthenticationScheme)
+```
+
+宿主的回调页登录本地用户时，写明三个声明（规则见 [API 端点文档](api-contracts.md#登录票据的声明)）：
+
+- `sub`：本地用户的标识。
+- `auth_time`：用户在外部提供者处认证的时间。上游刚认证过就写当前时间；上游给出了自己的 `auth_time` 时可以沿用。
+- `idp`：外部方案名。
+
+客户端要求重新登录（`prompt=login`、`max_age`）时，须把 `prompt=login` 传给上游。上游没有重新认证而宿主照抄旧的 `auth_time` 时，授权端点答 `login_required`。
+
 ## 外部认证失败处理
 
 当外部 IdP 认证失败时，中间件将用户重定向到配置的失败路径：
@@ -951,7 +967,7 @@ Cookie 选项类型 `authcookies.AuthenticationOptions` 由默认装配注册（
 
 ## 完整集成示例
 
-可直接运行、有端到端测试的完整宿主见 [examples/quickstart](../examples/quickstart)，装配说明见 README 的[快速开始](../README.md#快速开始)。在其基础上接入外部提供者时，在 `cfg.Freeze()` 之前按上文各节配置，并设置外部认证失败路径：
+可直接运行、有端到端测试的完整宿主见 [examples/quickstart](../examples/quickstart)，装配说明见 README 的[快速开始](../README.md#快速开始)。在其基础上接入外部提供者时，在 `cfg.Freeze()` 之前按上文各节配置，为处理器设置独立的 `SignInScheme`，并设置外部认证失败路径：
 
 ```go
 cfg.SetExternalFailurePath("/account/external-failure")

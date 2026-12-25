@@ -84,7 +84,7 @@ func (v *BackchannelAuthenticationUserValidator) Validate(ctx context.Context, v
 	var subjectId string
 	switch {
 	case validation.IdTokenHint != "":
-		subject, reason, err := v.identityTokenSubject(ctx, validation.IdTokenHint, validation.Client.ClientId)
+		subject, reason, err := identityTokenSubject(ctx, v.tokens, validation.IdTokenHint, validation.Client.ClientId)
 		if err != nil {
 			return err
 		}
@@ -123,11 +123,11 @@ func (v *BackchannelAuthenticationUserValidator) Validate(ctx context.Context, v
 // identityTokenSubject returns the subject of token if it is an identity token
 // of this server for clientId, or the reason why it is not. An error is a
 // failure of the server.
-func (v *BackchannelAuthenticationUserValidator) identityTokenSubject(ctx context.Context, token, clientId string) (subjectId, reason string, err error) {
-	if v.tokens == nil {
+func identityTokenSubject(ctx context.Context, tokens validators.TokenValidator, token, clientId string) (subjectId, reason string, err error) {
+	if tokens == nil {
 		return "", "", fmt.Errorf("validate id_token_hint: no token validator: %w", wicket.AuthorizeErrorsServerError)
 	}
-	result, err := v.tokens.ValidateIdentityToken(ctx, token, clientId, false)
+	result, err := tokens.ValidateIdentityToken(ctx, token, clientId, false)
 	if err != nil {
 		return "", "", errors.Join(wicket.AuthorizeErrorsServerError, storeerr.Wrap("validate id_token_hint", err))
 	}

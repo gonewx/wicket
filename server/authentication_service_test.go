@@ -108,6 +108,14 @@ func (s *signInRecordingAuthService) SignIn(_ *http.Request, _ http.ResponseWrit
 	return s.err
 }
 
+// signedInUser is a principal SignIn has nothing to add to.
+func signedInUser() *claims.ClaimsPrincipal {
+	return claims.NewClaimsPrincipal(claims.WithClaimsPrincipalIdentity(claims.NewClaimsIdentity(claims.WithClaims([]*claims.Claim{
+		{Type: wicket.JwtClaimTypesSubject, Value: "alice"},
+		{Type: wicket.JwtClaimTypesAuthenticationTime, Value: int64(1)},
+	}))))
+}
+
 type defaultSignInSchemes struct {
 	auth.SchemeProvider
 	name string
@@ -116,6 +124,8 @@ type defaultSignInSchemes struct {
 func (s defaultSignInSchemes) GetDefaultSignInScheme() *auth.Scheme {
 	return auth.NewScheme(s.name, "handler")
 }
+
+func (defaultSignInSchemes) GetRequestHandlerSchemes() ([]*auth.Scheme, error) { return nil, nil }
 
 type noDefaultSignInScheme struct{ auth.SchemeProvider }
 
@@ -171,7 +181,7 @@ func TestSignInEstablishesTheSessionOnlyWhenEnabledForTheDefaultScheme(t *testin
 				schemes,
 				nil, session, discardLogger(), tc.options,
 			)
-			principal := claims.NewClaimsPrincipal()
+			principal := signedInUser()
 
 			err := service.SignIn(httptest.NewRequest(http.MethodGet, "/", nil), httptest.NewRecorder(), tc.scheme, principal, &auth.Properties{})
 
@@ -195,7 +205,7 @@ func TestSignInDoesNotEstablishASessionWhenTheInnerSignInFails(t *testing.T) {
 		nil, session, discardLogger(), serverSideSessions(true),
 	)
 
-	err := service.SignIn(httptest.NewRequest(http.MethodGet, "/", nil), httptest.NewRecorder(), "", claims.NewClaimsPrincipal(), nil)
+	err := service.SignIn(httptest.NewRequest(http.MethodGet, "/", nil), httptest.NewRecorder(), "", signedInUser(), nil)
 
 	require.Same(t, innerErr, err)
 	require.False(t, session.CreateSessionIdWasCalled)
@@ -211,7 +221,7 @@ func TestSignInWrapsTheSessionCreationFailure(t *testing.T) {
 		nil, session, discardLogger(), serverSideSessions(true),
 	)
 
-	err := service.SignIn(httptest.NewRequest(http.MethodGet, "/", nil), httptest.NewRecorder(), "", claims.NewClaimsPrincipal(), nil)
+	err := service.SignIn(httptest.NewRequest(http.MethodGet, "/", nil), httptest.NewRecorder(), "", signedInUser(), nil)
 
 	require.ErrorIs(t, err, createErr)
 	require.EqualError(t, err, "sign-in: create session: store failure")
@@ -223,7 +233,7 @@ func TestSignInWithoutAnInnerServiceDoesNothing(t *testing.T) {
 	session := mock.NewMockUserSession()
 	service := NewWicketAuthenticationService(nil, defaultSignInSchemes{name: "cookies"}, nil, session, discardLogger(), serverSideSessions(true))
 
-	err := service.SignIn(httptest.NewRequest(http.MethodGet, "/", nil), httptest.NewRecorder(), "", claims.NewClaimsPrincipal(), nil)
+	err := service.SignIn(httptest.NewRequest(http.MethodGet, "/", nil), httptest.NewRecorder(), "", signedInUser(), nil)
 
 	require.NoError(t, err)
 	require.False(t, session.CreateSessionIdWasCalled)
@@ -316,7 +326,7 @@ func TestSignInWithAnEmptySchemeEstablishesTheSessionOnlyWhenTheDefaultResolves(
 			)
 			request := httptest.NewRequest(http.MethodGet, "/", nil)
 
-			require.NoError(t, service.SignIn(request, httptest.NewRecorder(), "", claims.NewClaimsPrincipal(), nil))
+			require.NoError(t, service.SignIn(request, httptest.NewRecorder(), "", signedInUser(), nil))
 
 			wantSignIns := 0
 			if tc.wantCreated {

@@ -76,8 +76,9 @@ func accountCreationUrlFromProvider(p godi.Provider) string {
 }
 
 // authorizeRequestValidatorFromProvider yields the authorize request
-// validator wrapped by the create prompt decorator. The decorator is always
-// in place: without an account creation page it refuses prompt=create.
+// validator wrapped by the create prompt decorator and, outermost, by the login
+// evidence decorator. Both are always in place: without an account creation
+// page the first refuses prompt=create.
 //
 // The wrapped validator is built exactly as the core registration builds it;
 // a setter added there must be added here as well.
@@ -102,12 +103,25 @@ func authorizeRequestValidatorFromProvider(p godi.Provider) validators.Authorize
 	if godi.GetRequired[*ServerConfig](p).DPoPEnabled() {
 		validator.SetDPoPKeyBinding()
 	}
-	return validators_impl.NewAuthorizePromptCreateValidator(validator, accountCreationUrlFromProvider(p) != "")
+	evidence := validators_impl.NewAuthorizeLoginEvidenceValidator(
+		validators_impl.NewAuthorizePromptCreateValidator(validator, accountCreationUrlFromProvider(p) != ""),
+		godi.GetRequired[services.KeyMaterialService](p),
+		godi.GetRequired[*ServerConfig](p).loginReceiptProcessKey(),
+		godi.GetRequired[validators.TokenValidator](p),
+		godi.GetRequired[services.SystemClock](p),
+		godi.GetRequired[services.IssuerNameService](p),
+		godi.GetRequired[*config_options.WicketOptions](p),
+		godi.GetRequired[*slog.Logger](p),
+	)
+	if godi.GetRequired[*ServerConfig](p).verifiesWithoutKey() {
+		evidence.ServeWithoutValidationKeySource()
+	}
+	return evidence
 }
 
 // authorizeInteractionResponseGeneratorFromProvider yields the interaction
-// response generator, serving the declared account creation page and
-// enforcing the requested acr_values while that option is declared.
+// response generator, recording logins, serving the declared account creation
+// page and enforcing the requested acr_values while that option is declared.
 //
 // The generator is built exactly as the core registration builds it; a
 // setter added there must be added here as well.
@@ -129,5 +143,6 @@ func authorizeInteractionResponseGeneratorFromProvider(p godi.Provider) response
 	if godi.GetRequired[*ServerConfig](p).RequestedAcrRequired() {
 		generator.RequireRequestedAcr()
 	}
+	generator.RecordLoginEntry(godi.GetRequired[services.KeyMaterialService](p), godi.GetRequired[*ServerConfig](p).loginReceiptProcessKey())
 	return generator
 }

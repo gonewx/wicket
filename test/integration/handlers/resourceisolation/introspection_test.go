@@ -54,7 +54,7 @@ const (
 const clientValidatedMessage = "client configuration validation for client {clientId} succeeded."
 
 // activeMembers are the members of the answer for an active token of a user.
-var activeMembers = []string{"active", "aud", "client_id", "exp", "iat", "iss", "jti", "nbf", "scope", "sub"}
+var activeMembers = []string{"active", "aud", "auth_time", "client_id", "exp", "iat", "iss", "jti", "nbf", "scope", "sub"}
 
 // overlappingResources share the scope mix, and ID and P list an identity
 // scope. M1, M3, ID and D1 are isolated, and D1 is disabled.

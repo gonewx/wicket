@@ -6,11 +6,12 @@ package impl
 import (
 	"context"
 	"log/slog"
-	"time"
 
 	"github.com/gonewx/wicket"
 	config_options "github.com/gonewx/wicket/config/options"
 	"github.com/gonewx/wicket/extensions"
+	"github.com/gonewx/wicket/internal/authtime"
+	"github.com/gonewx/wicket/internal/loginreceipt"
 	"github.com/gonewx/wicket/models/contexts"
 	"github.com/gonewx/wicket/models/messages"
 	responses_models "github.com/gonewx/wicket/responses/models"
@@ -53,6 +54,11 @@ type AuthorizeInteractionResponseGenerator struct {
 	// requestedAcrRequired enforces the requested acr_values, see
 	// RequireRequestedAcr.
 	requestedAcrRequired bool
+
+	// receipts records when users were sent to the login page, see
+	// RecordLoginEntry. While it is nil, a request counts as logged in once
+	// it was sent there.
+	receipts *loginreceipt.Receipts
 }
 
 func NewAuthorizeInteractionResponseGenerator(
@@ -91,8 +97,18 @@ func NewAuthorizeInteractionResponseGenerator(
 // client requires consent, or the request carries prompt (none and login
 // included) or max_age: the answer's error with its description, or
 // access_denied when it carries none. A granted answer, or no answer, goes
-// through the login and consent stages as before.
+// through the login and consent stages as before. While logins are recorded,
+// the return URL of a request that asks for one carries a receipt, see
+// RecordLoginEntry.
 func (g *AuthorizeInteractionResponseGenerator) Handle(ctx context.Context, req *validators_models.ValidatedAuthorizeRequest, consent *messages.ConsentResponse) *responses_models.InteractionResponse {
+	if req != nil {
+		req.ConsentAnswered = consent != nil
+	}
+	return g.withLoginReceipt(ctx, req, g.interaction(ctx, req, consent))
+}
+
+// interaction composes the stages of Handle.
+func (g *AuthorizeInteractionResponseGenerator) interaction(ctx context.Context, req *validators_models.ValidatedAuthorizeRequest, consent *messages.ConsentResponse) *responses_models.InteractionResponse {
 	if creation := g.handleAccountCreation(req); creation != nil {
 		return creation
 	}
@@ -142,6 +158,10 @@ func (g *AuthorizeInteractionResponseGenerator) Handle(ctx context.Context, req 
 // prompt and unauthenticated checks come first, before any client field is read,
 // because those requests may carry no client.
 func (g *AuthorizeInteractionResponseGenerator) HandleLogin(ctx context.Context, req *validators_models.ValidatedAuthorizeRequest) *responses_models.InteractionResponse {
+	if g.receipts != nil {
+		return g.requiredLogin(req)
+	}
+
 	// an explicit login/select_account prompt forces re-authentication; the prompt
 	// is suppressed so the follow-up request does not trigger it again.
 	if utils.Contains(req.PromptModes, wicket.PromptModesLogin) || utils.Contains(req.PromptModes, wicket.PromptModesSelectAccount) {
@@ -169,7 +189,7 @@ func (g *AuthorizeInteractionResponseGenerator) HandleLogin(ctx context.Context,
 
 	// the session is older than the request's maximum authentication age. a
 	// max_age of zero demands a fresh authentication, so any elapsed session fails.
-	if req.MaxAge != nil && g.sessionAge(req) > time.Duration(*req.MaxAge)*time.Second {
+	if req.MaxAge != nil && g.sessionOlderThan(req, *req.MaxAge) {
 		return &responses_models.InteractionResponse{IsLogin: true}
 	}
 
@@ -186,7 +206,7 @@ func (g *AuthorizeInteractionResponseGenerator) HandleLogin(ctx context.Context,
 
 	// the session is older than the client's single-sign-on lifetime.
 	if req.Client != nil && req.Client.UserSsoLifetime > 0 &&
-		g.sessionAge(req) > time.Duration(req.Client.UserSsoLifetime)*time.Second {
+		g.sessionOlderThan(req, req.Client.UserSsoLifetime) {
 		return &responses_models.InteractionResponse{IsLogin: true}
 	}
 
@@ -276,9 +296,12 @@ func (g *AuthorizeInteractionResponseGenerator) subjectActive(req *validators_mo
 	return ctx.IsActive
 }
 
-// sessionAge is the elapsed time since the subject last authenticated.
-func (g *AuthorizeInteractionResponseGenerator) sessionAge(req *validators_models.ValidatedAuthorizeRequest) time.Duration {
-	return g.clock.Now().Sub(extensions.GetAuthenticationTime(req.Subject))
+// sessionOlderThan reports whether the subject last authenticated more than
+// limit seconds ago, or at an unknown time.
+func (g *AuthorizeInteractionResponseGenerator) sessionOlderThan(req *validators_models.ValidatedAuthorizeRequest, limit int) bool {
+	now := g.clock.Now()
+	authenticatedAt, _ := authtime.Of(req.Subject, now)
+	return olderThan(now, authenticatedAt, limit)
 }
 
 // deniedConsentResponse is the error response for an answer that does not grant

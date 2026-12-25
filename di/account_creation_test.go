@@ -6,6 +6,9 @@ package di
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"go/ast"
@@ -24,12 +27,15 @@ import (
 	"github.com/gonewx/wicket/claims"
 	"github.com/gonewx/wicket/clientcert"
 	"github.com/gonewx/wicket/dpop"
+	"github.com/gonewx/wicket/models"
 	"github.com/gonewx/wicket/pushedauth"
 	"github.com/gonewx/wicket/replay"
 	"github.com/gonewx/wicket/responses"
 	responses_impl "github.com/gonewx/wicket/responses/impl"
+	"github.com/gonewx/wicket/storage"
 	storage_memory "github.com/gonewx/wicket/storage/memory"
 	storage_models "github.com/gonewx/wicket/storage/models"
+	"github.com/gonewx/wicket/tokens"
 	"github.com/gonewx/wicket/validators"
 	validators_impl "github.com/gonewx/wicket/validators/impl"
 	validators_models "github.com/gonewx/wicket/validators/models"
@@ -126,11 +132,32 @@ func accountCreationRoot(t *testing.T, declare func(*ServerConfig)) *Root {
 	}
 	cfg.SetClients([]*storage_models.Client{client})
 	cfg.SetIdentityScopes([]*storage_models.IdentityResource{storage_models.IdentityResourcesOpenId()})
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatalf("signing key: %v", err)
+	}
+	cfg.SetSigningCredentialStores([]storage.SigningCredentialStore{storage_memory.NewMemorySigningCredentialStore(&tokens.SigningCredentials{Key: key, Algorithm: "ES256", Kid: "key"})})
+	cfg.SetValidationKeysStores([]storage.ValidationKeysStore{storage_memory.NewMemoryValidationKeysStore([]*models.SecurityKeyInfo{{Key: key.Public(), SigningAlgorithm: "ES256", KeyId: "key"}})})
 	if declare != nil {
 		declare(cfg)
 	}
 	cfg.Freeze()
 	return root
+}
+
+// createPromptDecorator returns the create prompt decorator within validator,
+// whose outermost decorator reads the login evidence.
+func createPromptDecorator(t *testing.T, validator validators.AuthorizeRequestValidator) *validators_impl.AuthorizePromptCreateValidator {
+	t.Helper()
+	outer, ok := validator.(*validators_impl.AuthorizeLoginEvidenceValidator)
+	if !ok {
+		t.Fatalf("authorize request validator is %T, want the login evidence decorator", validator)
+	}
+	decorator, ok := outer.Inner().(*validators_impl.AuthorizePromptCreateValidator)
+	if !ok {
+		t.Fatalf("login evidence decorator wraps %T, want the create prompt decorator", outer.Inner())
+	}
+	return decorator
 }
 
 func createPromptValues() url.Values {
@@ -147,10 +174,7 @@ func TestAuthorizeAssemblyWithoutAccountCreationRefusesCreate(t *testing.T) {
 	root := accountCreationRoot(t, nil)
 
 	validator := godi.GetRequired[validators.AuthorizeRequestValidator](root)
-	decorator, ok := validator.(*validators_impl.AuthorizePromptCreateValidator)
-	if !ok {
-		t.Fatalf("authorize request validator is %T, want the create prompt decorator", validator)
-	}
+	decorator := createPromptDecorator(t, validator)
 	if _, ok := decorator.Inner().(*validators_impl.AuthorizeRequestValidator); !ok || decorator.AccountCreation() {
 		t.Fatalf("decorator wraps %T, account creation %v", decorator.Inner(), decorator.AccountCreation())
 	}
@@ -210,7 +234,7 @@ func TestAuthorizeAssemblyWithoutAccountCreationIgnoresCreateInTheGenerator(t *t
 
 // accountCreationFactorySetterWhitelist names the setters only the account
 // creation constructions call.
-var accountCreationFactorySetterWhitelist = []string{"ServeAccountCreation", "RequireRequestedAcr"}
+var accountCreationFactorySetterWhitelist = []string{"ServeAccountCreation", "RequireRequestedAcr", "RecordLoginEntry"}
 
 // factorySetterCalls lists the method calls on the variable a factory body
 // builds with a New... constructor, each as "<condition> => <method>" where
@@ -533,10 +557,7 @@ func TestAccountCreationFactoryFingerprintsMatchCore(t *testing.T) {
 				t.Fatalf("core validator is %T, want *AuthorizeRequestValidator", validatorRegistrations[0])
 			}
 			replacement := authorizeRequestValidatorFromProvider(root)
-			decorator, ok := replacement.(*validators_impl.AuthorizePromptCreateValidator)
-			if !ok {
-				t.Fatalf("account creation validator is %T, want the create prompt decorator", replacement)
-			}
+			decorator := createPromptDecorator(t, replacement)
 			if decorator.AccountCreation() != accountCreation {
 				t.Fatalf("decorator AccountCreation() = %v, want %v", decorator.AccountCreation(), accountCreation)
 			}
@@ -567,6 +588,7 @@ func TestAccountCreationFactoryFingerprintsMatchCore(t *testing.T) {
 			whitelisted := map[string][2]string{
 				"accountCreationUrl":   {`""`, `""`},
 				"requestedAcrRequired": {"false", "false"},
+				"receipts":             {"nil=true", "nil=false"},
 			}
 			if accountCreation {
 				whitelisted["accountCreationUrl"] = [2]string{`""`, `"/account/create"`}

@@ -386,6 +386,7 @@ var allowedReturnKeys = map[string]bool{
 	wicket.AuthorizeRequestRequestUri:         true,
 	wicket.AuthorizeRequestPushedEntryReceipt: true,
 	wicket.SuppressedPrompt:                   true,
+	"login_entry_receipt":                     true,
 }
 
 func assertOnlyHandleParameters(t *testing.T, values url.Values) {

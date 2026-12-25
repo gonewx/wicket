@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -256,4 +257,78 @@ func TestPromptCreateLeavesOtherPromptsUnchanged(t *testing.T) {
 			})
 		}
 	}
+}
+
+// TestPromptCreateAfterALongRegistration: an expired or lost receipt never
+// leads back to the account creation page.
+func TestPromptCreateAfterALongRegistration(t *testing.T) {
+	t.Parallel()
+	for _, form := range requestForms {
+		t.Run(string(form), func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, sceneOptions{form: form}, func(t *testing.T, s *loginScene) {
+				a := require.New(t)
+				register := func(prompt string) step {
+					s.signOut()
+					entered := s.start(loginParameters(promptParameter, prompt))
+					s.requirePage(entered, "register")
+					a.NotEmpty(s.receiptOf(entered.returnUrl))
+					time.Sleep(31 * time.Minute)
+					s.authenticate("alice")
+					return entered
+				}
+
+				entered := register("create")
+				s.requireCode(s.open(entered.returnUrl))
+
+				for _, prompt := range []string{"create login", "create select_account"} {
+					again := s.open(register(prompt).returnUrl)
+					s.requirePage(again, "login")
+					if prompt == "create login" {
+						time.Sleep(time.Second)
+						s.authenticate("alice")
+					}
+					s.requireCode(s.open(again.returnUrl))
+				}
+
+				// The user gives up.
+				entered = register("create")
+				s.consent(entered.returnUrl, "deny")
+				s.requireError(s.open(entered.returnUrl), wicket.AuthorizeErrorsAccessDenied)
+
+				// Return URLs without a receipt.
+				entered = register("create")
+				s.requireCode(s.open(s.withoutReceipt(entered.returnUrl)))
+				entered = register("create login")
+				s.requireLoginRequired(s.open(s.withoutReceipt(entered.returnUrl)))
+				entered = register("create select_account")
+				s.requireError(s.open(s.withoutReceipt(entered.returnUrl)), wicket.AuthorizeErrorsAccountSelectionRequired)
+			})
+		})
+	}
+}
+
+func TestPromptCreateIsNotSkippedByTheClient(t *testing.T) {
+	t.Parallel()
+	for _, form := range []requestForm{formPlain, formPushed, formStored} {
+		inBubble(t, sceneOptions{form: form}, func(t *testing.T, s *loginScene) {
+			s.authenticate("alice")
+			s.requirePage(s.start(url.Values{promptParameter: {"create"}, wicket.SuppressedPrompt: {"create"}}), "register")
+		})
+	}
+}
+
+// TestPromptCreateWithLoginNeedsANewSession: the session has to be newer
+// than the request.
+func TestPromptCreateWithLoginNeedsANewSession(t *testing.T) {
+	t.Parallel()
+	inBubble(t, sceneOptions{}, func(t *testing.T, s *loginScene) {
+		s.authenticate("alice")
+		time.Sleep(2 * time.Minute)
+		entered := s.start(loginParameters(promptParameter, "create login"))
+		s.requirePage(entered, "register")
+		s.requireLoginRequired(s.open(entered.returnUrl))
+		entered = s.start(loginParameters(promptParameter, "create"))
+		s.requireCode(s.open(entered.returnUrl))
+	})
 }

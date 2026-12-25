@@ -17,8 +17,8 @@ import (
 func (c *ServerConfig) warnIncompleteAssembly(logger *slog.Logger, managedKeys bool) {
 	if !managedKeys {
 		switch {
-		case c.signingCredentialStoresProvider == nil:
-			logger.Warn("no signing credential configured: no token can be issued; call SetSigningCredentialStores and SetValidationKeysStores")
+		case c.signsWithoutCredential(managedKeys):
+			logger.Warn("no signing credential configured: no JWT can be issued, and the receipts of users sent to the login page are signed with a key of this process, which a restart or another instance does not know; call SetSigningCredentialStores and SetValidationKeysStores")
 		case c.validationKeysStoresProvider == nil:
 			logger.Warn("no validation key configured: the key set document is empty and the server refuses its own tokens; call SetValidationKeysStores")
 		}

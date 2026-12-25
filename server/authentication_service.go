@@ -26,6 +26,16 @@ import (
 // otherwise the inner sign-in may return nil without signing anyone in, so no
 // session is established. Hosts that also call CreateSessionId
 // themselves keep a single session, since it is idempotent within a request.
+//
+// A principal signed in with the default sign-in scheme needs a sub
+// (ErrSignInWithoutSubject) and, when it has an auth_time, one in seconds
+// (ErrSignInAuthenticationTime). An auth_time the host leaves out is added as
+// the current time when nobody is logged in and kept from the present session
+// when the same user is; an idp it leaves out is added when the authentication
+// type of the identity names an external scheme. A host should give both: the
+// current time after an authentication, the original time when it writes the
+// ticket again without one, and "local" or the name of the external scheme.
+//
 // Signing out of the default sign-out scheme also ends the user's server-side
 // session cookie, so a later request cannot pick the ended session up again.
 type WicketAuthenticationService struct {
@@ -33,6 +43,7 @@ type WicketAuthenticationService struct {
 	schemes         auth.SchemeProvider
 	user            services.UserSession
 	logger          *slog.Logger
+	clock           services.SystemClock
 	sessionsEnabled bool
 }
 
@@ -44,7 +55,7 @@ func NewWicketAuthenticationService(
 	logger *slog.Logger,
 	options *config_options.WicketOptions,
 ) *WicketAuthenticationService {
-	service := &WicketAuthenticationService{schemes: schemes, user: user, logger: logger}
+	service := &WicketAuthenticationService{schemes: schemes, user: user, logger: logger, clock: clock}
 	if options != nil && options.ServerSideSessions != nil {
 		service.sessionsEnabled = options.ServerSideSessions.Enabled
 	}
@@ -79,10 +90,18 @@ func (s *WicketAuthenticationService) SignIn(request *http.Request, response htt
 	if s.inner == nil {
 		return nil
 	}
+	toDefaultScheme := s.isDefaultSignInScheme(scheme)
+	if toDefaultScheme {
+		checked, err := s.signInPrincipal(request, response, scheme, principal)
+		if err != nil {
+			return err
+		}
+		principal = checked
+	}
 	if err := s.inner.SignIn(request, response, scheme, principal, properties); err != nil {
 		return err
 	}
-	if !s.sessionsEnabled || s.user == nil || !s.isDefaultSignInScheme(scheme) {
+	if !s.sessionsEnabled || s.user == nil || !toDefaultScheme {
 		return nil
 	}
 	// The authentication cookie is already written; the host decides how to

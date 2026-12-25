@@ -108,7 +108,7 @@ func (g *AuthorizeInteractionResponseGenerator) handleRequestedAcr(req *validato
 	if !g.requestedAcrRequired || requestedAcrSatisfied(req) {
 		return nil
 	}
-	if promptNone(req) || slices.Contains(req.SuppressedPromptModes, wicket.PromptModesLogin) {
+	if promptNone(req) || lostLoginReceipt(req) || slices.Contains(req.SuppressedPromptModes, wicket.PromptModesLogin) {
 		return &responses_models.InteractionResponse{
 			Error:            wicket.AuthorizeErrorsUnmetAuthenticationRequirements,
 			ErrorDescription: unmetRequestedAcrDescription,

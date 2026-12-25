@@ -67,6 +67,8 @@ func (h *authorizeBaseHandler) dispatch(ctx context.Context, validation *validat
 	request := validation.ValidatedRequest
 	interaction := h.interaction.Handle(ctx, request, consent)
 	switch {
+	case errors.Is(interaction.Error, responses_models.ErrInteractionUnavailable):
+		return nil, fmt.Errorf("authorize interaction: %w", interaction.Error)
 	case interaction.IsError():
 		return h.pushedErrorResult(ctx, request, interaction.Error, interaction.ErrorDescription)
 	case interaction.IsLogin:

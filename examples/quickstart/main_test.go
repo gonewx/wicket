@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -136,8 +137,84 @@ func TestQuickstartServesTheCodeFlow(t *testing.T) {
 	signedOut, err := browser.PostForm(issuer+logoutPath, nil)
 	require.NoError(t, err)
 	_ = signedOut.Body.Close()
-	page, err = browser.Get(authorize)
+	page, err = browser.Get(authorize + "&prompt=login")
 	require.NoError(t, err)
 	_ = page.Body.Close()
 	require.Equal(t, loginPath, page.Request.URL.Path, "the user has to sign in again after the logout")
+	answer, err = browser.PostForm(page.Request.URL.String(), url.Values{"username": {"alice"}, "password": {"alice"}})
+	require.NoError(t, err)
+	_ = answer.Body.Close()
+	require.Equal(t, consentPath, answer.Request.URL.Path, "the login counts for prompt=login")
+}
+
+// handlerTransport answers requests with a handler of this process.
+type handlerTransport struct{ handler http.Handler }
+
+func (t handlerTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	served := r.Clone(r.Context())
+	served.RequestURI = r.URL.RequestURI()
+	served.Host = r.URL.Host
+	if served.Body == nil {
+		served.Body = http.NoBody
+	}
+	recorder := httptest.NewRecorder()
+	t.handler.ServeHTTP(recorder, served)
+	response := recorder.Result()
+	response.Request = r
+	return response, nil
+}
+
+// A client that asks for a new login gets a code once the user has logged in
+// again, and not from a user who only comes back.
+func TestQuickstartLogsTheUserInAgain(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const issuer = "http://quickstart.test"
+		handler, closeServer, err := newHandler(issuer)
+		require.NoError(t, err)
+		defer func() { require.NoError(t, closeServer()) }()
+		jar, err := cookiejar.New(nil)
+		require.NoError(t, err)
+		browser := &http.Client{Jar: jar, Transport: handlerTransport{handler}, CheckRedirect: func(r *http.Request, _ []*http.Request) error {
+			if strings.HasPrefix(r.URL.String(), redirectUri) {
+				return http.ErrUseLastResponse
+			}
+			return nil
+		}}
+		finish := func(answer *http.Response, err error) *http.Response {
+			require.NoError(t, err)
+			_ = answer.Body.Close()
+			return answer
+		}
+		challenge := sha256.Sum256([]byte("quickstart-verifier-quickstart-verifier-quickstart"))
+		request := url.Values{
+			"client_id": {clientId}, "response_type": {"code"}, "redirect_uri": {redirectUri},
+			"scope": {"openid"}, "state": {"s"}, "nonce": {"n"},
+			"code_challenge": {base64.RawURLEncoding.EncodeToString(challenge[:])}, "code_challenge_method": {"S256"},
+		}
+		credentials := url.Values{"username": {"alice"}, "password": {"alice"}}
+		answered := func(answer *http.Response) url.Values {
+			if answer.Request.URL.Path == consentPath {
+				answer = finish(browser.PostForm(answer.Request.URL.String(), url.Values{"answer": {"allow"}}))
+			}
+			location, err := url.Parse(answer.Header.Get("Location"))
+			require.NoError(t, err)
+			return location.Query()
+		}
+
+		page := finish(browser.Get(issuer + "/connect/authorize?" + request.Encode()))
+		require.Equal(t, loginPath, page.Request.URL.Path)
+		require.NotEmpty(t, answered(finish(browser.PostForm(page.Request.URL.String(), credentials))).Get("code"))
+
+		for _, extra := range []url.Values{{"prompt": {"login"}}, {"max_age": {"0"}}} {
+			time.Sleep(10 * time.Minute)
+			target := issuer + "/connect/authorize?" + request.Encode() + "&" + extra.Encode()
+			page = finish(browser.Get(target))
+			require.Equal(t, loginPath, page.Request.URL.Path, extra.Encode())
+			back := issuer + page.Request.URL.Query().Get(returnUrlParameter)
+			require.Equal(t, "login_required", answered(finish(browser.Get(back))).Get("error"), extra.Encode())
+
+			page = finish(browser.Get(target))
+			require.NotEmpty(t, answered(finish(browser.PostForm(page.Request.URL.String(), credentials))).Get("code"), extra.Encode())
+		}
+	})
 }

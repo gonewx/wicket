@@ -10,4 +10,7 @@ type AuthorizeRequestProofBinding struct {
 	// thumbprint of the DPoP key, or "" when the request names none or DPoP
 	// is not enabled.
 	DPoPKeyThumbprint string
+
+	// AuthorizeRequestLoginEvidence is embedded here to reach the request.
+	AuthorizeRequestLoginEvidence
 }

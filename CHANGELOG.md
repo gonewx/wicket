@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- The authorization endpoint honours `id_token_hint`. Expired hints are accepted; signature, issuer and audience are checked.
+- `server.ErrSignInWithoutSubject`, `server.ErrSignInAuthenticationTime` and `responses/models.ErrInteractionUnavailable`.
+
 ### Changed
 
 - **Breaking**, **Security**: `auth/jwt.Options.ValidateOptions` takes effect. It used to be ignored without notice, so a token failing a check given there, such as `jwt.WithIssuer` or `jwt.WithAudience`, was accepted. The checks apply in addition to `TokenValidationParameters`; a token has to satisfy both.
@@ -21,10 +26,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The JSON form of `messages.LogoutMessage`, `messages.ErrorMessage` and `contexts.LogoutNotificationContext` has a `MessageType` field. JSON without it reads as an empty message. A struct that embeds one of these types loses its own fields when it is written as JSON; use a named field instead.
 - `GetLogoutContext` can return an error together with a context that the page can go on with.
 - The logout context logs at Info level when nobody is signed in and the logout request carries no session, because relying parties may then not be notified.
+- **Breaking**, **Security**: a request with `prompt=login`, or with a `max_age` the session exceeds, gets a code only when the user has logged in since the request was made. Opening the return URL without logging in used to be enough for `prompt=login`. The client now receives `login_required`. A login up to 60 seconds before the request is accepted only from the user who was logged in when it was made.
+- **Breaking**, **Security**: `prompt=select_account` gets a code only after the visit to the login page. It does not ask for a new authentication; use `login` or `max_age` for that.
+- **Breaking**: a login page must return to the return URL unchanged. When the new parameter `login_entry_receipt` is missing or altered, a request that still needs a login is answered with `login_required`, or `account_selection_required`, instead of another visit to the login page. The refusal is logged as a warning that names the reason.
+- **Breaking**, **Security**: when `id_token_hint` names another user than the one logged in, the user is sent to the login page once; if that does not help, or with `prompt=none`, the client receives `login_required`. A hint that is not valid is answered with `login_required` at once; clients should then try again without it. On a server without any source of keys, such as one that issues reference tokens only, no hint is valid; when the keys cannot be read, or a configured source has none, the answer is a 500 and a pushed request stays usable.
+- **Breaking**, **Security**: `auth.Service.SignIn` refuses a principal without `sub` for the default sign-in scheme. External handlers without a `SignInScheme` of their own used to create such sessions.
+- **Breaking**: `SignIn` refuses an `auth_time` that is not a positive number of seconds or lies more than a day ahead, such as a date or a value in milliseconds.
+- `SignIn` adds the current time as `auth_time` when the principal has none and nobody is logged in. When the same user is logged in, the time of that session is kept: writing the ticket again does not count as a login. When another user is logged in, no time is added.
+- **Breaking**, **Security**: a session without `idp` satisfies no restriction of the identity provider. Clients with `EnableLocalLogin` off used to accept it.
+- **Security**: `suppressed_prompt` sent by a client is ignored.
+- These requests sign a receipt before the user is sent to the login page. When that fails, also because a configured credential store returns nothing, the answer is a 500 and a pushed request stays usable. Return URLs are longer.
 
 ### Fixed
 
 - Relying parties are notified when the sign-out started with a cross-site POST, with an invalid `id_token_hint`, or directly on the logout page, and when they signed the user in while the logout page was waiting. This requires that the host calls `GetLogoutContext` before `SignOut` and renders `SignOutIFrameUrl` after it. With the default session implementation the same request may also call it after `SignOut`; a later request may get no iframe.
+- `max_age=0`, very large values of `max_age`, an `auth_time` of type `int` and a missing `idp` no longer send the user to the login page again and again.
 
 ### Deprecated
 
@@ -44,6 +60,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 10. When `GetLogoutContext` returns an error and a context that is not nil, log the error and go on with the sign-out. Only a nil context is a failure.
 11. With server-side sessions and the check session endpoint enabled, a sign-out that uses an identity token without a `sid` asks the user. Such tokens are those issued before server-side sessions were enabled, those of a device authorization approved without a known session, and those issued while the host's sign-in creates no session.
 12. Upgrade all instances together if you can. A sign-out that is under way asks the user, loses its redirect, or misses its notifications when it moves between an old and a new instance.
+13. Make sure your login page authenticates the user even when a session exists, and returns to the return URL exactly as it received it.
+14. Set `auth_time` and `idp` whenever you call `SignIn`: the current time after an authentication, and `local` or the name of the external scheme. **When you write the ticket again without authenticating the user, or restore a remembered login, pass the original `auth_time`.** Without `auth_time` the first login works, but `prompt=login` always fails for a user who is already logged in. See the login page of the quickstart.
+15. Give external handlers a `SignInScheme` of their own, map the identity to a user, and sign in with `sub`.
+16. Publish the validation key of every signing key. A server with neither automatic key management nor a signing credential store signs the receipts with a key of its own process and logs a warning at start: it works as a single instance; with several, configure a shared credential or keep each browser on one instance. When a store is configured but returns no credential, requests that need a receipt are answered with a 500.
+17. Limit the rate of requests to the authorization endpoint: anybody who knows a client can now cause a signature.
+18. Keep the clocks of your instances and login pages within a minute of each other.
+19. If you build `AuthorizeInteractionResponseGenerator` yourself, call `RecordLoginEntry` and wrap the request validator with `NewAuthorizeLoginEvidenceValidator`. The compiler does not point this out. Without both, the old rules stay in force: such a generator only gets the corrections to `max_age` and to `auth_time`, not the new guarantees; an `auth_time` more than a day ahead, such as one in milliseconds, then counts as unknown and no longer as a recent login. If your server has no source of keys at all, also call `ServeWithoutValidationKeySource` on the validator.
+20. Upgrade the instances quickly or keep each browser on one instance meanwhile. A login that starts on an old instance and returns to a new one may be answered with `login_required`; the client has to start again. The new guarantees hold once all instances are upgraded.
 
 ## [0.22.0] - 2026-12-25
 
