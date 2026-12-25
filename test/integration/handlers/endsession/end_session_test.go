@@ -4,6 +4,7 @@
 package endsession
 
 import (
+	"bytes"
 	"context"
 	htmlpkg "html"
 	"io"
@@ -41,8 +42,12 @@ func implicitClient(id string) *storage_models.Client {
 	return client
 }
 
+// newEndSessionPipeline assembles the host of these tests. Data protection is
+// on: without it the logout page always asks the user.
 func newEndSessionPipeline() *integration_common.WicketPipeline {
 	pipeline := integration_common.NewWicketPipeline()
+	pipeline.Root.ServerConfig().EnableDataProtection()
+	pipeline.Root.ServerConfig().SetDataProtectionKey(bytes.Repeat([]byte{7}, 32))
 
 	client1 := implicitClient("client1")
 	client1.FrontChannelLogoutUri = "https://client1/signout"
@@ -216,7 +221,7 @@ func TestSignedOutUserStillPassesRedirectInformation(t *testing.T) {
 
 	a.True(pipeline.LogoutWasCalled)
 	a.NotNil(pipeline.LogoutRequest)
-	a.Equal("client2", pipeline.LogoutRequest.ClientId)
+	a.True(pipeline.LogoutRequest.ShowSignoutPrompt(), "a page that sees no user asks")
 	a.Equal("https://client2/signout-callback2", pipeline.LogoutRequest.PostLogoutRedirectUri)
 	a.Empty(pipeline.LogoutRequest.SignOutIFrameUrl)
 }

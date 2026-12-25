@@ -69,6 +69,15 @@ func newHandler(issuer string) (http.Handler, func() error, error) {
 		{Key: &key.PublicKey, SigningAlgorithm: "RS256", KeyId: "key-1"},
 	})})
 
+	// 数据保护：不开启时，消息句柄可被读取和伪造，登出页总会要求确认。
+	// 生产环境从安全存储加载密钥，多个实例共用同一个。
+	dataProtectionKey := make([]byte, 32)
+	if _, err := rand.Read(dataProtectionKey); err != nil {
+		return nil, nil, err
+	}
+	cfg.EnableDataProtection()
+	cfg.SetDataProtectionKey(dataProtectionKey)
+
 	// scope 与 API：客户端只能申请这里登记过的 scope。
 	cfg.SetIdentityScopes([]*storage_models.IdentityResource{
 		storage_models.IdentityResourcesOpenId(),

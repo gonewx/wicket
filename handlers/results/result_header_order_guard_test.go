@@ -17,7 +17,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/gonewx/godi"
 	"github.com/gonewx/wicket"
+	"github.com/gonewx/wicket/hosting"
 	"github.com/gonewx/wicket/models"
 	responses_models "github.com/gonewx/wicket/responses/models"
 	services_impl "github.com/gonewx/wicket/services/impl"
@@ -76,6 +78,9 @@ type headerGuardRow struct {
 	contentType  string
 	cacheControl []string
 	extra        func(a *require.Assertions, header http.Header)
+	// scope is the request scope the result resolves its services from, nil
+	// for an empty one.
+	scope godi.Provider
 }
 
 var noCacheValues = []string{"no-store", "no-cache", "max-age=0"}
@@ -332,6 +337,17 @@ func headerGuardRows() []headerGuardRow {
 			extra:       requireLocation("https://server/logout"),
 		},
 		{
+			name:     "end session with a target",
+			typeName: "SubjectEndSessionResult",
+			build: func() headerGuardExecutor {
+				return NewSubjectEndSessionResult(validEndSessionResult(), LogoutTarget{SubjectId: "bob"})
+			},
+			status:      http.StatusFound,
+			contentType: "text/html; charset=utf-8",
+			extra:       requireLocation("https://server/logout?logoutId=handle"),
+			scope:       endSessionScope{fixture: newEndSessionResultTests(), store: &keptLogoutStore{}},
+		},
+		{
 			name:     "introspection jwt",
 			typeName: "IntrospectionJwtResult",
 			method:   http.MethodPost,
@@ -491,7 +507,11 @@ func TestResultHeaderOrderGuard(t *testing.T) {
 			var attempted http.Header
 			var execErr error
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				execErr = row.build().Execute(w, withEmptyScope(r))
+				request := withEmptyScope(r)
+				if row.scope != nil {
+					request = r.WithContext(hosting.ContextWithScope(r.Context(), row.scope))
+				}
+				execErr = row.build().Execute(w, request)
 				attempted = w.Header().Clone()
 			}))
 			defer server.Close()

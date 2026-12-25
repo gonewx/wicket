@@ -133,7 +133,7 @@ func registerPluggableServicesAndValidators() {
 	godi.AddTransientFactory[services.TokenService](&r, tokenServiceFromProvider)
 	// From: IdentityServer4/src/IdentityServer/Configuration/DependencyInjection/BuilderExtensions/Core.cs#L197 (TryAddTransient)
 	godi.AddTransientFactory[services.InteractionService](&r, func(p godi.Provider) services.InteractionService {
-		return services_impl.NewInteractionService(
+		return newInteractionService(p,
 			godi.GetRequired[services.SystemClock](p),
 			godi.GetRequired[storage.MessageStore[messages.LogoutMessage]](p),
 			godi.GetRequired[storage.MessageStore[messages.ErrorMessage]](p),

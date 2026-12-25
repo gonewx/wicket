@@ -31,6 +31,11 @@ const dataProtectionRandomKeyWarning = "data protection enabled without a host k
 	"and after a restart nothing protected before it can be unprotected any more: message handles, pushed authorization payloads, " +
 	"session cookies, external login state (in-flight external sign-ins fail) and keymgmt private key records protected with this provider"
 
+// dataProtectionOffWarning is logged by Freeze while data protection is not
+// enabled.
+const dataProtectionOffWarning = "data protection is off: message handles can be read and forged, and the logout page always asks the user to confirm. " +
+	"Call EnableDataProtection and SetDataProtectionKey"
+
 // EnableDataProtection declares that the container's dp.DataProtectionProvider
 // binding protects with an authenticated cipher (AES-256-GCM under keys
 // derived per purpose chain) instead of encoding only. The key is the one of
@@ -71,17 +76,26 @@ func (c *ServerConfig) activeDataProtectionProvider() *services_impl.AEADDataPro
 	return c.dataProtectionActive.Load()
 }
 
-// resolveDataProtection is the data protection step of Freeze: it rejects a
-// key without enabled data protection, generates a random key with a warning
-// when none was set, and publishes the provider. A provider already
-// published is kept, so the key never changes after the first Freeze. The
-// warning goes to the logger set by SetLogger, or to defaultLogger when none
-// is set, the same as the store seam warnings.
+// warnDataProtection logs message to the logger set by SetLogger, or to
+// defaultLogger when none is set, the same as the store seam warnings.
+func (c *ServerConfig) warnDataProtection(message string) {
+	logger := c.Logger()
+	if logger == nil {
+		logger = defaultLogger()
+	}
+	logger.Warn(message)
+}
+
+// resolveDataProtection is the data protection step of Freeze: it warns while
+// data protection is not enabled and rejects a key then, generates a random
+// key with a warning when none was set, and publishes the provider. A provider
+// already published is kept, so the key never changes after the first Freeze.
 func (c *ServerConfig) resolveDataProtection() {
 	if !c.DataProtectionEnabled() {
 		if c.dataProtectionKey != nil {
 			panic("SetDataProtectionKey was called but data protection is not enabled; call EnableDataProtection or EnableHighSecurityProfile")
 		}
+		c.warnDataProtection(dataProtectionOffWarning)
 		return
 	}
 	if c.dataProtectionActive.Load() != nil {
@@ -93,11 +107,7 @@ func (c *ServerConfig) resolveDataProtection() {
 		if _, err := rand.Read(key); err != nil {
 			panic(fmt.Sprintf("data protection: generate random key: %v", err))
 		}
-		logger := c.Logger()
-		if logger == nil {
-			logger = defaultLogger()
-		}
-		logger.Warn(dataProtectionRandomKeyWarning)
+		c.warnDataProtection(dataProtectionRandomKeyWarning)
 	}
 	provider, err := services_impl.NewAEADDataProtectionProvider(key)
 	if err != nil {

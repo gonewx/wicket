@@ -3293,7 +3293,7 @@ func (r *Root) NewInteractionService() services.InteractionService {
 		panic(godi.ProviderClosedError())
 	}
 	v := (func(p godi.Provider) services.InteractionService {
-		return impl.NewInteractionService(
+		return newInteractionService(p,
 			godi.GetRequired[services.SystemClock](p),
 			godi.GetRequired[storage.MessageStore[messages.LogoutMessage]](p),
 			godi.GetRequired[storage.MessageStore[messages.ErrorMessage]](p),
@@ -7253,7 +7253,7 @@ func (s *RootScope) NewInteractionService() services.InteractionService {
 		panic(godi.ProviderClosedError())
 	}
 	v := (func(p godi.Provider) services.InteractionService {
-		return impl.NewInteractionService(
+		return newInteractionService(p,
 			godi.GetRequired[services.SystemClock](p),
 			godi.GetRequired[storage.MessageStore[messages.LogoutMessage]](p),
 			godi.GetRequired[storage.MessageStore[messages.ErrorMessage]](p),

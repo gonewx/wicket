@@ -370,8 +370,8 @@ func (c *ServerConfig) mustBeMutable(name string) {
 
 // Freeze validates the configuration and freezes it: every exported mutator
 // except SetLogger panics afterwards. Warnings about optional store seams the
-// host did not inject, and the warning that data protection runs on a random
-// key, go to the logger set by SetLogger, or to the default logger
+// host did not inject, and the warning that data protection is off or runs on
+// a random key, go to the logger set by SetLogger, or to the default logger
 // (server.DefaultLogger()) when none is set. These warnings are logged only
 // while Freeze runs: a host that wants them in its own logger must call
 // SetLogger before Freeze.

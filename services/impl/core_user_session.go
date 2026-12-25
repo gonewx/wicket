@@ -224,27 +224,76 @@ func (s *UserSession) clearSessionCookie() {
 }
 
 func (s *UserSession) readSessionCookie() string {
-	if s.accessor == nil {
-		return ""
-	}
-	req := s.accessor.Request()
-	if req == nil {
-		return ""
-	}
-	cookie, err := req.Cookie(s.cookieName)
-	if err != nil {
-		return ""
-	}
-	if s.cookieProtector == nil {
-		return cookie.Value
-	}
-	sessionID := s.unprotectSessionCookie(cookie.Value)
-	if sessionID == "" {
+	sessionID, present := s.sessionCookieId()
+	if present && sessionID == "" && s.cookieProtector != nil {
 		// A value that is not a protected session id, such as a plain
 		// session id, counts as no session cookie.
 		s.clearSessionCookie()
 	}
 	return sessionID
+}
+
+// sessionCookieId returns the session id the session cookie of the request
+// names, or "" when it names none, and whether the request carries the cookie.
+// It leaves the cookie alone.
+func (s *UserSession) sessionCookieId() (string, bool) {
+	if s.accessor == nil {
+		return "", false
+	}
+	req := s.accessor.Request()
+	if req == nil {
+		return "", false
+	}
+	cookie, err := req.Cookie(s.cookieName)
+	if err != nil {
+		return "", false
+	}
+	if s.cookieProtector == nil {
+		return cookie.Value, true
+	}
+	return s.unprotectSessionCookie(cookie.Value), true
+}
+
+// RequestSessionId returns the session id the session cookie of the request
+// names, whether or not that session was or can be restored, or "" without
+// one and while server-side sessions are off. It is only good for comparing:
+// neither the store nor the user of the request has confirmed it. It reads no
+// store and writes no cookie.
+func (s *UserSession) RequestSessionId() string {
+	if !s.enabled {
+		return ""
+	}
+	sessionID, _ := s.sessionCookieId()
+	return sessionID
+}
+
+// EndedSession returns the record of the session this instance ended with
+// RemoveSessionIdCookie, so that a logout page that signs out first can still
+// notify its relying parties. It returns nil when no session was ended or a
+// new one was created since, and when the record is missing, expired or not
+// one of the request's user. A failure to read the store is logged with the
+// error type only and gives nil as well. The session is not restored and no
+// cookie is written.
+func (s *UserSession) EndedSession(ctx context.Context) *sessionpkg.Record {
+	if !s.enabled || !s.removed || s.session != "" || s.store == nil {
+		return nil
+	}
+	sessionID := s.RequestSessionId()
+	subjectId := extensions.GetSubjectIdFromPrincipal(s.GetUser())
+	if sessionID == "" || subjectId == "" {
+		return nil
+	}
+	rec, err := s.store.GetSession(ctx, sessionID)
+	if err != nil {
+		if !errors.Is(err, sessionpkg.ErrSessionNotFound) && s.logger != nil {
+			s.logger.Warn("logout context: cannot load the ended session; its relying parties may not be notified", storeerr.Attr(err))
+		}
+		return nil
+	}
+	if rec == nil || rec.SubjectID != subjectId || (s.clock != nil && rec.IsExpired(s.clock.Now())) {
+		return nil
+	}
+	return rec
 }
 
 // unprotectSessionCookie returns the session id protected in value, or ""

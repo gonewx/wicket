@@ -118,6 +118,17 @@ func TestStoreErrRedactionSessionUserSession(t *testing.T) {
 			},
 			warning: "failed to persist client id to session store",
 		},
+		"EndedSession": {
+			run: func(t *testing.T) (error, string, string) {
+				f := newRestoreFixture(t, true)
+				f.session.user = principalWithSubject("alice")
+				f.session.store = &storeerrecho.SessionStore{Inner: f.store, Fail: storeerrecho.Only("GetSession")}
+				require.NoError(t, f.session.RemoveSessionIdCookie())
+				require.Nil(t, f.session.EndedSession(context.Background()))
+				return nil, f.logs.String(), "seed-session"
+			},
+			warning: "logout context: cannot load the ended session",
+		},
 		"CreateSessionId create": {
 			run: func(t *testing.T) (error, string, string) {
 				f := newRestoreFixture(t, true)

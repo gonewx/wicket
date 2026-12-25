@@ -693,7 +693,7 @@ cfg.Freeze()
 - **创建时绑定**：生效时，只有 `AuthorizedScopes` 不含精确元素 `offline_access` 的 refresh token 在创建时记下签发会话（`RefreshToken.SessionId`，取自同次签发的 access token 的 `sid`）；含 `offline_access` 的不记（`offline_access_extended` 这类只含该文本的 scope 不算离线）。同时声明了 `SetRevokeGrantsOnSessionSubjectChange` 时，含 `offline_access` 的 refresh token 照旧按该开关记下会话（绑定条件为「主体变化撤销 ∨（本开关 ∧ 不含 `offline_access`）」）。轮换的后继继承会话标识。开关生效前签发的 refresh token 不带会话标识，不会被撤销。与「会话主体变化时撤销原会话授权」相同，记下会话的 refresh token 换出的 access token 带 `sid`，在 wicket 自身的校验路径（userinfo、内省）中受 server-side session 协调约束；已开启高安全档位的宿主升级后，宿主写入的在线 refresh token 即按此绑定。
 - **撤销时机**：撤销在浏览器加载 end-session 回调 iframe（`/connect/endsession/callback`）时发生，与 back-channel logout 投递同一入口：回调只读一次登出上下文，上下文创建超过 300 秒时既不撤销也不投递；否则先撤销、再投递 back-channel logout。撤销与投递互不依赖：back-channel 服务缺失时照样撤销。
 - **需要 server-side sessions 且会话登记过 client**（`WicketOptions.ServerSideSessions.Enabled`）：否则登出页不提供回调 iframe，也就不撤销。以下情形同样什么都不撤销：浏览器没有加载回调（页面被关闭、iframe 被拦截）；会话不经 end-session 结束（过期、被宿主删除）；登出上下文创建已超过 300 秒。
-- **会话校验**：撤销前对登出上下文做与 back-channel logout 相同的会话校验——会话存在且未过期、上下文的 subject（如有）与会话一致、上下文中至少一个 client 登记在该会话上；不通过则不撤销，按 back-channel 同样的方式记 Warn。wicket 自建的登出上下文不带 subject（`messages.NewLogoutMessage` 不设 `SubjectId`），subject 比对在这种上下文上不起作用；实际防护在于上下文中的会话标识取自 `UserSession` 为本次请求已认证用户采纳的会话——会话 cookie 指向的记录主体与已认证用户不符时，该会话不被采纳，因此持有他人 `sid` 者把自己的会话 cookie 改成该 `sid` 再登出，登出上下文也带不上他人的会话标识。上述会话校验另外挡住伪造或过期的上下文。
+- **会话校验**：撤销前对登出上下文做与 back-channel logout 相同的会话校验——会话存在且未过期、上下文的 subject（如有）与会话一致、上下文中至少一个 client 登记在该会话上；不通过则不撤销，按 back-channel 同样的方式记 Warn。wicket 自建的登出上下文带 subject（见[宿主登出页](#宿主登出页)）；有已登录用户时，其中的会话标识取自 `UserSession` 为本次请求已认证用户采纳的会话——会话 cookie 指向的记录主体与已认证用户不符时，该会话不被采纳，因此持有他人 `sid` 者把自己的会话 cookie 改成该 `sid` 再登出，登出上下文也带不上他人的会话标识。上述会话校验另外挡住伪造或过期的上下文。
 - **撤销什么**：调用 `RefreshTokenStore.RemoveOnlineRefreshTokensBySession(ctx, sid)` 一次，只删该会话中不含 `offline_access` 的 refresh token；离线 refresh token、其他会话、无会话标识的 refresh token、授权码、reference token、持久化授权与会话记录都不受影响。已签发的 JWT access token 不撤销，在到期前仍然有效。
 - **内置签发不受影响**：内置签发只在请求含 `offline_access` 时才发 refresh token，这些 token 都带 `offline_access`，不会被绑定、也不会被撤销。本开关只作用于宿主自定义服务、扩展授权（extension grant）或迁移数据写入的在线 refresh token。
 - **失败语义**：store 删除（`RemoveOnlineRefreshTokensBySession`）不随请求取消（`context.WithoutCancel`）；此前的登出上下文读取与会话查询仍用请求的 context，请求取消时可能不撤销。删除失败记恰好一条 Warn（只记错误类型与会话标识前 6 个字符），回调照常渲染（200 HTML），back-channel logout 照常投递；成功记一条 Info，含删除条数。
@@ -1206,6 +1206,8 @@ client 的 `AllowedIdentityTokenSigningAlgorithms` 如果只含集外算法（�
 ## 数据保护（AEAD，默认关闭）
 
 容器的 `dp.DataProtectionProvider` 绑定（`root.DataProtectionProvider()`，消息句柄、消息 cookie、外部登录 state、keymgmt 私钥记录等都经它保护）默认只做 base64url 编码：保护后的数据可读、可伪造。例如持有某个 sid 的一方可以自己拼出 end-session 回调的登出上下文句柄（`endSessionId`，`Created` 也可随意填写），对该会话的全部 RP 强制背通道登出。开启数据保护后，该绑定改用带完整性保护的 AEAD。
+
+未开启时，登出页总会要求确认（见[宿主登出页](#宿主登出页)），`Freeze` 记一条 WARN。错误页内容（`errorId`）与登出通知句柄仍可伪造，应开启数据保护。
 
 ```go
 // 密钥一次生成后安全保存、各实例共用，例如：key := make([]byte, 32); rand.Read(key) // crypto/rand
@@ -1768,7 +1770,7 @@ err = interaction.Deny(ctx, userCode)
 **宿主要求**：
 - 登录时以缺省登录方案（`scheme` 等于 `GetDefaultSignInScheme()`，或 `scheme` 为空且 `GetDefaultSignInScheme()` 可解析到方案）调用 `auth.Service.SignIn`：内层 `SignIn` 成功后，wicket 自动经 `services.UserSession.CreateSessionId` 建立会话并写会话 cookie；建立失败时 `SignIn` 返回 `sign-in: create session: …` 包装的错误（认证 cookie 此时已写入响应，如何呈现失败由宿主决定）；会话存储失败时其文本只含存储错误的 Go 类型（如以 `errors.New` 构造的存储错误为 `sign-in: create session: create session: *errors.errorString`），不含存储错误原文，可经 `errors.Is`/`errors.As` 解包（DW-606）。对其他方案（如外部登录的临时方案）的 `SignIn` 不建立会话；`scheme` 为空且 `GetDefaultSignInScheme()` 为 nil 时也不建立：标准内层服务在未配置缺省方案、配置名仅由动态 provider 提供或动态查询失败时返回 nil 但未登录；配置名确定未注册时则返回错误（DW-547），该错误原样返回；未开启 server-side sessions 时也不建立。宿主仍可自行调用 `CreateSessionId`：同一请求内对同一 subject 重复调用返回同一会话 id，不再读写会话存储、不再写 cookie，因此只有一份会话（换成另一 subject 则新建会话；`RemoveSessionIdCookie` 后再调用也新建）。同一 subject 在同一浏览器重新登录沿用未过期的原会话，`sid` 不变，此前登录的 RP 登出时照常收到通知；续期会话记录失败时登录返回错误（见「[同一主体重新登录沿用会话](#同一主体重新登录沿用会话)」）。之后的请求中，wicket 按会话 cookie 从会话存储恢复会话，但只在当前请求的已认证主体（缺省认证方案）与会话记录的 subject 相同时才采用；没有已认证主体的请求按无会话处理并保留会话 cookie，主体不同或记录缺失、过期时按无会话处理并清除会话 cookie（撤销开关开启时过期会话的处理见「[同一主体重新登录沿用会话](#同一主体重新登录沿用会话)」）。
 - 对缺省登出方案（`scheme` 为空或等于 `GetDefaultSignOutScheme()`）调用 `SignOut` 会同时清除会话 cookie；对其他方案（如外部登录的临时方案）的 `SignOut` 不影响会话。登出须经这条路径（或自行调用 `RemoveSessionIdCookie`）：只清认证 cookie 而留下会话 cookie 的宿主，同一用户下次登录会沿用已登出的会话，RP 再次得到同一个 `sid`。
-- 宿主登出页经 `InteractionService.GetLogoutContext` 取得 `SignOutIFrameUrl` 并渲染为 iframe。
+- 宿主登出页经 `InteractionService.GetLogoutContext` 取得 `SignOutIFrameUrl`，在登出之后渲染为 iframe，见下文[「宿主登出页」](#宿主登出页)。
 - 经 `ServerConfig.SetBackChannelLogoutHttpClient` 注入的 HTTP client 不必自设超时：每次投递以 5 秒为上界（client 自身超时更短时以其为准），响应体总会被有界排空并关闭。未注入时使用缺省 client：5 秒超时，不跟随重定向（避免 logout token 被转发到预注册地址之外）。注入的 client 同样不跟随重定向：wicket 在构造时浅拷贝该 client（保留 Transport、Timeout、Jar 等字段），并把拷贝的 `CheckRedirect` 设为返回 `http.ErrUseLastResponse`，因此 3xx（含 307 / 308）一律按投递失败处理，表单（含 logout token）不会被重发到预注册地址之外；宿主自设的 `CheckRedirect` 被忽略（不再调用），宿主的 client 对象本身不被修改。
 
 **触发点**：浏览器加载 `/connect/endsession/callback?endSessionId=…`（即上述 iframe）且回调校验通过时，按同一句柄读取登出上下文并投递，然后照常渲染 front-channel 页面。校验失败（400）不投递。上下文写入超过 300 秒后（按注入的 `SystemClock` 判定）再加载回调不再投递。
@@ -1791,13 +1793,101 @@ err = interaction.Deny(ctx, userCode)
 - 回调地址在上下文写入后 300 秒内重复加载会重复投递（每次 `jti` 不同）。
 - 不经 `/connect/endsession`、由宿主直接清除 cookie 的登出不产生登出上下文，wicket 不会自行发送；宿主须自行构造上下文并调用服务，见下文[「宿主绕过 end-session 时触发 back-channel logout」](#宿主绕过-end-session-时触发-back-channel-logout)。
 - server-side session 过期或被管理面删除时不发送。
-- 登出上下文句柄由默认数据保护实现编码，不具加密与完整性保护；投递前的会话核对只能挡住指向未知会话的伪造，知道某个会话 `sid` 的一方（如该会话的 RP）可以伪造上下文，让该会话的所有 RP 收到登出通知。
+- 未开启[数据保护](#数据保护aead默认关闭)时，登出上下文句柄只经编码，不具加密与完整性保护；投递前的会话核对只能挡住指向未知会话的伪造，知道某个会话 `sid` 的一方（如该会话的 RP）可以伪造上下文，让该会话的所有 RP 收到登出通知。
 - 不对 `BackChannelLogoutUri` 做内网地址过滤。
 - 宿主登录既不经缺省登录方案的 `auth.Service.SignIn`、也不调用 `CreateSessionId` 时不建立会话，也就不会投递。
 
+#### 宿主登出页
+
+`GetLogoutContext` 只在同时满足以下条件时让 `ShowSignoutPrompt()` 返回 false：请求带有已登录用户；登出请求点名的是这个用户和这个会话，`id_token_hint` 也是在这个会话里签发的；客户端仍有效；数据保护已开启；登出请求发出不超过 15 分钟。其他情形一律要求用户确认，此时 `ClientId` 为空，`ClientName` 在客户端核对通过时仍有值。
+
+比对会话须同时开启服务端会话（`ServerSideSessions.Enabled`）与检查会话端点（`Endpoints.EnableCheckSessionEndpoint`）。任一项没有开启时，ID Token 不带 `sid`，只比对用户：该用户以前的 ID Token 仍可免确认登出。
+
+`PostLogoutRedirectUri` 每次读取时都按客户端登记重新核对，核对不了就为空。
+
+`SignOutIFrameUrl` 取自当前会话，没有 `logoutId` 时也可能有值。只在登出之后渲染它：加载它就会通知 RP，不要放在确认页上。直接调用 `BackchannelLogoutService` 的宿主不要再渲染它，否则 RP 会收到两次通知。`extensions.GetWicketSignoutFrameCallbackUrl` 的弃用注释说登出上下文不取当前会话，该说法已不适用。
+
+确认页用 POST 提交，保留 `logoutId`，带防跨站请求伪造的令牌，并在 `SignOut` 之前再调用一次 `GetLogoutContext`，才能通知到等待确认期间登录的 RP。收到用户的确认后直接登出，不要再看 `ShowSignoutPrompt()`，它可能仍为 true，再问一次就永远登不出去。
+
+须在 `SignOut` 之前取上下文。同一请求里先登出再取，默认的会话实现仍能给出 iframe；换了请求再取，`SignOutIFrameUrl` 可能为空，RP 得不到通知。没有已登录用户、登出请求也没有点名会话时记一条 Info（前缀 `logout context:`），只含客户端标识。
+
+返回错误而上下文不为 nil 时，记录错误并继续登出；上下文为 nil 时按故障处理。`ClientName` 与 `Parameters` 显示时须转义。
+
+完整示例，GET 与 POST 用同一个处理函数：
+
+```go
+import (
+	"html/template"
+	"log/slog"
+	"net/http"
+
+	"github.com/gonewx/godi"
+
+	"github.com/gonewx/wicket/auth"
+	"github.com/gonewx/wicket/hosting"
+	"github.com/gonewx/wicket/services"
+)
+
+// logoutPage 是登出页。html/template 会转义来自请求的内容，例如 ClientName。
+// 表单没有 action，提交到当前地址，logoutId 因此保留。
+var logoutPage = template.Must(template.New("").Parse(`<!doctype html><title>登出</title>
+{{if .Ask}}<form method="post"><p>{{with .ClientName}}{{.}} 请求登出。{{end}}确定要登出吗？</p><button>登出</button></form>
+{{else}}<p>已登出。</p>{{with .ReturnTo}}<p><a href="{{.}}">返回 {{$.ClientName}}</a></p>{{end}}
+{{with .SignOutIFrameUrl}}<iframe hidden src="{{.}}"></iframe>{{end}}{{end}}`))
+
+// logoutHandler 挂在 UserInteraction.LogoutUrl 上，GET 与 POST 都用它。
+// CrossOriginProtection 以 403 拒绝其他网站提交的确认。
+func logoutHandler() http.Handler {
+	return http.NewCrossOriginProtection().Handler(http.HandlerFunc(logout))
+}
+
+func logout(w http.ResponseWriter, r *http.Request) {
+	scope := hosting.ScopeFrom(r.Context())
+	interaction := godi.GetRequired[services.InteractionService](scope)
+
+	// 先取上下文，再登出，再写响应：SignOut 之后取不到会话，写响应之后写不了 cookie。
+	request, err := interaction.GetLogoutContext(r.Context(), r.URL.Query().Get("logoutId"))
+	if err != nil {
+		slog.Error("logout context", slog.String("error", err.Error()))
+	}
+	if request == nil {
+		http.Error(w, "sign-out failed", http.StatusInternalServerError)
+		return
+	}
+
+	// 提交确认表单就是用户的确认，不再看 ShowSignoutPrompt。
+	ask := r.Method != http.MethodPost && request.ShowSignoutPrompt()
+	if !ask {
+		if err := godi.GetRequired[auth.Service](scope).SignOut(r, w, "", auth.NewProperties()); err != nil {
+			http.Error(w, "sign-out failed", http.StatusInternalServerError)
+			return
+		}
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_ = logoutPage.Execute(w, map[string]any{
+		"Ask":        ask,
+		"ClientName": request.ClientName,
+		// 地址已按客户端登记核对，可以是原生应用的自定义 scheme。
+		// template.URL 不再过滤 scheme：不要登记 javascript:、data: 这类地址。
+		"ReturnTo":         template.URL(request.PostLogoutRedirectUri),
+		"SignOutIFrameUrl": request.SignOutIFrameUrl,
+	})
+}
+```
+
+- 登出页的地址须是 `UserInteraction.LogoutUrl`，参数名须与 `UserInteraction.LogoutIdParameter` 一致，并挂在建立请求作用域的中间件之内。
+- 防跨站请求伪造用标准库的 `http.CrossOriginProtection`；已有令牌机制的宿主可以沿用自己的。它放行既没有 `Sec-Fetch-Site` 也没有 `Origin` 的请求，认证 cookie 仍应设 `SameSite`。
+- 要自动跳回客户端的宿主，应等 iframe 加载完再跳转，否则通知可能发不出去。
+- 认证 cookie 为 `SameSite=Strict` 时，从 RP 发起的登出到达登出页时看不到已登录用户，因此总会要求确认。
+- 自行实现 `services.UserSession` 的宿主没有「同一请求里先登出再取」的兜底，除非另外提供 `RequestSessionId() string` 与 `EndedSession(context.Context) *session.Record` 两个方法（语义见 `services/impl.UserSession`）。
+- 直接调用 `services/impl.NewInteractionService` 的代码须再调用 `SetLogoutContextChecks`，否则总要求确认，也不返回地址。
+- 自行替换 `validators.EndSessionRequestValidator` 的宿主，须保证校验成功意味着 `id_token_hint` 已验签。
+
+消息句柄带类型：`logoutId`、`errorId`、`endSessionId` 不能互相代替。类型写在 `messages.LogoutMessage`、`messages.ErrorMessage`、`contexts.LogoutNotificationContext` 的 JSON 方法里（字段 `MessageType`），用 JSON 序列化的自定义 `storage.MessageStore` 自动得到保护；用其他序列化方式的须自行区分。把这些类型嵌入自己的结构再输出 JSON 会丢失自己的字段，应改用具名字段。
+
 #### 宿主绕过 end-session 时触发 back-channel logout
 
-上文的触发点只有一个：浏览器加载 `/connect/endsession/callback` 回调 iframe。宿主自己的登出页不经 `/connect/endsession`（例如直接 `SignOut` 后重定向），或不渲染、浏览器未加载回调 iframe 时，wicket 不会发送 logout token。此时宿主可在自己的登出请求中，**在 `SignOut` 之前**从请求作用域解析 `services.UserSession` 与 `services.BackchannelLogoutService`，用当前会话构造 `contexts.LogoutNotificationContext` 并直接调用服务（wicket 的 `services/impl.InteractionService.GetLogoutContext` 为 `SignOutIFrameUrl` 构造登出上下文时，`SubjectId`、`SessionId`、`ClientIds` 这三项取自登出消息）：
+上文的触发点只有一个：浏览器加载 `/connect/endsession/callback` 回调 iframe。宿主自己的登出页不经 `/connect/endsession`（例如直接 `SignOut` 后重定向），或不渲染、浏览器未加载回调 iframe 时，wicket 不会发送 logout token。此时宿主可在自己的登出请求中，**在 `SignOut` 之前**从请求作用域解析 `services.UserSession` 与 `services.BackchannelLogoutService`，用当前会话构造 `contexts.LogoutNotificationContext` 并直接调用服务（wicket 的 `services/impl.InteractionService.GetLogoutContext` 为 `SignOutIFrameUrl` 构造登出上下文时，`SubjectId`、`SessionId`、`ClientIds` 这三项在有已登录用户时取自当前会话，否则取自登出消息）。直接调用服务与渲染 `SignOutIFrameUrl` 只能二选一，两样都做时 RP 会收到两次通知：
 
 ```go
 import (

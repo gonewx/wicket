@@ -13,6 +13,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking**: `jwt.WithTruncation` in `TokenValidationParameters.ValidateOptions` takes effect. It used to be replaced by one second. A nil entry there is skipped instead of causing a panic.
 - **Breaking**: a profile service, resource owner validator, CIBA user validator or authorization parameters store supplied by the host is no longer closed at the end of a request. It belongs to the host, and `Root.Close` does not close it either. This includes instances a provider function creates on every call: nothing closes them any more. An instance with a `Close` or `CloseAsync` method is returned by `ServerConfig` and the container behind a type with the methods of its interface only. Authentication handlers are still closed with the request they were made for.
 - The JWT bearer handler logs a warning when `Authority`, `MetadataAddress`, `RequireHttpsMetadata`, `BackchannelHttpHandler`, `RefreshOnIssuerKeyNotFound`, `RefreshInterval` or `AutomaticRefreshInterval` is set, and a second one when `Authority` or `MetadataAddress` is set together with keys but without `ValidIssuer`, because the issuer of a token is then not checked.
+- **Breaking**, **Security**: `InteractionService.GetLogoutContext` lets the logout page skip the confirmation only when the request shows a signed-in user, the logout request names that user and session, the `id_token_hint` was issued in that session, the client is still valid, the logout request is at most 15 minutes old and data protection is enabled. In every other case `ShowSignoutPrompt()` is true and `ClientId` is empty. Comparing the session requires server-side sessions and the check session endpoint to be enabled; without either, identity tokens carry no `sid` and only the user is compared, so an earlier identity token of the same user still skips the confirmation. Before, a handle of another user, an identity token of an earlier session, or even an `errorId`, signed the user out without asking.
+- **Breaking**: without data protection the logout page always asks the user. Call `EnableDataProtection` and `SetDataProtectionKey` to let clients sign users out without a question. `Freeze` logs a warning while it is off.
+- **Security**: `PostLogoutRedirectUri` is checked against the registration of the client whenever the logout context is read. It is empty when it is not registered or the client cannot be read.
+- **Security**: message handles carry their type. A `logoutId` no longer works as an `endSessionId`, nor the other way round. Handles issued by earlier versions are not accepted.
+- **Breaking**: `SignOutIFrameUrl` covers the clients of the current session, and can be set without a `logoutId`. A host that calls `BackchannelLogoutService` itself must not render it as well, or relying parties are notified twice.
+- The JSON form of `messages.LogoutMessage`, `messages.ErrorMessage` and `contexts.LogoutNotificationContext` has a `MessageType` field. JSON without it reads as an empty message. A struct that embeds one of these types loses its own fields when it is written as JSON; use a named field instead.
+- `GetLogoutContext` can return an error together with a context that the page can go on with.
+- The logout context logs at Info level when nobody is signed in and the logout request carries no session, because relying parties may then not be notified.
+
+### Fixed
+
+- Relying parties are notified when the sign-out started with a cross-site POST, with an invalid `id_token_hint`, or directly on the logout page, and when they signed the user in while the logout page was waiting. This requires that the host calls `GetLogoutContext` before `SignOut` and renders `SignOutIFrameUrl` after it. With the default session implementation the same request may also call it after `SignOut`; a later request may get no iframe.
 
 ### Deprecated
 
@@ -26,6 +38,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 4. If the function given to `SetProfileProvider` or `SetAuthorizationParametersMessageStoreProvider` returns a new instance on every call and that instance holds something to release, change it: nothing closes these instances any more, and they would leak. Return one shared instance, or one holding nothing that has to be released.
 5. Close your shared instances yourself after `Root.Close` has returned.
 6. Authentication handlers need no change. Make sure that none embeds a shared resource such as a connection pool: the first request would close it.
+7. Make sure the logout page has a confirmation step, submits it with POST together with the `logoutId`, and calls `GetLogoutContext` again before `SignOut`.
+8. When the user has confirmed, sign out without looking at `ShowSignoutPrompt()` again. It can still be true then, always so without data protection, and a page that asks again never signs the user out.
+9. Render `SignOutIFrameUrl` only after the sign-out, not on the confirmation page: loading it notifies the relying parties.
+10. When `GetLogoutContext` returns an error and a context that is not nil, log the error and go on with the sign-out. Only a nil context is a failure.
+11. With server-side sessions and the check session endpoint enabled, a sign-out that uses an identity token without a `sid` asks the user. Such tokens are those issued before server-side sessions were enabled, those of a device authorization approved without a known session, and those issued while the host's sign-in creates no session.
+12. Upgrade all instances together if you can. A sign-out that is under way asks the user, loses its redirect, or misses its notifications when it moves between an old and a new instance.
 
 ## [0.22.0] - 2026-12-25
 

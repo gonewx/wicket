@@ -73,8 +73,47 @@ func TestDataProtectionDisabledEncodesAsBefore(t *testing.T) {
 	if !isDefaultDataProtectionProvider(root.DataProtectionProvider()) {
 		t.Fatal("container provider does not count as the default while data protection is off")
 	}
+	requireDataProtectionOffWarning(t, out.String())
+}
+
+// requireDataProtectionOffWarning asserts that the only line about data
+// protection in logs is the warning that it is off.
+func requireDataProtectionOffWarning(t *testing.T, logs string) {
+	t.Helper()
+	var lines []string
+	for line := range strings.Lines(logs) {
+		if strings.Contains(line, "data protection") {
+			lines = append(lines, line)
+		}
+	}
+	if len(lines) != 1 || !strings.Contains(lines[0], "level=WARN") || !strings.Contains(lines[0], dataProtectionOffWarning) {
+		t.Fatalf("data protection log = %q, want exactly the warning that it is off", lines)
+	}
+}
+
+func TestFreezeWarnsWithoutDataProtection(t *testing.T) {
+	fallback, fallbackOut := bufferLogger(slog.LevelDebug)
+	previousDefaultLogger := defaultLogger
+	defaultLogger = func() *slog.Logger { return fallback }
+	t.Cleanup(func() { defaultLogger = previousDefaultLogger })
+
+	_, cfg, out := newDataProtectionRoot(t)
+	cfg.Freeze()
+	requireDataProtectionOffWarning(t, out.String())
+	if strings.Contains(fallbackOut.String(), "data protection") {
+		t.Fatalf("default logger = %q, want no data protection log next to the host logger", fallbackOut.String())
+	}
+
+	_, cfg = newAssertionRoot(t)
+	cfg.Freeze()
+	requireDataProtectionOffWarning(t, fallbackOut.String())
+
+	_, cfg, out = newDataProtectionRoot(t)
+	cfg.EnableDataProtection()
+	cfg.SetDataProtectionKey(dataProtectionTestKey(7))
+	cfg.Freeze()
 	if strings.Contains(out.String(), "data protection") {
-		t.Fatalf("unexpected data protection log: %s", out.String())
+		t.Fatalf("log = %q, want no data protection log while it is on", out.String())
 	}
 }
 

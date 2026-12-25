@@ -4,6 +4,7 @@
 package backchannellogout
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -116,15 +117,39 @@ func newPipeline(clients ...*storage_models.Client) *integration_common.WicketPi
 }
 
 // newPipelineWithBackChannelTimeout is newPipeline with the given timeout on
-// the injected back-channel logout client.
+// the injected back-channel logout client. Data protection is on: without it
+// the logout page always asks the user.
 func newPipelineWithBackChannelTimeout(timeout time.Duration, clients ...*storage_models.Client) *integration_common.WicketPipeline {
 	pipeline := integration_common.NewWicketPipeline()
+	protectMessages(pipeline)
 	pipeline.Clients = clients
 	pipeline.IdentityScopes = append(pipeline.IdentityScopes, storage_models.IdentityResourcesOpenId())
 	pipeline.BackChannelLogoutHttpClient = &http.Client{Timeout: timeout}
 	pipeline.Initialize()
 
 	pipeline.Options.UserInteraction.LogoutUrl = wicket.UIConstantsDefaultRoutePathsLogout
+	return pipeline
+}
+
+// protectMessages turns data protection on with a fixed key; it is called
+// before the pipeline is initialized.
+func protectMessages(pipeline *integration_common.WicketPipeline) {
+	pipeline.Root.ServerConfig().EnableDataProtection()
+	pipeline.Root.ServerConfig().SetDataProtectionKey(bytes.Repeat([]byte{7}, 32))
+}
+
+// newUnprotectedSessionPipeline is newSessionPipeline without data
+// protection, the default of a host that does not turn it on.
+func newUnprotectedSessionPipeline(clients ...*storage_models.Client) *integration_common.WicketPipeline {
+	pipeline := integration_common.NewWicketPipeline()
+	pipeline.Clients = clients
+	pipeline.IdentityScopes = append(pipeline.IdentityScopes, storage_models.IdentityResourcesOpenId())
+	pipeline.BackChannelLogoutHttpClient = &http.Client{Timeout: 5 * time.Second}
+	pipeline.Initialize()
+
+	pipeline.Options.UserInteraction.LogoutUrl = wicket.UIConstantsDefaultRoutePathsLogout
+	pipeline.Options.ServerSideSessions.Enabled = true
+	pipeline.Options.ServerSideSessions.CookieSecure = false
 	return pipeline
 }
 
@@ -819,7 +844,7 @@ func callbackUrl(pipeline *integration_common.WicketPipeline, handle string) str
 func TestHandForgedLogoutHandle(t *testing.T) {
 	t.Run("data protection off delivers the forged logout", func(t *testing.T) {
 		rp := newRelyingParty(t, http.StatusOK)
-		pipeline := newSessionPipeline(relyingPartyClient("rp1", rp))
+		pipeline := newUnprotectedSessionPipeline(relyingPartyClient("rp1", rp))
 		require.False(t, pipeline.Root.ServerConfig().DataProtectionEnabled())
 		seedSession(t, pipeline, "session-1", "bob", "rp1")
 

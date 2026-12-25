@@ -263,15 +263,23 @@ func TestInteractionServiceGetAuthorizationContextWithoutParser(t *testing.T) {
 	}
 }
 
-// fixedLogoutStore returns a fixed logout message for any handle.
-type fixedLogoutStore struct{ message *messages.LogoutMessage }
+// fixedLogoutStore returns a fixed logout message for any handle, written at
+// created, or at the time of fixedClock when created is zero.
+type fixedLogoutStore struct {
+	message *messages.LogoutMessage
+	created int64
+}
 
 func (s fixedLogoutStore) Write(ctx context.Context, message *messages.Message[*messages.LogoutMessage]) (string, error) {
 	return "", nil
 }
 
 func (s fixedLogoutStore) Read(ctx context.Context, handle string) (*messages.Message[*messages.LogoutMessage], error) {
-	return messages.NewMessage(s.message), nil
+	created := s.created
+	if created == 0 {
+		created = fixedClock{}.Now().Unix()
+	}
+	return messages.NewMessageWithCreated(s.message, created), nil
 }
 
 // scriptedNotificationStore returns a configured handle/error from Write and
