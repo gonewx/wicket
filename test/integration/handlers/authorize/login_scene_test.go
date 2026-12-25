@@ -714,6 +714,9 @@ func (s *loginScene) address(extra url.Values) string {
 // step is where a response of the authorization endpoint sent the browser.
 type step struct {
 	status int
+	// location is the target of a redirect, body the page of a response that
+	// is none.
+	location, body string
 	// page is login, consent, register, error or client; empty for a
 	// response that is no redirect.
 	page string
@@ -730,8 +733,12 @@ func (s *loginScene) open(target string) step {
 	result := step{status: response.StatusCode}
 	location, err := response.Location()
 	if err != nil {
+		body, err := io.ReadAll(response.Body)
+		require.NoError(s.t, err)
+		result.body = string(body)
 		return result
 	}
+	result.location = location.String()
 	query := location.Query()
 	result.returnUrl = query.Get("returnUrl")
 	switch {

@@ -395,6 +395,10 @@ request object 经 `request`、`request_uri` 或推送（PAR）传来时，规�
 - 因 `null` 或空数组被拒时，回答与其他无效的 request object 相同。服务端记一条 WARN，含 `clientId` 与参数名 `parameter`，不含参数值。
 - `null` 与空数组只在 request object 是 JWS 时检查，内置的 `JwtRequestValidator` 只接受 JWS。**宿主自定义的 `validators.JwtRequestValidator` 若接受加密等其他格式，须自己处理**：成员的值为 `null` 或空数组时返回错误，否则外层的同名参数会被采用。
 
+## 回调地址（`redirect_uri`）
+
+- `response_mode=form_post` 的页面把回调地址按 HTML 属性转义后写入表单的 `action`。浏览器提交到的就是登记的地址，查询参数不变。
+
 ## 账户创建（`prompt=create`）
 
 OpenID Connect Prompt Create 1.0 为 `prompt` 增加取值 `create`（`wicket.PromptModesCreate`）：RP 请求 OP 展示账户创建界面而不是登录界面。wicket 不带 UI，账户创建页由宿主提供。

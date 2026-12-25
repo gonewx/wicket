@@ -52,6 +52,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Security**: Without a fixed issuer, a request with a forged `Host` header could use a client assertion made for another authorization server.
 - The high security profile refused request objects issued a few seconds ahead of the server's clock.
 - `max_age` given as a number of 1000000 or more in a request object is accepted.
+- **Security**: the `form_post` page encodes the redirect URI.
 
 ### Deprecated
 

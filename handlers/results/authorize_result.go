@@ -308,7 +308,7 @@ func (ar *AuthorizeResult) GetFormPostHtml() string {
 	uri := url.String()
 	body := ToFormPost(ar.ToQueryValues(ar.options))
 	err = t.Execute(&b, map[string]string{
-		"uri":  uri,
+		"uri":  formPostAction(uri),
 		"body": body,
 	})
 	if err != nil {
