@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	storage_models "github.com/gonewx/wicket/storage/models"
+	"github.com/gonewx/wicket/utils"
 )
 
 // mixedResult is the result of a request for an isolated and an open API
@@ -55,7 +56,7 @@ func TestFilterWithoutResourceKeepsIdentityScopeOfIsolatedResource(t *testing.T)
 	t.Parallel()
 
 	result := mixedResult(false)
-	isolated := result.Resources.ApiResources()[0]
+	isolated := utils.FirstOrDefaultPred(result.Resources.ApiResources(), func(x *storage_models.ApiResource) bool { return x.Name == "isolated" })
 	isolated.Scopes = append(isolated.Scopes, "openid")
 	filtered := result.FilterByResourceGap("")
 	require.Equal(t, []string{"openid", "alone:1", "alone.read", "open"}, filtered.RawScopeValues())
