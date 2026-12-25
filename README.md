@@ -13,7 +13,7 @@ Wicket 作为中间件嵌入宿主 HTTP 应用，提供 OIDC/OAuth 2.0 协议端
 - Back-Channel Logout 发送（OIDC Back-Channel Logout 1.0）：开启 server-side sessions（`ServerSideSessions.Enabled`）且 check-session 端点开启时提供，discovery 宣告 `backchannel_logout_supported` / `backchannel_logout_session_supported`；默认装配不开启 server-side sessions，因此不宣告、不发送。宿主以缺省登录方案调用 `auth.Service.SignIn` 时，wicket 自动经 `services.UserSession.CreateSessionId` 建立会话并写会话 cookie（宿主自行调用 `CreateSessionId` 也只建立一份会话）。用户经 `/connect/endsession` 登出、浏览器加载宿主登出页渲染的回调 iframe 时，wicket 为该会话中登记了 `BackChannelLogoutUri` 的客户端签发 `typ=logout+jwt` 的 logout token（两分钟有效，带 `sid` 与 `sub`，不带 `nonce`），以表单 POST 并发投递，最多等待 5 秒；单个 RP 失败只记日志，不影响登出。缺省 HTTP client 5 秒超时且不跟随重定向；宿主自行注入的 client 不必设置超时：每次投递以 5 秒为上界（client 自身超时更短时以其为准）；wicket 对注入的 client 浅拷贝后同样强制不跟随重定向（3xx 按投递失败，宿主自设的 `CheckRedirect` 不会被调用），不修改宿主的 client 对象。开启 server-side sessions 时 ID Token 带 `sid`；宿主以浏览器会话批准设备授权时，设备客户端同样记入该会话、随登出收到 logout token（会话不可用时丢弃 `sid`）。已知限制见 [API 端点](docs/api-contracts.md)
 - 端点开关：授权（含授权回调）、令牌、内省、CIBA 端点各有 `Endpoints.Enable*` 开关（`EnableAuthorizeEndpoint`、`EnableTokenEndpoint`、`EnableIntrospectionEndpoint`、`EnableBackchannelAuthenticationEndpoint`），关闭后端点对任何请求返回 404 且 discovery 不宣告，默认均开启；开关不联动，直接构造 handler 时的情形与已知限制详见 [docs/api-contracts.md](docs/api-contracts.md)
 - Discovery 按当前装配实际可服务的能力输出宣告（已注册路由、能力实现与客户端认证解析器），未落地的能力不会出现在文档中
-- 外部 IdP：Google / Facebook / Apple / JWT Bearer + 运行时动态方案
+- 外部 IdP：Google / Facebook / Apple / JWT Bearer
 - 无状态令牌验证三件套：`oidcverify`（本地验签）、`wechatverify`（微信服务端交换）、`phoneverify`（阿里号码认证）
 - 存储端口三族（storage / session / keymgmt）+ 契约测试套件（`storagetest` / `sessiontest` / `keymgmttest`）
 - 自动签名密钥管理，默认关闭：生成、提前发布、轮换签名密钥，私钥加密后存入宿主注入的密钥存储；启用方法、`Freeze()` 的检查与切换步骤见 [docs/api-contracts.md](docs/api-contracts.md#自动签名密钥管理默认关闭)

@@ -36,7 +36,7 @@ Wicket 是一个用 Go 编写的 OpenID Connect (OIDC) / OAuth 2.0 身份认证�
 - CIBA（Client Initiated Backchannel Authentication）
 - 设备授权流（Device Flow）
 - 外部 IdP 集成（Google、Facebook、Apple、JWT Bearer）
-- 动态认证方案（运行时注册外部提供者）
+- 动态认证方案的记录存储与解析（未接线，目前不可用）
 - 自动签名密钥管理，默认关闭（四阶段生命周期：candidate → active → retained → retired）
 - 服务端会话存储
 - 外部令牌验证三件套：`oidcverify`（本地验签）、`wechatverify`（微信服务端交换）、`phoneverify`（阿里号码认证服务端交换）

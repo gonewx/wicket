@@ -58,7 +58,7 @@ Wicket 采用分层服务架构，以 godi 依赖注入组合根为核心装配�
 
 `Server` 结构体是宿主与 wicket 的唯一交互点：
 - `UseWicket()` — 返回 `func(http.Handler) http.Handler` 中间件
-- 中间件链：请求作用域（宿主未用 `hosting.ScopeMiddleware` 打开时自动打开）→ 动态方案认证 → 核心认证 → 端点路由
+- 中间件链：请求作用域（宿主未用 `hosting.ScopeMiddleware` 打开时自动打开）→ 动态方案认证（目前不起作用）→ 核心认证 → 端点路由
 - 配置未经 `ServerConfig.Freeze()` 时 `UseWicket()` panic，避免启动期校验被静默跳过
 - `Validate()` — 启动期装配校验（未注入 store 且未声明内存回退时启动失败）
 
@@ -132,7 +132,7 @@ HTTP Request
 hosting.ScopeMiddleware（创建 godi 请求作用域）
     │
     ▼
-动态方案认证 → 核心认证
+动态方案认证（目前不起作用） → 核心认证
     │
     ▼
 hosting.Middleware（匹配端点，不匹配则交给宿主 handler）
@@ -155,7 +155,7 @@ HTTP Response
 ## 配置体系
 
 配置通过 `config/options/` 中的选项结构体管理：
-- `WicketOptions` — 主配置（Issuer、端点路径、密钥管理、持久化授权、动态提供者）
+- `WicketOptions` — 主配置（Issuer、端点路径、密钥管理、持久化授权、动态提供者（未接线））
 - `auth.Options` — 认证方案配置
 - `oauthcore.Options` — OAuth 基础配置
 - `google.Options` / `facebook.Options` / `jwt.Options` — 外部提供者配置

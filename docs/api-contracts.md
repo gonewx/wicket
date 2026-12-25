@@ -753,7 +753,7 @@ if err := grants.RemoveAllGrantsAsync(ctx, subjectId, "", ""); err != nil {
 | `Bearer`（JWT） | JWT Bearer 令牌 |
 | `DPoP`（userinfo） | DPoP 绑定的 access token，随 `DPoP` proof 出示；仅 DPoP 启用时识别，见上文"userinfo 与 introspection" |
 | `DPoP`（JWT Bearer handler） | 同上，由 `Bearer` scheme 的 JWT handler 在 `jwt.Options.DPoP` 设置时识别，见上文"资源端 JWT Bearer handler" |
-| 动态方案 | 运行时通过 `DynamicProviderOptions` 注册 |
+| 动态方案 | 目前不可用，见[外部提供者指南](./external-providers-guide.md#动态认证方案) |
 
 ## 动态客户端注册（RFC 7591）
 
