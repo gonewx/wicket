@@ -178,6 +178,14 @@ func (s *lazyBackchannelAuthenticationRequestStore) RemoveBackchannelAuthenticat
 	return s.store().RemoveBackchannelAuthenticationRequest(ctx, requestID)
 }
 
+func (s *lazyBackchannelAuthenticationRequestStore) RemoveBackchannelAuthenticationRequestsBySubject(ctx context.Context, subjectId string) (int, error) {
+	return s.store().RemoveBackchannelAuthenticationRequestsBySubject(ctx, subjectId)
+}
+
+func (s *lazyBackchannelAuthenticationRequestStore) RemoveBackchannelAuthenticationRequestsBySubjectAndClient(ctx context.Context, subjectId, clientId string) (int, error) {
+	return s.store().RemoveBackchannelAuthenticationRequestsBySubjectAndClient(ctx, subjectId, clientId)
+}
+
 func (s *lazyBackchannelAuthenticationRequestStore) RemoveExpired(ctx context.Context, cutoff time.Time) (int, error) {
 	return s.store().RemoveExpired(ctx, cutoff)
 }

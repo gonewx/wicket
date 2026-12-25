@@ -661,6 +661,9 @@ func (s *TokenRequestValidator) validateBackchannelAuthenticationRequest(ctx con
 	if validationCtx.Result.Error != nil {
 		return validationCtx.Result, nil
 	}
+	if !s.backchannelRequestUserIsActive(s.validatedRequest.BackchannelAuthenticationRequest) {
+		return s.invalid(wicket.TokenErrorsInvalidGrant, ""), nil
+	}
 	if s.validatedRequest.RequestedResourceGap != "" &&
 		!utils.Contains(s.validatedRequest.BackchannelAuthenticationRequest.RequestedResourceGaps, s.validatedRequest.RequestedResourceGap) {
 		return s.invalid(wicket.TokenErrorsInvalidTarget, ""), nil

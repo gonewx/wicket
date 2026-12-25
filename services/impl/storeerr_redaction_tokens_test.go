@@ -256,7 +256,7 @@ func TestStoreErrRedactionTokensKeyMaterialService(t *testing.T) {
 func TestStoreErrRedactionTokensPersistedGrantService(t *testing.T) {
 	t.Parallel()
 	const subject = "subject-storeerr-0123"
-	stores := []string{"user consents", "authorization codes", "device codes", "refresh tokens", "reference tokens", "persisted grants"}
+	stores := []string{"user consents", "authorization codes", "device codes", "backchannel authentication requests", "refresh tokens", "reference tokens", "persisted grants"}
 	for name, client := range map[string]string{"every client": "", "one client": "client-storeerr-0123"} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -264,6 +264,7 @@ func TestStoreErrRedactionTokensPersistedGrantService(t *testing.T) {
 			err := NewPersistedGrantService(
 				&storeerrecho.AuthorizationCodeStore{Fail: storeerrecho.All},
 				&storeerrecho.DeviceFlowStore{Fail: storeerrecho.All},
+				&storeerrecho.BackchannelAuthenticationRequestStore{Fail: storeerrecho.All},
 				&storeerrecho.RefreshTokenStore{Fail: storeerrecho.All},
 				&storeerrecho.ReferenceTokenStore{Fail: storeerrecho.All},
 				&storeerrecho.UserConsentStore{Fail: storeerrecho.All},

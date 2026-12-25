@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -16,9 +17,13 @@ import (
 	"github.com/gonewx/wicket"
 	"github.com/gonewx/wicket/claims"
 	"github.com/gonewx/wicket/di"
+	models_contexts "github.com/gonewx/wicket/models/contexts"
 	"github.com/gonewx/wicket/services"
+	"github.com/gonewx/wicket/storage"
 	storage_impl "github.com/gonewx/wicket/storage/impl"
 	storage_memory "github.com/gonewx/wicket/storage/memory"
+	storage_models "github.com/gonewx/wicket/storage/models"
+	integration_common "github.com/gonewx/wicket/test/integration/common"
 )
 
 // Revoking a user removes the user's grants of every kind for every client,
@@ -26,7 +31,7 @@ import (
 func TestRevocationRemovesTheGrantsOfTheUserOnly(t *testing.T) {
 	for name, client := range revocations {
 		t.Run(name, func(t *testing.T) {
-			f := newScene(t, setup{})
+			f := newScene(t, setup{users: resolvedUsers{alice: principal([]string{alice}), bob: principal([]string{bob})}})
 			aliceX := f.obtain(t, alice, clientX)
 			aliceY := f.obtain(t, alice, clientY)
 			bobX := f.obtain(t, bob, clientX)
@@ -34,6 +39,9 @@ func TestRevocationRemovesTheGrantsOfTheUserOnly(t *testing.T) {
 			service := f.token(t, clientX, url.Values{"grant_type": {"client_credentials"}, "scope": {"api1"}}).get("access_token")
 			require.True(t, f.active(t, service))
 			pendingDevice, pendingUser := f.device(t, clientX)
+			unnamed := f.request(t, clientX, "login_hint", "somebody")
+			before := f.readRequest(t, unnamed)
+			require.Nil(t, before.Subject)
 
 			require.NoError(t, f.revoke(alice, client))
 
@@ -49,6 +57,7 @@ func TestRevocationRemovesTheGrantsOfTheUserOnly(t *testing.T) {
 			require.NoError(t, err, "the device code nobody has approved")
 			_, err = f.devices.FindByUserCode(context.Background(), pendingUser)
 			require.NoError(t, err, "the user code nobody has approved")
+			require.Equal(t, before, f.readRequest(t, unnamed), "the CIBA request without a user")
 		})
 	}
 }
@@ -63,6 +72,7 @@ func TestRevokedUnredeemedCredentialsYieldNoTokens(t *testing.T) {
 
 			f.requireInvalidGrant(t, clientX, redeemCode(g.code))
 			f.requireInvalidGrant(t, clientX, pollDevice(g.deviceCode))
+			f.requireInvalidGrant(t, clientX, pollRequest(g.authReqId))
 			refreshTokens, err := f.refresh.RemoveRefreshTokensBySubject(context.Background(), alice)
 			require.NoError(t, err)
 			require.Zero(t, refreshTokens, "a refused redemption stored a refresh token")
@@ -139,18 +149,20 @@ func TestTheResolvedServiceActsOnTheStoresOfTheServer(t *testing.T) {
 	for name, fromScope := range map[string]bool{"from the root": false, "from a scope": true} {
 		t.Run(name, func(t *testing.T) {
 			codes, devices := storage_impl.NewAuthorizationCodeStore(), storage_memory.NewMemoryDeviceFlowStore()
+			requests := storage_memory.NewMemoryBackchannelAuthenticationRequestStore()
 			refresh, reference := storage_impl.NewRefreshTokenStore(), storage_impl.NewReferenceTokenStore()
 			consents, persisted := storage_impl.NewUserConsentStore(), storage_memory.NewMemoryPersistedGrantStore()
 			f := newScene(t, setup{configure: func(cfg *di.ServerConfig) {
 				cfg.SetAuthorizationCodeStore(codes)
 				cfg.SetDeviceFlowStore(devices)
+				cfg.SetBackchannelAuthenticationRequestStore(requests)
 				cfg.SetRefreshTokenStore(refresh)
 				cfg.SetReferenceTokenStore(reference)
 				cfg.SetUserConsentStore(consents)
 				cfg.SetPersistedGrantStore(persisted)
 			}})
 			// The grants are read from the stores the host set.
-			f.codes, f.devices, f.refresh, f.reference, f.consents, f.persisted = codes, devices, refresh, reference, consents, persisted
+			f.codes, f.devices, f.requests, f.refresh, f.reference, f.consents, f.persisted = codes, devices, requests, refresh, reference, consents, persisted
 			g := f.obtain(t, alice, clientX)
 
 			var service services.PersistedGrantService
@@ -268,4 +280,179 @@ func TestASubmittedConsentAnswerOutlivesTheRevocation(t *testing.T) {
 			f.token(t, clientX, redeemCode(code))
 		})
 	}
+}
+
+// pollError polls authReqId at client X and returns the protocol error.
+func (f *scene) pollError(t *testing.T, authReqId string) string {
+	t.Helper()
+	got := f.post(t, integration_common.TokenEndpoint, clientX, pollRequest(authReqId))
+	require.Equal(t, http.StatusBadRequest, got.status, "token endpoint: %s", got.body)
+	return got.get("error")
+}
+
+// A request started before the revocation is gone although the user has not
+// answered it yet: approving it afterwards must not yield tokens.
+func TestARevokedPendingRequestCannotBeApproved(t *testing.T) {
+	for name, client := range revocations {
+		t.Run(name, func(t *testing.T) {
+			f := newScene(t, setup{})
+			id := f.request(t, clientX, "login_hint", alice)
+			require.Equal(t, "authorization_pending", f.pollError(t, id))
+			read := f.readRequest(t, id)
+
+			require.NoError(t, f.revoke(alice, client))
+
+			require.Equal(t, "invalid_grant", f.pollError(t, id))
+			approved := read
+			approveRequest(&approved)
+			err := f.requests.UpdateBackchannelAuthenticationRequest(context.Background(), id, &approved, read.Version)
+			require.ErrorIs(t, err, storage.ErrNotFound)
+			require.Equal(t, "invalid_grant", f.pollError(t, id))
+		})
+	}
+}
+
+func TestRevocationRemovesRequestsThatCannotBeRedeemed(t *testing.T) {
+	for stateName, state := range map[string]struct {
+		change func(*storage_models.BackchannelAuthenticationRequest)
+		answer string
+	}{
+		"denied": {func(r *storage_models.BackchannelAuthenticationRequest) {
+			r.Status = storage_models.BackchannelAuthenticationRequestStatusDenied
+		}, "access_denied"},
+		"consumed": {func(r *storage_models.BackchannelAuthenticationRequest) {
+			r.Status = storage_models.BackchannelAuthenticationRequestStatusConsumed
+		}, "invalid_grant"},
+		"expired": {func(r *storage_models.BackchannelAuthenticationRequest) {
+			approveRequest(r)
+			r.ExpirationTime = time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
+		}, "expired_token"},
+	} {
+		for scopeName, client := range revocations {
+			t.Run(stateName+", "+scopeName, func(t *testing.T) {
+				f := newScene(t, setup{})
+				id := f.request(t, clientX, "login_hint", alice)
+				f.settle(t, id, state.change)
+				require.Equal(t, state.answer, f.pollError(t, id))
+
+				require.NoError(t, f.revoke(alice, client))
+
+				_, err := f.requests.FindBackchannelAuthenticationRequest(context.Background(), id)
+				require.ErrorIs(t, err, storage.ErrNotFound)
+				require.Equal(t, "invalid_grant", f.pollError(t, id))
+			})
+		}
+	}
+}
+
+// The user of a request is the one the host resolved the hint to. The hint
+// itself, which the SubjectId field of the record may hold, names nobody.
+func TestARequestBelongsToTheUserItsHintResolvesTo(t *testing.T) {
+	for hintName, hint := range map[string]struct{ value, field string }{
+		"login_hint":       {"alice@example.com", "alice@example.com"},
+		"login_hint_token": {"hint-token-of-alice", ""},
+		"id_token_hint":    {"id-token-of-alice", ""},
+	} {
+		for scopeName, client := range revocations {
+			t.Run(hintName+", "+scopeName, func(t *testing.T) {
+				f := newScene(t, setup{users: resolvedUsers{hint.value: principal([]string{"123"})}})
+				id := f.request(t, clientX, hintName, hint.value)
+				require.Equal(t, hint.field, f.readRequest(t, id).SubjectId)
+				f.settle(t, id, approveRequest)
+				before := f.readRequest(t, id)
+
+				require.NoError(t, f.revoke(hint.value, client))
+				require.Equal(t, before, f.readRequest(t, id), "the hint is not a user")
+
+				require.NoError(t, f.revoke("123", client))
+				f.requireInvalidGrant(t, clientX, pollRequest(id))
+				_, err := f.requests.FindBackchannelAuthenticationRequest(context.Background(), id)
+				require.ErrorIs(t, err, storage.ErrNotFound)
+			})
+		}
+	}
+}
+
+func TestARequestWhoseUserIsNamedOnApprovalIsRevoked(t *testing.T) {
+	for name, client := range revocations {
+		t.Run(name, func(t *testing.T) {
+			f := newScene(t, setup{users: resolvedUsers{}})
+			id := f.request(t, clientX, "login_hint", "somebody")
+			require.NoError(t, f.revoke(alice, client))
+			f.settle(t, id, func(r *storage_models.BackchannelAuthenticationRequest) {
+				approveRequest(r)
+				r.Subject = principal([]string{alice})
+			})
+
+			require.NoError(t, f.revoke(alice, client))
+
+			f.requireInvalidGrant(t, clientX, pollRequest(id))
+		})
+	}
+}
+
+func TestARequestOfAUserWithSeveralSubjectsBelongsToTheFirst(t *testing.T) {
+	for name, client := range revocations {
+		t.Run(name, func(t *testing.T) {
+			f := newScene(t, setup{users: resolvedUsers{"both": principal([]string{alice, bob})}})
+			id := f.request(t, clientX, "login_hint", "both")
+			f.settle(t, id, approveRequest)
+			before := f.readRequest(t, id)
+
+			require.NoError(t, f.revoke(bob, client))
+			require.Equal(t, before, f.readRequest(t, id))
+
+			require.NoError(t, f.revoke(alice, client))
+			f.requireInvalidGrant(t, clientX, pollRequest(id))
+		})
+	}
+}
+
+// disabledUser is a user directory in which one user is disabled and which
+// knows no other reason to refuse anybody.
+type disabledUser string
+
+func (disabledUser) GetProfileData(*models_contexts.ProfileDataRequestContext) {}
+
+func (u disabledUser) IsActive(ctx *models_contexts.IsActiveContext) {
+	sub := ctx.Subject.FindFirst(wicket.JwtClaimTypesSubject)
+	ctx.IsActive = sub == nil || sub.Value != string(u)
+}
+
+// The default user validator takes the hint for the subject. A request made
+// with an ID token as the hint belongs to that text until the host names the
+// user on approval: before that neither the revocation nor the check of the
+// user finds it.
+func TestTheDefaultUserValidatorNamesTheHint(t *testing.T) {
+	const hint = "id-token-of-alice"
+	nameAlice := func(r *storage_models.BackchannelAuthenticationRequest) {
+		approveRequest(r)
+		r.Subject = principal([]string{alice})
+	}
+	for name, client := range revocations {
+		t.Run(name, func(t *testing.T) {
+			f := newScene(t, setup{})
+			id := f.request(t, clientX, "id_token_hint", hint)
+			before := f.readRequest(t, id)
+			require.Equal(t, hint, before.GrantSubjectId())
+
+			require.NoError(t, f.revoke(alice, client))
+			require.Equal(t, before, f.readRequest(t, id), "the revocation does not reach the request")
+
+			f.settle(t, id, nameAlice)
+			require.NoError(t, f.revoke(alice, client))
+			f.requireInvalidGrant(t, clientX, pollRequest(id))
+			_, err := f.requests.FindBackchannelAuthenticationRequest(context.Background(), id)
+			require.ErrorIs(t, err, storage.ErrNotFound)
+		})
+	}
+	t.Run("disabled user", func(t *testing.T) {
+		f := newScene(t, setup{})
+		f.Profile = disabledUser(alice)
+		id := f.request(t, clientX, "id_token_hint", hint)
+		f.settle(t, id, nameAlice)
+
+		f.requireInvalidGrant(t, clientX, pollRequest(id))
+		require.Equal(t, storage_models.BackchannelAuthenticationRequestStatusApproved, f.readRequest(t, id).Status)
+	})
 }

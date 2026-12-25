@@ -33,12 +33,14 @@ var (
 )
 
 // PersistedGrantService removes what a user granted, for every client or for
-// one: user consents, authorization codes, device codes, refresh tokens,
-// reference tokens and persisted grants, in that order. The order matters:
+// one: user consents, authorization codes, device codes, backchannel
+// authentication (CIBA) requests, refresh tokens, reference tokens and
+// persisted grants, in that order. The order matters:
 //
 //   - consents go first, as a remembered consent lets a silent authorization
 //     request obtain a new code;
-//   - unredeemed codes go before the tokens they yield on redemption;
+//   - unredeemed codes and CIBA requests go before the tokens they yield on
+//     redemption;
 //   - refresh tokens go before reference tokens. A renewal stores its
 //     reference token before it updates the refresh token, so one that
 //     completes before the refresh tokens are removed has its reference token
@@ -46,6 +48,7 @@ var (
 type PersistedGrantService struct {
 	codes     storage.AuthorizationCodeStore
 	devices   storage.DeviceFlowStore
+	requests  storage.BackchannelAuthenticationRequestStore
 	refresh   storage.RefreshTokenStore
 	reference storage.ReferenceTokenStore
 	consents  storage.UserConsentStore
@@ -60,13 +63,14 @@ type PersistedGrantService struct {
 func NewPersistedGrantService(
 	codes storage.AuthorizationCodeStore,
 	devices storage.DeviceFlowStore,
+	requests storage.BackchannelAuthenticationRequestStore,
 	refresh storage.RefreshTokenStore,
 	reference storage.ReferenceTokenStore,
 	consents storage.UserConsentStore,
 	persisted storage.PersistedGrantStore,
 	logger *slog.Logger,
 ) *PersistedGrantService {
-	return &PersistedGrantService{codes: codes, devices: devices, refresh: refresh, reference: reference, consents: consents, persisted: persisted, logger: logger}
+	return &PersistedGrantService{codes: codes, devices: devices, requests: requests, refresh: refresh, reference: reference, consents: consents, persisted: persisted, logger: logger}
 }
 
 // RemoveAllGrantsAsync removes the grants of subjectId, only those for
@@ -104,6 +108,8 @@ func (s *PersistedGrantService) RemoveAllGrantsAsync(ctx context.Context, subjec
 	record("authorization codes", err)
 	devices, err := s.removeDeviceCodes(ctx, subjectId, clientId)
 	record("device codes", err)
+	requests, err := s.removeBackchannelRequests(ctx, subjectId, clientId)
+	record("backchannel authentication requests", err)
 	refresh, err := s.removeRefreshTokens(ctx, subjectId, clientId)
 	record("refresh tokens", err)
 	reference, err := s.removeReferenceTokens(ctx, subjectId, clientId)
@@ -122,6 +128,7 @@ func (s *PersistedGrantService) RemoveAllGrantsAsync(ctx context.Context, subjec
 	attrs = append(attrs,
 		slog.Int("authorizationCodes", codes),
 		slog.Int("deviceCodes", devices),
+		slog.Int("backchannelAuthenticationRequests", requests),
 		slog.Int("refreshTokens", refresh),
 	)
 	if clientId == "" {
@@ -187,6 +194,21 @@ func (s *PersistedGrantService) removeDeviceCodes(ctx context.Context, subjectId
 	}
 	n, err := s.devices.RemoveDeviceCodesBySubject(ctx, subjectId)
 	return n, storeerr.Wrap("device codes", err)
+}
+
+// removeBackchannelRequests removes the requests once: approving, polling and
+// redeeming a request update the same record, so none has a successor that a
+// single round could miss.
+func (s *PersistedGrantService) removeBackchannelRequests(ctx context.Context, subjectId, clientId string) (int, error) {
+	if s.requests == nil {
+		return -1, fmt.Errorf("backchannel authentication requests: %w", errStoreNotConfigured)
+	}
+	if clientId != "" {
+		n, err := s.requests.RemoveBackchannelAuthenticationRequestsBySubjectAndClient(ctx, subjectId, clientId)
+		return n, storeerr.Wrap("backchannel authentication requests", err)
+	}
+	n, err := s.requests.RemoveBackchannelAuthenticationRequestsBySubject(ctx, subjectId)
+	return n, storeerr.Wrap("backchannel authentication requests", err)
 }
 
 // removeRefreshTokens repeats the removal until settledRefreshTokenRounds

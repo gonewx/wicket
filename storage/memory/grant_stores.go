@@ -367,6 +367,46 @@ func (s *MemoryBackchannelAuthenticationRequestStore) RemoveBackchannelAuthentic
 	return nil
 }
 
+// RemoveBackchannelAuthenticationRequestsBySubject deletes every request of
+// the user subjectId, whatever its status, and returns how many were removed.
+// An empty subjectId matches nothing.
+func (s *MemoryBackchannelAuthenticationRequestStore) RemoveBackchannelAuthenticationRequestsBySubject(ctx context.Context, subjectId string) (int, error) {
+	if subjectId == "" {
+		return 0, nil
+	}
+	return s.removeWhere(func(request *models.BackchannelAuthenticationRequest) bool {
+		return request.GrantSubjectId() == subjectId
+	}), nil
+}
+
+// RemoveBackchannelAuthenticationRequestsBySubjectAndClient deletes the
+// requests of subjectId that belong to clientId, the way
+// RemoveBackchannelAuthenticationRequestsBySubject does. An empty argument
+// matches nothing.
+func (s *MemoryBackchannelAuthenticationRequestStore) RemoveBackchannelAuthenticationRequestsBySubjectAndClient(ctx context.Context, subjectId, clientId string) (int, error) {
+	if subjectId == "" || clientId == "" {
+		return 0, nil
+	}
+	return s.removeWhere(func(request *models.BackchannelAuthenticationRequest) bool {
+		return request.GrantSubjectId() == subjectId && request.ClientId == clientId
+	}), nil
+}
+
+// removeWhere deletes every request match reports under one lock acquisition
+// and returns how many were removed.
+func (s *MemoryBackchannelAuthenticationRequestStore) removeWhere(match func(*models.BackchannelAuthenticationRequest) bool) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	count := 0
+	for requestID, request := range s.requests {
+		if match(request) {
+			delete(s.requests, requestID)
+			count++
+		}
+	}
+	return count
+}
+
 func (s *MemoryBackchannelAuthenticationRequestStore) RemoveExpired(ctx context.Context, cutoff time.Time) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

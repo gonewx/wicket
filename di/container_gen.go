@@ -3127,7 +3127,7 @@ func (r *Root) NewPersistedGrantService() services.PersistedGrantService {
 	if r.guard.Closed() {
 		panic(godi.ProviderClosedError())
 	}
-	return impl.NewPersistedGrantService(r.get_lazyAuthorizationCodeStore(), r.get_lazyDeviceFlowStore(), r.get_lazyRefreshTokenStore(), r.get_lazyReferenceTokenStore(), r.get_lazyUserConsentStore(), r.get_lazyPersistedGrantStore(), r.get_Ptr_Logger())
+	return impl.NewPersistedGrantService(r.get_lazyAuthorizationCodeStore(), r.get_lazyDeviceFlowStore(), r.get_lazyBackchannelAuthenticationRequestStore(), r.get_lazyRefreshTokenStore(), r.get_lazyReferenceTokenStore(), r.get_lazyUserConsentStore(), r.get_lazyPersistedGrantStore(), r.get_Ptr_Logger())
 }
 
 func (r *Root) NewKeyMaterialService() services.KeyMaterialService {
@@ -7052,7 +7052,7 @@ func (s *RootScope) NewPersistedGrantService() services.PersistedGrantService {
 	if s.guard.Closed() || s.root.guard.Closed() {
 		panic(godi.ProviderClosedError())
 	}
-	return impl.NewPersistedGrantService(s.root.get_lazyAuthorizationCodeStore(), s.root.get_lazyDeviceFlowStore(), s.root.get_lazyRefreshTokenStore(), s.root.get_lazyReferenceTokenStore(), s.root.get_lazyUserConsentStore(), s.root.get_lazyPersistedGrantStore(), s.root.get_Ptr_Logger())
+	return impl.NewPersistedGrantService(s.root.get_lazyAuthorizationCodeStore(), s.root.get_lazyDeviceFlowStore(), s.root.get_lazyBackchannelAuthenticationRequestStore(), s.root.get_lazyRefreshTokenStore(), s.root.get_lazyReferenceTokenStore(), s.root.get_lazyUserConsentStore(), s.root.get_lazyPersistedGrantStore(), s.root.get_Ptr_Logger())
 }
 
 func (s *RootScope) NewKeyMaterialService() services.KeyMaterialService {

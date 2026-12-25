@@ -29,12 +29,13 @@ const (
 	userConsents       = "user consents"
 	authorizationCodes = "authorization codes"
 	deviceCodes        = "device codes"
+	cibaRequests       = "backchannel authentication requests"
 	refreshTokens      = "refresh tokens"
 	referenceTokens    = "reference tokens"
 	persistedGrants    = "persisted grants"
 )
 
-var subjectStoreOrder = []string{userConsents, authorizationCodes, deviceCodes, refreshTokens, referenceTokens, persistedGrants}
+var subjectStoreOrder = []string{userConsents, authorizationCodes, deviceCodes, cibaRequests, refreshTokens, referenceTokens, persistedGrants}
 
 // subjectScopes are the two scopes of a revocation of alice, by client id.
 var subjectScopes = map[string]string{"every client": "", "one client": "client-x"}
@@ -45,6 +46,7 @@ var subjectScopes = map[string]string{"every client": "", "one client": "client-
 type subjectGrantStores struct {
 	codes     storage.AuthorizationCodeStore
 	devices   storage.DeviceFlowStore
+	requests  storage.BackchannelAuthenticationRequestStore
 	refresh   storage.RefreshTokenStore
 	reference storage.ReferenceTokenStore
 	consents  storage.UserConsentStore
@@ -101,6 +103,25 @@ func (d subjectDeviceStore) RemoveDeviceCodesBySubjectAndClient(ctx context.Cont
 		return 0, err
 	}
 	return d.DeviceFlowStore.RemoveDeviceCodesBySubjectAndClient(ctx, subjectId, clientId)
+}
+
+type subjectRequestStore struct {
+	storage.BackchannelAuthenticationRequestStore
+	s *subjectGrantStores
+}
+
+func (r subjectRequestStore) RemoveBackchannelAuthenticationRequestsBySubject(ctx context.Context, subjectId string) (int, error) {
+	if err := r.s.called(ctx, cibaRequests, subjectId, ""); err != nil {
+		return 0, err
+	}
+	return r.BackchannelAuthenticationRequestStore.RemoveBackchannelAuthenticationRequestsBySubject(ctx, subjectId)
+}
+
+func (r subjectRequestStore) RemoveBackchannelAuthenticationRequestsBySubjectAndClient(ctx context.Context, subjectId, clientId string) (int, error) {
+	if err := r.s.called(ctx, cibaRequests, subjectId, clientId); err != nil {
+		return 0, err
+	}
+	return r.BackchannelAuthenticationRequestStore.RemoveBackchannelAuthenticationRequestsBySubjectAndClient(ctx, subjectId, clientId)
 }
 
 type subjectRefreshStore struct {
@@ -192,7 +213,8 @@ func newSubjectGrantStores(t *testing.T) *subjectGrantStores {
 	t.Helper()
 	s := &subjectGrantStores{
 		codes: storage_impl.NewAuthorizationCodeStore(), devices: storage_memory.NewMemoryDeviceFlowStore(),
-		refresh: storage_impl.NewRefreshTokenStore(), reference: storage_impl.NewReferenceTokenStore(),
+		requests: storage_memory.NewMemoryBackchannelAuthenticationRequestStore(),
+		refresh:  storage_impl.NewRefreshTokenStore(), reference: storage_impl.NewReferenceTokenStore(),
 		consents: storage_impl.NewUserConsentStore(), persisted: storage_memory.NewMemoryPersistedGrantStore(),
 	}
 	ctx := context.Background()
@@ -204,6 +226,9 @@ func newSubjectGrantStores(t *testing.T) *subjectGrantStores {
 		}
 		require.NoError(t, s.codes.StoreAuthorizationCode(ctx, key, &models.AuthorizationCode{ClientId: clientId, Subject: user}))
 		require.NoError(t, s.devices.StoreDeviceAuthorization(ctx, key, "user:"+key, &models.DeviceCode{ClientId: clientId, Subject: user}))
+		require.NoError(t, s.requests.StoreBackchannelAuthenticationRequest(ctx, key, &models.BackchannelAuthenticationRequest{
+			RequestId: key, ClientId: clientId, SubjectId: "hint", Subject: user, Status: models.BackchannelAuthenticationRequestStatusPending,
+		}))
 		refresh := models.NewRefreshToken()
 		refresh.ClientId, refresh.Subject = clientId, user
 		require.NoError(t, s.refresh.StoreRefreshToken(ctx, key, refresh))
@@ -218,7 +243,7 @@ func newSubjectGrantStores(t *testing.T) *subjectGrantStores {
 
 func (s *subjectGrantStores) service(logger *slog.Logger) *PersistedGrantService {
 	return NewPersistedGrantService(
-		subjectCodeStore{s.codes, s}, subjectDeviceStore{s.devices, s}, subjectRefreshStore{s.refresh, s},
+		subjectCodeStore{s.codes, s}, subjectDeviceStore{s.devices, s}, subjectRequestStore{s.requests, s}, subjectRefreshStore{s.refresh, s},
 		subjectReferenceStore{s.reference, s}, subjectConsentStore{s.consents, s}, subjectPersistedStore{s.persisted, s},
 		logger,
 	)
@@ -233,12 +258,13 @@ func (s *subjectGrantStores) left(t *testing.T) map[string][]string {
 		key := ownerKey(owner)
 		_, code := s.codes.GetAuthorizationCode(ctx, key)
 		_, device := s.devices.FindByDeviceCode(ctx, key)
+		_, request := s.requests.FindBackchannelAuthenticationRequest(ctx, key)
 		_, refresh := s.refresh.GetRefreshToken(ctx, key)
 		_, reference := s.reference.GetReferenceToken(ctx, key)
 		_, consent := s.consents.GetUserConsent(ctx, owner[0], owner[1])
 		_, persisted := s.persisted.Get(ctx, key)
 		for store, err := range map[string]error{
-			authorizationCodes: code, deviceCodes: device, refreshTokens: refresh,
+			authorizationCodes: code, deviceCodes: device, cibaRequests: request, refreshTokens: refresh,
 			referenceTokens: reference, userConsents: consent, persistedGrants: persisted,
 		} {
 			if err == nil {
@@ -314,13 +340,13 @@ func TestSubjectGrantRevocationRemovesTheGrantsInOrder(t *testing.T) {
 			require.Contains(t, line, "subjectId=alice")
 			require.NotContains(t, line, "failures=")
 			if clientId == "" {
-				for _, want := range []string{"userConsents=2", "authorizationCodes=2", "deviceCodes=2", "refreshTokens=2", "referenceTokens=2"} {
+				for _, want := range []string{"userConsents=2", "authorizationCodes=2", "deviceCodes=2 backchannelAuthenticationRequests=2 refreshTokens=2", "referenceTokens=2"} {
 					require.Contains(t, line, want)
 				}
 				require.NotContains(t, line, "client_id")
 				return
 			}
-			for _, want := range []string{"client_id=client-x", "authorizationCodes=1", "deviceCodes=1", "refreshTokens=1"} {
+			for _, want := range []string{"client_id=client-x", "authorizationCodes=1", "deviceCodes=1 backchannelAuthenticationRequests=1 refreshTokens=1"} {
 				require.Contains(t, line, want)
 			}
 			// The ports do not report these counts for one client.
@@ -505,7 +531,7 @@ func TestSubjectGrantRevocationReportsAStoreItWasNotGiven(t *testing.T) {
 	t.Parallel()
 	attributes := map[string]string{
 		userConsents: "userConsents=-1", authorizationCodes: "authorizationCodes=-1", deviceCodes: "deviceCodes=-1",
-		refreshTokens: "refreshTokens=-1", referenceTokens: "referenceTokens=-1",
+		cibaRequests: "backchannelAuthenticationRequests=-1", refreshTokens: "refreshTokens=-1", referenceTokens: "referenceTokens=-1",
 	}
 	for _, missing := range subjectStoreOrder {
 		for name, clientId := range subjectScopes {
@@ -521,6 +547,8 @@ func TestSubjectGrantRevocationReportsAStoreItWasNotGiven(t *testing.T) {
 					service.codes = nil
 				case deviceCodes:
 					service.devices = nil
+				case cibaRequests:
+					service.requests = nil
 				case refreshTokens:
 					service.refresh = nil
 				case referenceTokens:

@@ -228,6 +228,28 @@ func (s *BackchannelAuthenticationRequestStore) RemoveBackchannelAuthenticationR
 	return s.Inner.RemoveBackchannelAuthenticationRequest(a0, a1)
 }
 
+func (s *BackchannelAuthenticationRequestStore) RemoveBackchannelAuthenticationRequestsBySubject(a0 context.Context, a1 string) (r0 int, err error) {
+	if s.record("RemoveBackchannelAuthenticationRequestsBySubject", s.Fail) {
+		err = echo("BackchannelAuthenticationRequestStore.RemoveBackchannelAuthenticationRequestsBySubject", a1)
+		return
+	}
+	if s.Inner == nil {
+		return
+	}
+	return s.Inner.RemoveBackchannelAuthenticationRequestsBySubject(a0, a1)
+}
+
+func (s *BackchannelAuthenticationRequestStore) RemoveBackchannelAuthenticationRequestsBySubjectAndClient(a0 context.Context, a1 string, a2 string) (r0 int, err error) {
+	if s.record("RemoveBackchannelAuthenticationRequestsBySubjectAndClient", s.Fail) {
+		err = echo("BackchannelAuthenticationRequestStore.RemoveBackchannelAuthenticationRequestsBySubjectAndClient", a1, a2)
+		return
+	}
+	if s.Inner == nil {
+		return
+	}
+	return s.Inner.RemoveBackchannelAuthenticationRequestsBySubjectAndClient(a0, a1, a2)
+}
+
 func (s *BackchannelAuthenticationRequestStore) RemoveExpired(a0 context.Context, a1 time.Time) (r0 int, err error) {
 	if s.record("RemoveExpired", s.Fail) {
 		err = echo("BackchannelAuthenticationRequestStore.RemoveExpired", a1)

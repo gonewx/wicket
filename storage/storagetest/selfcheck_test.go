@@ -118,6 +118,9 @@ var suiteDoubles = []suiteDouble{
 	{name: "reference-backchannel", run: func(t *testing.T) {
 		RunBackchannelAuthenticationRequestStoreSuite(t, func() storage.BackchannelAuthenticationRequestStore { return newFakeBackchannelStore() })
 	}},
+	{name: "reference-backchannel-with-may", run: func(t *testing.T) {
+		RunBackchannelAuthenticationRequestStoreSuite(t, func() storage.BackchannelAuthenticationRequestStore { return newFakeBackchannelStore() }, WithMay(true))
+	}},
 	{name: "reference-persisted-grant", run: func(t *testing.T) {
 		RunPersistedGrantStoreSuite(t, func() storage.PersistedGrantStore { return newFakePersistedGrantStore() })
 	}},
@@ -331,6 +334,29 @@ var suiteDoubles = []suiteDouble{
 	{name: "consent-subject-removal-ignores-trailing-spaces", run: flawedConsentSubjects(ignoresTrailingSpaces), rejectedBy: []string{"SubjectMatchIsExact"}},
 	{name: "consent-subject-removal-ignores-case-of-client", run: flawedConsentSubjects(ignoresCaseOfClient), rejectedBy: []string{"ClientMatchIsExact"}},
 	{name: "consent-subject-removal-ignores-trailing-spaces-of-client", run: flawedConsentSubjects(ignoresTrailingSpacesOfClient), rejectedBy: []string{"ClientMatchIsExact"}},
+	{name: "backchannel-subject-removal-ignores-subject", run: flawedBackchannelSubjects(ignoresSubject), rejectedBy: []string{"RemoveBySubjectIsolated", "RemoveBySubjectAndClientIsolated", "RemoveBySubjectUsesPrincipal", "SubjectMatchIsExact"}},
+	{name: "backchannel-subject-removal-ignores-client", run: flawedBackchannelSubjects(ignoresClient), rejectedBy: []string{"RemoveBySubjectAndClientIsolated", "ClientMatchIsExact"}},
+	{name: "backchannel-subject-removal-matches-empty-fields", run: flawedBackchannelSubjects(matchesEmptyFields), rejectedBy: []string{"ScopedRemoveEmptyArgumentMatchesNothing"}},
+	{name: "backchannel-subject-removal-ignores-case", run: flawedBackchannelSubjects(ignoresCase), rejectedBy: []string{"SubjectMatchIsExact"}},
+	{name: "backchannel-subject-removal-ignores-trailing-spaces", run: flawedBackchannelSubjects(ignoresTrailingSpaces), rejectedBy: []string{"SubjectMatchIsExact"}},
+	{name: "backchannel-subject-removal-ignores-case-of-client", run: flawedBackchannelSubjects(ignoresCaseOfClient), rejectedBy: []string{"ClientMatchIsExact"}},
+	{name: "backchannel-subject-removal-ignores-trailing-spaces-of-client", run: flawedBackchannelSubjects(ignoresTrailingSpacesOfClient), rejectedBy: []string{"ClientMatchIsExact"}},
+	{name: "backchannel-subject-removal-matches-the-hint-field", run: flawedBackchannelRemoval(ownedByHintField), rejectedBy: []string{"RemoveBySubjectUsesPrincipal"}},
+	{name: "backchannel-subject-removal-needs-single-subject", run: flawedBackchannelRemoval(ownedBySingleSubject), rejectedBy: []string{"RemoveBySubjectUsesPrincipal"}},
+	{name: "backchannel-subject-removal-takes-approved-only", run: flawedBackchannelRemoval(ownedAndApproved), rejectedBy: []string{"RemoveBySubjectIsolated", "RemoveBySubjectAndClientIsolated"}},
+	{name: "backchannel-subject-removal-ignores-later-subject", run: flawedBackchannel(func() storage.BackchannelAuthenticationRequestStore {
+		return newStoredSubjectBackchannelStore()
+	}), rejectedBy: []string{"RemoveBySubjectIsolated", "RemoveBySubjectAndClientIsolated", "RemoveBySubjectUsesPrincipal"}},
+	{name: "backchannel-subject-removal-find-then-remove", run: func(t *testing.T) {
+		RunBackchannelAuthenticationRequestStoreSuite(t, func() storage.BackchannelAuthenticationRequestStore {
+			return &findThenRemoveBySubjectBackchannelStore{fakeBackchannelStore: newFakeBackchannelStore()}
+		}, WithMay(true))
+	}, rejectedByMay: []string{"UpdateDoesNotRestoreRemoved"}},
+	{name: "backchannel-update-restores-removed", run: func(t *testing.T) {
+		RunBackchannelAuthenticationRequestStoreSuite(t, func() storage.BackchannelAuthenticationRequestStore {
+			return newRestoringBackchannelStore()
+		}, WithMay(true))
+	}, rejectedBy: []string{"ConcurrentUpdatesExactlyOnce"}, rejectedByMay: []string{"UpdateDoesNotRestoreRemoved"}},
 	{name: "authorization-code-subject-removal-find-then-remove", run: func(t *testing.T) {
 		RunAuthorizationCodeStoreSuite(t, func() storage.AuthorizationCodeStore {
 			return &findThenRemoveBySubjectCodeStore{fakeAuthorizationCodeStore: newFakeAuthorizationCodeStore()}
@@ -1168,6 +1194,105 @@ func (s *flawedSubjectConsentStore) removeOwned(wanted grantOwner) int {
 	})
 }
 
+// flawedSubjectBackchannelStore removes by subject the requests that takes
+// reports.
+type flawedSubjectBackchannelStore struct {
+	*fakeBackchannelStore
+	takes func(request *models.BackchannelAuthenticationRequest, wanted grantOwner) bool
+}
+
+func flawedBackchannelRemoval(takes func(request *models.BackchannelAuthenticationRequest, wanted grantOwner) bool) func(t *testing.T) {
+	return flawedBackchannel(func() storage.BackchannelAuthenticationRequestStore {
+		return &flawedSubjectBackchannelStore{fakeBackchannelStore: newFakeBackchannelStore(), takes: takes}
+	})
+}
+
+func flawedBackchannelSubjects(matches ownerMatch) func(t *testing.T) {
+	return flawedBackchannelRemoval(func(request *models.BackchannelAuthenticationRequest, wanted grantOwner) bool {
+		return matches(grantOwner{subjectId: request.GrantSubjectId(), clientId: request.ClientId}, wanted)
+	})
+}
+
+func (s *flawedSubjectBackchannelStore) RemoveBackchannelAuthenticationRequestsBySubject(ctx context.Context, subjectId string) (int, error) {
+	return s.removeOwned(grantOwner{subjectId: subjectId, anyClient: true}), nil
+}
+
+func (s *flawedSubjectBackchannelStore) RemoveBackchannelAuthenticationRequestsBySubjectAndClient(ctx context.Context, subjectId, clientId string) (int, error) {
+	return s.removeOwned(grantOwner{subjectId: subjectId, clientId: clientId}), nil
+}
+
+func (s *flawedSubjectBackchannelStore) removeOwned(wanted grantOwner) int {
+	return s.removeWhere(func(request *models.BackchannelAuthenticationRequest) bool { return s.takes(request, wanted) })
+}
+
+// ownedBy is the right comparison for a request whose user is subjectId. Each
+// of the functions after it carries one defect of its own.
+func ownedBy(subjectId string, request *models.BackchannelAuthenticationRequest, wanted grantOwner) bool {
+	return wanted.complete() && subjectId == wanted.subjectId && wanted.allowsClient(grantOwner{clientId: request.ClientId})
+}
+
+func ownedByHintField(request *models.BackchannelAuthenticationRequest, wanted grantOwner) bool {
+	return ownedBy(request.SubjectId, request, wanted)
+}
+
+func ownedBySingleSubject(request *models.BackchannelAuthenticationRequest, wanted grantOwner) bool {
+	return len(request.Subject.FindAll("sub")) == 1 && ownedBy(request.GrantSubjectId(), request, wanted)
+}
+
+func ownedAndApproved(request *models.BackchannelAuthenticationRequest, wanted grantOwner) bool {
+	return request.Status == models.BackchannelAuthenticationRequestStatusApproved && ownedBy(request.GrantSubjectId(), request, wanted)
+}
+
+// storedSubjectBackchannelStore fills its subject column when a request is
+// stored and never again, missing the user a later update writes.
+type storedSubjectBackchannelStore struct {
+	*fakeBackchannelStore
+	noteMu    sync.Mutex
+	subjectOf map[string]grantOwner // by request id
+}
+
+func newStoredSubjectBackchannelStore() *storedSubjectBackchannelStore {
+	return &storedSubjectBackchannelStore{fakeBackchannelStore: newFakeBackchannelStore(), subjectOf: map[string]grantOwner{}}
+}
+
+func (s *storedSubjectBackchannelStore) StoreBackchannelAuthenticationRequest(ctx context.Context, requestID string, data *models.BackchannelAuthenticationRequest) error {
+	if err := s.fakeBackchannelStore.StoreBackchannelAuthenticationRequest(ctx, requestID, data); err != nil {
+		return err
+	}
+	s.noteMu.Lock()
+	defer s.noteMu.Unlock()
+	s.subjectOf[requestID] = grantOwner{subjectId: data.GrantSubjectId(), clientId: data.ClientId}
+	return nil
+}
+
+func (s *storedSubjectBackchannelStore) RemoveBackchannelAuthenticationRequestsBySubject(ctx context.Context, subjectId string) (int, error) {
+	return s.removeNoted(ctx, grantOwner{subjectId: subjectId, anyClient: true})
+}
+
+func (s *storedSubjectBackchannelStore) RemoveBackchannelAuthenticationRequestsBySubjectAndClient(ctx context.Context, subjectId, clientId string) (int, error) {
+	return s.removeNoted(ctx, grantOwner{subjectId: subjectId, clientId: clientId})
+}
+
+func (s *storedSubjectBackchannelStore) removeNoted(ctx context.Context, wanted grantOwner) (int, error) {
+	if !wanted.complete() {
+		return 0, nil
+	}
+	s.noteMu.Lock()
+	defer s.noteMu.Unlock()
+	count := 0
+	for requestID, noted := range s.subjectOf {
+		if noted.subjectId != wanted.subjectId || !wanted.allowsClient(noted) {
+			continue
+		}
+		delete(s.subjectOf, requestID)
+		if err := s.RemoveBackchannelAuthenticationRequest(ctx, requestID); err != nil {
+			return count, err
+		}
+		count++
+	}
+	return count, nil
+}
+
 // storedSubjectDeviceFlowStore notes the subject a record carries when it is
 // stored and removes by that note only, missing the subject written when the
 // flow is approved.
@@ -1342,4 +1467,94 @@ func (s *findThenRemoveBySubjectDeviceStore) removeFound(ctx context.Context, wa
 		}
 	}
 	return len(found), nil
+}
+
+// findThenRemoveBySubjectBackchannelStore is the same for CIBA requests.
+type findThenRemoveBySubjectBackchannelStore struct {
+	*fakeBackchannelStore
+}
+
+func (s *findThenRemoveBySubjectBackchannelStore) RemoveBackchannelAuthenticationRequestsBySubject(ctx context.Context, subjectId string) (int, error) {
+	return s.removeFound(ctx, grantOwner{subjectId: subjectId, anyClient: true})
+}
+
+func (s *findThenRemoveBySubjectBackchannelStore) RemoveBackchannelAuthenticationRequestsBySubjectAndClient(ctx context.Context, subjectId, clientId string) (int, error) {
+	return s.removeFound(ctx, grantOwner{subjectId: subjectId, clientId: clientId})
+}
+
+func (s *findThenRemoveBySubjectBackchannelStore) removeFound(ctx context.Context, wanted grantOwner) (int, error) {
+	var found []string
+	s.mu.Lock()
+	for requestID, row := range s.rows {
+		if ownedBy(row.GrantSubjectId(), &row, wanted) {
+			found = append(found, requestID)
+		}
+	}
+	s.mu.Unlock()
+	runtime.Gosched()
+	for _, requestID := range found {
+		if err := s.RemoveBackchannelAuthenticationRequest(ctx, requestID); err != nil {
+			return 0, err
+		}
+	}
+	return len(found), nil
+}
+
+// restoringBackchannelStore compares the version of a request and writes it in
+// two steps, as an adapter that reads the version and then upserts would. In
+// between it waits for a removal by subject to take something, but not for
+// long, so that a removal running at the same time falls between the steps and
+// the write brings the removed request back.
+type restoringBackchannelStore struct {
+	*fakeBackchannelStore
+	removedMu sync.Mutex
+	removed   chan struct{} // closed and replaced by a removal that took something
+}
+
+func newRestoringBackchannelStore() *restoringBackchannelStore {
+	return &restoringBackchannelStore{fakeBackchannelStore: newFakeBackchannelStore(), removed: make(chan struct{})}
+}
+
+func (s *restoringBackchannelStore) nextRemoval() <-chan struct{} {
+	s.removedMu.Lock()
+	defer s.removedMu.Unlock()
+	return s.removed
+}
+
+func (s *restoringBackchannelStore) announce(count int, err error) (int, error) {
+	if count > 0 {
+		s.removedMu.Lock()
+		defer s.removedMu.Unlock()
+		close(s.removed)
+		s.removed = make(chan struct{})
+	}
+	return count, err
+}
+
+func (s *restoringBackchannelStore) RemoveBackchannelAuthenticationRequestsBySubject(ctx context.Context, subjectId string) (int, error) {
+	return s.announce(s.fakeBackchannelStore.RemoveBackchannelAuthenticationRequestsBySubject(ctx, subjectId))
+}
+
+func (s *restoringBackchannelStore) RemoveBackchannelAuthenticationRequestsBySubjectAndClient(ctx context.Context, subjectId, clientId string) (int, error) {
+	return s.announce(s.fakeBackchannelStore.RemoveBackchannelAuthenticationRequestsBySubjectAndClient(ctx, subjectId, clientId))
+}
+
+func (s *restoringBackchannelStore) UpdateBackchannelAuthenticationRequest(ctx context.Context, requestID string, data *models.BackchannelAuthenticationRequest, expectedVersion int) error {
+	removal := s.nextRemoval()
+	row, err := s.FindBackchannelAuthenticationRequest(ctx, requestID)
+	if err != nil {
+		return err
+	}
+	if row.Version != expectedVersion {
+		return storage.ErrVersionConflict
+	}
+	select {
+	case <-removal:
+	case <-time.After(20 * time.Millisecond):
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	data.Version = expectedVersion + 1
+	s.rows[requestID] = *data
+	return nil
 }

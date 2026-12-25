@@ -43,14 +43,16 @@
 // Removal by subject. The subject of a record is what the record's model
 // reports: AuthorizationCode.SubjectId, DeviceCode.SubjectId,
 // RefreshToken.SubjectId, Token.GrantSubjectId for a reference token (not
-// Token.SubjectId, which is empty for a token with several sub claims) and
-// Consent.SubjectId. Subjects and client ids are compared byte for byte: an
-// adapter must not ignore case or trailing spaces, match prefixes or interpret
-// wildcards. A record without a subject is never selected. Whether a record has
-// expired, is marked consumed or belongs to a session does not matter. A nil error means
-// that every matching record written before the call started is gone; a record
-// written while the call runs may remain. The removals may be repeated and may
-// run concurrently. A removed record stays removed: a take or an update of it
+// Token.SubjectId, which is empty for a token with several sub claims),
+// BackchannelAuthenticationRequest.GrantSubjectId (not its SubjectId field,
+// which usually holds the login hint) and Consent.SubjectId. Subjects and
+// client ids are compared byte for byte: an adapter must not ignore case or
+// trailing spaces, match prefixes or interpret wildcards. A record without a
+// subject is never selected. Whether a record has expired, is marked consumed
+// or belongs to a session does not matter. A nil error means that every
+// matching record written before the call started is gone; a record written
+// while the call runs may remain. The removals may be repeated and may run
+// concurrently. A removed record stays removed: a take or an update of it
 // fails with ErrNotFound and does not create it again, and of a take and a
 // concurrent removal by subject only one obtains the record.
 //
@@ -296,6 +298,31 @@ type BackchannelAuthenticationRequestStore interface {
 	// RemoveBackchannelAuthenticationRequest deletes the request stored under
 	// requestID. Removing a request id that does not exist returns nil.
 	RemoveBackchannelAuthenticationRequest(ctx context.Context, requestID string) error
+	// RemoveBackchannelAuthenticationRequestsBySubject deletes every request
+	// whose GrantSubjectId() equals subjectId, for every client, and returns
+	// how many were removed. The SubjectId field of the record must not be
+	// used for this: it usually holds the login hint and does not identify the
+	// user. Neither the status of a request (pending, approved, denied or
+	// consumed) nor whether it has expired matters. Zero matches return
+	// (0, nil); an empty subjectId matches nothing (requests without a user
+	// are never selected).
+	//
+	// A host may write or replace the Subject of a request when it records
+	// the user's decision, so an adapter must set its subject field on every
+	// update as well.
+	//
+	// UpdateBackchannelAuthenticationRequest of a removed request fails with
+	// ErrNotFound and does not create it again. When an update and a removal
+	// run concurrently and the request matches the removal both before and
+	// after the update, the request is gone once both have returned,
+	// whichever came first. When the update changes the user, the removal
+	// takes the request if it matches at that moment.
+	RemoveBackchannelAuthenticationRequestsBySubject(ctx context.Context, subjectId string) (int, error)
+	// RemoveBackchannelAuthenticationRequestsBySubjectAndClient is
+	// RemoveBackchannelAuthenticationRequestsBySubject limited to the requests
+	// whose ClientId equals clientId. If either argument is empty, nothing
+	// matches.
+	RemoveBackchannelAuthenticationRequestsBySubjectAndClient(ctx context.Context, subjectId, clientId string) (int, error)
 	// RemoveExpired removes CIBA requests whose ExpirationTime precedes cutoff,
 	// returning how many were removed. It reclaims space only; expiry judgement
 	// remains on the core side.

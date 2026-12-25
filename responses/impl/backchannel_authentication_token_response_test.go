@@ -5,6 +5,8 @@ package impl
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log/slog"
 	"testing"
 	"time"
@@ -12,6 +14,7 @@ import (
 	"github.com/gonewx/wicket"
 	"github.com/gonewx/wicket/claims"
 	responses_models "github.com/gonewx/wicket/responses/models"
+	"github.com/gonewx/wicket/storage"
 	"github.com/gonewx/wicket/storage/memory"
 	storage_models "github.com/gonewx/wicket/storage/models"
 	validators_impl "github.com/gonewx/wicket/validators/impl"
@@ -114,5 +117,78 @@ func TestBackchannelAuthenticationTokenResponseConsumesRequest(t *testing.T) {
 	}
 	if stored.Status != storage_models.BackchannelAuthenticationRequestStatusConsumed {
 		t.Fatalf("status = %q, want consumed", stored.Status)
+	}
+}
+
+// consumeFailingRequestStore refuses every update with failure.
+type consumeFailingRequestStore struct {
+	storage.BackchannelAuthenticationRequestStore
+	failure error
+}
+
+func (s consumeFailingRequestStore) UpdateBackchannelAuthenticationRequest(context.Context, string, *storage_models.BackchannelAuthenticationRequest, int) error {
+	return s.failure
+}
+
+// cibaIssuanceProbe fails the test when a token is created.
+type cibaIssuanceProbe struct {
+	cibaTokenService
+	t *testing.T
+}
+
+func (p cibaIssuanceProbe) CreateAccessToken(ctx context.Context, request *responses_models.TokenCreationRequest) (*storage_models.Token, error) {
+	p.t.Error("an access token was created for a request that was not consumed")
+	return p.cibaTokenService.CreateAccessToken(ctx, request)
+}
+
+// A request that was updated or removed since it was validated, as by a
+// revocation of the user's grants, is no longer a valid grant. Any other
+// failure to consume it is a failure of the server.
+func TestBackchannelAuthenticationTokenResponseWhenTheRequestCannotBeConsumed(t *testing.T) {
+	t.Parallel()
+
+	unavailable := errors.New("connection to host-1 lost")
+	for name, test := range map[string]struct {
+		failure          error
+		wantInvalidGrant bool
+	}{
+		"updated meanwhile":         {storage.ErrVersionConflict, true},
+		"removed meanwhile":         {storage.ErrNotFound, true},
+		"removed, error is wrapped": {fmt.Errorf("adapter: %w", storage.ErrNotFound), true},
+		"store cannot be reached":   {unavailable, false},
+		"caller went away":          {context.Canceled, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			validated := validators_models.NewValidatedTokenRequest()
+			client := storage_models.NewClient()
+			client.ClientId = "client"
+			validated.SetClient(client, nil, "")
+			validated.GrantType = wicket.GrantTypeBackchannelAuthentication
+			validated.BackchannelAuthenticationRequest = &storage_models.BackchannelAuthenticationRequest{RequestId: "request-id", ClientId: "client", Version: 1}
+			generator := NewTokenResponseGeneratorWithBackchannelRequests(
+				cibaResponseClock{},
+				cibaIssuanceProbe{t: t},
+				cibaRefreshTokenService{},
+				validators_impl.NewScopeParser(),
+				nil,
+				nil,
+				consumeFailingRequestStore{failure: test.failure},
+				slog.Default(),
+			)
+
+			response, err := generator.Handle(context.Background(), validators_models.NewTokenRequestValidationResult(validated))
+
+			if response != nil {
+				t.Fatalf("response = %+v, want none", response)
+			}
+			if !errors.Is(err, test.failure) {
+				t.Fatalf("error = %v, want it to unwrap to %v", err, test.failure)
+			}
+			if got := errors.Is(err, wicket.TokenErrorsInvalidGrant); got != test.wantInvalidGrant {
+				t.Fatalf("error %q is invalid_grant: %t, want %t", err, got, test.wantInvalidGrant)
+			}
+		})
 	}
 }

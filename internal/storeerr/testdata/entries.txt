@@ -19,6 +19,8 @@ di lazyAuthorizationCodeStore.RemoveExpired excluded: 转发装饰器：lazy sto
 di lazyAuthorizationCodeStore.StoreAuthorizationCode excluded: 转发装饰器：lazy store 自身实现同一端口，方法体只把调用原样转给内层 store，错误交还给端口调用方，由其就地脱敏
 di lazyAuthorizationCodeStore.TakeAuthorizationCode excluded: 转发装饰器：lazy store 自身实现同一端口，方法体只把调用原样转给内层 store，错误交还给端口调用方，由其就地脱敏
 di lazyBackchannelAuthenticationRequestStore.FindBackchannelAuthenticationRequest excluded: 转发装饰器：lazy store 自身实现同一端口，方法体只把调用原样转给内层 store，错误交还给端口调用方，由其就地脱敏
+di lazyBackchannelAuthenticationRequestStore.RemoveBackchannelAuthenticationRequestsBySubjectAndClient excluded: 转发装饰器：lazy store 自身实现同一端口，方法体只把调用原样转给内层 store，错误交还给端口调用方，由其就地脱敏
+di lazyBackchannelAuthenticationRequestStore.RemoveBackchannelAuthenticationRequestsBySubject excluded: 转发装饰器：lazy store 自身实现同一端口，方法体只把调用原样转给内层 store，错误交还给端口调用方，由其就地脱敏
 di lazyBackchannelAuthenticationRequestStore.RemoveBackchannelAuthenticationRequest excluded: 转发装饰器：lazy store 自身实现同一端口，方法体只把调用原样转给内层 store，错误交还给端口调用方，由其就地脱敏
 di lazyBackchannelAuthenticationRequestStore.RemoveExpired excluded: 转发装饰器：lazy store 自身实现同一端口，方法体只把调用原样转给内层 store，错误交还给端口调用方，由其就地脱敏
 di lazyBackchannelAuthenticationRequestStore.StoreBackchannelAuthenticationRequest excluded: 转发装饰器：lazy store 自身实现同一端口，方法体只把调用原样转给内层 store，错误交还给端口调用方，由其就地脱敏

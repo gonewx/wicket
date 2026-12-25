@@ -165,9 +165,10 @@ func (v *BackchannelAuthenticationRequestIdValidator) Validate(ctx context.Conte
 	if err != nil || !conflict {
 		return err
 	}
-	// The poll's write-back lost to another writer: either the host settled
-	// the request or another poll recorded its time. Read the request once
-	// more and answer from that state without writing again.
+	// The poll's write-back lost to another writer: the host settled the
+	// request, another poll recorded its time, or the request was removed, as
+	// when the grants of its user are revoked. Read the request once more and
+	// answer from that state without writing again.
 	request, findErr = v.store.FindBackchannelAuthenticationRequest(ctx, validation.RequestId)
 	_, err = v.answer(ctx, validation, request, storeerr.Wrap("find backchannel authentication request", findErr), false)
 	return err
@@ -177,8 +178,8 @@ func (v *BackchannelAuthenticationRequestIdValidator) Validate(ctx context.Conte
 // findErr). A pending request is throttled on a copy, so the record the store
 // handed out is never modified; with write set, the copy is written back
 // guarded by the version that was read. The returned bool reports that this
-// write-back failed with storage.ErrVersionConflict, in which case no result
-// is set and the caller must read the request again.
+// write-back failed with storage.ErrVersionConflict or storage.ErrNotFound, in
+// which case no result is set and the caller must read the request again.
 func (v *BackchannelAuthenticationRequestIdValidator) answer(ctx context.Context, validation *validators_models.BackchannelAuthenticationRequestIdValidationContext, request *storage_models.BackchannelAuthenticationRequest, findErr error, write bool) (bool, error) {
 	if findErr != nil {
 		if errors.Is(findErr, storage.ErrNotFound) {
@@ -212,7 +213,7 @@ func (v *BackchannelAuthenticationRequestIdValidator) answer(ctx context.Context
 		}
 		if write {
 			if err := v.store.UpdateBackchannelAuthenticationRequest(ctx, validation.RequestId, &polled, request.Version); err != nil {
-				if errors.Is(err, storage.ErrVersionConflict) {
+				if errors.Is(err, storage.ErrVersionConflict) || errors.Is(err, storage.ErrNotFound) {
 					return true, nil
 				}
 				return false, storeerr.Wrap("update backchannel authentication request", err)

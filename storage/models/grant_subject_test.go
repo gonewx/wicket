@@ -59,6 +59,11 @@ func TestGrantSubjectId(t *testing.T) {
 			if got := (&RefreshToken{Subject: test.subject}).SubjectId(); got != test.want {
 				t.Errorf("RefreshToken.SubjectId() = %q, want %q", got, test.want)
 			}
+			// A CIBA request also has a SubjectId field, which holds the login
+			// hint and must not show through.
+			if got := (&BackchannelAuthenticationRequest{SubjectId: "alice@example.com", Subject: test.subject}).GrantSubjectId(); got != test.want {
+				t.Errorf("BackchannelAuthenticationRequest.GrantSubjectId() = %q, want %q", got, test.want)
+			}
 			token := &Token{Claims: test.subject.Claims()}
 			if got := token.GrantSubjectId(); got != test.want {
 				t.Errorf("Token.GrantSubjectId() = %q, want %q", got, test.want)
@@ -75,6 +80,9 @@ func TestGrantSubjectIdOfNilRecord(t *testing.T) {
 	}
 	if got := (*DeviceCode)(nil).SubjectId(); got != "" {
 		t.Errorf("nil DeviceCode: %q, want empty", got)
+	}
+	if got := (*BackchannelAuthenticationRequest)(nil).GrantSubjectId(); got != "" {
+		t.Errorf("nil BackchannelAuthenticationRequest: %q, want empty", got)
 	}
 	if got := (*Token)(nil).GrantSubjectId(); got != "" {
 		t.Errorf("nil Token: %q, want empty", got)

@@ -68,6 +68,35 @@ func (s *fakeBackchannelStore) RemoveBackchannelAuthenticationRequest(ctx contex
 	return nil
 }
 
+func (s *fakeBackchannelStore) RemoveBackchannelAuthenticationRequestsBySubject(ctx context.Context, subjectId string) (int, error) {
+	if subjectId == "" {
+		return 0, nil
+	}
+	return s.removeWhere(func(data *models.BackchannelAuthenticationRequest) bool { return data.GrantSubjectId() == subjectId }), nil
+}
+
+func (s *fakeBackchannelStore) RemoveBackchannelAuthenticationRequestsBySubjectAndClient(ctx context.Context, subjectId, clientId string) (int, error) {
+	if subjectId == "" || clientId == "" {
+		return 0, nil
+	}
+	return s.removeWhere(func(data *models.BackchannelAuthenticationRequest) bool {
+		return data.GrantSubjectId() == subjectId && data.ClientId == clientId
+	}), nil
+}
+
+func (s *fakeBackchannelStore) removeWhere(match func(*models.BackchannelAuthenticationRequest) bool) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	count := 0
+	for requestID, row := range s.rows {
+		if match(&row) {
+			delete(s.rows, requestID)
+			count++
+		}
+	}
+	return count
+}
+
 func (s *fakeBackchannelStore) RemoveExpired(ctx context.Context, cutoff time.Time) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

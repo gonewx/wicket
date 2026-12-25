@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gonewx/wicket/claims"
 	"github.com/gonewx/wicket/storage"
 	"github.com/gonewx/wicket/storage/models"
 )
@@ -290,7 +291,300 @@ func RunBackchannelAuthenticationRequestStoreSuite(t *testing.T, newStore func()
 			t.Fatalf("Remove(already removed) = %v, want nil", err)
 		}
 	})
+	mustCase(t, "RemoveBySubjectIsolated", func(t *testing.T) {
+		t.Parallel()
+		store := newStore()
+		stored := storeSubjectBackchannelRequests(t, store)
+		count, err := store.RemoveBackchannelAuthenticationRequestsBySubject(context.Background(), "subject-1")
+		expectRemovedCount(t, count, err, 7)
+		expectBackchannelRequests(t, store, stored,
+			[]string{"s1-a-pending", "s1-a-approved", "s1-a-denied", "s1-a-consumed", "s1-a-expired", "s1-a-named-late", "s1-b"},
+			[]string{"s2-a", "nobody-a"})
+		count, err = store.RemoveBackchannelAuthenticationRequestsBySubject(context.Background(), "subject-1")
+		expectRemovedCount(t, count, err, 0)
+	})
+	mustCase(t, "RemoveBySubjectAndClientIsolated", func(t *testing.T) {
+		t.Parallel()
+		store := newStore()
+		stored := storeSubjectBackchannelRequests(t, store)
+		count, err := store.RemoveBackchannelAuthenticationRequestsBySubjectAndClient(context.Background(), "subject-1", "client-a")
+		expectRemovedCount(t, count, err, 6)
+		expectBackchannelRequests(t, store, stored,
+			[]string{"s1-a-pending", "s1-a-approved", "s1-a-denied", "s1-a-consumed", "s1-a-expired", "s1-a-named-late"},
+			[]string{"s1-b", "s2-a", "nobody-a"})
+		count, err = store.RemoveBackchannelAuthenticationRequestsBySubjectAndClient(context.Background(), "subject-1", "client-a")
+		expectRemovedCount(t, count, err, 0)
+	})
+	// The user of a request is the first sub claim of its principal, as it is
+	// after the last update. The SubjectId field usually holds the login hint,
+	// for example an email address, and does not identify the user: an adapter
+	// that matches on it leaves requests behind and reports success.
+	mustCase(t, "RemoveBySubjectUsesPrincipal", func(t *testing.T) {
+		t.Parallel()
+		for name, remove := range map[string]func(storage.BackchannelAuthenticationRequestStore) (int, error){
+			"RemoveBackchannelAuthenticationRequestsBySubject": func(store storage.BackchannelAuthenticationRequestStore) (int, error) {
+				return store.RemoveBackchannelAuthenticationRequestsBySubject(context.Background(), "subject-1")
+			},
+			"RemoveBackchannelAuthenticationRequestsBySubjectAndClient": func(store storage.BackchannelAuthenticationRequestStore) (int, error) {
+				return store.RemoveBackchannelAuthenticationRequestsBySubjectAndClient(context.Background(), "subject-1", "client-a")
+			},
+		} {
+			store := newStore()
+			stored := map[string]*models.BackchannelAuthenticationRequest{}
+			put := func(key, subjectIdField string, subjects ...string) {
+				data := newSubjectBackchannelRequest("", "client-a")
+				data.SubjectId = subjectIdField
+				data.Subject = principalOfSubjects(subjects...)
+				stored[key] = storeBackchannelRequest(t, store, key, data)
+			}
+			put("hint-is-an-email", "alice@example.com", "subject-1")
+			put("hint-without-a-user", "subject-1")
+			put("first-of-two", "subject-1", "subject-1", "subject-2")
+			put("second-of-two", "subject-2", "subject-2", "subject-1")
+			put("given-to-another", "subject-1", "subject-1")
+			stored["given-to-another"] = updateBackchannelRequest(t, store, "given-to-another", newSubjectBackchannelRequest("subject-2", "client-a"))
+
+			t.Log(name)
+			count, err := remove(store)
+			expectRemovedCount(t, count, err, 2)
+			expectBackchannelRequests(t, store, stored,
+				[]string{"hint-is-an-email", "first-of-two"},
+				[]string{"hint-without-a-user", "second-of-two", "given-to-another"})
+		}
+	})
+	mustCase(t, "SubjectMatchIsExact", func(t *testing.T) {
+		t.Parallel()
+		expectMatchIsExact(t, newStore, similarSubjects,
+			func(store storage.BackchannelAuthenticationRequestStore, key, subjectId string) error {
+				return store.StoreBackchannelAuthenticationRequest(context.Background(), key, newSubjectBackchannelRequest(subjectId, "client-a"))
+			},
+			func(store storage.BackchannelAuthenticationRequestStore, key, _ string) error {
+				_, err := store.FindBackchannelAuthenticationRequest(context.Background(), key)
+				return err
+			},
+			map[string]func(storage.BackchannelAuthenticationRequestStore, string) error{
+				"RemoveBackchannelAuthenticationRequestsBySubject": func(store storage.BackchannelAuthenticationRequestStore, subjectId string) error {
+					_, err := store.RemoveBackchannelAuthenticationRequestsBySubject(context.Background(), subjectId)
+					return err
+				},
+				"RemoveBackchannelAuthenticationRequestsBySubjectAndClient": func(store storage.BackchannelAuthenticationRequestStore, subjectId string) error {
+					_, err := store.RemoveBackchannelAuthenticationRequestsBySubjectAndClient(context.Background(), subjectId, "client-a")
+					return err
+				},
+			})
+	})
+	mustCase(t, "ClientMatchIsExact", func(t *testing.T) {
+		t.Parallel()
+		expectMatchIsExact(t, newStore, similarClients,
+			func(store storage.BackchannelAuthenticationRequestStore, key, clientId string) error {
+				return store.StoreBackchannelAuthenticationRequest(context.Background(), key, newSubjectBackchannelRequest("subject-1", clientId))
+			},
+			func(store storage.BackchannelAuthenticationRequestStore, key, _ string) error {
+				_, err := store.FindBackchannelAuthenticationRequest(context.Background(), key)
+				return err
+			},
+			map[string]func(storage.BackchannelAuthenticationRequestStore, string) error{
+				"RemoveBackchannelAuthenticationRequestsBySubjectAndClient": func(store storage.BackchannelAuthenticationRequestStore, clientId string) error {
+					_, err := store.RemoveBackchannelAuthenticationRequestsBySubjectAndClient(context.Background(), "subject-1", clientId)
+					return err
+				},
+			})
+	})
+	mustCase(t, "ScopedRemoveEmptyArgumentMatchesNothing", func(t *testing.T) {
+		t.Parallel()
+		store := newStore()
+		stored := map[string]*models.BackchannelAuthenticationRequest{}
+		for key, owner := range map[string][2]string{
+			"no-user":   {"", "client-a"},
+			"no-client": {"subject-1", ""},
+			"no-fields": {"", ""},
+		} {
+			stored[key] = storeBackchannelRequest(t, store, key, newSubjectBackchannelRequest(owner[0], owner[1]))
+		}
+		count, err := store.RemoveBackchannelAuthenticationRequestsBySubject(context.Background(), "")
+		expectRemovedCount(t, count, err, 0)
+		for _, pair := range emptySubjectClientPairs {
+			count, err = store.RemoveBackchannelAuthenticationRequestsBySubjectAndClient(context.Background(), pair[0], pair[1])
+			expectRemovedCount(t, count, err, 0)
+		}
+		expectBackchannelRequests(t, store, stored, nil, []string{"no-user", "no-client", "no-fields"})
+	})
+	mustCase(t, "NoBackgroundGoroutinesScopedRemoval", func(t *testing.T) {
+		runNoBackgroundGoroutinesCase(t, newStore, func(store storage.BackchannelAuthenticationRequestStore) {
+			_ = store.StoreBackchannelAuthenticationRequest(context.Background(), "req-1", newSubjectBackchannelRequest("subject-1", "client-a"))
+			_, _ = store.RemoveBackchannelAuthenticationRequestsBySubject(context.Background(), "subject-1")
+			_ = store.StoreBackchannelAuthenticationRequest(context.Background(), "req-2", newSubjectBackchannelRequest("subject-1", "client-a"))
+			_, _ = store.RemoveBackchannelAuthenticationRequestsBySubjectAndClient(context.Background(), "subject-1", "client-a")
+		})
+	})
+	// The user's decision, a poll or a redemption may be written while the
+	// grants of the user are revoked. If such a write brought a removed
+	// request back, the client could still redeem it. Every write here keeps
+	// the user and the client, so whichever comes first the request is gone in
+	// the end, and only one removal counts it. The case only finds a race it
+	// provokes: a pass does not prove that the store is free of one.
+	cfg.mayCase(t, "UpdateDoesNotRestoreRemoved", func(t *testing.T) {
+		t.Parallel()
+		for round := range takeRounds {
+			store := newStore()
+			version := storeBackchannelRequest(t, store, "req-1", newSubjectBackchannelRequest("subject-1", "client-a")).Version
+			start := make(chan struct{})
+			counts := make([]int, takeConcurrency)
+			errs := make([]error, takeConcurrency)
+			var wg sync.WaitGroup
+			for i := range takeConcurrency {
+				wg.Go(func() {
+					write := newSubjectBackchannelRequest("subject-1", "client-a")
+					<-start
+					// Which caller starts first may be the same in every round,
+					// so the roles move on with the round.
+					switch (i + round) % 4 {
+					case 1:
+						counts[i], errs[i] = store.RemoveBackchannelAuthenticationRequestsBySubject(context.Background(), "subject-1")
+					case 3:
+						counts[i], errs[i] = store.RemoveBackchannelAuthenticationRequestsBySubjectAndClient(context.Background(), "subject-1", "client-a")
+					default:
+						err := store.UpdateBackchannelAuthenticationRequest(context.Background(), "req-1", write, version)
+						if !errors.Is(err, storage.ErrVersionConflict) && !errors.Is(err, storage.ErrNotFound) {
+							errs[i] = err
+						}
+					}
+				})
+			}
+			close(start)
+			wg.Wait()
+			total := 0
+			for i, err := range errs {
+				if err != nil {
+					t.Fatalf("round %d caller %d: error = %v, want nil, or ErrVersionConflict or ErrNotFound from an update", round, i, err)
+				}
+				total += counts[i]
+			}
+			if _, err := store.FindBackchannelAuthenticationRequest(context.Background(), "req-1"); !errors.Is(err, storage.ErrNotFound) {
+				t.Fatalf("round %d: Find after concurrent updates and removals = %v, want ErrNotFound", round, err)
+			}
+			if total != 1 {
+				t.Fatalf("round %d: the removals counted the request %d times, want exactly 1", round, total)
+			}
+		}
+	})
 	cfg.maybeAssertConformsTo(t, "ConformsToCredential", newStore())
+}
+
+// storeSubjectBackchannelRequests stores requests of subject-1 for client-a,
+// one per status, one that has expired and one whose user is only named when
+// it is approved, a request of subject-1 for another client, a request of
+// subject-2 and one without a user. It returns them as the store holds them.
+func storeSubjectBackchannelRequests(t *testing.T, store storage.BackchannelAuthenticationRequestStore) map[string]*models.BackchannelAuthenticationRequest {
+	t.Helper()
+	stored := map[string]*models.BackchannelAuthenticationRequest{}
+	put := func(key, subjectId, clientId string, change func(*models.BackchannelAuthenticationRequest)) {
+		data := newSubjectBackchannelRequest(subjectId, clientId)
+		if change != nil {
+			change(data)
+		}
+		stored[key] = storeBackchannelRequest(t, store, key, data)
+	}
+	for key, status := range map[string]models.BackchannelAuthenticationRequestStatus{
+		"s1-a-pending":  models.BackchannelAuthenticationRequestStatusPending,
+		"s1-a-approved": models.BackchannelAuthenticationRequestStatusApproved,
+		"s1-a-denied":   models.BackchannelAuthenticationRequestStatusDenied,
+		"s1-a-consumed": models.BackchannelAuthenticationRequestStatusConsumed,
+	} {
+		put(key, "subject-1", "client-a", func(data *models.BackchannelAuthenticationRequest) { data.Status = status })
+	}
+	put("s1-a-expired", "subject-1", "client-a", func(data *models.BackchannelAuthenticationRequest) { data.ExpirationTime = fixedExpired })
+	put("s1-a-named-late", "subject-1", "client-a", func(data *models.BackchannelAuthenticationRequest) {
+		data.Status = models.BackchannelAuthenticationRequestStatusPending
+		data.Subject = nil
+	})
+	stored["s1-a-named-late"] = updateBackchannelRequest(t, store, "s1-a-named-late", newSubjectBackchannelRequest("subject-1", "client-a"))
+	put("s1-b", "subject-1", "client-b", nil)
+	put("s2-a", "subject-2", "client-a", nil)
+	put("nobody-a", "", "client-a", func(data *models.BackchannelAuthenticationRequest) {
+		data.Status = models.BackchannelAuthenticationRequestStatusPending
+	})
+	return stored
+}
+
+// storeBackchannelRequest stores data under requestID and returns a copy of
+// the record read back.
+func storeBackchannelRequest(t *testing.T, store storage.BackchannelAuthenticationRequestStore, requestID string, data *models.BackchannelAuthenticationRequest) *models.BackchannelAuthenticationRequest {
+	t.Helper()
+	if err := store.StoreBackchannelAuthenticationRequest(context.Background(), requestID, data); err != nil {
+		t.Fatalf("store %s: %v", requestID, err)
+	}
+	return findBackchannelRequest(t, store, requestID)
+}
+
+// updateBackchannelRequest replaces the record stored under requestID by data
+// and returns a copy of the record read back.
+func updateBackchannelRequest(t *testing.T, store storage.BackchannelAuthenticationRequestStore, requestID string, data *models.BackchannelAuthenticationRequest) *models.BackchannelAuthenticationRequest {
+	t.Helper()
+	if err := store.UpdateBackchannelAuthenticationRequest(context.Background(), requestID, data, findBackchannelRequest(t, store, requestID).Version); err != nil {
+		t.Fatalf("update %s: %v", requestID, err)
+	}
+	return findBackchannelRequest(t, store, requestID)
+}
+
+func findBackchannelRequest(t *testing.T, store storage.BackchannelAuthenticationRequestStore, requestID string) *models.BackchannelAuthenticationRequest {
+	t.Helper()
+	got, err := store.FindBackchannelAuthenticationRequest(context.Background(), requestID)
+	if err != nil {
+		t.Fatalf("Find(%s): %v", requestID, err)
+	}
+	record := *got
+	return &record
+}
+
+// expectBackchannelRequests checks that the removed requests miss and that an
+// update with the version they had does not create them again, and that the
+// kept requests are unchanged.
+func expectBackchannelRequests(t *testing.T, store storage.BackchannelAuthenticationRequestStore, stored map[string]*models.BackchannelAuthenticationRequest, removed, kept []string) {
+	t.Helper()
+	for _, requestID := range removed {
+		write := *stored[requestID]
+		if err := store.UpdateBackchannelAuthenticationRequest(context.Background(), requestID, &write, stored[requestID].Version); !errors.Is(err, storage.ErrNotFound) {
+			t.Fatalf("update of %s after the removal = %v, want ErrNotFound", requestID, err)
+		}
+		if _, err := store.FindBackchannelAuthenticationRequest(context.Background(), requestID); !errors.Is(err, storage.ErrNotFound) {
+			t.Fatalf("Find(%s) after the removal = %v, want ErrNotFound", requestID, err)
+		}
+	}
+	for _, requestID := range kept {
+		got, err := store.FindBackchannelAuthenticationRequest(context.Background(), requestID)
+		if err != nil {
+			t.Fatalf("request %s outside the scope removed: %v", requestID, err)
+		}
+		want := stored[requestID]
+		if got.Version != want.Version || got.Status != want.Status || got.ClientId != want.ClientId || got.GrantSubjectId() != want.GrantSubjectId() {
+			t.Fatalf("request %s outside the scope = version %d, status %q, client %q, user %q; want %d, %q, %q, %q", requestID,
+				got.Version, got.Status, got.ClientId, got.GrantSubjectId(), want.Version, want.Status, want.ClientId, want.GrantSubjectId())
+		}
+	}
+}
+
+// principalOfSubjects returns a principal with one sub claim per subject, in
+// order, or nil when there is none.
+func principalOfSubjects(subjectIds ...string) *claims.ClaimsPrincipal {
+	if len(subjectIds) == 0 {
+		return nil
+	}
+	return claims.NewClaimsPrincipal(claims.WithClaimsPrincipalIdentity(claims.NewClaimsIdentity(
+		claims.WithAuthenticationType("test"),
+		claims.WithClaims(subjectClaims(subjectIds...)),
+	)))
+}
+
+// newSubjectBackchannelRequest returns an approved request of subjectId whose
+// SubjectId field agrees with its principal. With an empty subjectId it names
+// no user in either place.
+func newSubjectBackchannelRequest(subjectId, clientId string) *models.BackchannelAuthenticationRequest {
+	data := newBackchannelRequest(clientId)
+	data.Status = models.BackchannelAuthenticationRequestStatusApproved
+	data.SubjectId = subjectId
+	data.Subject = subjectPrincipal(subjectId)
+	return data
 }
 
 func newBackchannelRequest(clientId string) *models.BackchannelAuthenticationRequest {

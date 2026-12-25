@@ -165,6 +165,18 @@ func TestBackchannelPollWriteBackVersionGuard(t *testing.T) {
 			wantFinds:   2,
 			wantMissing: true,
 		},
+		// The grants of the user are revoked between the read and the
+		// write-back: the poll does not bring the request back.
+		"request removed before the write-back": {
+			beforeUpdate: func(t *testing.T, inner *memory.MemoryBackchannelAuthenticationRequestStore) {
+				if err := inner.RemoveBackchannelAuthenticationRequest(context.Background(), "req"); err != nil {
+					t.Fatalf("remove: %v", err)
+				}
+			},
+			wantResult:  wicket.TokenErrorsInvalidGrant,
+			wantFinds:   2,
+			wantMissing: true,
+		},
 		"uncontested poll writes back with the version read": {
 			wantResult:   wicket.TokenErrorsAuthorizationPending,
 			wantFinds:    1,

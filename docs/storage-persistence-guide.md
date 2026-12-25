@@ -444,6 +444,7 @@ PAR 存储的契约套件入口为 `storagetest.RunPushedAuthorizationRequestSto
 | `ReferenceTokenStore` | `RemoveReferenceTokensByClient` | `RemoveReferenceTokensBySession`（`Token.SessionId()`，即 `sid` claim） | `RemoveReferenceTokensBySubject` | `RemoveReferenceTokens` | `Token.GrantSubjectId()`，不是 `Token.SubjectId()` |
 | `UserConsentStore` | `RemoveUserConsentsByClient` | — | `RemoveUserConsentsBySubject` | `RemoveUserConsent` | `Consent.SubjectId` |
 | `DeviceFlowStore` | — | `RemoveDeviceCodesBySession`（`DeviceCode.SessionId` 字段，批准时经 `UpdateByUserCode` 写入；按授权记录计数，设备码与用户码一并删除） | `RemoveDeviceCodesBySubject` | `RemoveDeviceCodesBySubjectAndClient` | `DeviceCode.SubjectId()`，通常在批准时经 `UpdateByUserCode` 写入 |
+| `BackchannelAuthenticationRequestStore` | — | — | `RemoveBackchannelAuthenticationRequestsBySubject` | `RemoveBackchannelAuthenticationRequestsBySubjectAndClient` | `BackchannelAuthenticationRequest.GrantSubjectId()`，不是 `SubjectId` 字段；宿主可在批准时经 `UpdateBackchannelAuthenticationRequest` 写入或更换 |
 
 经 RFC 7592 删除 client 时，核心在删除注册记录之后依次调用四个按 client 删除与 `PersistedGrantStore.RemoveAll`（只设 `ClientId` 的过滤器，适配器须按此过滤形态删除）；任一失败都不回滚注册删除，删除请求回 500，宿主以同一组 store 构造 `services/impl.NewClientGrantRevoker(...)` 再调 `Revoke(ctx, clientId)` 重试，已完成的删除重复执行无害。
 
@@ -453,7 +454,7 @@ PAR 存储的契约套件入口为 `storagetest.RunPushedAuthorizationRequestSto
 
 删零条返回 `(0, nil)`，不算错误；参数为空串时不匹配任何记录、返回 `(0, nil)`，不得清掉"字段为空"的记录。不支持事务的介质可以部分完成，但必须返回错误。适配器须把 `client_id`、用户标识与会话标识存成可见、可索引的列，不得只藏在序列化载荷里——否则批量删除只能全表扫描并逐条反序列化。`PersistedGrantStore` 继续用 `RemoveAll` 的 `SubjectId` / `ClientId` / `SessionId` 过滤，同时设置的条件须全部满足。
 
-**按用户删除的匹配规则。** 用户标识与 `client_id` 都逐字节精确比较，不得忽略大小写或尾随空格、按前缀或通配符匹配；没有用户的记录（client credentials 的 reference token、未批准的设备码）永不匹配。是否过期、是否已标记消费、是否带会话标识都不影响匹配。返回 nil 错误表示调用开始前已写入的匹配记录全部删除，此后对它们的取出或更新得 `ErrNotFound`，不得重建记录；取出与删除并发时，一条记录只由其中一方得到。
+**按用户删除的匹配规则。** 用户标识与 `client_id` 都逐字节精确比较，不得忽略大小写或尾随空格、按前缀或通配符匹配；没有用户的记录（client credentials 的 reference token、未批准的设备码、没有主体的 CIBA 请求）永不匹配。是否过期、是否已标记消费、是否带会话标识，以及 CIBA 请求的状态（pending、approved、denied、consumed）都不影响匹配。返回 nil 错误表示调用开始前已写入的匹配记录全部删除，此后对它们的取出或更新得 `ErrNotFound`，不得重建记录；取出与删除并发时，一条记录只由其中一方得到。CIBA 请求的更新与删除并发时，若记录在更新前后都匹配本次删除，无论先后，两者都返回后记录必须不存在；更新改变了用户时，以删除执行时是否匹配为准。
 
 **按用户删除 refresh token 应与续期可串行化（SHOULD）。** `RemoveRefreshTokensBySubject` 与 `RemoveRefreshTokensBySubjectAndClient` 应与同一用户的 `StoreRefreshToken`、`UpdateRefreshToken`、`RemoveRefreshToken` 可串行化，即效果等同于逐个执行。轮换先写入后继、再更新旧记录；只看得到语句开始时数据的删除，可能漏掉执行期间写入的后继。核心会重复删除，直到连续两轮为 0（最多 8 轮），但这只缩小窗口。契约套件无法对任意介质验证这一条，不满足的适配器须在自己的文档写明后果，见「升级到契约套件 7.0.0」第 6 项。
 
@@ -461,35 +462,40 @@ PAR 存储的契约套件入口为 `storagetest.RunPushedAuthorizationRequestSto
 
 ## 升级到契约套件 7.0.0
 
-本版本做端口契约的第六次统一升版：`storagetest`、`sessiontest`、`keymgmttest` 三套 lockstep 由 `6.0.0` 升至 `7.0.0`。判定依据是五个存储端口共新增 8 个方法（改了既有接口），`RemoveReferenceTokens` 的匹配规则也有变化，属大版本；`sessiontest` 与 `keymgmttest` 没有用例变化，只因 lockstep 同步，宿主仍只比一个数。只实现旧端口的适配器与本版本编译即失败。wicket 本身不检查 `ConformsTo()`；按相等比较 `ConformsTo()` 与 `SuiteVersion` 的宿主，会在自己的装配校验中拒绝仍返回 `6.0.0` 的适配器。
+本版本做端口契约的第六次统一升版：`storagetest`、`sessiontest`、`keymgmttest` 三套 lockstep 由 `6.0.0` 升至 `7.0.0`。判定依据是六个存储端口共新增 10 个方法（改了既有接口），`RemoveReferenceTokens` 的匹配规则也有变化，属大版本；`sessiontest` 与 `keymgmttest` 没有用例变化，只因 lockstep 同步，宿主仍只比一个数。只实现旧端口的适配器与本版本编译即失败。wicket 本身不检查 `ConformsTo()`；按相等比较 `ConformsTo()` 与 `SuiteVersion` 的宿主，会在自己的装配校验中拒绝仍返回 `6.0.0` 的适配器。
 
 **旧记录的用户列必须回填。** 用户列为空的旧行不会被按用户删除命中，而删除仍返回 nil：撤销会漏掉它们，不会有任何报错。见第 4 项。
 
 适配器逐项清单：
 
-1. **实现 8 个新方法。** `RemoveAuthorizationCodesBySubject`、`RemoveAuthorizationCodesBySubjectAndClient`、`RemoveDeviceCodesBySubject`、`RemoveDeviceCodesBySubjectAndClient`、`RemoveRefreshTokensBySubject`、`RemoveRefreshTokensBySubjectAndClient`、`RemoveReferenceTokensBySubject`、`RemoveUserConsentsBySubject`。语义见「按 client、按会话、按用户批量删除」。任一参数为空时须在访问介质之前返回 `(0, nil)`。PostgreSQL 形态的示意：
+1. **实现 10 个新方法。** `RemoveAuthorizationCodesBySubject`、`RemoveAuthorizationCodesBySubjectAndClient`、`RemoveDeviceCodesBySubject`、`RemoveDeviceCodesBySubjectAndClient`、`RemoveBackchannelAuthenticationRequestsBySubject`、`RemoveBackchannelAuthenticationRequestsBySubjectAndClient`、`RemoveRefreshTokensBySubject`、`RemoveRefreshTokensBySubjectAndClient`、`RemoveReferenceTokensBySubject`、`RemoveUserConsentsBySubject`。语义见「按 client、按会话、按用户批量删除」。任一参数为空时须在访问介质之前返回 `(0, nil)`。PostgreSQL 形态的示意：
 
    ```sql
    DELETE FROM refresh_tokens WHERE subject_id = $1;
    DELETE FROM refresh_tokens WHERE subject_id = $1 AND client_id = $2;
    ```
 
-   MUST 用例 `RemoveBySubjectIsolated`、`RemoveBySubjectAndClientIsolated`、`SubjectMatchIsExact`、`ClientMatchIsExact` 检查以上语义，后两个用只差大小写、尾随空格、前缀或通配符的用户标识与 `client_id`；`ScopedRemoveEmptyArgumentMatchesNothing` 与 `NoBackgroundGoroutinesScopedRemoval` 也调用新方法。授权码与设备流另有 MAY 用例 `TakeAndRemoveBySubjectExclusive`：取出与按用户删除并发时，一条记录只能被其中一方得到（取出成功数加删除条数为 1）。它只能查出运行时撞上的竞争，原子性仍由适配器自己负责，不得先查后删并按查到的条数计数。
-2. **用户标识列。** 授权码、设备码、refresh token 用模型的 `SubjectId()` 填充；reference token 用 `Token.GrantSubjectId()`，不要用 `Token.SubjectId()`——后者在令牌带多个 `sub` 声明时返回空串。已有的 `RemoveReferenceTokens` 改查同一列（单个 `sub` 或没有 `sub` 的令牌行为不变），MUST 用例 `RemoveBySubjectUsesFirstSubject` 对两个方法都做检查。设备码须在 `UpdateByUserCode` 时更新该列。同意表本来就以用户加 client 为键。
+   MUST 用例 `RemoveBySubjectIsolated`、`RemoveBySubjectAndClientIsolated`、`SubjectMatchIsExact`、`ClientMatchIsExact` 检查以上语义，后两个用只差大小写、尾随空格、前缀或通配符的用户标识与 `client_id`；`ScopedRemoveEmptyArgumentMatchesNothing` 与 `NoBackgroundGoroutinesScopedRemoval` 也调用新方法。CIBA 请求另有 MUST 用例 `RemoveBySubjectUsesPrincipal`：只按主体的第一个 `sub` 匹配，不看 `SubjectId` 字段，更新时更换了用户的按新用户匹配；以及 MAY 用例 `UpdateDoesNotRestoreRemoved`：更新与按用户删除并发时不得重建已删除的记录。授权码与设备流另有 MAY 用例 `TakeAndRemoveBySubjectExclusive`：取出与按用户删除并发时，一条记录只能被其中一方得到（取出成功数加删除条数为 1）。这两个 MAY 用例只能查出运行时撞上的竞争，原子性仍由适配器自己负责，不得先查后删并按查到的条数计数。
+2. **用户标识列。** 授权码、设备码、refresh token 用模型的 `SubjectId()` 填充；reference token 用 `Token.GrantSubjectId()`，不要用 `Token.SubjectId()`——后者在令牌带多个 `sub` 声明时返回空串。已有的 `RemoveReferenceTokens` 改查同一列（单个 `sub` 或没有 `sub` 的令牌行为不变），MUST 用例 `RemoveBySubjectUsesFirstSubject` 对两个方法都做检查。设备码须在 `UpdateByUserCode` 时更新该列。CIBA 请求用 `BackchannelAuthenticationRequest.GrantSubjectId()` 填充，`StoreBackchannelAuthenticationRequest` 与每次 `UpdateBackchannelAuthenticationRequest` 都要写该列；**已有一列存 `SubjectId` 字段的不能拿来匹配**，它通常是客户端发来的 `login_hint`，不是用户标识。CIBA 的更新须是带版本条件的单条 `UPDATE`，不得用 upsert，否则会重建已删除的记录。同意表本来就以用户加 client 为键。
 3. **索引与比较规则。** 建 `(subject_id, client_id)` 复合索引，两种范围都能用。两列都必须逐字节比较：只差大小写或尾随空格的值是不同的值。只选用区分大小写的规则不一定够，它可能仍忽略尾随空格或把不同的字节序列视为相等；须选用能保证逐字节比较的列类型或比较规则，并对照所用数据库的文档确认，MUST 用例 `SubjectMatchIsExact` 与 `ClientMatchIsExact` 会检查。
-4. **回填旧数据。** 上线新方法之前，从载荷回填 refresh token 与 reference token 的用户列。已有用户列但按 `Token.SubjectId()` 填写的，带多个 `sub` 的行为空值，也要回填。做不到时删除这些旧行，让用户重新登录。授权码和设备码寿命短，也可以等全部过期。
-5. **滚动升级。** 旧版本实例仍会写入空的用户列，须在旧实例全部停止之后再做最后一次回填。
+4. **回填旧数据。** 上线新方法之前，从载荷回填 refresh token 与 reference token 的用户列。已有用户列但按 `Token.SubjectId()` 填写的，带多个 `sub` 的行为空值，也要回填。做不到时删除这些旧行，让用户重新登录。授权码和设备码寿命短，也可以等全部过期。CIBA 请求从载荷的 `Subject` 回填，也可以等旧请求全部过期。
+5. **滚动升级。** 旧版本实例仍会写入空的用户列，须在旧实例全部停止之后再做最后一次回填；CIBA 请求也可以改为再等一个最长请求寿命。未处理的旧行会被漏删，且不报错。
 6. **按用户删除 refresh token 的隔离（SHOULD）。** 让它与同一用户的写入、更新、单条删除可串行化，例如这几个操作都在事务内先取同一个按用户的锁；只把删除放进事务通常不够。做不到时，须在适配器文档写明：宿主声明 `RefreshTokenRemovedOnRedemption` 时，与撤销同时进行的续期可能留下一个已交付的 refresh token；改用 `RefreshTokenMarkedOnRedemption` 可以避开。
 7. **`PersistedGrantStore.RemoveAll`。** 端口不变。新增 MUST 用例 `RemoveAllBySubjectAndClient`（同时设 `SubjectId` 与 `ClientId` 时，只差其中一项的记录都保留）、`SubjectMatchIsExact` 与 `ClientMatchIsExact`，漏掉一个条件、忽略大小写或忽略尾随空格的实现会被拒。这些要求写在 `RemoveAll` 的端口注释里。
-8. **`session` / `keymgmt`：无用例变化。** 对应实现无须改动。
-9. **`ConformsTo()` 改返回 `7.0.0`。** 通过 7.0.0 套件后，每个 `storage` / `session` / `keymgmt` store 类型都改返回 `7.0.0`。
-10. **`replaytest` 不变。** 重放登记适配器继续返回 `replaytest.SuiteVersion`（`1.0.0`），宿主对它单独比较。
+8. **`ErrNotFound` 只表示记录不存在。** CIBA 请求的更新得到 `ErrNotFound` 时，令牌端点现在答 `invalid_grant`，不再答 500。连接失败、超时等故障须原样返回，不得包成 `ErrNotFound`，否则故障会被答成 `invalid_grant`。
+9. **`session` / `keymgmt`：无用例变化。** 对应实现无须改动。
+10. **`ConformsTo()` 改返回 `7.0.0`。** 通过 7.0.0 套件后，每个 `storage` / `session` / `keymgmt` store 类型都改返回 `7.0.0`。已按本套件较早的未发布提交开发的适配器，须补上 CIBA 请求的两个方法后重新跑套件。
+11. **`replaytest` 不变。** 重放登记适配器继续返回 `replaytest.SuiteVersion`（`1.0.0`），宿主对它单独比较。
 
 宿主侧（不涉及适配器）：
 
 - 按相等比较 `ConformsTo()` 的宿主，比较值随 `storagetest.SuiteVersion` 变为 `7.0.0`；在适配器仓发布对应版本前，须暂留在与其凭证相符的 wicket 版本。
 - 自行包装 store 的宿主（例如加指标、审计的装饰器）须补上新方法的转发；内嵌端口接口的包装无须改动即可编译，但要确认其指标或审计逻辑覆盖新方法。
 - `RemoveAllGrantsAsync` 现在真的撤销令牌，`services/impl.NewPersistedGrantService` 的参数也变了，见 [API 契约 · 按用户撤销授权](./api-contracts.md#按用户撤销授权)与 `CHANGELOG.md` 的 `[Unreleased]`。
+- 自定义 `BackchannelAuthenticationUserValidator` 须给出带 `sub` 的主体，或由宿主在批准时写入，否则兑换答 `invalid_grant`。使用默认校验器且 hint 不等于用户标识的宿主（包括以 `id_token_hint` 发起），须替换校验器，或在批准时写入正确的 `Subject`，否则按真实用户撤销不到，`IsActive` 也认不出用户。
+- `ProfileService.IsActive` 会以新的 caller `BackchannelAuthenticationValidation` 被调用；查询用户库失败时须置为 false。扩展授权（caller `ExtensionGrantValidation`）现在收到扩展授权结果的主体。
+- 批准或拒绝 CIBA 请求得到 `ErrNotFound` 时，视为请求已不存在，不得重新创建。
+- 曾经允许没有 `sub` 的 CIBA 请求兑换的宿主，须清理由此签发的 refresh token：它们没有主体，续期时跳过用户有效性检查，也不能按用户撤销，升级不会使其失效。用 `RefreshTokenStore.RemoveRefreshTokensByClient` 按 client 删除，该 client 的所有用户都须重新授权；能直接查询存储的，可以只删用户列为空的行。
 
 ## 升级到契约套件 6.0.0（v0.15.0）
 
@@ -518,7 +524,7 @@ PAR 存储的契约套件入口为 `storagetest.RunPushedAuthorizationRequestSto
 
 1. **`DeviceFlowStore`：版本守卫与原子取出。** `models.DeviceCode` 新增 `Version int`，适配器须持久化它；`StoreDeviceAuthorization` 写入版本 1 并回写调用方的 `data.Version`。`UpdateByUserCode(ctx, userCode, data, expectedVersion)` 只在存储的版本等于 `expectedVersion` 时替换记录，新记录版本为 `expectedVersion+1` 并回写调用方的 `data.Version`；版本不符返回 `ErrVersionConflict` 且记录不变，user code 不存在返回 `ErrNotFound` 且不新建记录（见「存储契约要点」的「并发更新需要版本号」）。新增 `TakeByDeviceCode(ctx, deviceCode)`：原子地取出 device code 下的记录并连同其 user code 一并删除，返回该记录；未命中返回 `(nil, ErrNotFound)`，同一 device code 的并发取出恰一个成功、其余均得 `ErrNotFound`，取出后经 `FindByDeviceCode` 与 `FindByUserCode` 均查不到；取出不判过期。须在单条原子操作内完成，不得拆成先读后删两步（做法同「一次性兑换靠原子取出」）。`RemoveByDeviceCode` 不变。MUST 用例 `UpdateVersionGuarded`、`ConcurrentUpdatesExactlyOnce`、`TakeExactlyOnceUnderConcurrency` 检查以上语义，既有的设备流用例改为带读到的版本调用 `UpdateByUserCode`。
 2. **`BackchannelAuthenticationRequestStore`：版本守卫。** `models.BackchannelAuthenticationRequest` 新增 `Version int`，适配器须持久化它；`StoreBackchannelAuthenticationRequest` 写入版本 1 并回写调用方的 `data.Version`。`UpdateBackchannelAuthenticationRequest(ctx, requestID, data, expectedVersion)` 与上一项同一形态：版本相等才替换、成功时版本加一并回写，不符返回 `ErrVersionConflict` 且记录不变，request id 不存在返回 `ErrNotFound` 且不新建记录。MUST 用例 `UpdateVersionGuarded`、`ConcurrentUpdatesExactlyOnce` 检查以上语义；`StateMigrationUpdatesReadBack` 改为对读到的记录副本、带读到的版本更新。
-3. **`PersistedGrantStore.RemoveAll`：只按主体删除。** 只设 `SubjectId` 的过滤器（`PersistedGrantService.RemoveAllGrantsAsync(ctx, subjectId, "", "")` 当时使用的形态，现在仍用于第六个 store）删除该主体的全部授权，不论其 client、会话与类型，不动其他主体的授权；未设的过滤字段不得按空值绑定参与匹配。MUST 用例 `RemoveAllBySubjectOnly` 检查该语义（按 client、按会话的过滤形态见「按 client、按会话、按用户批量删除」）。
+3. **`PersistedGrantStore.RemoveAll`：只按主体删除。** 只设 `SubjectId` 的过滤器（`PersistedGrantService.RemoveAllGrantsAsync(ctx, subjectId, "", "")` 当时使用的形态，现在仍用于持久化 grant 的 store）删除该主体的全部授权，不论其 client、会话与类型，不动其他主体的授权；未设的过滤字段不得按空值绑定参与匹配。MUST 用例 `RemoveAllBySubjectOnly` 检查该语义（按 client、按会话的过滤形态见「按 client、按会话、按用户批量删除」）。
 4. **`RefreshTokenStore.UpdateRefreshToken`：句柄不存在即失败。** 对不存在或已删除的句柄返回包装 `ErrNotFound` 的错误，且不新建记录，不得实现成 upsert。MUST 用例 `UpdateMissingHandleNotFound` 检查该语义；`AccessTokenAndProofBindingRoundTrip` 另查 refresh token 内嵌的每个 access token 模型的 `IncludeJwtId` 经存储与更新后不变。
 5. **client 存储与 client 注册存储：新字段往返。** `models.Client` 新增 `BackchannelAuthenticationRequestSigningAlgorithm`，读回的 client 须保留它（丢失时该 client 的签名 CIBA 请求一律被拒）。client 注册套件的夹具已设该字段，既有 client 往返 MUST 用例（如 `RegisterRoundTrip`）据此检查。按 `storage.EncodeClient` / `DecodeClient` 存取不透明字节的适配器无须改动；自行逐字段映射 client 的实现须补上该字段。
 6. **`session.Store`：读路径不判过期。** `GetSession` 照常返回过期记录，`GetSessionsBySubjectID` 照常列出过期记录，读路径不回收；过期判定在核心侧。MUST 用例 `ExpiredRecordStillReadable`、`ExpiredRecordStillListedBySubject` 检查该语义；与之矛盾的 MAY 用例 `LazyExpiryReclaimsOnRead` 已删除。`AddClientID` 不判过期：对过期记录同样（去重）追加 client id，对不存在的记录仍为空操作。过期记录只经 `DeleteExpired` 回收；`v0.14.0` 起，核心的 `Coordinator.ValidateSession` 判定过期后也不删除记录（MUST 用例 `ExpiryJudgementLivesInCoordinator` 检查过期记录在校验后仍可读，这是核心行为断言，适配器无须改动）。`v0.14.0` 起，开启撤销开关的宿主，`DeleteExpired` 的 `cutoff` 应不晚于 `now − ExpiredSessionRetention`（见「驱动清理」）。
@@ -531,7 +537,7 @@ PAR 存储的契约套件入口为 `storagetest.RunPushedAuthorizationRequestSto
 - 按相等比较 `ConformsTo()` 的宿主，比较值随 `storagetest.SuiteVersion` 变为 `5.0.0`。wicket-pg 没有面向 `5.0.0` 的版本：使用 wicket-pg 的宿主跳过 v0.13.0、v0.14.0，直接升到 wicket v0.15.0 + wicket-pg v0.5.0（见「升级到契约套件 6.0.0（v0.15.0）」）。
 - 直接调用 `services.DeviceFlowCodeService` 的宿主随端口改签名：`UpdateByUserCode` 增加 `expectedVersion int`，新增 `TakeByDeviceCode`。
 - 自行包装 `DeviceFlowStore` 或 `BackchannelAuthenticationRequestStore` 的宿主（例如加指标、日志或审批逻辑的装饰器）须随端口改签名：`UpdateByUserCode` 与 `UpdateBackchannelAuthenticationRequest` 原样透传 `expectedVersion`，不吞掉内层回写的 `data.Version`，也不把 `ErrVersionConflict` 改包成其他错误；`DeviceFlowStore` 的装饰器还须补上 `TakeByDeviceCode` 的转发。内嵌端口接口的包装无须改动即可编译，但其覆写的方法同样要改签名。
-- 自行写入 CIBA 批准或拒绝的宿主须处理版本守卫：读出请求，在副本上改 `Status`，带读到的 `Version` 调用 `UpdateBackchannelAuthenticationRequest`；轮询也会推进版本，遇到 `ErrVersionConflict` 时重读请求，仍为 pending 才再写一次，否则视为已处理（见 [API 契约 · CIBA 令牌兑换](./api-contracts.md#ciba-令牌兑换)）。
+- 自行写入 CIBA 批准或拒绝的宿主须处理版本守卫：读出请求，在副本上改 `Status`，带读到的 `Version` 调用 `UpdateBackchannelAuthenticationRequest`；轮询也会推进版本，遇到 `ErrVersionConflict` 时重读请求，仍为 pending 才再写一次，否则视为已处理；得到 `ErrNotFound` 时的处理也见 API 契约（见 [API 契约 · CIBA 令牌兑换](./api-contracts.md#ciba-令牌兑换)）。
 - 其余公开 API 变化只列名称，细节与迁移方法见 `CHANGELOG.md` 的 `[0.13.0]`：`auth/core.SecureDataFormat[T]` 的 `Protect` / `ProtectWithPurpose` 返回 error；`services.BackchannelAuthenticationNotificationService.Notify(ctx, request)`；`services/impl.NewInteractionService` 去掉两个未用参数；声明 `RequireAsymmetricRequestObjects()` 或开启高安全档位时，签名 CIBA 请求须 client 登记 `BackchannelAuthenticationRequestSigningAlgorithm`；默认 `validators/impl.ClientConfigurationValidator` 拒绝该字段配置不当的 client；会话过期后同一主体重新登录沿用会话的语义（见 [API 契约 · 会话主体变化时撤销原会话授权](./api-contracts.md#会话主体变化时撤销原会话授权)）。
 
 ## 升级到契约套件 4.0.0（v0.10.0）

@@ -27,6 +27,8 @@ import (
 	storage_models "github.com/gonewx/wicket/storage/models"
 	integration_common "github.com/gonewx/wicket/test/integration/common"
 	"github.com/gonewx/wicket/utils"
+	"github.com/gonewx/wicket/validators"
+	validators_models "github.com/gonewx/wicket/validators/models"
 )
 
 const (
@@ -56,6 +58,9 @@ type setup struct {
 	consumption services.RefreshTokenConsumption
 	// jwt issues JWT access tokens instead of reference tokens.
 	jwt bool
+	// users resolves the hints of a CIBA request; nil keeps the default,
+	// which takes the hint itself for the subject.
+	users validators.BackchannelAuthenticationUserValidator
 	// configure changes the server configuration before it is frozen.
 	configure func(*di.ServerConfig)
 }
@@ -65,6 +70,7 @@ type scene struct {
 
 	codes     storage.AuthorizationCodeStore
 	devices   storage.DeviceFlowStore
+	requests  storage.BackchannelAuthenticationRequestStore
 	refresh   storage.RefreshTokenStore
 	reference storage.ReferenceTokenStore
 	consents  storage.UserConsentStore
@@ -78,6 +84,7 @@ func newScene(t *testing.T, s setup) *scene {
 	pipeline := integration_common.NewWicketPipeline()
 	cfg := pipeline.Root.ServerConfig()
 	cfg.SetRefreshTokenConsumption(s.consumption)
+	pipeline.BackchannelAuthenticationUserValidator = s.users
 	if s.configure != nil {
 		s.configure(cfg)
 	}
@@ -89,6 +96,7 @@ func newScene(t *testing.T, s setup) *scene {
 		client.ClientSecrets = []*storage_models.Secret{clientSecret}
 		require.NoError(t, client.SetAllowedGrantTypes([]string{
 			wicket.GrantTypeAuthorizationCode, wicket.GrantTypeDeviceCode, wicket.GrantTypeClientCredentials,
+			wicket.GrantTypeBackchannelAuthentication,
 		}))
 		client.AllowedScopes = []string{wicket.StandardScopesOpenId, "api1"}
 		client.AllowOfflineAccess = true
@@ -122,6 +130,7 @@ func newScene(t *testing.T, s setup) *scene {
 		WicketPipeline: pipeline,
 		codes:          godi.GetRequired[storage.AuthorizationCodeStore](pipeline.Root),
 		devices:        godi.GetRequired[storage.DeviceFlowStore](pipeline.Root),
+		requests:       godi.GetRequired[storage.BackchannelAuthenticationRequestStore](pipeline.Root),
 		refresh:        godi.GetRequired[storage.RefreshTokenStore](pipeline.Root),
 		reference:      godi.GetRequired[storage.ReferenceTokenStore](pipeline.Root),
 		consents:       godi.GetRequired[storage.UserConsentStore](pipeline.Root),
@@ -300,10 +309,57 @@ func (f *scene) approve(t *testing.T, userCode, subjectId string) {
 		Approve(context.Background(), userCode, principal([]string{subjectId}), "", []string{"openid", "api1", "offline_access"}))
 }
 
+func pollRequest(authReqId string) url.Values {
+	return url.Values{"grant_type": {wicket.GrantTypeBackchannelAuthentication}, "auth_req_id": {authReqId}}
+}
+
+// resolvedUsers names the user of a CIBA request by its hint, as a host that
+// understands its hints does. A hint that is not listed names nobody yet.
+type resolvedUsers map[string]*claims.ClaimsPrincipal
+
+func (u resolvedUsers) Validate(_ context.Context, validation *validators_models.BackchannelAuthenticationUserValidationContext) error {
+	validation.Subject = u[validation.LoginHint+validation.LoginHintToken+validation.IdTokenHint]
+	return nil
+}
+
+// request starts a CIBA request of client with one hint and returns its
+// auth_req_id.
+func (f *scene) request(t *testing.T, client, hintName, hint string) string {
+	t.Helper()
+	got := f.post(t, integration_common.BackchannelAuthenticationEndpoint, client, url.Values{
+		"scope": {"api1 offline_access openid"}, hintName: {hint},
+	})
+	require.Equal(t, http.StatusOK, got.status, "backchannel authentication: %s", got.body)
+	require.NotEmpty(t, got.get("auth_req_id"), got.body)
+	return got.get("auth_req_id")
+}
+
+// readRequest returns a copy of the stored request.
+func (f *scene) readRequest(t *testing.T, authReqId string) storage_models.BackchannelAuthenticationRequest {
+	t.Helper()
+	read, err := f.requests.FindBackchannelAuthenticationRequest(context.Background(), authReqId)
+	require.NoError(t, err)
+	return *read
+}
+
+// settle writes change to the stored request, as the host does when the user
+// has decided.
+func (f *scene) settle(t *testing.T, authReqId string, change func(*storage_models.BackchannelAuthenticationRequest)) {
+	t.Helper()
+	settled := f.readRequest(t, authReqId)
+	change(&settled)
+	require.NoError(t, f.requests.UpdateBackchannelAuthenticationRequest(context.Background(), authReqId, &settled, settled.Version))
+}
+
+func approveRequest(request *storage_models.BackchannelAuthenticationRequest) {
+	request.Status = storage_models.BackchannelAuthenticationRequestStatusApproved
+}
+
 // grants are the unredeemed credentials and the tokens of a user at a client.
 type grants struct {
 	subjectId, client          string
 	code, deviceCode, userCode string
+	authReqId                  string
 	refresh, access            string
 	persisted                  string
 }
@@ -320,6 +376,8 @@ func (f *scene) obtain(t *testing.T, subjectId, client string) grants {
 	g.code = f.code(t, client)
 	g.deviceCode, g.userCode = f.device(t, client)
 	f.approve(t, g.userCode, subjectId)
+	g.authReqId = f.request(t, client, "login_hint", subjectId)
+	f.settle(t, g.authReqId, approveRequest)
 	require.NoError(t, f.persisted.Store(context.Background(), &storage_models.PersistedGrant{
 		Key: g.persisted, Type: "host", SubjectId: subjectId, ClientId: client,
 	}))
@@ -333,12 +391,13 @@ func (f *scene) lookups(g grants) map[string]error {
 	_, code := f.codes.GetAuthorizationCode(ctx, g.code)
 	_, deviceCode := f.devices.FindByDeviceCode(ctx, g.deviceCode)
 	_, userCode := f.devices.FindByUserCode(ctx, g.userCode)
+	_, request := f.requests.FindBackchannelAuthenticationRequest(ctx, g.authReqId)
 	_, refresh := f.refresh.GetRefreshToken(ctx, g.refresh)
 	_, reference := f.reference.GetReferenceToken(ctx, g.access)
 	_, consent := f.consents.GetUserConsent(ctx, g.subjectId, g.client)
 	_, persisted := f.persisted.Get(ctx, g.persisted)
 	return map[string]error{
-		"authorization code": code, "device code": deviceCode, "user code": userCode, "refresh token": refresh,
+		"authorization code": code, "device code": deviceCode, "user code": userCode, "CIBA request": request, "refresh token": refresh,
 		"reference token": reference, "user consent": consent, "persisted grant": persisted,
 	}
 }

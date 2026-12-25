@@ -269,6 +269,7 @@ func TestTokenRequestValidatorResourceIndicatorTable(t *testing.T) {
 				state := &storage_models.BackchannelAuthenticationRequest{
 					RequestId:             "req",
 					ClientId:              ctx.client.ClientId,
+					Subject:               grantTestSubject("alice"),
 					Status:                storage_models.BackchannelAuthenticationRequestStatusApproved,
 					ExpirationTime:        ctx.clock.now.Add(time.Minute),
 					RequestedScopes:       []string{"orders.read"},
@@ -291,6 +292,7 @@ func TestTokenRequestValidatorResourceIndicatorTable(t *testing.T) {
 				state := &storage_models.BackchannelAuthenticationRequest{
 					RequestId:      "req",
 					ClientId:       ctx.client.ClientId,
+					Subject:        grantTestSubject("alice"),
 					Status:         storage_models.BackchannelAuthenticationRequestStatusApproved,
 					ExpirationTime: ctx.clock.now.Add(time.Minute),
 					RequestedScopes: []string{

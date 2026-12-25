@@ -161,10 +161,12 @@ var ErrInvalidRevocationScope = errors.New("revocation scope is invalid: a subje
 // input: subject, optional client -> behavior: remove the grants -> output: error.
 type PersistedGrantService interface {
 	// RemoveAllGrantsAsync removes the grants of a user: remembered consents,
-	// unredeemed authorization codes, approved device codes, refresh tokens,
-	// reference access tokens and persisted grants. With an empty clientId it
-	// removes them for every client, otherwise for that client only. The
-	// identifiers are compared exactly as given.
+	// unredeemed authorization codes, approved device codes, backchannel
+	// authentication (CIBA) requests including those not approved yet, refresh
+	// tokens, reference access tokens and persisted grants. With an empty
+	// clientId it removes them for every client, otherwise for that client
+	// only. The identifiers are compared exactly as given; the user of a CIBA
+	// request is the one its Subject names, not its login hint.
 	//
 	// An empty subjectId or a non-empty sessionId fails with
 	// ErrInvalidRevocationScope and removes nothing.
@@ -179,10 +181,9 @@ type PersistedGrantService interface {
 	//
 	// The revocation does not reach JWT access tokens already issued, which
 	// stay valid until they expire; the user's sign-in and server-side
-	// sessions, which the host ends itself; backchannel authentication (CIBA)
-	// requests, from which a client may still obtain tokens; a consent answer
-	// the user has submitted and no authorization request has used yet; and
-	// records that requests in progress write while or after it runs.
+	// sessions, which the host ends itself; a consent answer the user has
+	// submitted and no authorization request has used yet; and records that
+	// requests in progress write while or after it runs.
 	RemoveAllGrantsAsync(ctx context.Context, subjectId, clientId, sessionId string) error
 }
 

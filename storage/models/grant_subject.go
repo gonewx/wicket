@@ -33,6 +33,17 @@ func (c *DeviceCode) SubjectId() string {
 	return stringValue(c.Subject.FindFirst(wicket.JwtClaimTypesSubject))
 }
 
+// GrantSubjectId returns the user the request belongs to: the string value of
+// the first sub claim of Subject, or "" when there is none, as for a request
+// whose user the host only names when it approves it. The SubjectId field is
+// something else: it usually holds the login hint the client sent.
+func (r *BackchannelAuthenticationRequest) GrantSubjectId() string {
+	if r == nil {
+		return ""
+	}
+	return stringValue(r.Subject.FindFirst(wicket.JwtClaimTypesSubject))
+}
+
 // GrantSubjectId returns the subject the token was issued for: the string
 // value of the first sub claim in Claims, or "" when there is none. It differs
 // from SubjectId, which returns "" for a token that carries more than one sub

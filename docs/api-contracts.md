@@ -699,25 +699,25 @@ if err := grants.RemoveAllGrantsAsync(ctx, subjectId, "", ""); err != nil {
 
 ### 撤销什么
 
-按固定顺序删除：用户同意、授权码、设备码（连同用户码）、refresh token、reference access token、持久化 grant。同意最先，否则静默授权请求还能凭它取得新的授权码；未兑换的码先于兑换后产生的令牌；refresh token 先于 reference token，这样与撤销同时进行的续期要么被拒，要么其交付的令牌随后也被删除（前提是存储满足[存储契约要点](./storage-persistence-guide.md#存储契约要点)中按用户删除 refresh token 的可串行化要求）。refresh token 的删除会重复，直到连续两轮没有删到记录，最多 8 轮。
+按固定顺序删除：用户同意、授权码、设备码（连同用户码）、CIBA 请求（包括尚未批准的）、refresh token、reference access token、持久化 grant。同意最先，否则静默授权请求还能凭它取得新的授权码；未兑换的码与 CIBA 请求先于兑换后产生的令牌；refresh token 先于 reference token，这样与撤销同时进行的续期要么被拒，要么其交付的令牌随后也被删除（前提是存储满足[存储契约要点](./storage-persistence-guide.md#存储契约要点)中按用户删除 refresh token 的可串行化要求）。refresh token 的删除会重复，直到连续两轮没有删到记录，最多 8 轮。
 
-撤销之后：未兑换的授权码与设备码、refresh token 在令牌端点得 `invalid_grant`；reference token 内省得 `active=false`，userinfo 拒绝；需要同意的 client 再次征求同意。
+撤销之后：未兑换的授权码与设备码、CIBA 请求（不论原来处于什么状态）、refresh token 在令牌端点得 `invalid_grant`；宿主此后批准已撤销的 CIBA 请求会得到 `storage.ErrNotFound`；reference token 内省得 `active=false`，userinfo 拒绝；需要同意的 client 再次征求同意。
 
 ### 失败语义
 
-- 六个 store 互不短路，也不回滚。返回的错误按上述顺序每个失败的 store 一行：`<store 名>: <存储错误的 Go 类型>`（store 名为 `user consents`、`authorization codes`、`device codes`、`refresh tokens`、`reference tokens`、`persisted grants`），不含存储错误原文，可经 `errors.Is` / `errors.As` 解包。refresh token 在 8 轮内没有删净时为 `refresh tokens: removal did not settle`；手工构造服务时漏给的 store 为 `<store 名>: store is not configured`，其余 store 照删。
+- 七个 store 互不短路，也不回滚。返回的错误按上述顺序每个失败的 store 一行：`<store 名>: <存储错误的 Go 类型>`（store 名为 `user consents`、`authorization codes`、`device codes`、`backchannel authentication requests`、`refresh tokens`、`reference tokens`、`persisted grants`），不含存储错误原文，可经 `errors.Is` / `errors.As` 解包。refresh token 在 8 轮内没有删净时为 `refresh tokens: removal did not settle`；手工构造服务时漏给的 store 为 `<store 名>: store is not configured`，其余 store 照删。
 - 用相同参数再次调用是安全的，只会补删剩余的记录。
 - 参数校验通过后，删除不随 `ctx` 取消，**调用方设的截止时间也不起作用**；超时须由 store 自己限定。
 - 成功记一条 Info，失败记一条 Error 并附 `failures`。日志含 `subjectId`、指定时的 `client_id` 与端口报告的删除条数，不含存储错误原文、句柄或用户码；参数错误不记日志。
-- 手工构造用 `services/impl.NewPersistedGrantService(codes, devices, refresh, reference, consents, persisted, logger)`；从组合根或请求作用域取得的服务使用服务器的同一组 store。
+- 手工构造用 `services/impl.NewPersistedGrantService(codes, devices, requests, refresh, reference, consents, persisted, logger)`；从组合根或请求作用域取得的服务使用服务器的同一组 store。
 
 ### 管不到什么
 
 - **JWT access token**：没有服务端状态，到期前仍然有效。需要立即失效的 API 应使用 reference token 或较短的 JWT 寿命。
 - **登录与服务端会话**：用户仍处于登录状态，浏览器可以立即发起新的授权请求。
-- **CIBA 请求**：该用户未过期的 CIBA 请求仍可能兑换出新令牌。已经兑换得到的 refresh token 与 reference token 会被撤销。
+- **主体不是该用户的 CIBA 请求**：CIBA 请求按其主体的第一个 `sub` 匹配（`BackchannelAuthenticationRequest.GrantSubjectId()`），不看 `SubjectId` 字段。默认的 `BackchannelAuthenticationUserValidator` 不解析 hint，把 hint 原文直接写成主体的 `sub`；因此以 `id_token_hint`、`login_hint_token` 发起的请求，以及 `login_hint` 不是用户标识（如邮箱）的请求，按真实用户标识撤销匹配不到，撤销仍返回 nil。这类宿主须替换校验器，在发起时就给出真实用户的主体（推荐，请求从一开始就能按用户撤销）；或在批准时经 `UpdateBackchannelAuthenticationRequest` 写入正确的 `Subject`，批准之前的请求仍匹配不到。发起时没有主体的请求同样要到宿主写入用户之后才能匹配。
 - **已提交、尚未使用的同意答案**：只要登录仍有效，授权回调读取它之后仍会签发授权码，用户勾选过记住时还会重新写入同意。
-- **正在处理的请求**：撤销时已取出码而未写令牌的兑换、密码模式与扩展授权、已判定登录与同意而未写码的授权请求、正在提交的同意、正在批准的设备码，以及 CIBA 兑换，都可能在删除之后写入新的记录。声明了 `RefreshTokenRemovedOnRedemption` 且存储不满足上述可串行化要求时，续期也可能留下一个 refresh token。
+- **正在处理的请求**：撤销时已取出码而未写令牌的兑换、密码模式与扩展授权、已判定登录与同意而未写码的授权请求、正在提交的同意、正在批准的设备码，以及已消费请求而未写令牌的 CIBA 兑换，都可能在删除之后写入新的记录。声明了 `RefreshTokenRemovedOnRedemption` 且存储不满足上述可串行化要求时，续期也可能留下一个 refresh token。
 
 ### 宿主步骤
 
@@ -1204,12 +1204,17 @@ grant_type=urn:openid:params:grant-type:ciba
 ```
 
 - `auth_req_id` 一次性：请求被批准前兑换答 `authorization_pending` / `slow_down`，被拒答 `access_denied`，过期答 `expired_token`；批准后第一次兑换成功，此后在请求过期前再兑换答 400 `invalid_grant`（过期检查先于状态检查，过期后答 `expired_token`）。
+- 兑换时检查用户：请求已批准、未过期且属于该 client 时，在校验资源与 scope 之前以请求保存的主体调用 `ProfileService.IsActive`，caller 为 `BackchannelAuthenticationValidation`（`wicket.ProfileIsActiveCallersBackchannelAuthenticationValidation`）。用户停用，或请求没有主体、主体没有字符串类型的 `sub`（此时不调用 `IsActive`），答 400 `invalid_grant`，不签发也不保存任何令牌。
+  - 请求不被消耗：状态与版本都不变，过期前重新启用用户后，同一 `auth_req_id` 仍可兑换。要永久作废，由宿主[撤销该用户的授权](#按用户撤销授权)。
+  - `IsActiveContext.IsActive` 的初值为 true，`IsActive` 也不能返回错误：宿主查询用户库失败时必须自己把它置为 false，否则等于放行。这对所有授权流程都成立。
+  - 使用默认的 `BackchannelAuthenticationUserValidator` 时，`IsActive` 收到的 `sub` 是 hint 原文。hint 不是用户标识的宿主须替换校验器，或在批准时写入正确的 `Subject`，见「[管不到什么](#管不到什么)」。
+- 用户的授权被撤销后，请求已删除，轮询与兑换都答 `invalid_grant`。
 - 先消费后签发：兑换时先把请求以 Consumed 状态写回 `BackchannelAuthenticationRequestStore`，再依次签发 access token、`id_token`（见下），最后创建并保存 refresh token。
-  - 写回 Consumed 因 store 故障失败（非版本冲突）→ 500 固定体，不签发也不保存任何令牌，请求仍为 Approved，store 恢复后同一 `auth_req_id` 可再兑换一次。
+  - 写回 Consumed 因 store 故障失败（非版本冲突，也非记录已删除）→ 500 固定体，不签发也不保存任何令牌，请求仍为 Approved，store 恢复后同一 `auth_req_id` 可再兑换一次。
   - 写回成功之后的签发失败（如签名凭据不可用）→ 500 固定体，不保存 refresh token，`auth_req_id` 已用掉，过期前重试答 `invalid_grant`（过期后答 `expired_token`），client 须重新发起 CIBA 请求。Reference access token 在此之前已入库的记录不回滚，其句柄从未交出。
-  - 写回 Consumed 以校验时读到的记录版本做带守卫的写入（`UpdateBackchannelAuthenticationRequest` 的 `expectedVersion`）：同一已批准 `auth_req_id` 的多次并发兑换即使都已通过校验，也恰有一次成功签发；其余答 400 `invalid_grant`，不签发也不保存任何令牌。
-- 轮询写回带守卫：请求仍为 pending 时，每次轮询把轮询时刻与节流间隔以读到的版本写回。写回与宿主的批准或拒绝（或另一次轮询）并发而冲突时，该轮询不再写入，重读一次记录并按最新状态作答（已批准则本次兑换签发令牌，已拒绝答 `access_denied`，仍为 pending 则按节流判定答 `slow_down` 或 `authorization_pending`），不会把批准或拒绝覆盖回 pending。
-- 宿主批准或拒绝：`FindBackchannelAuthenticationRequest` 读出记录 → 复制 → 把副本的 `Status` 改为 Approved 或 Denied → 以读到的 `Version` 调 `UpdateBackchannelAuthenticationRequest(ctx, id, &copy, read.Version)`。轮询会推进版本，因此得 `storage.ErrVersionConflict` 时须重读：仍为 pending 则以重读到的版本重新写入，否则请求已被处理（已批准、已拒绝或已兑换），不再写入。request id 不存在时得 `storage.ErrNotFound`，不会新建记录。
+  - 写回 Consumed 以校验时读到的记录版本做带守卫的写入（`UpdateBackchannelAuthenticationRequest` 的 `expectedVersion`）：同一已批准 `auth_req_id` 的多次并发兑换即使都已通过校验，也恰有一次成功签发；其余答 400 `invalid_grant`，不签发也不保存任何令牌。写回时记录已被删除（例如用户的授权在校验之后被撤销）同样答 400 `invalid_grant`，不重建记录。
+- 轮询写回带守卫：请求仍为 pending 时，每次轮询把轮询时刻与节流间隔以读到的版本写回。写回与宿主的批准或拒绝（或另一次轮询）并发而冲突时，该轮询不再写入，重读一次记录并按最新状态作答（已批准则本次兑换签发令牌，已拒绝答 `access_denied`，仍为 pending 则按节流判定答 `slow_down` 或 `authorization_pending`），不会把批准或拒绝覆盖回 pending。写回时记录已被删除的，同样重读一次，答 `invalid_grant`，不重建记录。
+- 宿主批准或拒绝：`FindBackchannelAuthenticationRequest` 读出记录 → 复制 → 把副本的 `Status` 改为 Approved 或 Denied → 以读到的 `Version` 调 `UpdateBackchannelAuthenticationRequest(ctx, id, &copy, read.Version)`。轮询会推进版本，因此得 `storage.ErrVersionConflict` 时须重读：仍为 pending 则以重读到的版本重新写入，否则请求已被处理（已批准、已拒绝或已兑换），不再写入。request id 不存在时得 `storage.ErrNotFound`，不会新建记录；这可能是因为用户的授权已撤销，宿主须视为请求已不存在，不得重新创建。
 - `id_token` 仅在 CIBA 请求的 scope 含 `openid` 时签发（否则响应中没有 `id_token` 成员）：`iss` 为签发者，`aud` 为 client id，主体的声明取自随 CIBA 请求保存的主体（即宿主 `BackchannelAuthenticationUserValidator` 给出的主体），与同一次兑换的 access token 一样按「[令牌里的用户声明](#令牌里的用户声明)」收窄：`sub`、`auth_time`、`acr`、`amr` 有就带，其他声明须由已授权的身份资源（access token 为 API 资源或 API scope）登记才带，由服务端写入的名称不取自主体；之后用 refresh token 换发时同样收窄；`at_hash` 按 `id_token` 的签名算法对返回的 access token 计算；不含 `nonce`（CIBA 请求没有 nonce）。
 - refresh token 仅在请求含 `offline_access` 且 client 允许离线访问时签发。
 

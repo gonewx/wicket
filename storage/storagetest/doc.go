@@ -45,18 +45,21 @@
 // when nothing matches, leave records outside the scope untouched, and treat
 // an empty argument as matching nothing rather than selecting records whose
 // field is empty. The subject of a record is what its model reports
-// (Token.GrantSubjectId for a reference token). Subjects and client ids are
+// (Token.GrantSubjectId for a reference token, and for a CIBA request
+// GrantSubjectId rather than its SubjectId field). Subjects and client ids are
 // compared byte for byte, so values that differ in case or trailing spaces
 // only are different; expired and consumed records are removed like any other,
 // and a removed record is not created again by a later update. A MAY case
 // checks that a code taken while its subject's codes are removed goes to only
-// one of the two; it finds only the races it provokes. The suite does not check
-// that a removal of refresh tokens by subject is serializable with concurrent
-// writes for that subject, which the port asks for but which cannot be
-// checked deterministically on every medium. The removal of a session's online
-// refresh tokens follows the same rules and keeps every token whose
-// AuthorizedScopes holds the exact element offline_access; a scope that only
-// contains that text is not offline. The authorization code take is atomic: of concurrent takes of one handle,
+// one of the two, and another that an update of a CIBA request does not bring
+// back one removed at the same time; they find only the races they provoke.
+// The suite does not check that a removal of refresh tokens by subject is
+// serializable with concurrent writes for that subject, which the port asks
+// for but which cannot be checked deterministically on every medium. The
+// removal of a session's online refresh tokens follows the same rules and
+// keeps every token whose AuthorizedScopes holds the exact element
+// offline_access; a scope that only contains that text is not offline. The
+// authorization code take is atomic: of concurrent takes of one handle,
 // exactly one obtains the record and the others miss with ErrNotFound; the
 // take does not judge expiry. The pushed authorization request take follows
 // the same rule, a read of a pushed request does not consume it, and its
