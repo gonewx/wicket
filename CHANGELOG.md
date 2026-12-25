@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.22.0] - 2026-12-25
+
 Two changes need attention before you upgrade: which tokens introspection reports as active to an API resource when one with `RequireResourceGap` is involved, and the check session page, which now tells relying parties when the user signs out or another user signs in. The second one matters to every host with server-side sessions enabled: relying parties start to act on sign-outs and changes of user. If you run more than one instance, the order in which you upgrade them matters as well. Read "Upgrading" below first.
 
 ### Added
@@ -669,7 +671,8 @@ Revoking the grants of a user:
 - The authorize endpoint (`/connect/authorize`), the authorize callback (`/connect/authorize/callback`) and the pushed authorization request endpoint (`/connect/pushedauthorization`) no longer answer a client store failure while loading the client as `unauthorized_client`. A client that is absent, disabled or has an invalid configuration is still refused with `unauthorized_client`; any other client store error is logged at error level (client id and error) and the request is answered with a fixed 500 response (body `Internal Server Error\n`, no protocol error, no detail of the failure). On the authorize endpoint and the callback the pushed authorization request is not consumed and the consent answer is kept, so the same `request_uri` or callback completes once the store is back; on the pushed authorization request endpoint nothing is stored. The 0.5.0 entry stating that "every credential redemption and introspection path now tells a rejected client from a client store failure" covered only credential redemption and introspection, not these endpoints.
 - Introspection (`/connect/introspect`) and userinfo (`/connect/userinfo`) no longer answer a reference token store read failure as an invalid token (`{"active":false}` / 401 `invalid_token`), and introspection, userinfo and the end session `id_token_hint` check no longer answer a validation key the server cannot assemble into the verification key set (an unknown signing algorithm, or a key `jwk.Import` does not accept) as an invalid token. Both are now logged at error level and answered with a fixed 500 response (body `Internal Server Error\n`, no protocol error, no detail of the failure). A missing reference handle is still an invalid token, and token failures (signature, `typ`, issuer, audience, lifetime) keep their invalid or expired token answer. Behaviour change for hosts with their own `ReferenceTokenStore`: `GetReferenceToken` must report a missing handle as `storage.ErrNotFound` (wrapping is fine) or `nil, nil`; any other error now yields 500. The token validator now checks the lifetime (`exp`, `nbf`, `iat`) of the JWT access tokens and identity token hints it validates (introspection, userinfo, end session) against the injected `services.SystemClock` instead of the wall clock, as reference token lifetime already was, with the jwx default skew; with the default clock nothing changes.
 
-[Unreleased]: https://github.com/gonewx/wicket/compare/v0.21.0...HEAD
+[Unreleased]: https://github.com/gonewx/wicket/compare/v0.22.0...HEAD
+[0.22.0]: https://github.com/gonewx/wicket/releases/tag/v0.22.0
 [0.21.0]: https://github.com/gonewx/wicket/releases/tag/v0.21.0
 [0.20.0]: https://github.com/gonewx/wicket/releases/tag/v0.20.0
 [0.19.0]: https://github.com/gonewx/wicket/releases/tag/v0.19.0
