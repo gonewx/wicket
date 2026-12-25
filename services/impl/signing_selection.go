@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sort"
 	"time"
 
@@ -27,6 +28,9 @@ type KeyMaterialService struct {
 	validationStores []storage.ValidationKeysStore
 	manager          *keymgmt.Manager
 	logger           *slog.Logger
+	// permitted decides which algorithms may sign, see
+	// RestrictSigningAlgorithms; nil permits all.
+	permitted func(algorithm string) bool
 }
 
 func NewKeyMaterialService(
@@ -41,6 +45,17 @@ func NewKeyMaterialService(
 		manager:          manager,
 		logger:           logger,
 	}
+}
+
+// RestrictSigningAlgorithms makes the service hand out signing credentials of
+// permitted algorithms only, whether they come from the host or from the
+// automatic key manager. permitted is asked about every credential each time
+// credentials are read, so its answer may change, and it must be safe for
+// concurrent use. The service does not log what it leaves out. Validation keys
+// are not affected. nil lifts the restriction. It must be called before the
+// service is used.
+func (s *KeyMaterialService) RestrictSigningAlgorithms(permitted func(algorithm string) bool) {
+	s.permitted = permitted
 }
 
 // signingChoice is a signing credential paired with the metadata needed to apply
@@ -58,9 +73,22 @@ func (s *KeyMaterialService) autoEnabled() bool {
 	return s.manager != nil && s.manager.Enabled()
 }
 
-// signingChoices returns the eligible signing credentials from the active
-// source: the auto manager when enabled, otherwise host signing stores.
+// signingChoices returns the signing credentials of permitted algorithms from
+// the active source. Everything that signs, or announces what is signed with,
+// gets its credentials here.
 func (s *KeyMaterialService) signingChoices(ctx context.Context) ([]signingChoice, error) {
+	choices, err := s.sourceChoices(ctx)
+	if err != nil || s.permitted == nil {
+		return choices, err
+	}
+	return slices.DeleteFunc(choices, func(c signingChoice) bool {
+		return c.credential != nil && !s.permitted(c.credential.Algorithm)
+	}), nil
+}
+
+// sourceChoices returns the signing credentials of the active source: the auto
+// manager when enabled, otherwise host signing stores.
+func (s *KeyMaterialService) sourceChoices(ctx context.Context) ([]signingChoice, error) {
 	if s.autoEnabled() {
 		candidates, err := s.manager.SigningCandidates(ctx)
 		if err != nil {

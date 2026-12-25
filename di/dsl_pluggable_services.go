@@ -88,7 +88,7 @@ func registerPluggableServicesAndValidators() {
 	godi.AddSingleton[storage.UserConsentStore, lazyUserConsentStore](&r)
 	// From: IdentityServer4/src/IdentityServer/Configuration/DependencyInjection/BuilderExtensions/Core.cs#L183 (TryAddTransient)
 	godi.AddTransient[services.PersistedGrantService, services_impl.PersistedGrantService](&r)
-	godi.AddTransient[services.KeyMaterialService, services_impl.KeyMaterialService](&r)
+	godi.AddTransientFactory[services.KeyMaterialService](&r, keyMaterialServiceFromProvider)
 	// From: IdentityServer4/src/IdentityServer/Configuration/DependencyInjection/BuilderExtensions/Core.cs#L186 (TryAddTransient)
 	godi.AddTransient[services.TokenCreationService, services_impl.TokenCreationService](&r)
 	// From: IdentityServer4/src/IdentityServer/Configuration/DependencyInjection/BuilderExtensions/Core.cs#L192 (TryAddTransient)

@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -193,6 +194,68 @@ func TestKeyMaterialServiceAutoManagerSelection(t *testing.T) {
 	// The manager's allowed set intersected with a disjoint request is empty.
 	if _, err := svc.GetSigningCredentials(context.Background(), []string{"RS256"}); err == nil {
 		t.Fatal("expected empty-intersection error against the manager allowed set")
+	}
+}
+
+func TestRestrictSigningAlgorithms(t *testing.T) {
+	t.Parallel()
+
+	host := func() *KeyMaterialService {
+		return NewKeyMaterialService([]storage.SigningCredentialStore{
+			fakeSigningStore{credential: hostCredential(t, "RS256", "kid-a")},
+			fakeSigningStore{},
+			fakeSigningStore{credential: hostCredential(t, "ES256", "kid-b")},
+		}, nil, nil, nil)
+	}
+	only := func(algorithms ...string) func(string) bool {
+		return func(algorithm string) bool { return slices.Contains(algorithms, algorithm) }
+	}
+	for name, tc := range map[string]struct {
+		service   *KeyMaterialService
+		permitted func(string) bool
+		requested []string
+		// want is the kid of the selected credential; empty means an error.
+		want string
+		all  int
+	}{
+		"host, unrestricted":                         {service: host(), want: "kid-a", all: 2},
+		"host, preferred credential refused":         {service: host(), permitted: only("ES256"), want: "kid-b", all: 1},
+		"host, every credential refused":             {service: host(), permitted: only("PS256"), all: 0},
+		"host, request for a refused algorithm only": {service: host(), permitted: only("ES256"), requested: []string{"RS256"}, all: 1},
+		"key manager, refused": {
+			service:   NewKeyMaterialService(nil, nil, enabledManager(keymgmt.NewMemoryRecordStore()), nil),
+			permitted: only("PS256"),
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			tc.service.RestrictSigningAlgorithms(tc.permitted)
+			credential, err := tc.service.GetSigningCredentials(context.Background(), tc.requested)
+			switch {
+			case tc.want == "" && err == nil:
+				t.Errorf("selected %q, want an error", credential.Kid)
+			case tc.want != "" && (err != nil || credential.Kid != tc.want):
+				t.Errorf("selected %v, %v; want %q", credential, err, tc.want)
+			}
+			all, err := tc.service.GetAllSigningCredentials(context.Background())
+			if err != nil || len(all) != tc.all {
+				t.Errorf("%d credentials, %v; want %d", len(all), err, tc.all)
+			}
+		})
+	}
+
+	// The answer may change between two reads, and nil lifts the restriction.
+	service, permitted := host(), "ES256"
+	service.RestrictSigningAlgorithms(func(algorithm string) bool { return algorithm == permitted })
+	for _, algorithm := range []string{"ES256", "RS256"} {
+		permitted = algorithm
+		if credential, err := service.GetSigningCredentials(context.Background(), nil); err != nil || credential.Algorithm != algorithm {
+			t.Errorf("selected %v, %v; want %s", credential, err, algorithm)
+		}
+	}
+	service.RestrictSigningAlgorithms(nil)
+	if all, err := service.GetAllSigningCredentials(context.Background()); err != nil || len(all) != 2 {
+		t.Errorf("%d credentials without a restriction, %v; want 2", len(all), err)
 	}
 }
 

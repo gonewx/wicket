@@ -1032,7 +1032,7 @@ cfg.Freeze()
 | `request_uri` 寿命 | PAR 的 `RequestUriLifetime`（取默认值后）< 600 秒 |
 | 算法集非空 | DPoP、`private_key_jwt` 启用时，配置算法与 {PS256, ES256} 的交集非空 |
 | 静态 client 不冲突 | `SetClients` / `SetClientsProvider` 列表中与档位冲突的 client 逐个列出 client_id 与冲突项 |
-| 服务端签名凭据算法 | 只允许 PS256、ES256（单一来源 `validators/impl.HighSecurityProfileSigningAlgorithms()`）。来源与签发时一致、二选一：启用自动密钥管理时，检查 `Freeze` 确定的那份配置（签发用的也是它，见[自动签名密钥管理](#自动签名密钥管理默认关闭)）的 `AllowedAlgorithms`，集外的每个算法一条缺项（默认 `[RS256]` 即失败；`keymgmt` 不能生成 PS* 密钥，实际须设 `AllowedAlgorithms=[ES256]`、`DefaultAlgorithm=ES256`；收紧后管理器立即新建允许算法的密钥，`AutoCreate` 关闭时除外；密钥库中已有的 RS256 密钥不再用于签名，公钥继续发布到自然到期），同时配置了宿主签名 store 时 `Freeze` 失败；否则在 `Freeze` 时逐个调用 `SigningCredentialStores()` 的 `GetSigningCredentials`，凭据算法不在集内一条缺项（点名 store 序号与算法），store 返回错误一条缺项（只点名 store 序号，不含错误原文与密钥材料）。nil store、nil 凭据跳过；没有任何签名凭据不算缺项。只在 `Freeze` 时检查一次，宿主 store 之后改换的凭据不再检查 |
+| 服务端签名凭据算法 | 只允许 PS256、ES256（单一来源 `validators/impl.HighSecurityProfileSigningAlgorithms()`）。来源与签发时一致、二选一：启用自动密钥管理时，检查 `Freeze` 确定的那份配置（签发用的也是它，见[自动签名密钥管理](#自动签名密钥管理默认关闭)）的 `AllowedAlgorithms`，集外的每个算法一条缺项（默认 `[RS256]` 即失败；`keymgmt` 不能生成 PS* 密钥，实际须设 `AllowedAlgorithms=[ES256]`、`DefaultAlgorithm=ES256`；收紧后管理器立即新建允许算法的密钥，`AutoCreate` 关闭时除外；密钥库中已有的 RS256 密钥不再用于签名，公钥继续发布到自然到期），同时配置了宿主签名 store 时 `Freeze` 失败；否则在 `Freeze` 时逐个调用 `SigningCredentialStores()` 的 `GetSigningCredentials`，凭据算法不在集内一条缺项（点名 store 序号与算法），store 返回错误一条缺项（只点名 store 序号，不含错误原文与密钥材料）。nil store、nil 凭据跳过；没有任何签名凭据不算缺项。运行中每次取凭据也按同一规则检查，见下文「运行中的签名算法」 |
 | 重放登记来源 | 注入重放登记（`SetReplayRegistry` / `SetReplayRegistryProvider`）或声明 `AllowInMemoryReplayRegistryFallback()`，供 CIBA request object 的 `jti` 重放拒绝使用。此项不在上述汇总消息内：由重放登记注入缝检查报出，panic 消息点名特性 `ciba_request_object` 并提示注入 registry 或调用 `AllowInMemoryReplayRegistryFallback` |
 
 **生效值**
@@ -1056,6 +1056,20 @@ cfg.Freeze()
 档位对资源端 JWT Bearer handler（`auth/jwt`）只有一项作用：容器物化的 `jwt.Options`（经 `OptionsMonitor[*jwt.Options]` 取得，容器默认构造的 handler 与按集成示例从容器取选项的 handler 都用它）的 `IncludeBearerChallenge` 被置为 true，质询 401 带 RFC 6750 `WWW-Authenticate: Bearer` 头（认证失败时带 `error="invalid_token"`，见 [外部提供者指南 · Bearer 质询](./external-providers-guide.md#bearer-质询includebearerchallenge)）；宿主手工构造、不经容器取选项（使用自有选项）的 handler 不受影响，档位也不代开其他开关。资源服务器应自行收紧：建议开启 `TokenValidationParameters.RequireExpirationTime`（拒绝无 `exp` 的 token）；使用 DPoP 校验时设置 `DPoPValidationConfig.RequireDPoP`（只接受 DPoP 方案），不启用 DPoP 校验时设置 `jwt.Options.RejectDPoPBoundBearerTokens`（拒绝以 Bearer 出示的 DPoP 绑定 token），见 [资源端 JWT Bearer handler](#资源端-jwt-bearer-handler)。
 
 档位的「浏览器重定向 303」只覆盖协议端点，不覆盖 auth 包的外部登录重定向（回调成功、`access_denied`、外部登录失败、默认质询跳转），档位也不会代开该项；启用档位的宿主建议同时调用 `SetExternalLoginSeeOtherRedirects(true)`，详见 [外部提供者指南 · 外部登录重定向使用 303 See Other](./external-providers-guide.md#外部登录重定向使用-303-see-other)。
+
+**运行中的签名算法**
+
+`Freeze` 之后，档位每次取签名凭据时都检查算法。宿主 store 换入 PS256、ES256 以外的凭据后，该凭据不用于签名（ID Token、JWT access token、登出令牌、JWT 内省响应），也不进入 discovery：
+
+- 还有合规凭据时改用它，照常签发。
+- 没有合规凭据时，需要签名的请求答 500，正文固定、不含原因；登出照常完成，但该 client 收不到登出令牌，记 WARN；discovery 省略两个签名算法键。不需要签名的请求不受影响，例如不含 `openid` 且使用 reference token。用掉的授权码和 `auth_req_id` 不恢复，client 须重新发起；refresh token 不会被消耗，凭据恢复后可继续使用。
+- 首次略过某种算法时记一条 WARN：`signing credential withheld: its algorithm is not permitted`，属性为 `algorithm` 与 `permitted`。同一服务端实例对每种算法只记一次，之后再出错也不再记；请求因此失败时，每次另有一条 ERROR。
+
+宿主应确认所有轮换来源只产出 PS256 或 ES256，轮换时先发布新公钥、再换签名凭据，并监控上述日志。
+
+client 的 `AllowedIdentityTokenSigningAlgorithms` 如果只含集外算法（如只有 `RS256`），它的 ID Token 请求答 500，登出令牌也不投递，换凭据不能恢复。未启用自动密钥管理时 `Freeze` 不检查这个列表；启用时对不含 `DefaultAlgorithm` 的列表只记一条 WARN，不阻止启动。应在列表中加入 `PS256` 或 `ES256`，或清空列表。API 资源的 `AllowedAccessTokenSigningAlgorithms` 不影响签名，无须处理。
+
+验签与 JWKS 不按档位收窄：开启档位之前以其他算法签发的令牌，在其公钥撤下之前仍能通过验证。FAPI 2.0 Security Profile §5.4.1 的算法要求也覆盖处理 JWT 的一方，这一点目前没有做到；不需要旧令牌时，应从验证公钥中撤下集外算法的公钥。
 
 **client 冲突**（`validators/impl.HighSecurityProfileConflicts` 判定，`ClientConfigurationValidator` 在其他检查之后报 `client conflicts with the high security profile: ...`）：
 

@@ -165,6 +165,9 @@ type ServerConfig struct {
 	highSecurityProfileEnabled   bool
 	highSecurityProfileOptionsMu sync.Mutex
 	highSecurityProfileOptions   []*config_options.WicketOptions
+	// withheldSigningAlgorithms holds the algorithms for which a signing
+	// credential was refused and logged, see key_material_assembly.go.
+	withheldSigningAlgorithms sync.Map
 
 	// Data protection of the container's dp.DataProtectionProvider binding,
 	// see data_protection.go. Freeze resolves the declaration and the key

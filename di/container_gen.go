@@ -3095,7 +3095,9 @@ func (r *Root) NewKeyMaterialService() services.KeyMaterialService {
 	if r.guard.Closed() {
 		panic(godi.ProviderClosedError())
 	}
-	return impl.NewKeyMaterialService(r.NewSlice_SigningCredentialStore(), r.NewSlice_ValidationKeysStore(), r.get_Ptr_Manager(), r.get_Ptr_Logger())
+	v := (keyMaterialServiceFromProvider)(r)
+	r.disp.TrackAny(v)
+	return v
 }
 
 func (r *Root) NewTokenCreationService() services.TokenCreationService {
@@ -7020,7 +7022,9 @@ func (s *RootScope) NewKeyMaterialService() services.KeyMaterialService {
 	if s.guard.Closed() || s.root.guard.Closed() {
 		panic(godi.ProviderClosedError())
 	}
-	return impl.NewKeyMaterialService(s.NewSlice_SigningCredentialStore(), s.NewSlice_ValidationKeysStore(), s.root.get_Ptr_Manager(), s.root.get_Ptr_Logger())
+	v := (keyMaterialServiceFromProvider)(s)
+	s.disp.TrackAny(v)
+	return v
 }
 
 func (s *RootScope) NewTokenCreationService() services.TokenCreationService {

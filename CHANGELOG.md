@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `(*services/impl.KeyMaterialService).RestrictSigningAlgorithms` takes a function that tells which algorithms a service may sign with, for hosts that build it themselves.
+
+### Changed
+
+- **Breaking** for hosts on the high security profile: when the signing credential stores hold no PS256 or ES256 credential, requests that need a signature are answered with a 500 and back-channel logout tokens are not sent. Check that every key rotation yields one of the two algorithms. Requests also fail for a client whose `AllowedIdentityTokenSigningAlgorithms` lists neither of the two: add one of them or clear the list. Hosts without the profile are not affected.
+
+### Fixed
+
+- **Security**: with the high security profile enabled, the server signs with PS256 and ES256 only, also after `Freeze()`. The algorithm of a host signing credential was checked once at `Freeze()`, so a store that later returned, for example, an RS256 credential had ID tokens, JWT access tokens, logout tokens and signed introspection responses signed with it, while discovery no longer advertised any algorithm. Such a credential is now skipped, with one warning per algorithm.
+
 ## [0.19.0] - 2026-12-24
 
 ### Added

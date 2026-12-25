@@ -75,8 +75,12 @@ const highSecurityProfileConsentAnswerLifetime = 5 * time.Minute
 // KeyManagement.AllowedAlgorithms outside them (the key manager cannot create
 // PS256 keys, so set AllowedAlgorithms and DefaultAlgorithm to ES256);
 // otherwise every credential of the injected signing credential stores, read
-// once at Freeze, outside them, and every store that fails to answer. A
-// credential the host store hands out after Freeze is not checked again.
+// at Freeze, outside them, and every store that fails to answer. The rule
+// holds after Freeze as well: a credential of another algorithm that a host
+// store hands out later is never signed with, and the first one of each
+// algorithm is logged as a warning. Without an accepted credential the server
+// answers a request that needs a signature with a 500 and sends no logout
+// token. Validation keys are published and used whatever their algorithm.
 func (c *ServerConfig) EnableHighSecurityProfile() {
 	c.mustBeMutable("EnableHighSecurityProfile")
 	c.highSecurityProfileEnabled = true
