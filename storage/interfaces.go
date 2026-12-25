@@ -289,11 +289,15 @@ type BackchannelAuthenticationRequestStore interface {
 	// unchanged. A request id that does not exist fails with ErrNotFound and
 	// no record is created.
 	//
-	// A host recording an approval or denial must write with the Version it
-	// read. Polls of a pending request advance the version too, so a host
-	// that receives ErrVersionConflict reloads the record and decides again:
-	// a request still pending is written again with the reloaded version,
-	// any other state means the request has already been settled.
+	// Hosts approve and deny requests through
+	// services.BackchannelAuthenticationDecisionService, which writes the
+	// decision, resolves version conflicts and notifies ping clients. A host
+	// recording an approval or denial directly must write with the Version it
+	// read, and notify a ping client itself. Polls of a pending request
+	// advance the version too, so a host that receives ErrVersionConflict
+	// reloads the record and decides again: a request still pending is written
+	// again with the reloaded version, any other state means the request has
+	// already been settled.
 	UpdateBackchannelAuthenticationRequest(ctx context.Context, requestID string, data *models.BackchannelAuthenticationRequest, expectedVersion int) error
 	// RemoveBackchannelAuthenticationRequest deletes the request stored under
 	// requestID. Removing a request id that does not exist returns nil.

@@ -5,6 +5,7 @@ package options
 
 import (
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/gonewx/wicket/dynamicscheme"
@@ -16,7 +17,10 @@ type BackchannelAuthenticationOptions struct {
 	//
 	// Deprecated: Use Endpoints.EnableBackchannelAuthenticationEndpoint to
 	// switch the backchannel authentication endpoint on or off.
-	Enabled                    bool
+	Enabled bool
+	// AllowedDeliveryModes lists the token delivery modes clients may use. The
+	// supported values are "poll" and "ping"; any other value, "push" included,
+	// has no effect. See EffectiveDeliveryModes.
 	AllowedDeliveryModes       []string
 	DefaultRequestLifetime     int
 	DefaultPollingInterval     int
@@ -33,6 +37,24 @@ func NewBackchannelAuthenticationOptions() *BackchannelAuthenticationOptions {
 		SlowDownIntervalIncrement:  5,
 		UserCodeParameterSupported: true,
 	}
+}
+
+// EffectiveDeliveryModes returns the supported modes of AllowedDeliveryModes,
+// "poll" and "ping", in the configured order and without repetitions. The
+// backchannel authentication endpoint accepts exactly these and discovery
+// advertises them; while there is none, every CIBA request is refused and
+// discovery does not advertise CIBA.
+func (o *BackchannelAuthenticationOptions) EffectiveDeliveryModes() []string {
+	if o == nil {
+		return nil
+	}
+	var modes []string
+	for _, mode := range o.AllowedDeliveryModes {
+		if (mode == "poll" || mode == "ping") && !slices.Contains(modes, mode) {
+			modes = append(modes, mode)
+		}
+	}
+	return modes
 }
 
 type MutualTlsOptions struct {

@@ -233,7 +233,6 @@ func newCIBARequestValidator(t *testing.T, options *config_options.WicketOptions
 		store,
 		NewResourceValidator(resourceStore, NewScopeParser(), slog.Default()),
 		loginHintUsers{},
-		services_impl.NewBackchannelAuthenticationNotificationService(nil),
 		&cibaTestClock{now: time.Date(2026, 7, 8, 8, 0, 0, 0, time.UTC)},
 		slog.Default(),
 	)

@@ -43,6 +43,10 @@ type ServerConfig struct {
 	// loginHintAsSubjectAllowed has the default CIBA user validator take the
 	// login_hint for the subject, see backchannel_authentication_users.go.
 	loginHintAsSubjectAllowed bool
+	// backchannelAuthenticationDecisionsNotified declares that clients are
+	// notified of CIBA decisions, see
+	// DeclareBackchannelAuthenticationDecisionsNotified.
+	backchannelAuthenticationDecisionsNotified bool
 
 	// logger is read on every log call through the late-bound core logger
 	// (see newServerConfigLogger), so it is stored atomically to let hosts call
@@ -404,6 +408,7 @@ func (c *ServerConfig) Freeze() {
 	c.warnKeyManagement(keyManagement, logger)
 	c.warnUnscopedTokenClaims(logger)
 	c.warnBackchannelAuthenticationUsers(logger)
+	c.warnBackchannelAuthenticationDelivery(logger)
 	c.publishKeyManagement(keyManagement)
 }
 
@@ -840,8 +845,9 @@ func (c *ServerConfig) BackChannelLogoutHttpClient() *http.Client {
 }
 
 // guardedOutboundTransport is the one transport the default back-channel
-// logout client shares while outbound filtering is in force: it refuses
-// non-public addresses and uses no proxy, see package netguard.
+// logout client and the default CIBA notification client share while outbound
+// filtering is in force: it refuses non-public addresses and uses no proxy, see
+// package netguard.
 var guardedOutboundTransport = sync.OnceValue(func() http.RoundTripper {
 	return netguard.NewTransport()
 })
@@ -856,29 +862,44 @@ func newDefaultBackChannelLogoutHttpClient() *http.Client {
 }
 
 // SetBackchannelAuthenticationNotificationHttpClient injects the client used to
-// post CIBA ping notifications. The client is used as is: it is neither copied
-// nor modified, and no timeout is added to it, so a client without a timeout
-// lets an unresponsive notification endpoint hold the CIBA request. With nil
-// (the default) a client with the timeout
-// services_impl.BackchannelAuthenticationNotificationTimeout is used; it does
-// not follow redirects, so a 3xx answer fails the notification. An injected
-// client follows redirects according to its own policy, and following one can
-// hand the auth_req_id and the notification token to the redirect target. Client
-// registration outbound filtering does not apply to either client.
+// post CIBA ping notifications. The notification service works on a shallow copy
+// that never follows a redirect, so a 3xx answer fails the notification; the
+// client itself is not modified and its transport is used as it is. Every
+// notification ends after
+// services_impl.BackchannelAuthenticationNotificationTimeout, or after the
+// timeout of the client when that is shorter.
+//
+// With nil (the default) a client of wicket is used. While
+// ClientRegistrationOutboundFilteringEnabled reports true it refuses non-public
+// addresses and uses no proxy, so a notification to an internal address, or one
+// that has to go through a proxy, fails; an injected client is not filtered,
+// and restricting what it may reach is up to the host.
+//
+// A transport has to give up when the context of its request ends: one that
+// does not keeps the goroutine of the notification for as long as it runs.
 func (c *ServerConfig) SetBackchannelAuthenticationNotificationHttpClient(client *http.Client) {
 	c.mustBeMutable("SetBackchannelAuthenticationNotificationHttpClient")
 	c.backchannelAuthenticationNotificationHttpClient = client
 }
 
 // BackchannelAuthenticationNotificationHttpClient returns the host-provided
-// client unchanged, or nil when the host provided none; the notification
-// service then uses its own default client, which has a bounded timeout and does
-// not follow redirects.
+// client unchanged. Without one it returns a client that refuses non-public
+// addresses while ClientRegistrationOutboundFilteringEnabled reports true, and
+// nil otherwise; for nil the notification service uses its own default client.
 func (c *ServerConfig) BackchannelAuthenticationNotificationHttpClient() *http.Client {
 	if c == nil {
 		return nil
 	}
-	return c.backchannelAuthenticationNotificationHttpClient
+	if c.backchannelAuthenticationNotificationHttpClient != nil || !c.ClientRegistrationOutboundFilteringEnabled() {
+		return c.backchannelAuthenticationNotificationHttpClient
+	}
+	return &http.Client{
+		Timeout:   services_impl.BackchannelAuthenticationNotificationTimeout,
+		Transport: guardedOutboundTransport(),
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
 }
 
 func (c *ServerConfig) SetExternalFailurePath(path string) {

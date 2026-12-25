@@ -138,6 +138,17 @@ func filterDiscoveryAdvertisement(
 		}
 	}
 
+	// CIBA delivery modes: only the modes the endpoint accepts are advertised,
+	// and without any of them every request is refused, so CIBA is withdrawn as
+	// while its endpoint is switched off.
+	if modes := options.BackchannelAuthentication.EffectiveDeliveryModes(); len(modes) == 0 {
+		for _, key := range backchannelAuthenticationKeys {
+			filter.remove(key)
+		}
+	} else if _, ok := document[wicket.DiscoveryBackchannelTokenDeliveryModesSupported]; ok {
+		document[wicket.DiscoveryBackchannelTokenDeliveryModesSupported] = modes
+	}
+
 	// front-channel logout notifies only the clients recorded for a
 	// server-side session, so it is advertised only while server-side
 	// sessions are enabled.
@@ -290,8 +301,8 @@ func (f *discoveryFilter) keepAsymmetricRequestObjectAlgorithms() {
 // Endpoints.Enable* switch is off is withdrawn whatever its value (see
 // endpointSwitchKeys; request_uri_parameter_supported is then written false
 // while EnableJwtRequestUri or EnableAuthorizeEndpoint is off); endpoint
-// URLs, device_code and the CIBA grant in grant_types_supported,
-// front-channel and back-channel logout, iss,
+// URLs, device_code and the CIBA grant in grant_types_supported, the CIBA
+// token delivery modes, front-channel and back-channel logout, iss,
 // mutual TLS and request object algorithms are checked against the options
 // and the assembly (registered routes, secret parsers, services); a key
 // without a rule, or a value its rule does not inspect (a non-string endpoint
@@ -397,12 +408,17 @@ var endpointSwitchKeys = []struct {
 	},
 	{
 		func(e *config_options.EndpointsOptions) bool { return e.EnableBackchannelAuthenticationEndpoint },
-		[]string{
-			wicket.DiscoveryBackchannelAuthenticationEndpoint,
-			wicket.DiscoveryBackchannelTokenDeliveryModesSupported,
-			wicket.DiscoveryBackchannelUserCodeParameterSupported,
-		},
+		backchannelAuthenticationKeys,
 	},
+}
+
+// backchannelAuthenticationKeys holds the keys of the backchannel
+// authentication endpoint. They are also withdrawn while the endpoint accepts
+// no token delivery mode.
+var backchannelAuthenticationKeys = []string{
+	wicket.DiscoveryBackchannelAuthenticationEndpoint,
+	wicket.DiscoveryBackchannelTokenDeliveryModesSupported,
+	wicket.DiscoveryBackchannelUserCodeParameterSupported,
 }
 
 // handlerWrittenDiscoveryKeys holds the keys the discovery handler itself

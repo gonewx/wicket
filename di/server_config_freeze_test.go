@@ -42,6 +42,7 @@ var serverConfigMutators = []serverConfigMutator{
 	{"AllowInMemoryReplayRegistryFallback", (*ServerConfig).AllowInMemoryReplayRegistryFallback},
 	{"AllowLoginHintAsSubject", (*ServerConfig).AllowLoginHintAsSubject},
 	{"AllowUnscopedTokenClaims", (*ServerConfig).AllowUnscopedTokenClaims},
+	{"DeclareBackchannelAuthenticationDecisionsNotified", (*ServerConfig).DeclareBackchannelAuthenticationDecisionsNotified},
 	{"EnableClientCertificateAuthentication", func(c *ServerConfig) { c.EnableClientCertificateAuthentication(clientcert.Options{}) }},
 	{"EnableClientRegistration", func(c *ServerConfig) {
 		c.EnableClientRegistration(func(ClientRegistrationServices) (hosting.EndpointHandler, error) { return nil, nil })

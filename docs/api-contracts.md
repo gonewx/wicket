@@ -747,7 +747,7 @@ if err := grants.RemoveAllGrantsAsync(ctx, subjectId, "", ""); err != nil {
 - **JWT access token**：没有服务端状态，到期前仍然有效。需要立即失效的 API 应使用 reference token 或较短的 JWT 寿命。
 - **登录与服务端会话**：用户仍处于登录状态，浏览器可以立即发起新的授权请求。
 - **主体不是该用户的 CIBA 请求**：CIBA 请求按其主体的第一个 `sub` 匹配（`BackchannelAuthenticationRequest.GrantSubjectId()`），不看 `SubjectId` 字段。以下请求按真实用户标识撤销时匹配不到，撤销仍返回 nil：
-  - 发起时没有主体的请求（自定义校验器没有给出用户）：要到宿主在批准时经 `UpdateBackchannelAuthenticationRequest` 写入 `Subject` 之后才能匹配。推荐由校验器在发起时就给出用户。
+  - 发起时没有主体的请求（自定义校验器没有给出用户）：要到宿主在批准时写入 `Subject`（经决定服务的 `Approve`，或直接改存储）之后才能匹配。推荐由校验器在发起时就给出用户。
   - 声明了 `AllowLoginHintAsSubject()`，而 `login_hint` 不是用户标识（如邮箱）的请求。
   - 由 v0.19.0 及更早版本的默认校验器写入的请求，其 `sub` 是 hint 原文；由这类请求签发的 refresh token 与 reference token 同样匹配不到。处理办法见 `CHANGELOG.md` 的 Upgrading。
 - **已签发的 ID Token**：撤销不使其失效，client 仍可用它作 `id_token_hint` 发起新的 CIBA 请求，但须用户再次批准。要连发起也阻止，须停用用户，见「[CIBA 认证请求的提示](#ciba-认证请求的提示)」。
@@ -835,9 +835,9 @@ cfg.Freeze()
 - **生效条件**：`ServerConfig.ClientRegistrationOutboundFilteringEnabled()` = `ClientRegistrationEnabled() && (RefusePrivateNetworkUris || HighSecurityProfileEnabled())`。未启用 DCR 时外呼行为完全不变，档位单独开启也不变。`clientregistration.Enable` 在开关为 true 时调用 `ServerConfig.RefuseClientRegistrationPrivateNetworkUris()` 登记声明（宿主不直接调用；`Freeze` 之后调用 panic）。
 - **拒绝范围**（`netguard.IsRefusedAddr`，注册校验与拨号器共用）：回环、RFC 1918 与 `fc00::/7`、链路本地单播与组播（含 `169.254.169.254`）、未指定地址与 `0.0.0.0/8`、`100.64.0.0/10`、`192.0.0.0/24`、`198.18.0.0/15`、`240.0.0.0/4`（含 `255.255.255.255`）、组播、`fec0::/10`；内嵌或转换为 IPv4 的 IPv6 形态 `::/96`（IPv4-compatible）、`2002::/16`（6to4）、`2001::/32`（Teredo）、`64:ff9b:1::/48` 整段拒绝；IPv4-mapped IPv6 先 `Unmap` 再判定，NAT64 `64:ff9b::/96` 按末 32 位内嵌的 IPv4 判定（公网 NAT64 目标照常可达）。
 - **注册时**（`RefusePrivateNetworkUris` 或档位）：上述四个成员非空时必须是带主机的绝对 https URI，主机不得是拒绝范围内的字面地址，否则返回 400 `invalid_client_metadata`，描述点名该成员，不写存储；POST 与 PUT 相同。主机先去掉 IPv6 方括号、zone 与末尾点；最后一个 label 为纯 ASCII 十进制数字或 `0x` 加 ASCII 十六进制数字、而整体不是规范点分 IPv4 的（如 `2130706433`、`0x7f.1`、`127.1`）一律拒绝；含全角数字等其他字符的 label 不按数字识别。主机名（含 `localhost`）不做字面拒绝，交给拨号期过滤。`redirect_uris`、`initiate_login_uri` 不在此列；已存储的 client 不复检。与本开关无关，任何装配下（不论开关与档位）`backchannel_logout_uri`、`client_uri`、`logo_uri` 也先按 `redirect_uris` 的生效前缀表（`javascript:`、`data:` 等）拒绝（见下方成员表），该检查在本过滤之前执行。此时 http 的 `jwks_uri` 在注册时即被拒绝，即使 `clientassertion.Options.AllowInsecureJwksUri` 为 true。
-- **外呼时**（只看生效值）：`PrivateKeyJwtOptions()` 置 `clientassertion.Options.RefusePrivateNetworkAddresses`，KeySource 的专用 transport 改用过滤拨号器；`BackChannelLogoutHttpClient()` 的默认 client 改用一个共享的过滤 transport（超时与不跟随重定向不变）。拨号器在 `net.Dialer.Control` 中检查实际连接的 `ip:port`，挡住解析到私网的名字与 DNS rebinding。被拒的抓取在 KeySource 记 `category=refused_address` 的 warn，token 端点照旧答 `invalid_client`；被拒的 back-channel logout POST 返回包装 `netguard.ErrRefusedAddress` 的错误。
+- **外呼时**（只看生效值）：`PrivateKeyJwtOptions()` 置 `clientassertion.Options.RefusePrivateNetworkAddresses`，KeySource 的专用 transport 改用过滤拨号器；`BackChannelLogoutHttpClient()` 与 `BackchannelAuthenticationNotificationHttpClient()`（CIBA 通知）的默认 client 改用一个共享的过滤 transport（超时与不跟随重定向不变）。拨号器在 `net.Dialer.Control` 中检查实际连接的 `ip:port`，挡住解析到私网的名字与 DNS rebinding。被拒的抓取在 KeySource 记 `category=refused_address` 的 warn，token 端点照旧答 `invalid_client`；被拒的 back-channel logout POST 返回包装 `netguard.ErrRefusedAddress` 的错误。
 - **代理**：过滤 transport 的 `Proxy` 为 nil，不读环境代理——经代理时检查只会落在代理地址上。需要经代理外呼的宿主应注入自己的 client。
-- **宿主注入的 client 的 transport 不受过滤**：`SetBackChannelLogoutHttpClient` 注入的 client 的 transport、`clientassertion.Options.HTTPClient.Transport` 原样使用，档位下也一样（back-channel logout 投递时对注入的 client 本身另行强制不跟随重定向（`CheckRedirect`），见 Back-Channel Logout 宿主要求）；宿主对它们自负其责，可用 `netguard.DialContext` / `netguard.Control` / `netguard.NewTransport()` 自行装配同样的过滤。`request_uri` 抓取、CIBA 通知、wechatverify 与 `auth/*` 的外呼不在过滤范围内。
+- **宿主注入的 client 的 transport 不受过滤**：`SetBackChannelLogoutHttpClient` 与 `SetBackchannelAuthenticationNotificationHttpClient` 注入的 client 的 transport、`clientassertion.Options.HTTPClient.Transport` 原样使用，档位下也一样（back-channel logout 与 CIBA 通知投递时对注入的 client 另行强制不跟随重定向（`CheckRedirect`），见 Back-Channel Logout 宿主要求与「[CIBA 决定与 ping 通知](#ciba-决定与-ping-通知)」）；宿主对它们自负其责，可用 `netguard.DialContext` / `netguard.Control` / `netguard.NewTransport()` 自行装配同样的过滤。`request_uri` 抓取、wechatverify 与 `auth/*` 的外呼不在过滤范围内。
 - **`netguard` 包**：只依赖标准库的叶子包，导出 `IsRefusedAddr`、`IsRefusedHostLiteral`、`Control`、`NewDialer`、`DialContext`、`NewTransport` 与 `ErrRefusedAddress`。
 
 ### 端点契约
@@ -964,6 +964,7 @@ RAT 轮换；`client_secret` 过期（恒为 0）；软件声明；`tos_uri`、`
 | `*_endpoint`、`check_session_iframe`、`jwks_uri`（位于本服务 base URL 下） | 路径已注册为端点路由（scheme 与主机不区分大小写）。指向外部主机的绝对 URL 原样保留；不是绝对 URL 的值（如未展开的 `~/` 相对路径）客户端无法解析，不输出 |
 | `grant_types_supported` 中的 `device_code` | `device_authorization_endpoint` 仍在文档中 |
 | `grant_types_supported` 中的 `urn:openid:params:grant-type:ciba` | `backchannel_authentication_endpoint` 仍在文档中 |
+| `backchannel_token_delivery_modes_supported` | 只列 `AllowedDeliveryModes` 中受支持的 `poll` 与 `ping`，保持配置顺序并去重。一个都没有时，按 `EnableBackchannelAuthenticationEndpoint` 关闭处理，撤下它所属的键；端点本身仍在，对请求答 400 `invalid_request` |
 | `frontchannel_logout_supported` / `frontchannel_logout_session_supported` | `ServerSideSessions` 非 nil 且 `Enabled=true`（另受 `EnableEndSessionEndpoint` 约束）。默认装配不开启 server-side sessions，因此默认不宣告 |
 | `backchannel_logout_supported` / `backchannel_logout_session_supported` | `BackchannelLogoutService` 实现了 `DeliversBackChannelLogout() bool` 且返回 `true`。默认实现在 `ServerSideSessions.Enabled` 与 `Endpoints.EnableCheckSessionEndpoint` 同时为 `true` 时返回 `true`；默认装配不开启 server-side sessions，因此默认不宣告（另受 generator 既有条件 `EnableEndSessionEndpoint` 约束）。见下文"Back-Channel Logout 发送" |
 | `authorization_response_iss_parameter_supported` | `EmitIssuerIdentificationResponseParameter` 为 `true` |
@@ -1296,7 +1297,7 @@ grant_type=authorization_code
 
 - 只接受 `POST`（其他方法 405，带 `Allow: POST`）与 `application/x-www-form-urlencoded` 请求体（其他内容类型或缺 `Content-Type` 时 415，空体）。两项检查在开关之后、表单解析与客户端认证之前；此前这类请求答 400。CIBA 端点（`/connect/ciba`）相同。
 - CIBA 端点（`/connect/ciba`）的客户端认证失败与撤销端点一致（CIBA Core §13、RFC 6749 §5.2）：认证基础设施不可用 → 500 固定体，不看 `Authorization` 头；除此之外，认证失败一律返回 `{"error":"invalid_client"}`（`application/json`，带 `Cache-Control: no-store` 等禁止缓存的头），请求带 `Authorization` 头时为 **401** 并带 `WWW-Authenticate`（Basic 方案或无法识别的方案为 `Basic realm="wicket"`，其他方案回写方案名），未带该头（凭据在请求体或缺失）时为 **400**。与令牌端点不同，解析不出 client 也答 `invalid_client`（此前答 400 `invalid_request`），令牌端点对此答 400 `invalid_request`。
-- CIBA 端点（`/connect/ciba`）请求校验中的服务端故障——资源 store 失败、存储 backchannel authentication request 失败、生成其请求 ID 失败、ping 模式的通知失败——不是客户端过错：一律答 hosting 中间件的 500 固定体（`Internal Server Error\n`，带 `Cache-Control: no-store`，不含错误文本），不再以 400 携带存储错误原文；validator 记一条 Error，属性只有 `clientId` 与一个原因属性，不记请求参数：资源 store 失败与存储失败记 `errorType`（存储错误的 Go 类型，不含其原文，DW-614），生成请求 ID 失败与通知失败记 `error`。前三种情形不存储请求、不发送 ping 通知；ping 通知失败时请求已存储（`/connect/ciba` 请求被取消，如客户端断开时，通知随之中止，按通知失败处理），validator 不重试通知，尽力删除该记录（传给删除的 ctx 不随请求取消，带 5 秒截止时间），删除失败另记一条 Error（只记 `errorType`，DW-614），响应不变；通知失败那条 Error 记录的错误文本先剥除 `*url.Error` 的 URL，并把请求 ID、client notification token 与通知端点替换为 `[redacted]`。此前通知失败答 400 `invalid_request` 并留下 pending 记录（DW-443、DW-504、DW-522）。
+- CIBA 端点（`/connect/ciba`）请求校验中的服务端故障——资源 store 失败、存储 backchannel authentication request 失败、生成其请求 ID 失败——不是客户端过错：一律答 hosting 中间件的 500 固定体（`Internal Server Error\n`，带 `Cache-Control: no-store`，不含错误文本），不再以 400 携带存储错误原文；validator 记一条 Error，属性只有 `clientId` 与一个原因属性，不记请求参数：资源 store 失败与存储失败记 `errorType`（存储错误的 Go 类型，不含其原文，DW-614），生成请求 ID 失败记 `error`。这些情形都不存储请求。受理不发送 ping 通知，通知地址是否可达不影响响应，见「[CIBA 决定与 ping 通知](#ciba-决定与-ping-通知)」。
 - `EnableTokenEndpoint=false` 时，端点对任何请求都返回 404，discovery 不宣告 `token_endpoint`（generator 不写入该键，宿主以同名自定义条目写入的值同样被撤下，见上文"Discovery 文档结构"一节"按装配事实过滤"的说明）。默认为 `true`。开关的检查顺序、不联动与直接构造 handler 的情形见上文"端点列表"之后关于端点开关的说明。
 - 客户端认证失败（RFC 6749 §5.2）：认证结果为 `invalid_client` 且请求带 `Authorization` 头时，返回 **401**、`{"error":"invalid_client"}`（不含 `error_description`），带 `WWW-Authenticate`（Basic 方案或无法识别的方案为 `Basic realm="wicket"`，其他方案回写方案名）。三个认证器（共享密钥、`private_key_jwt`、mTLS）与 `RequireClientCredentialsAuthentication()` 的拒绝都适用；`RequireNonce` 下带 `DPoP` 头的请求同时带新 `DPoP-Nonce`。以下仍为 **400**：凭据在请求体或缺失（未带 `Authorization` 头）时的 `invalid_client`；客户端认证阶段的 `invalid_request`（请求中解析不出 client：`Authorization: Basic`（方案名不区分大小写）的 base64 无效时一律如此；缺 `:` 或 client id 为空的 Basic 头视为未带凭据，转而读取请求体，请求体也没有 client 时才落到这里，否则按请求体凭据认证，失败时因带 `Authorization` 头而答 401）；认证成功之后由请求校验或令牌签发产出的 `invalid_client`（如 client 的协议类型不符）。认证基础设施不可用 → 500 固定体，不看 `Authorization` 头。上述 401 与 400 响应都是 `application/json`，带 `Cache-Control: no-store` 等禁止缓存的头。
 - 授权码只能兑换一次：授权码在兑换时被原子取出，再次兑换得 400 `invalid_grant`。已知限制：再次兑换不撤销第一次兑换已签发的令牌（RFC 6749 §4.1.2 对此为 SHOULD）。JWT access token 没有服务端状态，在到期前仍然有效；OpenID 一致性套件的 `attempt-reuse-authorization-code-after-one-second` 模块因此记 WARNING。
@@ -1465,15 +1466,110 @@ grant_type=urn:openid:params:grant-type:ciba
   - 写回成功之后的签发失败（如签名凭据不可用）→ 500 固定体，不保存 refresh token，`auth_req_id` 已用掉，过期前重试答 `invalid_grant`（过期后答 `expired_token`），client 须重新发起 CIBA 请求。Reference access token 在此之前已入库的记录不回滚，其句柄从未交出。
   - 写回 Consumed 以校验时读到的记录版本做带守卫的写入（`UpdateBackchannelAuthenticationRequest` 的 `expectedVersion`）：同一已批准 `auth_req_id` 的多次并发兑换即使都已通过校验，也恰有一次成功签发；其余答 400 `invalid_grant`，不签发也不保存任何令牌。写回时记录已被删除（例如用户的授权在校验之后被撤销）同样答 400 `invalid_grant`，不重建记录。
 - 轮询写回带守卫：请求仍为 pending 时，每次轮询把轮询时刻与节流间隔以读到的版本写回。写回与宿主的批准或拒绝（或另一次轮询）并发而冲突时，该轮询不再写入，重读一次记录并按最新状态作答（已批准则本次兑换签发令牌，已拒绝答 `access_denied`，仍为 pending 则按节流判定答 `slow_down` 或 `authorization_pending`），不会把批准或拒绝覆盖回 pending。写回时记录已被删除的，同样重读一次，答 `invalid_grant`，不重建记录。
-- 宿主批准或拒绝：`FindBackchannelAuthenticationRequest` 读出记录 → 复制 → 把副本的 `Status` 改为 Approved 或 Denied → 以读到的 `Version` 调 `UpdateBackchannelAuthenticationRequest(ctx, id, &copy, read.Version)`。轮询会推进版本，因此得 `storage.ErrVersionConflict` 时须重读：仍为 pending 则以重读到的版本重新写入，否则请求已被处理（已批准、已拒绝或已兑换），不再写入。request id 不存在时得 `storage.ErrNotFound`，不会新建记录；这可能是因为用户的授权已撤销，宿主须视为请求已不存在，不得重新创建。
-- 用户只同意一部分 scope 时，宿主在批准的同一次更新里收窄 `RequestedScopes` 与 `RequestedResourceGaps`，并遵守下列规则。库无法从记录里发现违反的情形：
-  - 两者都只能是记录原值的子集，不得加入原来没有的 scope 或资源；
-  - `RequestedResourceGaps` 只留仍有已批准 scope 的资源。留下没有 scope 的资源，兑换答 `invalid_target`；
-  - 请求原本带有资源、批准后一个都不剩时，只有批准的 scope 都不属于任何 API 资源（identity scope、`offline_access`、不属于任何资源的 API scope），才可以清空资源（写 nil 或空切片，效果相同）；其中有属于某个 API 资源的 scope 时，应拒绝该请求。
+- 宿主批准或拒绝，以及直接改存储时要遵守的规则，见「[CIBA 决定与 ping 通知](#ciba-决定与-ping-通知)」。
 - 请求带 `resource` 时，保存的 `RequestedScopes` 不含只属于其他 API 资源的 scope。受理时只选中所指明的资源，含 `offline_access` 时也不选入未列出的非隔离资源。升级前保存的请求不改写。
 - 首次兑换只面向 CIBA 请求指明的资源，之后的刷新见「[资源指示](#资源指示rfc-8707)」。
-- `id_token` 仅在 CIBA 请求的 scope 含 `openid` 时签发（否则响应中没有 `id_token` 成员）：`iss` 为签发者，`aud` 为 client id，主体的声明取自随 CIBA 请求保存的主体（即 `BackchannelAuthenticationUserValidator` 给出的主体，或宿主在批准时写入的主体），与同一次兑换的 access token 一样按「[令牌里的用户声明](#令牌里的用户声明)」收窄：`sub`、`auth_time`、`acr`、`amr` 有就带，其他声明须由已授权的身份资源（access token 为 API 资源或 API scope）登记才带，由服务端写入的名称不取自主体；之后用 refresh token 换发时同样收窄；`at_hash` 按 `id_token` 的签名算法对返回的 access token 计算；不含 `nonce`（CIBA 请求没有 nonce）。
+- `id_token` 仅在 CIBA 请求的 scope 含 `openid` 时签发（否则响应中没有 `id_token` 成员）：`iss` 为签发者，`aud` 为 client id，主体的声明取自随 CIBA 请求保存的主体（即 `BackchannelAuthenticationUserValidator` 给出的主体，或宿主在批准时传入的主体），与同一次兑换的 access token 一样按「[令牌里的用户声明](#令牌里的用户声明)」收窄：`sub`、`auth_time`、`acr`、`amr` 有就带，其他声明须由已授权的身份资源（access token 为 API 资源或 API scope）登记才带，由服务端写入的名称不取自主体；之后用 refresh token 换发时同样收窄；`at_hash` 按 `id_token` 的签名算法对返回的 access token 计算；不含 `nonce`（CIBA 请求没有 nonce）。
 - refresh token 仅在请求含 `offline_access` 且 client 允许离线访问时签发。
+
+### CIBA 决定与 ping 通知
+
+用户作出决定后，宿主调用 `services.BackchannelAuthenticationDecisionService`。它写入决定，处理与轮询的版本冲突，并在写入成功后通知 ping 模式的 client。poll 模式也可以用它。
+
+```go
+decisions := root.NewBackchannelAuthenticationDecisionService() // 请求作用域里也能取得
+err := decisions.Approve(ctx, requestID, subject, scopes)
+err = decisions.Deny(ctx, requestID)
+```
+
+**`subject`**：批准者的主体，为 nil 时沿用受理时保存的主体。
+
+- 默认用户校验器给出的主体只有 `sub`。ID Token 需要 `auth_time`、`acr`、`amr` 时，须传入本次认证的完整主体。
+- 可以与受理时的用户不同，宿主须确认批准者就是提示所指的用户。
+- `Approve` 不调用 `IsActive`：用户已停用时批准仍会成功并通知，client 兑换得 `invalid_grant`。
+- 不要带入 `sid`。CIBA 请求不登记到会话，client 收不到该会话的登出通知。
+
+**`scopes`**：用户同意的 scope，须明确写出。要全部同意时，传入记录中的 `RequestedScopes`。
+
+- nil 或空、含请求中没有的 scope、请求含 `openid` 而批准中没有，都返回 `ErrBackchannelAuthenticationScopesInvalid`。
+- 令牌只含批准的 scope。没有批准 `offline_access` 就不签发 refresh token。
+- 只同意一部分、而请求带有 `resource` 时，库在同一次写入中收窄资源：
+
+| 收窄之后 | 结果 |
+|---|---|
+| 至少一个资源还有已批准的 scope | 保留这些资源，去掉其余的 |
+| 一个都不剩，批准的 scope 也不属于任何其他 API 资源 | 清空资源，令牌没有 API 受众 |
+| 一个都不剩，批准的 scope 中有属于其他 API 资源的 | 返回 `ErrBackchannelAuthenticationScopesInvalid`，请求仍为 pending。改传别的 scope，或调用 `Deny` |
+
+兑换或刷新时指明已去掉的资源，答 `invalid_target`。
+
+**错误**（用 `errors.Is` 判断）。返回错误时都不发送通知；除存储错误的结果可能不明外，也都没有写入：
+
+| 错误 | 含义 |
+|---|---|
+| `services.ErrBackchannelAuthenticationDecisionServiceClosed` | 容器已关闭，请求仍为 pending，可由其他副本处理 |
+| `storage.ErrNotFound` | 请求不存在，可能已随用户的授权撤销，不得重新创建；或收窄资源时 client 已不存在或停用 |
+| `services.ErrBackchannelAuthenticationRequestSettled` | 请求已批准、已拒绝或已兑换。并发的多个决定只有一个成功，其余得到此错误 |
+| `services.ErrBackchannelAuthenticationRequestExpired` | 请求已过期 |
+| `services.ErrBackchannelAuthenticationSubjectRequired` | 没有带字符串类型 `sub` 的主体 |
+| `services.ErrBackchannelAuthenticationScopesInvalid` | 见上文 |
+| 其他 | 存储失败，文本不含存储原文。与轮询连续冲突 8 次时可用 `storage.ErrVersionConflict` 判断 |
+
+**已知行为：刷新可能顺带包含非隔离资源。** 批准了 `offline_access` 时，不带 `resource` 的刷新按已批准的 scope 选入非隔离资源。因此，已批准的 scope 同时属于某个没有请求的非隔离资源时，刷新得到的令牌也面向它，授权之后才给该资源登记这个 scope 也一样。它不会带来用户没有批准的 scope，首次兑换不受影响。不应顺带包含的资源，设 `RequireResourceGap=true`。
+
+**启用 ping**：把 `"ping"` 加入 `WicketOptions.BackchannelAuthentication.AllowedDeliveryModes`，client 的 `BackchannelTokenDeliveryMode` 设为 `ping`，并登记 `ClientNotificationEndpoint`。受支持的方式只有 `poll` 与 `ping`，`push` 与其他值写进列表也不生效。以下请求答 400 `invalid_request`，不存储：
+
+- client 的投递方式不在有效列表中；
+- ping client 的 `ClientNotificationEndpoint` 不是绝对 https 地址。另记一条 WARN，只含 `clientId` 与原因；
+- ping 请求的 `client_notification_token` 缺失、超过 1024 字符或不符合 RFC 6750 的 bearer 语法。使用签名 request object 时检查对象中的值。poll 请求不检查。标准还要求它有足够的随机性，服务端无法检查，须由 client 保证。
+
+**通知**：
+
+- 批准与拒绝各通知一次，过期不通知。client 收到通知时，令牌端点已能给出最终结果。ping client 也可以轮询，间隔与 `slow_down` 的规则和 poll 相同。
+- `Approve` 与 `Deny` 写入后立即返回，通知在后台发送，不随调用方的 context 取消，不自动重试。
+- 连接失败、超过 5 秒、3xx、4xx、5xx 都算失败，只记一条 ERROR `Backchannel authentication request notification failed`，含 `clientId` 与脱敏后的错误。决定不变，client 仍可轮询。
+- 从不跟随重定向，对注入的 client 也一样；须登记最终地址。
+- `SetBackchannelAuthenticationNotificationHttpClient` 注入 client，其 transport 原样使用。transport 须在请求的 context 结束时放弃，否则对应的 goroutine 会一直留着。
+- 没有注入时，动态客户端注册的外呼地址过滤（见「动态客户端注册」中的 **外呼地址过滤**）生效后，默认 client 也拒绝非公网地址，并且不读 `HTTP_PROXY` 等环境代理。通知内网地址或只能经代理外呼的宿主，通知会失败，而批准照常成功，须留意上述 ERROR。这类宿主应注入自己的 client，出站限制由宿主负责；只放行个别内网地址时，在自己的拨号函数里放行它们，其余交给 `netguard.DialContext`。
+
+**直接改存储**仍然有效：读出记录，复制，在副本上改 `Status`，以读到的 `Version` 调用 `UpdateBackchannelAuthenticationRequest`。库不拦截，也不补救写入的内容，宿主须自己做到：
+
+- 得到 `storage.ErrVersionConflict` 时重读：仍为 pending 则以新版本重写，否则视为已处理。轮询也会推进版本。
+- 得到 `storage.ErrNotFound` 时视为请求已不存在，不得重新创建。
+- 只改状态等于全部同意。收窄时，`RequestedScopes` 与 `RequestedResourceGaps` 都只能是原值的子集，不得加入原来没有的值。
+- `RequestedResourceGaps` 只留仍有已批准 scope 的资源。留下没有 scope 的资源，兑换一直答 `invalid_target`，client 须重新发起。
+- 为 ping client 发送通知，用法见下。
+
+> **警告**：空的资源列表在兑换时表示不限定资源。资源全部失去 scope 而批准的 scope 中有属于其他 API 资源的，不得写入空列表，应拒绝该请求；剩下的 scope 都不属于任何 API 资源时才可以清空。
+
+**自行发送通知**：以下情形由宿主调用 `services.BackchannelAuthenticationNotificationService` 的 `Notify`：直接改了存储；`Approve` 或 `Deny` 因存储超时等返回错误，重试得到 `ErrBackchannelAuthenticationRequestSettled`；进程在写入之后、发送之前崩溃。`Notify` 不检查请求的状态，须先读记录：
+
+```go
+request, err := requests.FindBackchannelAuthenticationRequest(ctx, requestID)
+if err != nil {
+	return err
+}
+if !request.ExpirationTime.IsZero() && request.ExpirationTime.Before(time.Now()) {
+	return nil // 已过期：client 从 expires_in 得知
+}
+switch request.Status {
+case models.BackchannelAuthenticationRequestStatusApproved,
+	models.BackchannelAuthenticationRequestStatusDenied:
+	return notifications.Notify(ctx, request)
+}
+return nil // 仍为 pending，或已兑换
+```
+
+`Notify` 对非 ping 请求返回 nil，不发送；令牌或地址不合格时返回错误，不发送；每次最多 5 秒。
+
+**启动警告**：CIBA 端点开启时，`Freeze` 在以下情形各记一条 WARN：没有有效的投递方式；列表含不支持的值；ping 有效而静态的 ping client 没有绝对 https 地址；ping 有效而宿主没有声明 client 会得到通知。确认所有决定都经决定服务写入，或写入后都调用了 `Notify`，再在 `Freeze()` 之前调用 `ServerConfig.DeclareBackchannelAuthenticationDecisionsNotified()`，最后一条就不再出现。声明不改变运行行为，查询用 `BackchannelAuthenticationDecisionsNotified()`。
+
+**关停**：先停 HTTP 服务，再调用 `Root.Close`，并等它返回后再退出进程。
+
+- `Root.Close` 等待已开始的决定与通知，最多 5 秒，之后才关闭宿主注入的存储。等待期间这些存储都可用，多个存储共用一个连接池时也一样。到时未完成的取消，并记一条只含数量的 WARN；取消若打断了存储写入，结果不明，按上文「自行发送通知」处理。
+- 关闭开始之后的决定返回 `ErrBackchannelAuthenticationDecisionServiceClosed`。
+- 5 秒只是这一项的上限。各单例依次关闭，总时长是各项之和，例如自动密钥管理也可能等待，宿主的存储适配器另有耗时。
+- 并发的第二次 `Root.Close` 不等待，立即返回 nil。
 
 ### 令牌撤销（Revocation Endpoint，RFC 7009）
 

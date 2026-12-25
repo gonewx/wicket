@@ -20,7 +20,6 @@ import (
 	"github.com/gonewx/wicket/claims"
 	config_options "github.com/gonewx/wicket/config/options"
 	"github.com/gonewx/wicket/handlers"
-	services_impl "github.com/gonewx/wicket/services/impl"
 	"github.com/gonewx/wicket/storage/memory"
 	storage_models "github.com/gonewx/wicket/storage/models"
 	"github.com/gonewx/wicket/validators"
@@ -210,7 +209,6 @@ func newCIBAE2EFixture(t *testing.T) *cibaE2EFixture {
 		requestStore,
 		validators_impl.NewResourceValidator(resourceStore, validators_impl.NewScopeParser(), logger),
 		cibaE2EUsers{},
-		services_impl.NewBackchannelAuthenticationNotificationService(nil),
 		clock,
 		logger,
 	)

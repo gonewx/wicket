@@ -30,19 +30,10 @@ func (failingBackchannelRequestStore) StoreBackchannelAuthenticationRequest(cont
 	return errors.New(backchannelRequestStoreFailureText)
 }
 
-// countingNotificationService records how often Notify is called.
-type countingNotificationService struct{ calls int }
-
-func (s *countingNotificationService) Notify(context.Context, *storage_models.BackchannelAuthenticationRequest) error {
-	s.calls++
-	return nil
-}
-
 // A failure to store the backchannel authentication request is a server
 // error: it is logged with the client id and the Go type of the store error
 // (errorType, DW-614), never its text, and answered with
-// AuthorizeErrorsServerError, never with the store error, and no ping
-// notification is sent.
+// AuthorizeErrorsServerError, never with the store error.
 func TestBackchannelAuthenticationRequestStoreFailureIsServerError(t *testing.T) {
 	t.Parallel()
 
@@ -64,8 +55,6 @@ func TestBackchannelAuthenticationRequestStoreFailureIsServerError(t *testing.T)
 			store := memory.NewMemoryBackchannelAuthenticationRequestStore()
 			validator := newCIBARequestValidator(t, options, store)
 			validator.store = failingBackchannelRequestStore{MemoryBackchannelAuthenticationRequestStore: store}
-			notifications := &countingNotificationService{}
-			validator.notifications = notifications
 			var logs bytes.Buffer
 			validator.logger = slog.New(slog.NewTextHandler(&logs, nil))
 			if tt.nilLogger {
@@ -94,9 +83,6 @@ func TestBackchannelAuthenticationRequestStoreFailureIsServerError(t *testing.T)
 			}
 			if result.Request != nil {
 				t.Fatalf("request = %+v, want nil", result.Request)
-			}
-			if notifications.calls != 0 {
-				t.Fatalf("notify calls = %d, want 0", notifications.calls)
 			}
 			record := logs.String()
 			if tt.nilLogger {

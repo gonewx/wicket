@@ -21,9 +21,23 @@
 // result of the first, and every resolve after Close panics with
 // godi.ErrProviderClosed.
 //
-// The host owns the close sequence: it must stop using the container and
-// its resolved adapters before calling Root.Close. Using an adapter while
-// the container is closing is a host error and is not synchronized.
+// Close waits for the CIBA decisions and ping notifications that have already
+// started, for at most five seconds, and then cancels what is left. It does so
+// before it releases any of the wrapped store adapters, so a decision in
+// progress can still be written, also when the stores of the host share a
+// connection pool that one of them closes. A decision that starts later is refused with
+// services.ErrBackchannelAuthenticationDecisionServiceClosed and leaves the
+// request pending. The five seconds bound this one item only: singletons are
+// released one after the other, automatic key management may wait for its own
+// work, and host adapters take the time they take, so the duration of
+// Root.Close is the sum of them all. A second call made while the first is
+// still running does not wait and returns nil; do not exit the process before
+// the first call has returned.
+//
+// The host owns the close sequence: it stops its HTTP server first, and it must
+// stop using the container and its resolved adapters before calling Root.Close.
+// Apart from the CIBA decision service, using an adapter while the container is
+// closing is a host error and is not synchronized.
 package di
 
 import (

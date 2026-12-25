@@ -16,4 +16,5 @@ var (
 	_ = registerWeChatVerify
 	_ = registerPhoneAuthVerify
 	_ = registerAdditional
+	_ = registerBackchannelAuthenticationDecision
 )

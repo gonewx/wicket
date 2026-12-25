@@ -25,7 +25,6 @@ import (
 
 	"github.com/gonewx/wicket"
 	config_options "github.com/gonewx/wicket/config/options"
-	services_impl "github.com/gonewx/wicket/services/impl"
 	"github.com/gonewx/wicket/storage/memory"
 	storage_models "github.com/gonewx/wicket/storage/models"
 	"github.com/gonewx/wicket/validators"
@@ -103,7 +102,6 @@ func newCIBAObjectScene(t *testing.T) *cibaObjectScene {
 		store,
 		NewResourceValidator(resourceStore, NewScopeParser(), slog.Default()),
 		loginHintUsers{},
-		services_impl.NewBackchannelAuthenticationNotificationService(nil),
 		&cibaTestClock{now: time.Now()},
 		slog.Default(),
 	)
@@ -523,11 +521,42 @@ func TestBackchannelAuthenticationRequestObjectPing(t *testing.T) {
 	s := newCIBAObjectScene(t)
 	client := s.client(false)
 	client.BackchannelTokenDeliveryMode = wicket.BackchannelTokenDeliveryModesPing
+	client.ClientNotificationEndpoint = "https://client.example/ciba"
 	stored := s.stored(s.decorated.Validate(context.Background(), url.Values{
 		"client_notification_token": {"from-form"},
 		"request":                   {s.signed(s.claims(map[string]any{"client_notification_token": "from-object"}))},
 	}, client))
 	if stored.ClientNotificationToken != "from-object" {
 		t.Fatalf("client notification token = %q", stored.ClientNotificationToken)
+	}
+}
+
+// The notification token is checked as the request object carries it; the form
+// copy is ignored.
+func TestBackchannelAuthenticationRequestObjectPingToken(t *testing.T) {
+	t.Parallel()
+	for name, tt := range map[string]struct {
+		token any
+		valid bool
+	}{
+		"missing":            {nil, false},
+		"1025 characters":    {strings.Repeat("a", 1025), false},
+		"illegal characters": {"a b", false},
+		"1024 characters":    {strings.Repeat("a", 1024), true},
+	} {
+		s := newCIBAObjectScene(t)
+		client := s.client(false)
+		client.BackchannelTokenDeliveryMode = wicket.BackchannelTokenDeliveryModesPing
+		client.ClientNotificationEndpoint = "https://client.example/ciba"
+		result := s.decorated.Validate(context.Background(), url.Values{
+			"client_notification_token": {"from-form"},
+			"request":                   {s.signed(s.claims(map[string]any{"client_notification_token": tt.token}))},
+		}, client)
+		if s.counting.calls != 1 {
+			t.Fatalf("%s: the request object was not accepted: %v", name, result.Error)
+		}
+		if tt.valid != (result.Error == nil) || !tt.valid && result.Error != wicket.TokenErrorsInvalidRequest {
+			t.Errorf("%s: error = %v, valid = %t", name, result.Error, tt.valid)
+		}
 	}
 }

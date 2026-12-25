@@ -7,12 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-Two changes need attention before you upgrade: how a sign-in continues an existing session, and which API resources and scopes a token reaches when an API resource sets `RequireResourceGap` or a request carries `resource`. Read "Upgrading" below first.
+Three changes need attention before you upgrade: how a sign-in continues an existing session, which API resources and scopes a token reaches when an API resource sets `RequireResourceGap` or a request carries `resource`, and when CIBA clients in ping mode are notified. Read "Upgrading" below first.
 
 ### Added
 
 - `responses/models.AuthorizeResponse.AccessTokenScopes` holds the scope of the access token issued by the authorization endpoint. `Scope()` returns it while the response carries an access token.
 - `storagetest` has a new MAY case for refresh tokens, `EmptyResourceRestrictionRoundTrips`: an empty `AuthorizedResourceGaps` must not be read back as nil. It is skipped by default, and the suite version stays at `7.0.0`. An adapter that already runs the suite with `storagetest.WithMay(true)` may see it fail; see Upgrading.
+- `services.BackchannelAuthenticationDecisionService` approves and denies CIBA requests. It resolves version conflicts with polls, narrows the requested resources to the approved scopes and notifies ping clients once the decision is stored. Get it from the root or from a request scope. `Approve` takes the approved scopes explicitly; nil or an empty list is refused. The errors are `ErrBackchannelAuthenticationRequestSettled`, `ErrBackchannelAuthenticationRequestExpired`, `ErrBackchannelAuthenticationSubjectRequired`, `ErrBackchannelAuthenticationScopesInvalid` and `ErrBackchannelAuthenticationDecisionServiceClosed` of package `services`, and `storage.ErrNotFound`.
+- `ServerConfig.DeclareBackchannelAuthenticationDecisionsNotified` and `BackchannelAuthenticationDecisionsNotified` declare that ping clients are notified of every decision. They only silence a startup warning.
+- `BackchannelAuthenticationOptions.EffectiveDeliveryModes` returns the allowed CIBA delivery modes that are supported: `poll` and `ping`.
+- `Freeze` warns when no supported CIBA delivery mode is allowed, when an unsupported one is listed, when a static ping client has no https notification endpoint, and when `ping` is allowed without the declaration above.
+- `Root.Close` waits up to five seconds for the CIBA decisions and notifications in flight. Later decisions are refused and leave the request pending.
 
 ### Changed
 
@@ -27,6 +32,14 @@ Two changes need attention before you upgrade: how a sign-in continues an existi
 - **Breaking**, **Security**: a CIBA request that carries `resource` is stored without the scopes that belong only to other API resources. A refresh without `resource` therefore no longer reaches those resources because of them. A CIBA request has always selected only the API resources it names, also with `offline_access`.
 - **Breaking**: scopes that belong to no API resource are no longer lost when a token request without `resource` leaves out an API resource with `RequireResourceGap`. This holds for every grant. A `client_credentials` client that sends no `scope` gets those of its `AllowedScopes` as well.
 - **Breaking**: a refresh without `UpdateAccessTokenClaimsOnRefresh` leaves out the saved scopes that the refresh token was authorized for but the refresh does not grant, also for tokens saved by earlier versions. Scopes that a `TokenService` of your own added are kept, and so is the saved audience.
+- **Breaking** for hosts that allow the CIBA `ping` mode: accepting a request no longer notifies the client. The notification used to be sent while the request was still pending, and a failed one made the endpoint answer 500 and remove the request. The client is now notified after the decision service has stored the approval or denial. A decision written directly to the store notifies nobody unless the host calls `Notify`.
+- **Breaking**: a CIBA ping request needs a `client_notification_token` of at most 1024 characters in the bearer token syntax, and the client needs an absolute https `ClientNotificationEndpoint`. Otherwise the answer is `invalid_request`.
+- **Breaking**: the CIBA delivery mode `push`, which was never implemented, and unknown modes are refused with `invalid_request` and no longer advertised, even when `AllowedDeliveryModes` lists them. Without any supported mode discovery does not advertise CIBA.
+- **Breaking**: the default CIBA notification client refuses non-public addresses and ignores `HTTP_PROXY` and the other proxy variables while `ClientRegistrationOutboundFilteringEnabled` reports true, that is with dynamic client registration and either `RefusePrivateNetworkUris` or the high security profile. A client set with `SetBackchannelAuthenticationNotificationHttpClient` keeps its transport.
+- **Breaking**, **Security**: a CIBA notification client set by the host no longer follows redirects, which could hand the notification token to another address. The client object is not modified.
+- **Breaking**: a CIBA notification ends after five seconds, also with a host client that has a longer timeout or none.
+- **Breaking**: `BackchannelAuthenticationNotificationService.Notify` sends nothing for a request that is not in ping mode, and returns an error without sending for a record without a valid token or https endpoint. The text of its errors no longer contains the request id, the token or the endpoint beyond host and port; `errors.Is` and `errors.As` still reach the cause.
+- **Breaking**: `validators/impl.NewBackchannelAuthenticationRequestValidator` no longer takes a notification service.
 
 ### Fixed
 
@@ -43,7 +56,7 @@ Two changes need attention before you upgrade: how a sign-in continues an existi
 
 ### Upgrading
 
-No data migration is needed. Hosts without server-side sessions can skip the first list. Hosts that have no API resource with `RequireResourceGap`, whose clients send no `resource` and whose `TokenService` is the default one can skip the second.
+No data migration is needed. Hosts without server-side sessions can skip the first list. Hosts that have no API resource with `RequireResourceGap`, whose clients send no `resource` and whose `TokenService` is the default one can skip the second. Hosts that do not serve CIBA, or allow only `poll` and do not construct the types named above, can skip the third.
 
 Server-side sessions:
 
@@ -65,10 +78,23 @@ API resources and scopes:
 2. Check the authorization requests that carry `resource`, above all those without `offline_access` and all CIBA requests. A client that needs the scopes of another API resource has to name that resource as well. Earlier versions accept several `resource` values, so clients can change before the upgrade.
 3. Check the scopes that belong to no API resource. Remove those a client should not get from its `AllowedScopes`, above all for `client_credentials` clients that send no `scope`.
 4. Let implicit clients handle `invalid_target` in the callback, also for silent renewal with `prompt=none`.
-5. If you approve CIBA requests by writing to the store, check your code against the rules in "CIBA 令牌兑换" in `docs/api-contracts.md`.
+5. If you approve CIBA requests by writing to the store, use the decision service instead, see the next list, or check your code against the rules in "CIBA 决定与 ping 通知" in `docs/api-contracts.md`.
 6. After the upgrade, revoke the grants that earlier versions issued with too much: those of requests that named a `resource` together with scopes of other resources, and those of a store that returns an empty list for no resources. Use the revocation by user. Without it they stay as they are until they expire; JWT access tokens are valid until they expire in any case.
 7. If you replace the `AuthorizeInteractionResponseGenerator`, narrow the requested resources and `offline_access` to the consent yourself, leave out the resources that were not named when `offline_access` is refused, and answer `access_denied` when no scope is left.
 8. If your refresh token store fails the new case `EmptyResourceRestrictionRoundTrips`, which runs with `storagetest.WithMay(true)`, fix the store: keep an empty `AuthorizedResourceGaps` distinct from nil, for example as an empty array and SQL `NULL`.
+
+CIBA:
+
+1. Replace the code that reads a request, sets its status and writes it back with `Approve(ctx, requestID, subject, scopes)` and `Deny(ctx, requestID)` of `BackchannelAuthenticationDecisionService`. This is optional for hosts that allow only `poll`.
+   - Pass the scopes the user agreed to, or the `RequestedScopes` of the record for all of them. Drop your own narrowing of scopes and resources.
+   - Pass as `subject` what you used to write to `Subject`.
+   - `openid` has to be approved when it was requested. Deny the request otherwise, or keep writing to the store.
+2. If you have to write a decision to the store yourself, call `Notify` of `BackchannelAuthenticationNotificationService` after the write. "CIBA 决定与 ping 通知" in `docs/api-contracts.md` shows how. If you already call `Notify` and move to the decision service, remove the call, or clients are notified twice.
+3. If you allow `ping`, call `DeclareBackchannelAuthenticationDecisionsNotified` before `Freeze` once steps 1 and 2 are done. Without them, a ping client that does not poll waits until the request expires.
+4. Give every ping client an absolute https `ClientNotificationEndpoint`, registered with its final address, and let it send a `client_notification_token`. For local development use a self-signed certificate and a notification client that trusts it. Move clients that use `push` to `poll` or `ping`.
+5. If outbound filtering is on and a notification endpoint is internal or reached only through a proxy, set your own client with `SetBackchannelAuthenticationNotificationHttpClient`; restricting what it may reach is then up to you. To allow only a few internal addresses, let its dial function pass those and hand the rest to `netguard.DialContext`. A refused notification does not fail the approval, so check the log after the upgrade for `Backchannel authentication request notification failed`.
+6. Stop the HTTP server before you call `Root.Close`, and let the first call return before the process exits.
+7. A ping request that an earlier version accepted has been notified once already and is notified again when it is decided, unless its token or endpoint is not valid. While instances of both versions run, those of the earlier version still notify on acceptance.
 
 What does not change, and what `RequireResourceGap` does not cover yet:
 

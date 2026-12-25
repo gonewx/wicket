@@ -252,7 +252,7 @@ client 被删除、禁用或配置失效后，它已签发的凭证随之失效�
 
 ### 驱动清理
 
-wicket **不自起常驻或定时的后台 goroutine**（AD-12），过期数据的清理由宿主按自身调度驱动：逐个调用自己注入的 store 实例的回收入口（`RemoveExpired`，会话 store 为 `DeleteExpired`）。容器不提供统一的清理入口，store 实例从宿主自己装配时持有的变量取得。少数操作会起短期 goroutine，例如背通道登出的投递，它可能在请求结束后继续，直到自身的超时。自动密钥管理的刷新也是短期的：由请求触发，期限 10 秒（存储须遵守 `ctx`），同一时刻最多一个。自己构造 `keymgmt.Manager` 的宿主须在不再使用时调用 `Manager.Close`，它取消进行中的刷新并最多等待 5 秒；容器构造的管理器由根容器的 `Close` 关闭。
+wicket **不自起常驻或定时的后台 goroutine**（AD-12），过期数据的清理由宿主按自身调度驱动：逐个调用自己注入的 store 实例的回收入口（`RemoveExpired`，会话 store 为 `DeleteExpired`）。容器不提供统一的清理入口，store 实例从宿主自己装配时持有的变量取得。少数操作会起短期 goroutine，例如背通道登出的投递，它可能在请求结束后继续，直到自身的超时。CIBA 的 ping 通知也在后台发送，每个最多 5 秒；根容器的 `Close` 等待进行中的 CIBA 决定与通知，最多 5 秒。自动密钥管理的刷新也是短期的：由请求触发，期限 10 秒（存储须遵守 `ctx`），同一时刻最多一个。自己构造 `keymgmt.Manager` 的宿主须在不再使用时调用 `Manager.Close`，它取消进行中的刷新并最多等待 5 秒；容器构造的管理器由根容器的 `Close` 关闭。
 
 以下示例逐个调用回收入口：
 
@@ -368,6 +368,8 @@ defer root.Close()
 
 关停时先调用 `http.Server.Shutdown` 等请求处理完，再关闭容器：`Close` 不等待请求，关闭后再从容器或已打开的 scope 取服务会 panic（`godi.ErrProviderClosed`）。`Shutdown` 因超时返回时可能仍有请求在处理，此时关闭容器，这些请求会失败。
 
+已开始的 CIBA 决定与 ping 通知是例外：`Close` 先等它们完成，最多 5 秒，再释放宿主注入的各个存储，因此多个存储共用一个连接池时，等待期间连接池仍可用。这不是 `Close` 的总时长，各单例依次关闭，适配器释放连接池也要时间。并发的第二次 `Close` 不等待，须等第一次返回后再退出进程。
+
 ## PostgreSQL 适配器
 
 `github.com/gonewx/wicket-pg` 是官方 PostgreSQL 适配器：十一个 store（基础的九个，加上 PAR 与动态 client 注册各一个）已全部实现并随发布版本分发，宿主无需阅读适配器源码即可按本节装配。
@@ -465,7 +467,13 @@ PAR 存储的契约套件入口为 `storagetest.RunPushedAuthorizationRequestSto
 
 **写入默认 insert-only。** 句柄碰撞返回 `ErrDuplicateHandle`。refresh token 轮换的重放防线依赖这个语义——若某个适配器实现成 upsert（如 Redis 的 `SET` 天然覆盖），防线会静默失效。
 
-**并发更新需要版本号。** 读-改-写类更新携带 `expectedVersion`，冲突返回 `ErrVersionConflict`。宿主侧一般由 wicket 核心处理重试，不需要自己写循环；例外是宿主自己写入 CIBA 批准或拒绝，须自行处理版本冲突（见「升级到契约套件 5.0.0（v0.13.0）」的宿主侧）。
+**并发更新需要版本号。** 读-改-写类更新携带 `expectedVersion`，冲突返回 `ErrVersionConflict`。宿主侧一般由 wicket 核心处理重试，不需要自己写循环；CIBA 的批准与拒绝用 `services.BackchannelAuthenticationDecisionService`，冲突同样由库处理。例外是宿主自己直接写入 CIBA 决定，须自行处理版本冲突，见 [API 契约 · CIBA 决定与 ping 通知](./api-contracts.md#ciba-决定与-ping-通知)。
+
+**CIBA 请求。** 与 `BackchannelAuthenticationRequestStore` 有关的几点：
+
+- **从主库读。** ping 模式的 client 收到通知后立即请求令牌。从落后的副本读取时，它可能短暂得到 `authorization_pending`，决定服务也可能读到旧状态。
+- **通知令牌是凭据。** 记录中的 `ClientNotificationToken` 是明文，因为发送通知时需要原文；使用签名 request object 时，`RequestObject` 里也有一份。按凭据保护这张表及其备份，不要把记录写入日志，过期后及时用 `RemoveExpired` 清理。
+- **收窄资源。** 直接写入部分同意的宿主须同时收窄 `RequestedResourceGaps`。空列表在兑换时表示不限定资源：资源全部失去 scope，而批准的 scope 中有属于其他 API 资源的，不得写入空列表，应拒绝该请求。决定服务会代为处理，见 [API 契约 · CIBA 决定与 ping 通知](./api-contracts.md#ciba-决定与-ping-通知)。
 
 **超时由调用方决定。** 每个 store 方法首参为 `context.Context`，适配器不得自设超时覆盖。你在 HTTP handler 里设的 deadline 会一路传到数据库查询。
 
@@ -486,7 +494,7 @@ PAR 存储的契约套件入口为 `storagetest.RunPushedAuthorizationRequestSto
 | `ReferenceTokenStore` | `RemoveReferenceTokensByClient` | `RemoveReferenceTokensBySession`（`Token.SessionId()`，即 `sid` claim） | `RemoveReferenceTokensBySubject` | `RemoveReferenceTokens` | `Token.GrantSubjectId()`，不是 `Token.SubjectId()` |
 | `UserConsentStore` | `RemoveUserConsentsByClient` | — | `RemoveUserConsentsBySubject` | `RemoveUserConsent` | `Consent.SubjectId` |
 | `DeviceFlowStore` | — | `RemoveDeviceCodesBySession`（`DeviceCode.SessionId` 字段，批准时经 `UpdateByUserCode` 写入；按授权记录计数，设备码与用户码一并删除） | `RemoveDeviceCodesBySubject` | `RemoveDeviceCodesBySubjectAndClient` | `DeviceCode.SubjectId()`，通常在批准时经 `UpdateByUserCode` 写入 |
-| `BackchannelAuthenticationRequestStore` | — | — | `RemoveBackchannelAuthenticationRequestsBySubject` | `RemoveBackchannelAuthenticationRequestsBySubjectAndClient` | `BackchannelAuthenticationRequest.GrantSubjectId()`，不是 `SubjectId` 字段；宿主可在批准时经 `UpdateBackchannelAuthenticationRequest` 写入或更换 |
+| `BackchannelAuthenticationRequestStore` | — | — | `RemoveBackchannelAuthenticationRequestsBySubject` | `RemoveBackchannelAuthenticationRequestsBySubjectAndClient` | `BackchannelAuthenticationRequest.GrantSubjectId()`，不是 `SubjectId` 字段；宿主可在批准时写入或更换 |
 
 经 RFC 7592 删除 client 时，核心在删除注册记录之后依次调用四个按 client 删除与 `PersistedGrantStore.RemoveAll`（只设 `ClientId` 的过滤器，适配器须按此过滤形态删除）；任一失败都不回滚注册删除，删除请求回 500，宿主以同一组 store 构造 `services/impl.NewClientGrantRevoker(...)` 再调 `Revoke(ctx, clientId)` 重试，已完成的删除重复执行无害。
 
@@ -579,7 +587,7 @@ PAR 存储的契约套件入口为 `storagetest.RunPushedAuthorizationRequestSto
 - 按相等比较 `ConformsTo()` 的宿主，比较值随 `storagetest.SuiteVersion` 变为 `5.0.0`。wicket-pg 没有面向 `5.0.0` 的版本：使用 wicket-pg 的宿主跳过 v0.13.0、v0.14.0，直接升到 wicket v0.15.0 + wicket-pg v0.5.0（见「升级到契约套件 6.0.0（v0.15.0）」）。
 - 直接调用 `services.DeviceFlowCodeService` 的宿主随端口改签名：`UpdateByUserCode` 增加 `expectedVersion int`，新增 `TakeByDeviceCode`。
 - 自行包装 `DeviceFlowStore` 或 `BackchannelAuthenticationRequestStore` 的宿主（例如加指标、日志或审批逻辑的装饰器）须随端口改签名：`UpdateByUserCode` 与 `UpdateBackchannelAuthenticationRequest` 原样透传 `expectedVersion`，不吞掉内层回写的 `data.Version`，也不把 `ErrVersionConflict` 改包成其他错误；`DeviceFlowStore` 的装饰器还须补上 `TakeByDeviceCode` 的转发。内嵌端口接口的包装无须改动即可编译，但其覆写的方法同样要改签名。
-- 自行写入 CIBA 批准或拒绝的宿主须处理版本守卫：读出请求，在副本上改 `Status`，带读到的 `Version` 调用 `UpdateBackchannelAuthenticationRequest`；轮询也会推进版本，遇到 `ErrVersionConflict` 时重读请求，仍为 pending 才再写一次，否则视为已处理；得到 `ErrNotFound` 时的处理也见 API 契约（见 [API 契约 · CIBA 令牌兑换](./api-contracts.md#ciba-令牌兑换)）。
+- 自行写入 CIBA 批准或拒绝的宿主须处理版本守卫：读出请求，在副本上改 `Status`，带读到的 `Version` 调用 `UpdateBackchannelAuthenticationRequest`；轮询也会推进版本，遇到 `ErrVersionConflict` 时重读请求，仍为 pending 才再写一次，否则视为已处理；得到 `ErrNotFound` 时视为请求已不存在。之后的版本提供决定服务，由库完成这些步骤，建议改用，见 [API 契约 · CIBA 决定与 ping 通知](./api-contracts.md#ciba-决定与-ping-通知)。
 - 其余公开 API 变化只列名称，细节与迁移方法见 `CHANGELOG.md` 的 `[0.13.0]`：`auth/core.SecureDataFormat[T]` 的 `Protect` / `ProtectWithPurpose` 返回 error；`services.BackchannelAuthenticationNotificationService.Notify(ctx, request)`；`services/impl.NewInteractionService` 去掉两个未用参数；声明 `RequireAsymmetricRequestObjects()` 或开启高安全档位时，签名 CIBA 请求须 client 登记 `BackchannelAuthenticationRequestSigningAlgorithm`；默认 `validators/impl.ClientConfigurationValidator` 拒绝该字段配置不当的 client；会话过期后同一主体重新登录沿用会话的语义（见 [API 契约 · 会话主体变化时撤销原会话授权](./api-contracts.md#会话主体变化时撤销原会话授权)）。
 
 ## 升级到契约套件 4.0.0（v0.10.0）

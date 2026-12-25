@@ -65,12 +65,6 @@ func (p storeErrRedactionSecretParser) Parse(*http.Request) (*models.ParsedSecre
 
 func (storeErrRedactionSecretParser) GetAvailableAuthenticationMethods() []string { return nil }
 
-type storeErrRedactionFailingNotifications struct{}
-
-func (storeErrRedactionFailingNotifications) Notify(context.Context, *storage_models.BackchannelAuthenticationRequest) error {
-	return errors.New("notification refused")
-}
-
 func TestStoreErrRedactionApiSecretValidator(t *testing.T) {
 	t.Parallel()
 
@@ -107,7 +101,7 @@ func TestStoreErrRedactionBackchannelAuthenticationRequestValidator(t *testing.T
 		failed    string
 	}{
 		{name: "store request fails", store: storeerrecho.Only("StoreBackchannelAuthenticationRequest"), failed: "BackchannelAuthenticationRequestStore.StoreBackchannelAuthenticationRequest"},
-		{name: "removal after failed ping fails", store: storeerrecho.Only("RemoveBackchannelAuthenticationRequest"), ping: true, failed: "BackchannelAuthenticationRequestStore.RemoveBackchannelAuthenticationRequest"},
+		{name: "store ping request fails", store: storeerrecho.Only("StoreBackchannelAuthenticationRequest"), ping: true, failed: "BackchannelAuthenticationRequestStore.StoreBackchannelAuthenticationRequest"},
 		{name: "resource store fails", resources: true, failed: "ResourceStore.FindResourcesByScope"},
 	}
 	for _, tt := range tests {
@@ -125,7 +119,6 @@ func TestStoreErrRedactionBackchannelAuthenticationRequestValidator(t *testing.T
 				resources = &storeerrecho.ResourceStore{Fail: storeerrecho.All}
 				validator.resources = NewResourceValidator(resources, NewScopeParser(), nil)
 			}
-			validator.notifications = storeErrRedactionFailingNotifications{}
 			logger, logs := storeErrRedactionLog()
 			validator.logger = logger
 			client := newCIBAClient(t)

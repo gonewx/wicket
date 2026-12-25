@@ -60,7 +60,6 @@ func (failingStoreWriteRouter) Find(r *http.Request) (hosting.EndpointHandler, e
 		storeWriteFailingRequestStore{BackchannelAuthenticationRequestStore: godi.GetRequired[storage.BackchannelAuthenticationRequestStore](scope)},
 		godi.GetRequired[validators.ResourceValidator](scope),
 		godi.GetRequired[validators.BackchannelAuthenticationUserValidator](scope),
-		godi.GetRequired[services.BackchannelAuthenticationNotificationService](scope),
 		godi.GetRequired[services.SystemClock](scope),
 		godi.GetRequired[*slog.Logger](scope),
 	)

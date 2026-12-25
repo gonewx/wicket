@@ -13,7 +13,6 @@ import (
 	"log/slog"
 	"math"
 	"net/url"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -21,6 +20,7 @@ import (
 	"github.com/gonewx/wicket"
 	claimspkg "github.com/gonewx/wicket/claims"
 	config_options "github.com/gonewx/wicket/config/options"
+	"github.com/gonewx/wicket/internal/cibaping"
 	"github.com/gonewx/wicket/internal/storeerr"
 	"github.com/gonewx/wicket/replay"
 	"github.com/gonewx/wicket/services"
@@ -40,23 +40,11 @@ const (
 	// backchannelAuthenticationRequestIDFailureMessage is the message of the
 	// Error record written when no request id can be generated.
 	backchannelAuthenticationRequestIDFailureMessage = "Backchannel authentication request id generation failed"
-	// backchannelAuthenticationRequestNotificationFailureMessage is the
-	// message of the Error record written when the ping notification of a
-	// stored request fails.
-	backchannelAuthenticationRequestNotificationFailureMessage = "Backchannel authentication request notification failed"
-	// backchannelAuthenticationRequestRemovalFailureMessage is the message of
-	// the Error record written when a stored request whose ping notification
-	// failed cannot be removed.
-	backchannelAuthenticationRequestRemovalFailureMessage = "Backchannel authentication request removal failed"
 	// backchannelAuthenticationUserValidationFailureMessage is the message of
 	// the Error record written when the user validator fails with an error
 	// that is no answer to the client.
 	backchannelAuthenticationUserValidationFailureMessage = "Backchannel authentication user validation failed"
 )
-
-// backchannelAuthenticationRequestRemovalTimeout is the deadline given
-// to the removal of a stored request whose ping notification failed.
-const backchannelAuthenticationRequestRemovalTimeout = 5 * time.Second
 
 // logBackchannelAuthenticationRequestFailure records a server-side failure
 // while creating a backchannel authentication request with the client id and
@@ -71,36 +59,13 @@ func logBackchannelAuthenticationRequestFailure(logger *slog.Logger, message, cl
 	logger.Error(message, slog.String("clientId", clientId), cause)
 }
 
-// redactBackchannelAuthenticationRequestError returns err reduced to a text
-// without the request id, notification token and notification endpoint of
-// request. A *url.Error anywhere in the chain is replaced by the error it
-// wraps, since its own text carries the URL.
-func redactBackchannelAuthenticationRequestError(err error, request *storage_models.BackchannelAuthenticationRequest) error {
-	var urlErr *url.Error
-	for errors.As(err, &urlErr) && urlErr.Err != nil {
-		err = urlErr.Err
-	}
-	secrets := []string{request.RequestId, request.ClientNotificationToken, request.ClientNotificationEndpoint}
-	// Longest first: a value that is a prefix of another must not leave the
-	// rest of the longer one behind.
-	sort.Slice(secrets, func(i, j int) bool { return len(secrets[i]) > len(secrets[j]) })
-	var pairs []string
-	for _, secret := range secrets {
-		if secret != "" {
-			pairs = append(pairs, secret, "[redacted]")
-		}
-	}
-	return errors.New(strings.NewReplacer(pairs...).Replace(err.Error()))
-}
-
 type BackchannelAuthenticationRequestValidator struct {
-	options       *config_options.WicketOptions
-	store         storage.BackchannelAuthenticationRequestStore
-	resources     validators.ResourceValidator
-	users         validators.BackchannelAuthenticationUserValidator
-	notifications services.BackchannelAuthenticationNotificationService
-	clock         services.SystemClock
-	logger        *slog.Logger
+	options   *config_options.WicketOptions
+	store     storage.BackchannelAuthenticationRequestStore
+	resources validators.ResourceValidator
+	users     validators.BackchannelAuthenticationUserValidator
+	clock     services.SystemClock
+	logger    *slog.Logger
 }
 
 func NewBackchannelAuthenticationRequestValidator(
@@ -108,18 +73,16 @@ func NewBackchannelAuthenticationRequestValidator(
 	store storage.BackchannelAuthenticationRequestStore,
 	resources validators.ResourceValidator,
 	users validators.BackchannelAuthenticationUserValidator,
-	notifications services.BackchannelAuthenticationNotificationService,
 	clock services.SystemClock,
 	logger *slog.Logger,
 ) *BackchannelAuthenticationRequestValidator {
 	return &BackchannelAuthenticationRequestValidator{
-		options:       options,
-		store:         store,
-		resources:     resources,
-		users:         users,
-		notifications: notifications,
-		clock:         clock,
-		logger:        logger,
+		options:   options,
+		store:     store,
+		resources: resources,
+		users:     users,
+		clock:     clock,
+		logger:    logger,
 	}
 }
 
@@ -134,7 +97,10 @@ func (v *BackchannelAuthenticationRequestValidator) Validate(ctx context.Context
 	if mode == "" {
 		mode = wicket.BackchannelTokenDeliveryModesPoll
 	}
-	if !utils.Contains(v.options.BackchannelAuthentication.AllowedDeliveryModes, mode) {
+	if !utils.Contains(v.options.BackchannelAuthentication.EffectiveDeliveryModes(), mode) {
+		return validators_models.NewBackchannelAuthenticationRequestValidationError(wicket.TokenErrorsInvalidRequest, "")
+	}
+	if mode == wicket.BackchannelTokenDeliveryModesPing && !v.canBeNotified(values, client) {
 		return validators_models.NewBackchannelAuthenticationRequestValidationError(wicket.TokenErrorsInvalidRequest, "")
 	}
 	if values.Get(wicket.BackchannelAuthenticationRequestRequest) != "" && len(values.Get(wicket.BackchannelAuthenticationRequestRequest)) > v.options.InputLengthRestrictions.Jwt {
@@ -236,18 +202,30 @@ func (v *BackchannelAuthenticationRequestValidator) Validate(ctx context.Context
 		logBackchannelAuthenticationRequestFailure(v.logger, backchannelAuthenticationRequestStoreFailureMessage, client.ClientId, storeerr.Attr(err))
 		return validators_models.NewBackchannelAuthenticationRequestValidationError(wicket.AuthorizeErrorsServerError, "")
 	}
-	if mode == wicket.BackchannelTokenDeliveryModesPing {
-		if err := v.notifications.Notify(ctx, request); err != nil {
-			logBackchannelAuthenticationRequestFailure(v.logger, backchannelAuthenticationRequestNotificationFailureMessage, client.ClientId, slog.String("error", redactBackchannelAuthenticationRequestError(err, request).Error()))
-			v.removeUnnotifiedRequest(ctx, request)
-			return validators_models.NewBackchannelAuthenticationRequestValidationError(wicket.AuthorizeErrorsServerError, "")
-		}
-	}
 	result := validators_models.NewBackchannelAuthenticationRequestValidationResult()
 	result.Request = request
 	result.ExpiresIn = lifetime
 	result.Interval = interval
 	return result
+}
+
+// canBeNotified reports whether a ping request carries what its notification
+// needs: a notification token and the https notification endpoint of the client
+// (OpenID Connect CIBA Core 1.0, sections 4 and 7.1). An unusable endpoint is a
+// mistake in the client configuration, so it is logged, without the endpoint.
+func (v *BackchannelAuthenticationRequestValidator) canBeNotified(values url.Values, client *storage_models.Client) bool {
+	if !cibaping.ValidEndpoint(client.ClientNotificationEndpoint) {
+		if v.logger != nil {
+			reason := "the endpoint is not an absolute https URL"
+			if client.ClientNotificationEndpoint == "" {
+				reason = "the endpoint is empty"
+			}
+			v.logger.Warn("Backchannel authentication request refused: the client has no usable ClientNotificationEndpoint",
+				slog.String("clientId", client.ClientId), slog.String("reason", reason))
+		}
+		return false
+	}
+	return cibaping.ValidToken(values.Get(wicket.BackchannelAuthenticationRequestClientNotificationToken))
 }
 
 // carriesExactlyOneHint reports whether values names the user with exactly one
@@ -301,19 +279,6 @@ func redactedCause(err error) error {
 			return err
 		}
 		err = redacted.Unwrap()
-	}
-}
-
-// removeUnnotifiedRequest removes a stored request whose ping notification
-// failed: the response of the endpoint carries no auth_req_id, and a client
-// that did receive it in the failed notification finds the request gone. A
-// failure is only logged. The removal survives the cancellation of ctx, which
-// a client that goes away causes, but its context has a deadline.
-func (v *BackchannelAuthenticationRequestValidator) removeUnnotifiedRequest(ctx context.Context, request *storage_models.BackchannelAuthenticationRequest) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), backchannelAuthenticationRequestRemovalTimeout)
-	defer cancel()
-	if err := v.store.RemoveBackchannelAuthenticationRequest(ctx, request.RequestId); err != nil {
-		logBackchannelAuthenticationRequestFailure(v.logger, backchannelAuthenticationRequestRemovalFailureMessage, request.ClientId, storeerr.Attr(err))
 	}
 }
 
@@ -445,8 +410,8 @@ func (v *BackchannelAuthenticationRequestObjectValidator) Validate(ctx context.C
 		return invalid()
 	}
 	// The jti is registered after every stateless check and before the
-	// wrapped validator stores the request or notifies anyone, so a replayed
-	// object leaves no trace.
+	// wrapped validator stores the request, so a replayed object leaves no
+	// trace.
 	if v.registry != nil {
 		key, err := replay.Key(replay.PurposeCIBARequestObject(), client.ClientId, jti)
 		if err == nil {

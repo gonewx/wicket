@@ -117,9 +117,10 @@ func (c *ServerConfig) RefuseClientRegistrationPrivateNetworkUris() {
 // ClientRegistrationOutboundFilteringEnabled reports whether the outbound
 // clients wicket builds itself refuse non-public addresses: dynamic client
 // registration is enabled and either refuses private network URIs or the
-// high security profile is enabled. The default back-channel logout client
-// and the dedicated JWK Set transport of private_key_jwt read it; a client or
-// transport the host injected is used as it is.
+// high security profile is enabled. The default back-channel logout client,
+// the default CIBA notification client and the dedicated JWK Set transport of
+// private_key_jwt read it; the transport of a client the host injected, or a
+// transport it injected, is used as it is.
 func (c *ServerConfig) ClientRegistrationOutboundFilteringEnabled() bool {
 	return c.ClientRegistrationEnabled() && (c.clientRegistrationRefusesPrivateNetworkUris || c.HighSecurityProfileEnabled())
 }

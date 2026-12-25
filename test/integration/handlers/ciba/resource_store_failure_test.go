@@ -75,7 +75,6 @@ func (failingResourceRouter) Find(r *http.Request) (hosting.EndpointHandler, err
 			logger,
 		),
 		godi.GetRequired[validators.BackchannelAuthenticationUserValidator](scope),
-		godi.GetRequired[services.BackchannelAuthenticationNotificationService](scope),
 		godi.GetRequired[services.SystemClock](scope),
 		logger,
 	)

@@ -269,12 +269,36 @@ type DeviceFlowThrottlingService interface {
 	ShouldSlowDown(ctx context.Context, deviceCode string, details *models.DeviceCode) (bool, error)
 }
 
-// BackchannelAuthenticationNotificationService sends CIBA ping/push notifications.
-// input: request state -> behavior: notify client endpoint when configured -> output: error.
-// An error fails the backchannel authentication request with a server error
-// and removes the stored request. When a notification is sent and ctx is
-// canceled or its deadline expires, the notification is aborted and Notify
-// returns an error; with nothing to send it returns nil.
+// BackchannelAuthenticationNotificationService sends CIBA ping notifications.
+// BackchannelAuthenticationDecisionService calls it after it has stored a
+// decision, once and without retrying.
+//
+// The default Notify sends nothing and returns nil for a nil request and for
+// one whose DeliveryMode is not ping. It returns an error without sending
+// anything when the record holds no valid notification token or no https
+// notification endpoint, and it gives up after five seconds, or earlier when
+// ctx ends or the HTTP client has a shorter timeout. The text of its error
+// carries neither the request id nor the token nor more of the endpoint than
+// host and port; errors.Is and errors.As still reach the cause.
+//
+// Notify does not look at the status of the request. A host that calls it
+// itself, because it wrote the decision to the store directly, or because the
+// outcome of Approve or Deny was unclear, reads the record first and sends only
+// for a decided request that has not expired:
+//
+//	request, err := requests.FindBackchannelAuthenticationRequest(ctx, requestID)
+//	if err != nil {
+//		return err
+//	}
+//	if !request.ExpirationTime.IsZero() && request.ExpirationTime.Before(time.Now()) {
+//		return nil // expired: the client knows from expires_in
+//	}
+//	switch request.Status {
+//	case models.BackchannelAuthenticationRequestStatusApproved,
+//		models.BackchannelAuthenticationRequestStatusDenied:
+//		return notifications.Notify(ctx, request)
+//	}
+//	return nil // still pending, or already redeemed
 type BackchannelAuthenticationNotificationService interface {
 	Notify(ctx context.Context, request *models.BackchannelAuthenticationRequest) error
 }
