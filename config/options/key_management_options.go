@@ -22,11 +22,16 @@ type KeyManagementOptions struct {
 	Enabled bool
 	// AutoCreate distinguishes host-unset (nil, defaults to on when enabled) from
 	// an explicit host decision. An explicit false means no key is created when
-	// none is active, so startup surfaces a configuration error instead.
+	// the store holds none that can sign, so signing fails instead. It does not
+	// turn rotation off: the successor of a key that can sign is still created.
 	AutoCreate *bool
 	// RotationInterval is the signing lifetime of an active key.
 	RotationInterval time.Duration
-	// ActivationLeadTime is the candidate warm-up window before activation.
+	// ActivationLeadTime is how long a new key is published before it signs.
+	// Zero means 24 hours, or a quarter of RotationInterval when that is
+	// shorter. At least CacheTTL plus ClockSkew is applied. It also bounds how
+	// long signing and the key set go on while the key store cannot be read:
+	// this lead time less ClockSkew, at most 24 hours.
 	ActivationLeadTime time.Duration
 	// RetentionDuration is how long a retired-from-signing key stays published so
 	// already-issued tokens remain verifiable. Covering the maximum token
@@ -40,9 +45,13 @@ type KeyManagementOptions struct {
 	DefaultAlgorithm string
 	// CacheTTL bounds how long a key set snapshot is reused.
 	CacheTTL time.Duration
-	// ClockSkew widens the JWKS publish window so skewed verifiers resolve a kid.
+	// ClockSkew is the largest supported difference between the clocks of any
+	// two instances. Within it every rotated key is published by all instances
+	// before one of them signs with it.
 	ClockSkew time.Duration
-	// AllowMultipleActive permits more than one active key per purpose.
+	// AllowMultipleActive offers every active key for signing that was published
+	// long enough, instead of only the preferred one. It does not affect how many
+	// keys are active: surplus ones stay active until they expire.
 	AllowMultipleActive bool
 	// Protector protects private key material; nil uses the default provider.
 	Protector dp.DataProtectionProvider

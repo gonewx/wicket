@@ -76,8 +76,10 @@ func storeErrRedactionConfig() keymgmt.Config {
 //
 // The List rows fail the first read; the Create row fails the bootstrap of
 // the first key; the Update row starts from a store whose only active key has
-// expired, so the first transition (moving it into retention) fails. Every
-// row uses a fresh manager, so no last good signing set masks the error.
+// expired, so activating the key created in its place fails. The signing entry
+// names the missing key first. A failed Update does not fail the key set, so
+// that row looks for the operation in the log only. Every row uses a fresh
+// manager, so no former snapshot masks the error.
 func TestStoreErrRedactionManager(t *testing.T) {
 	t.Parallel()
 
@@ -132,23 +134,43 @@ func TestStoreErrRedactionManager(t *testing.T) {
 				manager := keymgmt.NewManager(storeErrRedactionConfig(), store, storeErrRedactionProvider{}, clock, rand.Reader, logger)
 
 				err := entry.call(manager)
-				if err == nil {
-					t.Fatalf("%s did not surface the %s failure", entry.entry, failure.method)
+				// The cleanup logs after the call has returned.
+				if closeErr := manager.Close(); closeErr != nil {
+					t.Fatalf("Close: %v", closeErr)
 				}
 				if failed := store.Failed(); len(failed) == 0 || failed[0] != failure.method {
 					t.Fatalf("failed = %v, want %s first", failed, failure.method)
 				}
+				if leaks := storeerrecho.Leaks(logs.String(), secrets...); len(leaks) > 0 {
+					t.Fatalf("log %q leaks %v", logs.String(), leaks)
+				}
+				if entry.entry == "Manager.ValidationKeys" && failure.method == "Update" {
+					if err != nil {
+						t.Fatalf("a failed Update failed the key set: %v", err)
+					}
+					if !strings.Contains(logs.String(), "operation=\"update key record\" errorType=*storeerrecho.Error") {
+						t.Fatalf("log %q does not name the failed operation", logs.String())
+					}
+					return
+				}
+				if err == nil {
+					t.Fatalf("%s did not surface the %s failure", entry.entry, failure.method)
+				}
 				if !errors.Is(err, storeerrecho.ErrEcho) {
 					t.Fatalf("errors.Is(%v, ErrEcho) = false", err)
 				}
-				if err.Error() != failure.want {
-					t.Fatalf("error = %q, want %q", err, failure.want)
+				want := failure.want
+				if entry.entry == "Manager.SigningCandidates" && failure.method != "List" {
+					if !errors.Is(err, keymgmt.ErrNoSigningKey) {
+						t.Fatalf("errors.Is(%v, ErrNoSigningKey) = false", err)
+					}
+					want = keymgmt.ErrNoSigningKey.Error() + "\n" + want
+				}
+				if err.Error() != want {
+					t.Fatalf("error = %q, want %q", err, want)
 				}
 				if leaks := storeerrecho.Leaks(err.Error(), secrets...); len(leaks) > 0 {
 					t.Fatalf("error %q leaks %v", err, leaks)
-				}
-				if leaks := storeerrecho.Leaks(logs.String(), secrets...); len(leaks) > 0 {
-					t.Fatalf("log %q leaks %v", logs.String(), leaks)
 				}
 			})
 		}
@@ -164,6 +186,9 @@ func seedExpiredActiveKey(t *testing.T, inner keymgmt.RecordStore, clock *storeE
 	seeder := keymgmt.NewManager(storeErrRedactionConfig(), inner, storeErrRedactionProvider{}, clock, rand.Reader, nil)
 	if _, err := seeder.SigningCandidates(context.Background()); err != nil {
 		t.Fatalf("bootstrap: %v", err)
+	}
+	if err := seeder.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
 	}
 	records, err := inner.List(context.Background())
 	if err != nil || len(records) != 1 {

@@ -179,18 +179,28 @@ func TestManagerLifecycleTransitions(t *testing.T) {
 		t.Fatalf("candidate count = %d, want 1", got)
 	}
 
-	// Advance past the original key's expiry: the candidate activates and the old
-	// active moves to retained.
+	// Advance past the original key's expiry: the candidate activates. The old
+	// key stays active until the clock skew has passed as well.
 	clock.advance(cfg.ActivationLeadTime + time.Second)
 	m.invalidateCache()
 	if _, err := m.SigningCandidates(context.Background()); err != nil {
 		t.Fatalf("activation: %v", err)
 	}
+	m.settle()
+	if got := countPhase(t, store, PhaseActive); got != 2 {
+		t.Fatalf("post-rotation active = %d, want 2", got)
+	}
+	clock.advance(cfg.ClockSkew)
+	m.invalidateCache()
+	if _, err := m.SigningCandidates(context.Background()); err != nil {
+		t.Fatalf("after the clock skew: %v", err)
+	}
+	m.settle()
 	if got := countPhase(t, store, PhaseActive); got != 1 {
-		t.Fatalf("post-rotation active = %d, want 1", got)
+		t.Fatalf("active after the clock skew = %d, want 1", got)
 	}
 	if got := countPhase(t, store, PhaseRetained); got != 1 {
-		t.Fatalf("post-rotation retained = %d, want 1", got)
+		t.Fatalf("retained after the clock skew = %d, want 1", got)
 	}
 
 	// Advance past retention: the retained key retires and drops out of JWKS
@@ -201,6 +211,7 @@ func TestManagerLifecycleTransitions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("post-retention validation: %v", err)
 	}
+	m.settle()
 	if got := countPhase(t, store, PhaseRetired); got != 1 {
 		t.Fatalf("retired count = %d, want 1", got)
 	}
@@ -215,9 +226,26 @@ func TestManagerLifecycleTransitions(t *testing.T) {
 // invalidateCache forces the next access to reconcile instead of serving the
 // cached snapshot; used by tests that advance the injected clock.
 func (m *Manager) invalidateCache() {
+	m.settle()
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.cacheExpiry = time.Time{}
+	if m.snapshot != nil {
+		outdated := *m.snapshot
+		outdated.freshUntil = time.Time{}
+		m.snapshot = &outdated
+	}
+	m.backoff = backoff{}
+}
+
+// settle waits for a running refresh to end, its cleanup included. Tests call
+// it before they look at the stored records.
+func (m *Manager) settle() {
+	m.mu.Lock()
+	running := m.refresh
+	m.mu.Unlock()
+	if running != nil {
+		<-running.done
+	}
 }
 
 func TestManagerConfigValidation(t *testing.T) {
@@ -417,8 +445,8 @@ func TestManagerStorageDisruptionKeepsLastGoodSigningKey(t *testing.T) {
 	}
 	kid := first[0].Credential.Kid
 
-	// Break storage and expire the cache; signing availability must win over
-	// fail-closed by returning the last known good key.
+	// Break storage and expire the cache: signing and the key set both go on
+	// with the last snapshot.
 	store.breakNow()
 	clock.advance(2 * time.Minute)
 	m.invalidateCache()
@@ -430,9 +458,17 @@ func TestManagerStorageDisruptionKeepsLastGoodSigningKey(t *testing.T) {
 		t.Fatal("storage disruption did not preserve the last good signing key")
 	}
 
-	// Validation fails closed once the cache TTL has expired.
+	if keys, err := m.ValidationKeys(context.Background()); err != nil || len(keys) != 1 || keys[0].KeyId != kid {
+		t.Fatalf("key set during disruption: %d keys, %v; want the signing key", len(keys), err)
+	}
+
+	// Past the activation lead time less the clock skew both fail closed.
+	clock.advance(7 * time.Minute)
+	if _, err := m.SigningCandidates(context.Background()); err == nil {
+		t.Fatal("signing should fail once the snapshot is too old")
+	}
 	if _, err := m.ValidationKeys(context.Background()); err == nil {
-		t.Fatal("validation should fail closed after TTL during storage disruption")
+		t.Fatal("validation should fail closed once the snapshot is too old")
 	}
 }
 
@@ -512,20 +548,23 @@ func TestManagerConcurrentInstancesConverge(t *testing.T) {
 			for j := 0; j < 5; j++ {
 				_, _ = m.SigningCandidates(context.Background())
 			}
+			m.settle()
 		}()
 	}
 	wg.Wait()
 
-	// A final settling pass demotes any surplus active keys to a single active.
-	settle := NewManager(cfg, store, reversibleProvider{}, clock, rand.Reader, nil)
-	for i := 0; i < 4; i++ {
-		if _, err := settle.SigningCandidates(context.Background()); err != nil {
-			t.Fatalf("settle: %v", err)
-		}
-		settle.invalidateCache()
+	// Each instance creates at most one key. Interleaved starts may leave more
+	// than one of them active, but every instance that reads the complete set
+	// signs with the same one.
+	if got := len(allRecords(t, store)); got < 1 || got > 4 {
+		t.Fatalf("%d records, want 1 to 4", got)
 	}
-	if got := countPhase(t, store, PhaseActive); got != 1 {
-		t.Fatalf("after convergence active = %d, want 1", got)
+	chosen := map[string]bool{}
+	for i := 0; i < 4; i++ {
+		chosen[signingKid(t, NewManager(cfg, store, reversibleProvider{}, clock, rand.Reader, nil))] = true
+	}
+	if len(chosen) != 1 {
+		t.Fatalf("new instances sign with %d different keys, want 1", len(chosen))
 	}
 }
 
@@ -613,9 +652,8 @@ func TestManagerActivePublicMaterialFailureFailsValidationClosed(t *testing.T) {
 	cfg.AutoCreate = false
 	m := newTestManager(t, cfg, store, clock)
 
-	// An active key whose public material cannot be serialized must fail the
-	// whole validation set: its kid vanishing silently from JWKS would break
-	// verification of everything it signs.
+	// The only record is damaged, so no key is left to publish. That must be an
+	// error: an empty set would read as "there are no keys".
 	if _, err := m.ValidationKeys(context.Background()); err == nil {
 		t.Fatal("expected validation error when an active key's public material is unusable")
 	}
@@ -645,35 +683,30 @@ func TestManagerOrphanCandidateRetiresDirectly(t *testing.T) {
 		t.Fatalf("bootstrap: %v", err)
 	}
 
-	// Seed a stale candidate that can never activate: created long before the
-	// current active key, with a NotBefore still in the future.
-	if err := store.Create(context.Background(), &Record{
-		Handle:                   "stale",
-		PublicID:                 "stale-kid",
-		Purpose:                  PurposeTokenSigning,
-		Algorithm:                AlgES256,
-		Phase:                    PhaseCandidate,
-		CreatedAt:                clock.Now().Add(-3 * time.Hour),
-		NotBefore:                clock.Now().Add(time.Hour),
-		NotAfter:                 clock.Now().Add(2 * time.Hour),
-		PublicMaterial:           validPublicMaterial(t),
-		ProtectedPrivateMaterial: []byte("protected:x"),
-		Format:                   protectionFormatV1,
-	}); err != nil {
-		t.Fatalf("seed candidate: %v", err)
+	// Seed two stale candidates: created long before the current active key,
+	// with a NotBefore still in the future. Only the first can be recovered.
+	stale := func(r *Record) {
+		r.Phase = PhaseCandidate
+		r.CreatedAt = clock.Now().Add(-3 * time.Hour)
+		r.NotBefore = clock.Now().Add(time.Hour)
+		r.NotAfter = clock.Now().Add(2 * time.Hour)
 	}
+	usable := seedRecord(t, store, reversibleProvider{}, AlgES256, stale)
+	foreign := seedRecord(t, store, ring(9), AlgES256, stale)
 
 	m.invalidateCache()
 	if _, err := m.SigningCandidates(context.Background()); err != nil {
 		t.Fatalf("reconcile: %v", err)
 	}
+	m.settle()
 	// The orphan never signed, so it retires directly instead of spending a
 	// retention window in JWKS.
-	if got := countPhase(t, store, PhaseRetired); got != 1 {
-		t.Fatalf("retired count = %d, want 1", got)
+	if got := recordByKid(t, store, usable.PublicID).Phase; got != PhaseRetired {
+		t.Fatalf("stale candidate is %s, want retired", got)
 	}
-	if got := countPhase(t, store, PhaseCandidate); got != 0 {
-		t.Fatalf("candidate count = %d, want 0", got)
+	// An instance that can recover the other one may still be waiting for it.
+	if got := recordByKid(t, store, foreign.PublicID).Phase; got != PhaseCandidate {
+		t.Fatalf("candidate that cannot be recovered is %s, want candidate", got)
 	}
 }
 
@@ -721,6 +754,7 @@ func TestManagerExpiredActiveAutoCreatesReplacement(t *testing.T) {
 	if err != nil {
 		t.Fatalf("signing candidates: %v", err)
 	}
+	m.settle()
 	// Signing does not break: a fresh active key is available to sign.
 	if len(signing) != 1 {
 		t.Fatalf("signing candidate count = %d, want 1", len(signing))

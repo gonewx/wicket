@@ -7,6 +7,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `(*keymgmt.Manager).Close`, `keymgmt.CheckProtection`, `keymgmt.ErrClosed` and `keymgmt.ErrProtectionReversible`.
+
+### Changed
+
+- **Breaking**: `ActivationLeadTime` defaults to 24 hours, or a quarter of `RotationInterval` when that is shorter, instead of `CacheTTL`.
+- **Breaking**: while the key store cannot be read, signing and the key set both use the last snapshot for the activation lead time less the clock skew, at most 24 hours, and then fail. Signing used to continue without limit, and the key set used to fail at once. An explicit short `ActivationLeadTime` makes this period short: with 5 minutes and the other defaults it is 5 minutes.
+- **Breaking**: the key manager refreshes in a short-lived goroutine started by a request. The key store no longer receives the values of the request context, and a host that builds a `keymgmt.Manager` itself should call `Close`.
+- **Breaking**: an active key record that a host writes itself signs only once it has been published for the activation lead time, 24 hours by default, while an older usable key can still sign. A higher `Priority` or a past `NotBefore` does not bring this forward; it used to sign from the next refresh on. To switch at once, move the older records into the retained phase as well. **When a key has leaked, retire its record**: writing a new record alone leaves the leaked key signing, and a retained key stays trusted.
+- **Breaking**: with `AutoCreate` off and no successor, signing returns `keymgmt.ErrNoSigningKey` once the last key has expired or was withdrawn.
+- `ValidationKeys` no longer fails because the data protection provider is unavailable: it returns the public keys the store holds. Signing fails when no key can be recovered.
+- The key manager limits how many keys it creates. While it can use none of the unexpired records it still creates one at once below 16 of them; from 16 on it waits 1, 2, 4, … minutes after the newest one, and at 48 it stops, as rotation does. It logs a warning from 8 records on, and an error when it has to wait and every hour after that. A data protection key that changes with every deployment is the usual cause. Surplus active keys are no longer demoted; with `AllowMultipleActive` off only the preferred one signs.
+- A manager built with `keymgmt.NewManager` and a data protection provider that only encodes logs an error, also without a logger. A future major version will refuse to run with such a provider.
+
+### Fixed
+
+- **Security**: the key manager no longer signs with a key that expired, was retired, or uses an algorithm that is no longer allowed.
+- An active key that an instance cannot unprotect no longer stops signing or makes every refresh create more keys. The instance creates its own key and leaves the other one to the instances that can use it.
+- A key is stored only after its private part was protected, recovered and matched with its public part.
+- Narrowing `AllowedAlgorithms` creates a key of an allowed algorithm at once instead of when the old key expires.
+- Requests no longer queue for one key store timeout each while the store is failing.
+- A key stays in the key set of an instance whose clock is behind.
+- A backlog of expired key records no longer delays the creation of a signing key. A failed key store write or one damaged record no longer fails the key set.
+
+### Upgrading
+
+- Hosts that run a `keymgmt.Manager`: upgrade every instance that shares the key store first. Change the data protection key or narrow `AllowedAlgorithms` only when no instance of an older version is left. An older instance that cannot use the active key keeps creating keys, and the new limits do not bind it.
+
 ## [0.18.0] - 2026-12-24
 
 Two changes need attention before you upgrade. Read "Upgrading" below first.

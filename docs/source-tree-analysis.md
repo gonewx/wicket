@@ -92,6 +92,8 @@ wicket/                          # Module: github.com/gonewx/wicket
 │
 ├── keymgmt/                    # 密钥管理端口族
 │   ├── manager.go             # 四阶段密钥生命周期（candidate/active/retained/retired）
+│   ├── refresh.go             # 快照、刷新、旧快照与退避
+│   ├── reconcile.go           # 状态转换、创建密钥与数量限制
 │   ├── store.go               # 内存 RecordStore
 │   ├── record.go              # RecordStore 端口 + 记录模型
 │   ├── algorithm.go           # 算法选择
