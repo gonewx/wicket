@@ -77,7 +77,7 @@ func (h *Handler) CreateTicket(identity *claimspkg.ClaimsIdentity, properties *a
 		return nil, fmt.Errorf("facebook: creating user information request: %w", err)
 	}
 
-	resp, err := h.Options.Backchannel().Do(req)
+	resp, err := oauthcore.SendBackchannel(h.Request().Context(), h.Options.Backchannel(), req)
 	if err != nil {
 		return nil, fmt.Errorf("facebook: retrieving user information: %w", err)
 	}

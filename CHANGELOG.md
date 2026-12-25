@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `server.ErrSignInWithoutSubject`, `server.ErrSignInAuthenticationTime` and `responses/models.ErrInteractionUnavailable`.
 - `clientassertion.Options.Issuers` lists the issuers a server may answer under, for servers that serve several host names without `WicketOptions.IssuerUri`. `RequireStringAudience` refuses assertions whose `aud` is an array.
 - Native apps can use redirect URIs without a host, such as `com.example.app:/oauth2redirect`. For a registered redirect URI on `http://127.0.0.1` or `http://[::1]` the request may name any port (RFC 8252), but only for a client that requires PKCE without `AllowPlainTextPkce` and is allowed neither the implicit nor the hybrid grant. All other clients, and `localhost`, are still compared exactly.
+- `auth/oauth/core.SendBackchannel` sends a request to a provider without following redirects and without quoting its address or credentials in errors. Use it for requests of your own in `OnCreatingTicket`.
+- `auth/oauth/core.ErrBackchannelResponseTooLarge`.
 
 ### Changed
 
@@ -46,7 +48,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking**, **Security**: values of `prompt` the server does not know are ignored one by one. They used to make it ignore the whole list, a `login` next to them included. `none` together with any other value, known or not, is refused with `invalid_request`. Additional spaces between the values no longer matter.
 - **Breaking**, **Security**: `Validation.InvalidRedirectUriPrefixes` also applies to authorization requests, and so to clients configured by the host. `vbscript:` is refused whatever the list holds. Redirect URIs with a fragment are refused.
 - **Breaking**: client registration refuses redirect URIs holding a character that is not allowed in a URI, such as a space, a double quote or an angle bracket. Percent-encode them. It also refuses `http` and `https` redirect URIs without a host, which could not be used in practice.
-- **Security**: `wechatverify` no longer follows redirects with an `HTTPClient` of the host either. A redirect fails the login.
+- **Breaking**, **Security**: requests to the token and user information endpoints of Google, Facebook and generic OAuth providers no longer follow redirects, and neither does `wechatverify` with an `HTTPClient` of the host. A redirect fails the login.
+- **Breaking**, **Security**: errors and logs of external logins no longer contain the address of a request, response headers, the reason phrase or the response body. A failed token request reports the status and the error code. The errors no longer match `*url.Error`; timeouts and cancellations are still recognised.
+- **Security**: a token response over 1 MiB fails the login. Requests to the provider end when the browser disconnects.
 
 ### Fixed
 
@@ -94,6 +98,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 28. Native apps with a private-use scheme should use the `query` response mode.
 29. If a client that uses the authorization code grant with PKCE has a redirect URI on a loopback address, any port of that address is now accepted for it. Remove the address when the client is not a native app. Clients with the implicit or hybrid grant are not affected; give a native app a client of its own that uses the authorization code grant only.
 30. Redirect URIs that are already registered with a character that is not allowed in a URI keep working, but the next update of that registration (PUT) is refused until they are corrected. When you change the registered value to its percent-encoded form, change the client at the same time: its authorization requests and its token requests have to send the redirect URI in the same form, because the values are compared as strings.
+31. If you changed the token or user information endpoint of a provider, make sure that it answers without a redirect.
+32. If you read the text of the errors in `OnRemoteFailure`, or match them against `*url.Error`, change that.
+33. If you make requests of your own in `OnCreatingTicket`, send them with `SendBackchannel`: `ctx.Backchannel` still follows redirects.
+34. Facebook tokens may be present in logs written by earlier versions. Restrict access to these logs or delete them.
 
 ## [0.22.0] - 2026-12-25
 

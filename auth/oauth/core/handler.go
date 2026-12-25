@@ -309,7 +309,7 @@ func (h *Handler[T]) ExchangeCode(ctx *CodeExchangeContext) (*oauth.TokenRespons
 
 	requestMessage.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	requestMessage.Header.Set("Accept", "application/json")
-	response, err := h.Options.Backchannel().Do(requestMessage)
+	response, err := sendTokenRequest(h.Request().Context(), h.Options.Backchannel(), requestMessage)
 	if err != nil {
 		return nil, err
 	}

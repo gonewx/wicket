@@ -857,6 +857,18 @@ options.SetSignInScheme(wicket.ExternalCookieAuthenticationScheme)
 
 客户端要求重新登录（`prompt=login`、`max_age`）时，须把 `prompt=login` 传给上游。上游没有重新认证而宿主照抄旧的 `auth_time` 时，授权端点答 `login_required`。
 
+## 外部登录的安全规则
+
+**跳转**：wicket 不跟随提供者的令牌端点和用户信息端点返回的跳转，这类响应按失败处理。自定义端点时请填最终地址。
+
+**错误与日志**：错误只含状态码和提供者的错误码，Facebook 只有状态码；不含令牌、密钥、授权码和请求地址。需要更多信息时，请到提供者后台查看。
+
+在 `OnCreatingTicket` 里自己向提供者发请求时，使用：
+
+    response, err := oauthcore.SendBackchannel(ctx.Request.Context(), ctx.Backchannel, request)
+
+提供者支持时，把令牌放在 `Authorization` 头里。Facebook 的文档只记载 `access_token` 参数，wicket 按此发送；你若在自己的 Transport 或出口代理里记录请求地址，请去掉 `access_token` 与 `appsecret_proof`。
+
 ## 外部认证失败处理
 
 当外部 IdP 认证失败时，中间件将用户重定向到配置的失败路径：

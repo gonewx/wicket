@@ -52,7 +52,7 @@ func (h *Handler) CreateTicket(identity *claimspkg.ClaimsIdentity, properties *a
 
 	req.Header.Set("Authorization", "Bearer "+tokens.AccessToken)
 
-	resp, err := h.Options.Backchannel().Do(req)
+	resp, err := oauthcore.SendBackchannel(h.Request().Context(), h.Options.Backchannel(), req)
 	if err != nil {
 		return nil, fmt.Errorf("google: retrieving user information: %w", err)
 	}
