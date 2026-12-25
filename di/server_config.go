@@ -407,6 +407,7 @@ func (c *ServerConfig) Freeze() {
 	c.warnIncompleteAssembly(logger, keyManagement.config.Enabled)
 	c.warnKeyManagement(keyManagement, logger)
 	c.warnUnscopedTokenClaims(logger)
+	c.warnCheckSessionState(logger)
 	c.warnBackchannelAuthenticationUsers(logger)
 	c.warnBackchannelAuthenticationDelivery(logger)
 	c.publishKeyManagement(keyManagement)

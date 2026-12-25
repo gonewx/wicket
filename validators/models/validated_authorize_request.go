@@ -5,15 +5,12 @@
 package models
 
 import (
-	"crypto/rand"
-	"crypto/sha256"
-	"encoding/base64"
-	"encoding/hex"
 	"net/url"
 	"strings"
 
 	"github.com/gonewx/wicket"
 	"github.com/gonewx/wicket/claims"
+	"github.com/gonewx/wicket/internal/sessionstate"
 	"github.com/gonewx/wicket/utils"
 )
 
@@ -155,28 +152,7 @@ func (r *ValidatedAuthorizeRequest) GenerateSessionStateValue() string {
 		return ""
 	}
 
-	clientId := r.ClientId
-	sessionId := r.SessionId
-
-	salt := make([]byte, 16)
-	_, err := rand.Read(salt)
-	if err != nil {
-		return ""
-	}
-
-	uri, err := url.Parse(r.RedirectUri)
-	if err != nil {
-		return ""
-	}
-	origin := uri.Scheme + "://" + uri.Host
-
-	b := []byte(clientId + origin + sessionId)
-	b = append(b, salt...)
-
-	h := sha256.New()
-	h.Write(b)
-
-	return base64.URLEncoding.EncodeToString(h.Sum(nil)) + "." + strings.ToUpper(hex.EncodeToString(salt))
+	return sessionstate.New(r.ClientId, r.RedirectUri, r.SessionId)
 }
 
 func (r *ValidatedAuthorizeRequest) GetAcrValues() []string {

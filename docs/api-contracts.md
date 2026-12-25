@@ -946,6 +946,71 @@ cfg.Freeze()
 
 RAT 轮换；`client_secret` 过期（恒为 0）；软件声明；`tos_uri`、`policy_uri`、`contacts`、`software_id`、`software_version` 等其余成员（忽略，不存储、不回显）。未开启外呼地址过滤（见上文「外呼地址过滤」）时，开放注册的 `backchannel_logout_uri` 可指向任意地址。
 
+## 检查会话页（OpenID Connect Session Management 1.0）
+
+RP 在 iframe 中打开 `/connect/checksession`，定期向它发送 `client_id + " " + session_state`，得知用户在 OP 的会话是否改变，轮询不产生网络流量。须开启 server-side sessions（`ServerSideSessions.Enabled`）与 `Endpoints.EnableCheckSessionEndpoint`。
+
+| 回答 | 含义 | RP 的做法 |
+|---|---|---|
+| `unchanged` | 浏览器中的会话与 `session_state` 相符 | 继续轮询 |
+| `changed` | 不符，或浏览器中没有会话的状态 | 静默认证（`prompt=none`）一次，采用响应中新的 `session_state` |
+| `error` | 状态未知，**不表示已登出**：消息格式不对，或页面在此浏览器、此位置不可用 | 停止轮询 |
+
+RP 从授权响应（成功或错误）取得 `session_state`，其页面的 origin 须与 `redirect_uri` 相同。**响应不带 `session_state` 时，RP 必须停止轮询**，不要继续使用旧值。以下情形不带该参数：
+
+- 请求不是 OpenID 请求，或请求没有会话。会话已丢失而宿主的登录票据仍有效时也是如此（授权成功，没有 `session_state` 与 `sid`），因此登录票据的寿命不宜长于会话寿命。
+- `redirect_uri` 没有主机部分（原生应用的自定义 scheme）。
+- `redirect_uri` 的主机名含非 ASCII 字符。国际化域名须以 punycode（`xn--` 形式）登记并在请求中使用。
+
+`session_state` 每次都不同，其格式不是公开契约，RP 与宿主都不应解析。自定义 `AuthorizeResponseGenerator` 的宿主应调用 `ValidatedAuthorizeRequest.GenerateSessionStateValue`；自己计算的值会原样返回给 RP，但页面不认。
+
+### 写入的 cookie
+
+| cookie | 默认名称 | 用途 | 寿命 |
+|---|---|---|---|
+| 状态 cookie | `wicket.session.state` | 检查会话。值由会话标识单向派生，供页面脚本读取，因此不带 HttpOnly | 会话寿命（`ServerSideSessions.SessionLifetime`），不加过期会话保留期 |
+| 试探 cookie | 状态 cookie 名加 `.probe.` 与随机串 | 页面加载时确认浏览器能在此保存 cookie。不含用户信息，服务端不读 | 用后即删，最长 60 秒 |
+
+- **名称**：取 `Authentication.CheckSessionCookieName`；与会话 cookie 同名时（默认即如此）加 `.state`。
+- **SameSite**：取 `Authentication.CheckSessionCookieSameSiteMode`，Lax 与 Strict 照用，其余按 None。`ServerSideSessions.CookieSecure=false` 时浏览器会拒收 None，改用 Lax。改动这两项不会产生第二个 cookie，下一次写入覆盖旧的；唯一例外见「限制」。
+- **Secure** 取 `ServerSideSessions.CookieSecure`，`Path=/`。
+- **`Authentication.CheckSessionCookieDomain` 不起作用**，不要依赖它：状态 cookie 从不带 `Domain`，始终仅限 OP 主机。
+- **写入与清除**跟随会话 cookie，在同一响应中排在它之后：登录时写入，登出时清除，换人时换成新值，会话丢失时清除。恢复有效会话时，若请求没有带来相符的值，以会话的剩余寿命补写。
+- 服务端只用它判断是否需要补写，不用它识别、恢复或沿用会话，也不据此撤销授权。它不是登录凭据，但知道 `sid` 的 RP 能算出它，不得当作秘密或防 CSRF 的值。
+
+### 各种配置下的结果
+
+「正常」指登录后 `unchanged`，登出或换人后 `changed`。
+
+| 配置 | 同站 RP | 跨站 RP | 启动告警 |
+|---|---|---|---|
+| 默认（Secure、None） | 正常 | 正常；浏览器限制第三方 cookie 时 `error` | 无 |
+| `CookieSecure=false`，状态 cookie 为默认的 None（改写为 Lax） | 正常 | `error` | 有，只用于本地开发 |
+| 同上，且会话 cookie 也是 None | 会话 cookie 被浏览器拒收，没有会话 | 同左 | 有 |
+| `CheckSessionCookieSameSiteMode` 为 Lax 或 Strict | 正常 | `error` | 无 |
+| `CheckSessionCookieName` 不合法 | `error` | `error` | 有 |
+| `DisableCheckSessionState=true` | `error` | `error` | 无 |
+
+启动告警由 `Freeze()` 记录一次，之后再改选项不会补发。
+
+### 关闭（`ServerSideSessions.DisableCheckSessionState`）
+
+关闭检查会话页，不影响 `sid`、back-channel logout 与 front-channel logout；`EnableCheckSessionEndpoint=false` 会连带停掉 `sid` 与 back-channel logout，不能代替它。适用于：不停机升级的第一步（见 CHANGELOG 的升级说明）；自行实现 `UserSession`、因而不写状态 cookie 的宿主；不想在浏览器中放脚本可读 cookie 的宿主。
+
+关闭后不写状态 cookie，页面仍返回 200，对一切消息回 `error`，discovery 不公布 `check_session_iframe`，授权响应照常带 `session_state`。浏览器中已有的状态 cookie 与当前会话相符时保留到登出或过期，最长一个会话寿命；不符时清除。
+
+### 限制
+
+- **浏览器**：跨站 RP 要求 OP 用 https 且 cookie 为 `SameSite=None; Secure`。浏览器限制第三方 cookie，或 OP、RP 页面不处于安全上下文时回 `error`；本地 http 开发须使用 `localhost` 一类主机名。页面不会请求存储权限。
+- **只看浏览器中的状态 cookie**，不查询服务端会话，也不反映宿主登录票据单独失效。宿主在服务端删除会话（`DeleteSession`、`DeleteSessionsBySubjectID`）后，页面继续回 `unchanged`，直到该浏览器下一次带登录票据请求并恢复会话，或状态 cookie 过期。需要及时、可靠通知 RP 的，使用 back-channel logout。
+- **反向代理**须原样放行状态 cookie。代理丢弃或改写它时，页面回 `changed` 而补写永远到不了浏览器，RP 会反复静默认证；做不到放行时设 `DisableCheckSessionState=true`。
+- **同父域的其他主机**能写入同名 cookie。有多个同名值时，任一相符即为 `unchanged`，页面最多比较前四个有效值；父域下有不可信主机时，它可以使 RP 漏报登出或反复静默认证，但不能取得会话。
+- 补写状态 cookie 的响应若晚于另一请求的登出到达浏览器，会留下过时的值。
+- 把 `CookieSecure` 从开改为关之后，浏览器可能不让 http 主机覆盖已有的 Secure 同名 cookie，此时须手动清除；Chrome 中的 `localhost` 不受此限。
+- **消息长度**上限为 `InputLengthRestrictions.ClientId + 78` 个字符（默认 178），超出回 `error`。
+- 页面不公开也不判断哪些来源或 `client_id` 已登记，对任何 http 或 https 来源的消息都会回复；来源参与计算，其他来源使用别人的 `session_state` 只会得到 `changed`。
+- 旧的 `results.CheckSessionResult` 不再使用，将在以后的版本移除。
+
 ## Discovery 文档结构
 
 `/.well-known/openid-configuration` 返回标准 OIDC 发现文档，包含：
@@ -962,6 +1027,7 @@ RAT 轮换；`client_secret` 过期（恒为 0）；软件声明；`tos_uri`、`
 |------|----------|
 | 端点开关所属的键（见下表"开关 → 键"） | 对应 `Endpoints.Enable*` 开关打开。开关关闭时按键撤下，不论值指向本服务路由还是外部绝对 URL；此规则最先执行，其余规则看到的是撤下后的文档。`Endpoints` 为 nil 时跳过 |
 | `*_endpoint`、`check_session_iframe`、`jwks_uri`（位于本服务 base URL 下） | 路径已注册为端点路由（scheme 与主机不区分大小写）。指向外部主机的绝对 URL 原样保留；不是绝对 URL 的值（如未展开的 `~/` 相对路径）客户端无法解析，不输出 |
+| `check_session_iframe` | `ServerSideSessions` 非 nil、`Enabled=true` 且未设 `DisableCheckSessionState`（另受 `EnableCheckSessionEndpoint` 约束）。不满足时按键撤下，不论值指向本服务路由还是外部绝对 URL，端点仍返回 200。默认装配不开启 server-side sessions，因此默认不宣告 |
 | `grant_types_supported` 中的 `device_code` | `device_authorization_endpoint` 仍在文档中 |
 | `grant_types_supported` 中的 `urn:openid:params:grant-type:ciba` | `backchannel_authentication_endpoint` 仍在文档中 |
 | `backchannel_token_delivery_modes_supported` | 只列 `AllowedDeliveryModes` 中受支持的 `poll` 与 `ping`，保持配置顺序并去重。一个都没有时，按 `EnableBackchannelAuthenticationEndpoint` 关闭处理，撤下它所属的键；端点本身仍在，对请求答 400 `invalid_request` |

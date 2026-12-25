@@ -157,6 +157,13 @@ func filterDiscoveryAdvertisement(
 		filter.remove(wicket.DiscoveryFrontChannelLogoutSessionSupported)
 	}
 
+	// the check session page answers every request with an error while there
+	// are no server-side sessions or its state is disabled, wherever the
+	// document points.
+	if options.ServerSideSessions == nil || !options.ServerSideSessions.Enabled || options.ServerSideSessions.DisableCheckSessionState {
+		filter.remove(wicket.DiscoveryCheckSessionIframe)
+	}
+
 	// endpoints: a URL under baseUrl must resolve to a registered route, and
 	// a value that is not an absolute URL cannot be resolved by a client.
 	for key, value := range document {

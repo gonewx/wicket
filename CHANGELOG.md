@@ -7,8 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+Two changes need attention before you upgrade: which tokens introspection reports as active to an API resource when one with `RequireResourceGap` is involved, and the check session page, which now tells relying parties when the user signs out or another user signs in. The second one matters to every host with server-side sessions enabled: relying parties start to act on sign-outs and changes of user. If you run more than one instance, the order in which you upgrade them matters as well. Read "Upgrading" below first.
+
 ### Added
 
+- `ServerSideSessionOptions.DisableCheckSessionState` switches the check session page off without affecting `sid` and back-channel logout. It defaults to false. The page then answers every message with `error` and is not advertised, and no state cookie is written.
+- `handlers/results.SessionIframeResult` is the new check session page. `results.CheckSessionResult` is no longer used and will be removed in a later version.
 - `(*handlers.IntrospectionHandler).SetAudienceResourceStore` sets the store in which a handler looks up the API resources of a token's audience. The container always calls it. **A host that builds the handler itself has to call it**; see Upgrading.
 - `storagetest` has two new MAY cases: `AudiencesRoundTrip` for the `Audiences` of a reference token, and `AccessTokenAudiencesRoundTrip` for those of the access tokens saved with a refresh token, after a store and after an update. They must be read back as stored, in any order. Both are skipped by default, and the suite version stays at `7.0.0`. An adapter that already runs the suites with `storagetest.WithMay(true)` may see them fail; see Upgrading.
 
@@ -19,10 +23,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Security**: a host that builds an `IntrospectionHandler` itself gets the second of these checks only after it calls `SetAudienceResourceStore`. Without it the code still compiles and tokens issued to an API resource with `RequireResourceGap` are still accepted for others that share a scope; the handler logs one warning.
 - `storage.ResourceStore.FindApiResourcesByName` is now documented to return disabled API resources as well. The default store always has.
 - Both checks hold for JWT and reference tokens and for signed responses. Each refusal logs a warning that names only the API resource that asks.
+- **Breaking**: the check session page works. It used to answer `changed` to every relying party; it now answers `unchanged` while the session lasts and `changed` after the user signed out or another user signed in, and relying parties start to act on that.
+- **Breaking**: the format and the computation of `session_state` changed. Code that takes it apart or computes it itself stops working. `ValidatedAuthorizeRequest.GenerateSessionStateValue` returns the new value.
+- **Breaking**: a response has no `session_state` when the `redirect_uri` has no host or a host name with characters outside ASCII. Register and send internationalized host names in their `xn--` form.
+- **Breaking**: with server-side sessions a second cookie, by default `wicket.session.state`, is written and cleared together with the session cookie, after it. The page reads it with a script, so it is not HttpOnly; it does not contain the session id and is not accepted in place of the session cookie. Tests that count `Set-Cookie` fields may fail.
+- **Breaking**: `check_session_iframe` is withdrawn from both metadata documents while server-side sessions are off, also when the host sets it to an address elsewhere.
+- **Breaking**: the page answers messages that are not strings with `error` instead of not at all. It answers every message with `error` when the browser cannot keep the state cookie in the frame, refuses it storage access or does not consider it a secure context.
+- **Breaking**: `AuthenticationOptions.CheckSessionCookieSameSiteMode` takes effect, on the state cookie. Without `ServerSideSessionOptions.CookieSecure` the cookie is written with `SameSite=Lax` where it would be `None`. `CheckSessionCookieDomain` still has no effect: the cookie always belongs to the host of the provider alone.
+- With server-side sessions, `Freeze` warns when browsers would reject the session cookie, when the state cookie falls back to `Lax`, and when `CheckSessionCookieName` is not a valid cookie name.
 
 ### Upgrading
 
-No data migration is needed. Hosts that have no API resource with `RequireResourceGap` get the same answers as before; with a resource store of your own, note the additional read. If you construct `handlers.IntrospectionHandler` yourself, do step 5: the compiler does not point it out.
+No data migration is needed.
+
+#### Introspection
+
+Hosts that have no API resource with `RequireResourceGap` get the same answers as before; with a resource store of your own, note the additional read. If you construct `handlers.IntrospectionHandler` yourself, do step 5: the compiler does not point it out.
 
 1. Check your clients. A token reaches an API resource with `RequireResourceGap` only when it was requested for it. Tokens that were accepted because of a shared scope are now reported as inactive to that resource.
    - Authorization code, also with PAR or a request object: name the resource in `resource` in the authorization request and again when the code is redeemed and at every refresh. If the authorization request did not name it, naming it at the token endpoint is answered with `invalid_target`; let the user sign in again, which replaces the old refresh token. Tokens issued by the authorization endpoint never reach such a resource; redeem a code instead.
@@ -43,6 +59,24 @@ What does not change:
 - Setting `RequireResourceGap` on an API resource does not change the audience saved with existing refresh tokens, and issued JWT access tokens are valid until they expire.
 - Between API resources without `RequireResourceGap` the audience is not compared. Names in the audience that are not registered do not count, so revoke the grants before you rename or delete an API resource with `RequireResourceGap`.
 - Userinfo does not look at the audience. Do not list `openid` in the `Scopes` of an API resource with `RequireResourceGap`.
+
+#### Check session page
+
+This part concerns hosts that enable server-side sessions, build a `UserSession` or an `AuthorizeResponseGenerator` of their own, or advertise a `check_session_iframe`.
+
+1. Choose how to deploy. An instance of an earlier version does not clear the state cookie when a user signs out or another one signs in, so the page may go on answering `unchanged`.
+   - Stop all instances of the earlier version before you start the new one. Nothing is missed.
+   - To upgrade without downtime, deploy in two steps. First roll out the new version with `ServerSideSessions.DisableCheckSessionState = true` until no instance of the earlier version is left. Then remove the setting and roll out again. No sign-out is missed. Until the second step is complete, relying parties may receive `error` or sign in silently more than once; one that stopped after an `error` resumes when its page is loaded again.
+   - When you roll out directly, sign-outs and changes of user that happen while both versions run may stay unnoticed, for at most one session lifetime (14 days by default).
+2. If you go back to an earlier version, the state cookies stay in the browsers until they expire. When you upgrade again, use the two steps and set a `CheckSessionCookieName` you have not used before.
+3. Expect a silent sign-in from each relying party. A browser that has only the session cookie gets `changed` once; the next authorization response writes the state cookie. It is only one if an instance of the new version with the page enabled answers it, the browser sends the sign-in cookie of your host and the session cookie with it, you use the `UserSession` of this library, the `Set-Cookie` fields reach the browser, and the relying party takes over the new `session_state` and was loaded after the upgrade, at the origin of its `redirect_uri`.
+4. Tell relying parties to stop polling when an authorization response has no `session_state`. This happens when the session is gone while the user is still signed in, so do not let the sign-in cookie of your host outlive the session. `error` means that the state is unknown, not that the user signed out.
+5. For relying parties on another site keep `CookieSecure` on and serve the provider and the relying parties over https. Where the browser blocks third-party cookies they receive `error`. For local development without https use `localhost`.
+6. If a reverse proxy filters or rewrites cookies, let the state cookie pass unchanged. If it cannot, set `DisableCheckSessionState`; relying parties would otherwise sign in silently again and again.
+7. If you have a `UserSession` of your own, no state cookie is written and relying parties keep getting `changed`. Set `DisableCheckSessionState`. If you do not enable `ServerSideSessions` either, responses may still carry `session_state`, but the page is not advertised and answers `error`.
+8. If you have an `AuthorizeResponseGenerator` of your own that computes `session_state`, call `GenerateSessionStateValue` instead. Its value is passed on unchanged, but the page does not recognize it.
+
+What does not change: the storage ports and `session.Record`, the contract suites, and the signatures of the existing exported functions and interfaces. Deleting a session on the server does not reach the browser: the page answers `unchanged` until that browser makes its next authenticated request. Use back-channel logout where relying parties have to learn about it at once.
 
 ## [0.21.0] - 2026-12-25
 

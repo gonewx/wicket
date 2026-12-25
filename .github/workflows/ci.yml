@@ -57,6 +57,9 @@ jobs:
         TestTrackedPathsAndE2ENamesUseNeutralTerminologyE2E
         TestTrademarkGateNoticeProvenanceLineAllowlistE2E
         TestTrademarkStringsAreLimitedToAllowedE2E
+      CHECK_SESSION_SCRIPT_TESTS: >-
+        TestCheckSessionScript
+        TestCheckSessionFlow
       E2E_EXCLUDED_TESTS: >-
         TestApacheEvidenceReportsE2E
         TestApacheFromCommentsAndForbiddenCodeE2E
@@ -135,6 +138,19 @@ jobs:
           fi
           go test $pkgs
           go test -race ./di/... ./dynamicscheme/... ./auth/core/... ./keymgmt/...
+
+      # 上一步中这些测试在缺 Node 时只会跳过；这里按名执行，跳过即失败，
+      # 并确认所用 Node 就是 mise.toml 固定的版本。
+      - name: Run the check session page script with the pinned Node
+        working-directory: wicket
+        run: |
+          want="v$(mise current node)"
+          got="$(node --version)"
+          if [ "$got" != "$want" ]; then
+            echo "node $got is on PATH, want $want (mise.toml)"
+            exit 1
+          fi
+          bash .github/scripts/run-named-tests.sh ./test/integration/handlers/checksession/ $CHECK_SESSION_SCRIPT_TESTS
 
       # 断言 tests/e2e 的每个顶层测试恰属执行名单或排除名单之一（名单见 job 的 env，
       # 以变量名传入），断言全部在 .github/scripts/check-test-lists.sh：

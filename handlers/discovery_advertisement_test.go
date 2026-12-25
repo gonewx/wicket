@@ -149,7 +149,6 @@ func TestFilterDiscoveryAdvertisement(t *testing.T) {
 				wicket.DiscoveryTokenEndpoint,
 				wicket.DiscoveryUserInfoEndpoint,
 				wicket.DiscoveryEndSessionEndpoint,
-				wicket.DiscoveryCheckSessionIframe,
 				wicket.DiscoveryIntrospectionEndpoint,
 				wicket.DiscoveryBackchannelAuthenticationEndpoint,
 				wicket.DiscoveryAuthorizationResponseIssParameterSupported,
@@ -157,6 +156,7 @@ func TestFilterDiscoveryAdvertisement(t *testing.T) {
 			absent: []string{
 				wicket.DiscoveryRevocationEndpoint,
 				wicket.DiscoveryDeviceAuthorizationEndpoint,
+				wicket.DiscoveryCheckSessionIframe,
 				wicket.DiscoveryFrontChannelLogoutSupported,
 				wicket.DiscoveryFrontChannelLogoutSessionSupported,
 				wicket.DiscoveryBackchannelLogoutSupported,
@@ -177,6 +177,7 @@ func TestFilterDiscoveryAdvertisement(t *testing.T) {
 		{
 			name:      "server-side sessions enabled advertise front-channel logout",
 			configure: func(o *config_options.WicketOptions) { o.ServerSideSessions.Enabled = true },
+			present:   []string{wicket.DiscoveryCheckSessionIframe},
 			values: map[string]any{
 				wicket.DiscoveryFrontChannelLogoutSupported:        true,
 				wicket.DiscoveryFrontChannelLogoutSessionSupported: true,

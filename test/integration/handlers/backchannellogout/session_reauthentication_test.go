@@ -514,9 +514,11 @@ func TestEnsureSessionRevokesGrantsOnSubjectMismatch(t *testing.T) {
 			// Discovery itself does not touch the session.
 			response := discoverWith(t, pipeline, host, alice, sessionCookie(t, pipeline))
 
-			require.Len(t, response.Cookies(), 1)
+			require.Len(t, response.Cookies(), 2)
 			require.Equal(t, sessionCookieName(pipeline), response.Cookies()[0].Name)
 			require.Negative(t, response.Cookies()[0].MaxAge, "the session cookie is cleared")
+			require.Equal(t, pipeline.Options.Authentication.CheckSessionCookieName+".state", response.Cookies()[1].Name)
+			require.Negative(t, response.Cookies()[1].MaxAge, "the state cookie of the check session page is cleared")
 			require.Equal(t, tc.after, userInfoStatus(t, pipeline, token))
 		})
 	}

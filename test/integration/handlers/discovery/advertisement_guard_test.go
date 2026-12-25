@@ -780,6 +780,13 @@ func assertRegisteredRoutesAdvertised(t *testing.T, guard *advertisementGuard) {
 			requireNotServed(t, guard, endpoint.Path, route.method)
 			continue
 		}
+		// The check session page stays served without server-side sessions but
+		// then answers every relying party with an error; it is exempted only
+		// while the sessions are off, and must then not be advertised.
+		if sessions := guard.options().ServerSideSessions; endpoint.Path == "/"+wicket.ProtocolRoutePathsCheckSession && !sessions.Enabled {
+			require.NotContains(t, guard.document, wicket.DiscoveryCheckSessionIframe)
+			continue
+		}
 		want := guard.testServer.URL + endpoint.Path
 		_, ok := advertisedUrls[want]
 		require.Truef(t, ok, "registered route %s (%s) is not advertised as %s", endpoint.Name, endpoint.Path, want)

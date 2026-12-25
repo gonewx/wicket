@@ -12,7 +12,6 @@ auth/jwt.Options.RefreshOnIssuerKeyNotFound
 auth/jwt.Options.RequireHttpsMetadata
 auth/jwt.Options.ValidateOptions
 config/options.AuthenticationOptions.CheckSessionCookieDomain
-config/options.AuthenticationOptions.CheckSessionCookieSameSiteMode
 config/options.AuthenticationOptions.CoordinateClientLifetimesWithUserSession
 config/options.BackchannelAuthenticationOptions.Enabled
 config/options.CorsOptions.CorsPaths

@@ -5,7 +5,7 @@
 ```
 wicket/                          # Module: github.com/gonewx/wicket
 ├── go.mod                      # Module 声明；go 1.27（无 rc 指令）
-├── mise.toml                   # 工具链 pin（go = "1.27"）
+├── mise.toml                   # 工具链 pin（go = "1.27"；node = "24.14.0"，只供测试）
 ├── constants.go                # 全局常量（端点名、路由路径、scheme 名、grant type）
 ├── decorator.go                # 通用装饰器泛型
 ├── option.go                   # 函数选项模式辅助

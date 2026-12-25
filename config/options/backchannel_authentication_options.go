@@ -115,6 +115,25 @@ type ServerSideSessionOptions struct {
 	// Management 1.0). None requires Secure to be set. Deployments without
 	// iframe-based renew may tighten this to Lax.
 	CookieSameSite http.SameSite
+	// DisableCheckSessionState switches the check session page off without
+	// affecting sid or back-channel logout. It suits
+	//   - the first step of an upgrade without downtime from a version that
+	//     did not write the state cookie: an instance of that version does not
+	//     clear the cookie at logout, so no instance may write it before they
+	//     have all stopped;
+	//   - a host with its own UserSession, which writes no state cookie;
+	//   - a host that does not want a cookie scripts can read.
+	// While it is set, the state cookie is not written, and one that does not
+	// belong to the current session is cleared, as it is at logout; one that
+	// does is kept until it expires. The page is still served and answers
+	// every message with error, discovery does not advertise
+	// check_session_iframe, and authorization responses still carry
+	// session_state. Defaults to false.
+	//
+	// The state cookie holds a value derived from the session id for the
+	// script of the page to read. It never carries a Domain attribute:
+	// AuthenticationOptions.CheckSessionCookieDomain has no effect.
+	DisableCheckSessionState bool
 }
 
 func NewServerSideSessionOptions() *ServerSideSessionOptions {

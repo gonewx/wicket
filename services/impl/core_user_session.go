@@ -18,6 +18,7 @@ import (
 	config_options "github.com/gonewx/wicket/config/options"
 	"github.com/gonewx/wicket/dp"
 	"github.com/gonewx/wicket/extensions"
+	"github.com/gonewx/wicket/internal/sessionstate"
 	"github.com/gonewx/wicket/internal/storeerr"
 	"github.com/gonewx/wicket/services"
 	sessionpkg "github.com/gonewx/wicket/session"
@@ -44,6 +45,9 @@ type UserSession struct {
 	// names while the revocation is on, see writeSessionCookie; <= 0 means
 	// lifetime.
 	retention time.Duration
+	// stateCookie accompanies the session cookie for the check session page.
+	// It never identifies a session.
+	stateCookie sessionstate.Cookie
 	// restoreDone records that this request-scoped instance already judged
 	// the session its session cookie names, see restoreFrom, or no longer may
 	// (after a session was created or removed in this request).
@@ -115,6 +119,7 @@ func NewUserSession(
 		cookieName:      cookieName,
 		cookieSecure:    cookieSecure,
 		cookieSameSite:  cookieSameSite,
+		stateCookie:     sessionstate.NewCookie(options),
 	}
 }
 
@@ -136,7 +141,8 @@ func (s *UserSession) responseWriter() http.ResponseWriter {
 // retention longer (ExpiredSessionRetention, one session lifetime when not
 // set), so that the browser still names its session after the record
 // expired: the same subject signing in again continues it, and another
-// subject signing in revokes its grants.
+// subject signing in revokes its grants. The state cookie of the check session
+// page follows, for one session lifetime in either case.
 func (s *UserSession) writeSessionCookie(sessionID string) {
 	w := s.responseWriter()
 	if w == nil {
@@ -155,6 +161,21 @@ func (s *UserSession) writeSessionCookie(sessionID string) {
 		SameSite: s.cookieSameSite,
 		Path:     "/",
 	})
+	s.stateCookie.Write(w, s.accessor.Request(), sessionID, s.lifetime)
+}
+
+// syncStateCookie writes the state cookie for the session just restored from
+// rec, for the rest of its life, when the request does not carry it.
+func (s *UserSession) syncStateCookie(rec *sessionpkg.Record) {
+	w := s.responseWriter()
+	if w == nil {
+		return
+	}
+	lifetime := s.lifetime
+	if s.clock != nil && !rec.Expires.IsZero() {
+		lifetime = rec.Expires.Sub(s.clock.Now())
+	}
+	s.stateCookie.Sync(w, s.accessor.Request(), s.session, lifetime)
 }
 
 // sessionCookieMaxAge is the Max-Age of the session cookie in seconds, see
@@ -183,6 +204,7 @@ func (s *UserSession) withinRetention(rec *sessionpkg.Record, now time.Time) boo
 	return now.Before(rec.Expires.Add(s.expiredSessionRetention()))
 }
 
+// clearSessionCookie clears the session cookie and the state cookie with it.
 func (s *UserSession) clearSessionCookie() {
 	w := s.responseWriter()
 	if w == nil {
@@ -198,6 +220,7 @@ func (s *UserSession) clearSessionCookie() {
 		SameSite: s.cookieSameSite,
 		Path:     "/",
 	})
+	s.stateCookie.Clear(w)
 }
 
 func (s *UserSession) readSessionCookie() string {
@@ -376,6 +399,7 @@ func (s *UserSession) restoreFrom(ctx context.Context) error {
 
 	s.session = rec.SessionID
 	s.clients = append([]string(nil), rec.ClientIDs...)
+	s.syncStateCookie(rec)
 	s.recordClients(ctx, unrecorded)
 	return nil
 }

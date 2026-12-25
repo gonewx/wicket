@@ -7,6 +7,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -36,6 +37,7 @@ func TestCheckSessionEndpointServesTheSessionIframeDocument(t *testing.T) {
 	a := require.New(t)
 
 	pipeline := newCheckSessionPipeline()
+	pipeline.Options.ServerSideSessions.Enabled = true
 
 	response, err := pipeline.BackChannelClient.Get(pipeline.TestServer.URL + integration_common.CheckSessionEndpoint)
 
@@ -48,5 +50,18 @@ func TestCheckSessionEndpointServesTheSessionIframeDocument(t *testing.T) {
 
 	body, err := io.ReadAll(response.Body)
 	a.NoError(err)
-	a.Contains(string(body), pipeline.Options.Authentication.CheckSessionCookieName)
+	a.True(contains(string(body), pipeline.Options.Authentication.CheckSessionCookieName+".state"),
+		"the page names the state cookie")
+
+	pipeline.Options.ServerSideSessions.Enabled = false
+	response, err = pipeline.BackChannelClient.Get(pipeline.TestServer.URL + integration_common.CheckSessionEndpoint)
+	a.NoError(err)
+	a.Equal(http.StatusOK, response.StatusCode)
+	body, err = io.ReadAll(response.Body)
+	a.NoError(err)
+	a.False(contains(string(body), pipeline.Options.Authentication.CheckSessionCookieName),
+		"without sessions there is no cookie to name")
 }
+
+// contains tells whether page has part; a failure then does not print a page.
+func contains(page, part string) bool { return strings.Contains(page, part) }

@@ -35,5 +35,5 @@ func (h *CheckSessionHandler) Process(w http.ResponseWriter, r *http.Request) er
 		return results.NewStatusCodeResult(http.StatusNotFound).Execute(w, r)
 	}
 
-	return results.NewCheckSessionResult().Execute(w, r)
+	return results.NewSessionIframeResult(h.options).Execute(w, r)
 }

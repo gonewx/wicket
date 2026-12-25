@@ -413,6 +413,19 @@ func headerGuardRows() []headerGuardRow {
 			},
 		},
 		{
+			// Gap: no cache headers on the check session page (deferred).
+			name:     "session iframe",
+			typeName: "SessionIframeResult",
+			build: func() headerGuardExecutor {
+				return NewSessionIframeResult(newSessionIframeOptions())
+			},
+			status:      http.StatusOK,
+			contentType: "text/html; charset=utf-8",
+			extra: func(a *require.Assertions, header http.Header) {
+				a.Len(parseCsp(header.Get("Content-Security-Policy"))["script-src"], 1)
+			},
+		},
+		{
 			// Gap: no cache headers on the bare status answer (deferred).
 			name:     "status code",
 			typeName: "StatusCodeResult",
