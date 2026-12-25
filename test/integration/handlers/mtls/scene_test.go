@@ -12,6 +12,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"math/big"
 	"net/http"
 	"net/url"
@@ -58,7 +59,9 @@ func issue(t *testing.T, template *x509.Certificate, parent *issued) issued {
 	if err != nil {
 		t.Fatalf("generate key: %v", err)
 	}
-	template.SerialNumber = big.NewInt(serial.Add(1))
+	if template.SerialNumber == nil {
+		template.SerialNumber = big.NewInt(serial.Add(1))
+	}
 	template.NotBefore = time.Now().Add(-time.Hour)
 	template.NotAfter = time.Now().Add(time.Hour)
 	signer, signerKey := template, key
@@ -129,6 +132,11 @@ type sceneOptions struct {
 	enable    bool
 	noRoots   bool
 	mutualTls bool
+	// register, when set, replaces the subject registration of the PKI
+	// client.
+	register func(*storage_models.Client)
+	// logs, when set, receives the log of the server.
+	logs io.Writer
 }
 
 func newScene(t *testing.T, o sceneOptions) *scene {
@@ -143,7 +151,11 @@ func newScene(t *testing.T, o sceneOptions) *scene {
 	pki := storage_models.NewClient()
 	pki.ClientId = pkiClientId
 	pki.TokenEndpointAuthMethod = wicket.EndpointAuthenticationMethodsTlsClientAuth
-	pki.TlsClientAuthSubjectDn = s.leaf.cert.Subject.String()
+	if o.register != nil {
+		o.register(pki)
+	} else {
+		pki.TlsClientAuthSubjectDn = s.leaf.cert.Subject.String()
+	}
 	// A secret is registered as well to show that it is not honoured.
 	pkiSecret := storage_models.NewSecret()
 	pkiSecret.Value = utils.Sha256(sharedSecret)
@@ -187,6 +199,9 @@ func newScene(t *testing.T, o sceneOptions) *scene {
 
 	godi.GetRequired[*config_options.WicketOptions](s.pipeline.Root).MutualTls.Enabled = o.mutualTls
 	cfg := s.pipeline.Root.ServerConfig()
+	if o.logs != nil {
+		cfg.SetLogger(slog.New(slog.NewJSONHandler(o.logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	}
 	if o.enable {
 		options := clientcert.Options{}
 		if !o.noRoots {

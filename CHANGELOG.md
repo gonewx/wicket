@@ -36,11 +36,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking**, **Security**: a session without `idp` satisfies no restriction of the identity provider. Clients with `EnableLocalLogin` off used to accept it.
 - **Security**: `suppressed_prompt` sent by a client is ignored.
 - These requests sign a receipt before the user is sent to the login page. When that fails, also because a configured credential store returns nothing, the answer is a 500 and a pushed request stays usable. Return URLs are longer.
+- **Breaking**, **Security**: `TlsClientAuthSubjectDn` is read as an RFC 4514 distinguished name and compared with the subject in the certificate, attribute by attribute and in order. Before, it was compared with Go's rendering of the subject, which drops repeated common names and reorders attributes. A value that cannot be read, is longer than 8192 bytes or has more than 32 attributes in one relative name makes the client invalid; dynamic registration answers it with `invalid_client_metadata`.
 
 ### Fixed
 
 - Relying parties are notified when the sign-out started with a cross-site POST, with an invalid `id_token_hint`, or directly on the logout page, and when they signed the user in while the logout page was waiting. This requires that the host calls `GetLogoutContext` before `SignOut` and renders `SignOutIFrameUrl` after it. With the default session implementation the same request may also call it after `SignOut`; a later request may get no iframe.
 - `max_age=0`, very large values of `max_age`, an `auth_time` of type `int` and a missing `idp` no longer send the user to the login page again and again.
+- **Security**: A certificate from a trusted authority could pass as another client's when the two subjects differed only in repeated common names or in the order of their attributes.
 
 ### Deprecated
 
@@ -68,6 +70,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 18. Keep the clocks of your instances and login pages within a minute of each other.
 19. If you build `AuthorizeInteractionResponseGenerator` yourself, call `RecordLoginEntry` and wrap the request validator with `NewAuthorizeLoginEvidenceValidator`. The compiler does not point this out. Without both, the old rules stay in force: such a generator only gets the corrections to `max_age` and to `auth_time`, not the new guarantees; an `auth_time` more than a day ahead, such as one in milliseconds, then counts as unknown and no longer as a recent login. If your server has no source of keys at all, also call `ServeWithoutValidationKeySource` on the validator.
 20. Upgrade the instances quickly or keep each browser on one instance meanwhile. A login that starts on an old instance and returns to a new one may be answered with `login_required`; the client has to start again. The new guarantees hold once all instances are upgraded.
+21. If clients register `TlsClientAuthSubjectDn`, check each value before you upgrade. Take the client's own certificate, not one seen on a connection, run `openssl x509 -in client.pem -noout -subject -nameopt RFC2253`, and register the output without `subject=`. Values change when the subject repeats an attribute, or holds its attributes in an order other than C, ST, L, STREET, postalCode, O, OU, CN, serialNumber, or holds other attributes such as UID, DC or emailAddress behind any of these. After the upgrade, look for the warning "client certificate subject does not match the registration" and its `reason`, and for the error "is not an RFC 4514 distinguished name". For `value_needs_hexadecimal_form`, use `-nameopt RFC2253,dump_all,dump_der`.
+22. For such subjects no value works in both the old and the new version. To upgrade instance by instance, first move these clients to a subject alternative name, for example `TlsClientAuthSanDns`. The certificate has to hold the name already, and your authority has to have verified it and to give it to this client only. Otherwise issue a new certificate, or upgrade all instances at once.
 
 ## [0.22.0] - 2026-12-25
 

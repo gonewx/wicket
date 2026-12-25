@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/gonewx/wicket/internal/distinguishedname"
 	storage_models "github.com/gonewx/wicket/storage/models"
 )
 
@@ -38,10 +39,21 @@ func chainTrusted(certificates []*x509.Certificate, roots *x509.CertPool, now ti
 	return err == nil
 }
 
+// Reasons why the subject of a certificate does not match although the
+// client's own certificate may have been presented. They are written to the
+// log only.
+const (
+	reasonUnreadableSubject     = "unreadable_subject"
+	reasonValueNeedsHexadecimal = "value_needs_hexadecimal_form"
+	reasonReversedOrder         = "reversed_order"
+	reasonFormOfEarlierVersions = "form_of_earlier_versions"
+)
+
 // subjectMatches compares the leaf against the single subject attribute the
 // client registered. A client registering none or more than one never
-// matches.
-func subjectMatches(client *storage_models.Client, leaf *x509.Certificate) bool {
+// matches. The reason is empty for a match, and for a mismatch that has no
+// explanation of its own.
+func subjectMatches(client *storage_models.Client, leaf *x509.Certificate) (matches bool, reason string) {
 	registered := 0
 	for _, value := range []string{
 		client.TlsClientAuthSubjectDn,
@@ -55,11 +67,43 @@ func subjectMatches(client *storage_models.Client, leaf *x509.Certificate) bool 
 		}
 	}
 	if registered != 1 {
-		return false
+		return false, ""
 	}
+	if client.TlsClientAuthSubjectDn != "" {
+		return subjectNameMatches(client.TlsClientAuthSubjectDn, leaf)
+	}
+	return alternativeNameMatches(client, leaf), ""
+}
+
+// subjectNameMatches compares the subject in the certificate with a
+// registered RFC 4514 name.
+func subjectNameMatches(value string, leaf *x509.Certificate) (matches bool, reason string) {
+	registered, err := distinguishedname.Parse(value)
+	if err != nil {
+		// The client configuration validator refuses such a client.
+		return false, ""
+	}
+	subject, err := distinguishedname.FromDER(leaf.RawSubject)
 	switch {
-	case client.TlsClientAuthSubjectDn != "":
-		return leaf.Subject.String() == client.TlsClientAuthSubjectDn
+	case err != nil:
+		return false, reasonUnreadableSubject
+	case registered.Equal(subject):
+		return true, ""
+	case subject.HasUndecodedValue() && !registered.HasUndecodedValue():
+		return false, reasonValueNeedsHexadecimal
+	case registered.Equal(subject.Reversed()):
+		return false, reasonReversedOrder
+	case leaf.Subject.String() == value:
+		return false, reasonFormOfEarlierVersions
+	default:
+		return false, ""
+	}
+}
+
+// alternativeNameMatches compares the subject alternative names of the leaf
+// with the one the client registered.
+func alternativeNameMatches(client *storage_models.Client, leaf *x509.Certificate) bool {
+	switch {
 	case client.TlsClientAuthSanDns != "":
 		return slices.ContainsFunc(leaf.DNSNames, func(name string) bool {
 			return strings.EqualFold(name, client.TlsClientAuthSanDns)

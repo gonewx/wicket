@@ -78,7 +78,7 @@ httpServer.TLSConfig = &tls.Config{
 | `tls_client_auth` | `TlsClientAuthSubjectDn`、`TlsClientAuthSanDns`、`TlsClientAuthSanUri`、`TlsClientAuthSanIp`、`TlsClientAuthSanEmail` 中**恰好一个**非空 |
 | `self_signed_tls_client_auth` | 内联 `Jwks`，某个 key 的 `x5c[0]` 是该 client 的证书 |
 
-配置校验 fail-closed：方法未启用（未调用启用声明，或 `tls_client_auth` 缺 `TrustedAuthorities`）、PKI client 未登记或登记了多个 subject 字段、自签 client 无 `Jwks` 时，client 被判为无效配置，等同不存在。
+配置校验 fail-closed：方法未启用（未调用启用声明，或 `tls_client_auth` 缺 `TrustedAuthorities`）、PKI client 未登记或登记了多个 subject 字段、`TlsClientAuthSubjectDn` 主题名无法解析、自签 client 无 `Jwks` 时，client 被判为无效配置，等同不存在。
 
 ## 匹配规则
 
@@ -86,11 +86,42 @@ httpServer.TLSConfig = &tls.Config{
 
 1. 链校验：以出示的叶子证书为终端，其余出示证书作中间证书，`TrustedAuthorities` 为根，时间取 wicket 时钟，`KeyUsages` 为 `ExtKeyUsageClientAuth`。这是 wicket 的收紧（RFC 8705 未要求）：Go 对不带扩展密钥用途的证书放行，只拒绝带其他扩展密钥用途（例如仅 `serverAuth`）的证书。
 2. 按登记的唯一字段匹配叶子证书：
-   - `TlsClientAuthSubjectDn`：与 `leaf.Subject.String()`（Go 的 RFC 4514 渲染）**逐字相等**，不做 RDN 语义比较，属性顺序、空格、转义都必须一致；
+   - `TlsClientAuthSubjectDn`：按 RFC 4514 解析，与证书主题逐个属性比较。RDN 的数量与次序须相同，从最具体的一端写起；用 `+` 连接的属性不计次序；常见属性不计大小写与多余空格。无法解析时 client 配置无效。详见下文“主题名的写法”；
    - `TlsClientAuthSanDns`：与任一 dNSName 不分大小写相等，不展开通配符；
    - `TlsClientAuthSanUri`：与任一 URI 的字符串形式相等；
    - `TlsClientAuthSanIp`：解析后与任一 iPAddress 相等（IPv6 的不同写法视为相同）；
    - `TlsClientAuthSanEmail`：与任一 rfc822Name 相等。
+
+**主题名的写法**
+
+取值方法：从 client 方取得其真实证书，运行
+
+```sh
+openssl x509 -in client.pem -noout -subject -nameopt RFC2253
+```
+
+去掉开头的 `subject=` 后作为登记值。不要从日志或连接上出示的证书取值：出示证书的可能是冒充者。不加 `-nameopt` 的默认输出次序相反，不能登记。
+
+- 认识的属性名（不计大小写）：`CN`、`L`、`ST`、`O`、`OU`、`C`、`STREET`、`DC`、`UID`、`serialNumber`、`postalCode`、`organizationIdentifier`、`emailAddress`、`title`、`businessCategory`、`jurisdictionC`、`jurisdictionST`、`jurisdictionL`。其余属性写点分 OID，例如 `1.2.3.4=value`，它们的值按原样精确比较。日志中的错误为 `unknown attribute type` 时，把该属性名换成点分 OID。
+- 大小写折叠不把不同的字母视为相同（例如 `İ` 与 `i`）。空白只处理普通空格：首尾去掉，连续的压成一个。不做 Unicode 组合字符规范化。
+- 证书中的 UTF8String、PrintableString、IA5String、BMPString 按文本比较，编码类型不同不影响结果。其他类型（例如 TeletexString）只能登记为 `#` 加十六进制 DER，用下面的命令取得：
+
+  ```sh
+  openssl x509 -in client.pem -noout -subject -nameopt RFC2253,dump_all,dump_der
+  ```
+
+- 登记值最长 8192 字节，一个 RDN 最多 32 个属性，超出即无法解析。证书主题的 DER 编码最长 32768 字节，一个 RDN 同样最多 32 个属性，超出按不匹配处理。
+- 同一 RDN 内重复同一属性类型（`OU=A+OU=B`）、未转义的 `;` 与 `"`、`/O=Bank/CN=x` 写法都无法解析。前一种证书与主题为空的证书无法用主题名登记，请改用 SAN 或重新签发证书。
+- 改用 SAN 登记的前提：证书里已有该 SAN，其值由 CA 核实过，并且在全部受信 CA 签发的证书中只属于这一个 client。
+
+主题不匹配时记日志 `client certificate subject does not match the registration`，带 `client_id`。能看出原因时级别为 WARN 并带 `reason`，否则为 Info；日志不含证书内容。
+
+| `reason` | 情形 | 处理 |
+| --- | --- | --- |
+| `unreadable_subject` | 证书主题不是合法的 DER 主题名，或超过上述上限 | 重新签发证书，或改用 SAN 登记 |
+| `value_needs_hexadecimal_form` | 证书含不能解码为文本的值，登记值里没有这种值 | 用上面第二条命令取值 |
+| `reversed_order` | 登记值与证书主题恰好次序相反 | 用 `-nameopt RFC2253` 重新取值 |
+| `form_of_earlier_versions` | 登记值是旧版本所用的写法（Go 对证书主题的渲染） | 用 `-nameopt RFC2253` 重新取值 |
 
 **自签方式（`self_signed_tls_client_auth`）**
 

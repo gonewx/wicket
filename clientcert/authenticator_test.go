@@ -159,6 +159,40 @@ func TestPkiSubjectAttributeMatching(t *testing.T) {
 	}
 }
 
+// TestSubjectsWithRareEncodings covers string types that are kept as they are
+// encoded, and subjects that are not well-formed.
+func TestSubjectsWithRareEncodings(t *testing.T) {
+	name := func(value ...byte) []byte {
+		attribute := append([]byte{0x30, byte(5 + len(value)), 0x06, 0x03, 0x55, 0x04, 0x03}, value...)
+		set := append([]byte{0x31, byte(len(attribute))}, attribute...)
+		return append([]byte{0x30, byte(len(set))}, set...)
+	}
+	universal := name(0x1c, 0x08, 0, 0, 0, 'a', 0, 0, 0, 'b')
+	numeric := name(0x12, 0x02, '1', '2')
+	trailing := name(0x0c, 0x01, 'a', 0x05, 0x00)
+	for _, tc := range []struct {
+		name       string
+		subject    []byte
+		registered string
+		matches    bool
+		reason     string
+	}{
+		{"UniversalString", universal, "CN=#1C080000006100000062", true, ""},
+		{"UniversalString as text", universal, "CN=ab", false, reasonValueNeedsHexadecimal},
+		{"NumericString", numeric, "CN=#12023132", true, ""},
+		{"NumericString as text", numeric, "CN=12", false, reasonValueNeedsHexadecimal},
+		{"data after the value", trailing, "CN=a", false, reasonUnreadableSubject},
+		{"no subject at all", nil, "CN=a", false, reasonUnreadableSubject},
+	} {
+		client := storage_models.NewClient()
+		client.TlsClientAuthSubjectDn = tc.registered
+		matches, reason := subjectMatches(client, &x509.Certificate{RawSubject: tc.subject})
+		if matches != tc.matches || reason != tc.reason {
+			t.Errorf("%s: matches = %v, reason %q, want %v, %q", tc.name, matches, reason, tc.matches, tc.reason)
+		}
+	}
+}
+
 func TestPkiChainRules(t *testing.T) {
 	f := newFixture(t)
 	a := f.authenticator(nil, bothMethods...)

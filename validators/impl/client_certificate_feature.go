@@ -5,6 +5,7 @@ package impl
 
 import (
 	"github.com/gonewx/wicket"
+	"github.com/gonewx/wicket/internal/distinguishedname"
 	storage_models "github.com/gonewx/wicket/storage/models"
 	"github.com/gonewx/wicket/validators"
 )
@@ -52,6 +53,11 @@ func validateClientCertificateMethod(features validators.ClientFeatureDeclaratio
 	}
 	if registered != 1 {
 		return "client requires tls_client_auth but does not register exactly one certificate subject attribute"
+	}
+	if client.TlsClientAuthSubjectDn != "" {
+		if _, err := distinguishedname.Parse(client.TlsClientAuthSubjectDn); err != nil {
+			return "client registers a certificate subject that is not an RFC 4514 distinguished name: " + err.Error()
+		}
 	}
 	return ""
 }

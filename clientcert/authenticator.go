@@ -105,8 +105,8 @@ func (a *ClientAuthenticator) Validate(request *http.Request) *validators_models
 			a.info("client certificate chain rejected", client.ClientId)
 			return failed()
 		}
-		if !subjectMatches(client, leaf) {
-			a.info("client certificate subject does not match the registration", client.ClientId)
+		if matches, reason := subjectMatches(client, leaf); !matches {
+			a.subjectMismatch(client.ClientId, reason)
 			return failed()
 		}
 	default:
@@ -131,6 +131,22 @@ func (a *ClientAuthenticator) delegate(request *http.Request) *validators_models
 		return failed()
 	}
 	return result
+}
+
+// subjectMismatch records that the presented certificate does not carry the
+// registered subject. With a reason it is a warning, because the registration
+// itself may have to change. The certificate may be an impostor's, so nothing
+// of its content is recorded and nothing in it is suggested as a value.
+func (a *ClientAuthenticator) subjectMismatch(clientId string, reason string) {
+	const message = "client certificate subject does not match the registration"
+	if reason == "" {
+		a.info(message, clientId)
+		return
+	}
+	if a.logger != nil {
+		a.logger.Warn(message+"; compare the registration with the client's own certificate, not with the one presented",
+			slog.String("client_id", clientId), slog.String("reason", reason))
+	}
 }
 
 func (a *ClientAuthenticator) info(message string, clientId string) {

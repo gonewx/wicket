@@ -23,7 +23,10 @@ type ClientAuthenticationMetadata struct {
 	JwksUri string
 	// TlsClientAuthSubjectDn is the expected subject distinguished name of
 	// the certificate of a tls_client_auth client, in the RFC 4514 string
-	// form, compared character for character.
+	// form: the most specific relative name first. It is compared with the
+	// subject in the certificate attribute by attribute and in order, without
+	// regard to the case and the surplus spaces of common attribute types. A
+	// value that cannot be read makes the client configuration invalid.
 	TlsClientAuthSubjectDn string
 	// TlsClientAuthSanDns is an expected dNSName subject alternative name.
 	TlsClientAuthSanDns string

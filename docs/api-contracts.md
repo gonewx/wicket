@@ -977,7 +977,7 @@ cfg.Freeze()
 | `client_name`、`client_uri`、`logo_uri` | `ClientName`、`ClientUri`、`LogoUri` | 字符串；`client_uri`、`logo_uri` 非空时以 `redirect_uris` 的生效前缀表中任一前缀开头（同样的大小写与预处理规则，如 `javascript:`、`DATA:`、`" javascript:x"`、`"java\tscript:x"`）→ 400 `invalid_client_metadata`，描述以成员名开头，不写存储；不论 `RefusePrivateNetworkUris` 与档位，注册与 PUT 相同。不要求绝对 URI 或 https（那是 **外呼地址过滤** 的职责） |
 | `jwks`、`jwks_uri` | `Jwks`（紧凑 JSON 文本）、`JwksUri` | `jwks` 须为 JSON 对象；两者不得同给 |
 | `token_endpoint_auth_signing_alg` | `TokenEndpointAuthSigningAlgorithms=[v]` | 字符串 |
-| `tls_client_auth_subject_dn`、`tls_client_auth_san_dns`/`_uri`/`_ip`/`_email` | 对应 `TlsClientAuth*` | 字符串 |
+| `tls_client_auth_subject_dn`、`tls_client_auth_san_dns`/`_uri`/`_ip`/`_email` | 对应 `TlsClientAuth*` | 字符串。`tls_client_auth_subject_dn` 须是 RFC 4514 主题名，最长 8192 字节，一个 RDN 最多 32 个属性；无法解析或超出上限 → `invalid_client_metadata`；写法见 [mTLS 接入指南](mtls-client-auth-guide.md#匹配规则) |
 | `tls_client_certificate_bound_access_tokens` | `TlsClientCertificateBoundAccessTokens` | 布尔，缺省 false |
 | `dpop_bound_access_tokens` | `RequireDPoP` | 布尔，缺省 false |
 | `require_pushed_authorization_requests` | `RequirePushedAuthorizationRequests` | 布尔，缺省 false |
