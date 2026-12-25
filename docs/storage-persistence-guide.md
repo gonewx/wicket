@@ -1,6 +1,6 @@
 # 存储持久化接入指南
 
-> 状态：**目标形态已落地**。本文对应 wicket `v0.17.0` 之后尚未发布的下一版本，契约套件 `storagetest` / `sessiontest` / `keymgmttest` 为 `7.0.0`（`v0.15.0` 至 `v0.17.0` 为 `6.0.0`；`replaytest` 单独计版本，为 `1.0.0`；`v0.13.0` 至 `v0.14.0` 为 `5.0.0`，`v0.10.0` 至 `v0.12.0` 为 `4.0.0`，`v0.8.0` 至 `v0.9.1` 为 `3.0.0`）；从 `6.0.0` 升级见「升级到契约套件 7.0.0」，从 `5.0.0` 升级见「升级到契约套件 6.0.0（v0.15.0）」，从 `4.0.0` 升级见「升级到契约套件 5.0.0（v0.13.0）」，从 `3.0.0` 升级见「升级到契约套件 4.0.0（v0.10.0）」，从 `2.0.0` 升级见「升级到契约套件 3.0.0（v0.8.0）」，更早的 `1.1.0` 升级见「升级到契约套件 2.0.0（v0.5.0）」；从 `v0.13.0` 升级到 `v0.14.0` 契约套件不变、适配器无须改动，宿主侧变化（过期会话记录只由 `DeleteExpired` 回收、开启撤销开关时 `cutoff` 对齐保留期）见「驱动清理」与 `CHANGELOG.md` 的 `[0.14.0]`；从 `v0.15.0` 升级到 `v0.16.0`、`v0.17.0` 契约套件与存储端口均不变，宿主侧变化见 `CHANGELOG.md` 的 `[0.16.0]` 与 `[0.17.0]`。使用 Go 1.27 工具链时适配器仓即可直接 `require github.com/gonewx/wicket`。
+> 状态：**目标形态已落地**。本文对应 wicket `v0.18.0`，契约套件 `storagetest` / `sessiontest` / `keymgmttest` 为 `7.0.0`（`v0.15.0` 至 `v0.17.0` 为 `6.0.0`；`replaytest` 单独计版本，为 `1.0.0`；`v0.13.0` 至 `v0.14.0` 为 `5.0.0`，`v0.10.0` 至 `v0.12.0` 为 `4.0.0`，`v0.8.0` 至 `v0.9.1` 为 `3.0.0`）；从 `6.0.0` 升级见「升级到契约套件 7.0.0（v0.18.0）」，从 `5.0.0` 升级见「升级到契约套件 6.0.0（v0.15.0）」，从 `4.0.0` 升级见「升级到契约套件 5.0.0（v0.13.0）」，从 `3.0.0` 升级见「升级到契约套件 4.0.0（v0.10.0）」，从 `2.0.0` 升级见「升级到契约套件 3.0.0（v0.8.0）」，更早的 `1.1.0` 升级见「升级到契约套件 2.0.0（v0.5.0）」；从 `v0.13.0` 升级到 `v0.14.0` 契约套件不变、适配器无须改动，宿主侧变化（过期会话记录只由 `DeleteExpired` 回收、开启撤销开关时 `cutoff` 对齐保留期）见「驱动清理」与 `CHANGELOG.md` 的 `[0.14.0]`；从 `v0.15.0` 升级到 `v0.16.0`、`v0.17.0` 契约套件与存储端口均不变，宿主侧变化见 `CHANGELOG.md` 的 `[0.16.0]` 与 `[0.17.0]`。使用 Go 1.27 工具链时适配器仓即可直接 `require github.com/gonewx/wicket`。
 > 权威约束见 ARCHITECTURE-SPINE（AD-2 至 AD-22；该文档位于开发工作区 `_bmad-output/` 下，不随发布产物分发，适配器作者如需查阅请自开发仓库获取）。
 
 ## 概述
@@ -332,7 +332,7 @@ defer root.Close()
 
 `github.com/gonewx/wicket-pg` 是官方 PostgreSQL 适配器：十一个 store（基础的九个，加上 PAR 与动态 client 注册各一个）已全部实现并随发布版本分发，宿主无需阅读适配器源码即可按本节装配。
 
-> **版本注意：** wicket-pg 各版本与 wicket、契约套件的对应：`v0.5.0` 要求 wicket v0.15.0，每个 store 的 `ConformsTo()` 返回 `6.0.0`；`v0.4.0` 要求 wicket v0.10.0（套件 `4.0.0`，用于 wicket v0.10.0 至 v0.12.0）；`v0.2.x`、`v0.3.0` 要求 wicket v0.8.0（套件 `3.0.0`）；`v0.1.x` 只能与 wicket v0.1.x 组合，仍在 wicket v0.1.x 的宿主停留在 wicket-pg `v0.1.3`。契约套件为 `5.0.0` 的 wicket v0.13.0、v0.14.0 没有对应的适配器版本，从 v0.12.0 及以前升级的宿主直接升到 wicket v0.15.0 + wicket-pg v0.5.0。**`v0.5.0` 对应契约套件 `6.0.0`，不能用于契约套件为 `7.0.0` 的 wicket**（`v0.17.0` 之后的下一版本）：它没有该套件要求的新方法，编译即失败。适配器发布对应 `7.0.0` 的版本之前，使用 wicket-pg 的宿主须留在 wicket `v0.17.0` 及以前（见「升级到契约套件 7.0.0」）。在 wicket v0.15.0 至 v0.17.0 上新安装用 `v0.5.0`。**从 wicket-pg v0.4.x 升级不能滚动发布**：须先停掉所有 v0.4.x 写入方，再以 `migrations.Up` 应用迁移 `000007`，之后才启动 v0.5.0（v0.4.x 只在 payload 中读写会话时间，v0.5.0 以新增的列为准，混跑会丢续期，设备流与 CIBA 的版本守卫也会被削弱），详见适配器仓 README「Upgrading from v0.4.x」。从 wicket-pg v0.1.x 升级须先停旧写入方并执行迁移 `000004`；wicket v0.1.x 签发的 refresh token 记录 `CreationTime` 为零值（见上文「既有 refresh token 记录的迁移」），回填前不要对其调用 `RefreshTokenStore.RemoveExpired`。步骤与回填配方见适配器仓 `docs/deployment-guide.md` 第六节。
+> **版本注意：** wicket-pg 各版本与 wicket、契约套件的对应：`v0.5.0` 要求 wicket v0.15.0，每个 store 的 `ConformsTo()` 返回 `6.0.0`；`v0.4.0` 要求 wicket v0.10.0（套件 `4.0.0`，用于 wicket v0.10.0 至 v0.12.0）；`v0.2.x`、`v0.3.0` 要求 wicket v0.8.0（套件 `3.0.0`）；`v0.1.x` 只能与 wicket v0.1.x 组合，仍在 wicket v0.1.x 的宿主停留在 wicket-pg `v0.1.3`。契约套件为 `5.0.0` 的 wicket v0.13.0、v0.14.0 没有对应的适配器版本，从 v0.12.0 及以前升级的宿主直接升到 wicket v0.15.0 + wicket-pg v0.5.0。**`v0.5.0` 对应契约套件 `6.0.0`，不能用于契约套件为 `7.0.0` 的 wicket**（`v0.18.0` 起）：它没有该套件要求的新方法，编译即失败。适配器发布对应 `7.0.0` 的版本之前，使用 wicket-pg 的宿主须留在 wicket `v0.17.0` 及以前（见「升级到契约套件 7.0.0（v0.18.0）」）。在 wicket v0.15.0 至 v0.17.0 上新安装用 `v0.5.0`。**从 wicket-pg v0.4.x 升级不能滚动发布**：须先停掉所有 v0.4.x 写入方，再以 `migrations.Up` 应用迁移 `000007`，之后才启动 v0.5.0（v0.4.x 只在 payload 中读写会话时间，v0.5.0 以新增的列为准，混跑会丢续期，设备流与 CIBA 的版本守卫也会被削弱），详见适配器仓 README「Upgrading from v0.4.x」。从 wicket-pg v0.1.x 升级须先停旧写入方并执行迁移 `000004`；wicket v0.1.x 签发的 refresh token 记录 `CreationTime` 为零值（见上文「既有 refresh token 记录的迁移」），回填前不要对其调用 `RefreshTokenStore.RemoveExpired`。步骤与回填配方见适配器仓 `docs/deployment-guide.md` 第六节。
 
 ### 安装
 
@@ -456,11 +456,11 @@ PAR 存储的契约套件入口为 `storagetest.RunPushedAuthorizationRequestSto
 
 **按用户删除的匹配规则。** 用户标识与 `client_id` 都逐字节精确比较，不得忽略大小写或尾随空格、按前缀或通配符匹配；没有用户的记录（client credentials 的 reference token、未批准的设备码、没有主体的 CIBA 请求）永不匹配。是否过期、是否已标记消费、是否带会话标识，以及 CIBA 请求的状态（pending、approved、denied、consumed）都不影响匹配。返回 nil 错误表示调用开始前已写入的匹配记录全部删除，此后对它们的取出或更新得 `ErrNotFound`，不得重建记录；取出与删除并发时，一条记录只由其中一方得到。CIBA 请求的更新与删除并发时，若记录在更新前后都匹配本次删除，无论先后，两者都返回后记录必须不存在；更新改变了用户时，以删除执行时是否匹配为准。
 
-**按用户删除 refresh token 应与续期可串行化（SHOULD）。** `RemoveRefreshTokensBySubject` 与 `RemoveRefreshTokensBySubjectAndClient` 应与同一用户的 `StoreRefreshToken`、`UpdateRefreshToken`、`RemoveRefreshToken` 可串行化，即效果等同于逐个执行。轮换先写入后继、再更新旧记录；只看得到语句开始时数据的删除，可能漏掉执行期间写入的后继。核心会重复删除，直到连续两轮为 0（最多 8 轮），但这只缩小窗口。契约套件无法对任意介质验证这一条，不满足的适配器须在自己的文档写明后果，见「升级到契约套件 7.0.0」第 6 项。
+**按用户删除 refresh token 应与续期可串行化（SHOULD）。** `RemoveRefreshTokensBySubject` 与 `RemoveRefreshTokensBySubjectAndClient` 应与同一用户的 `StoreRefreshToken`、`UpdateRefreshToken`、`RemoveRefreshToken` 可串行化，即效果等同于逐个执行。轮换先写入后继、再更新旧记录；只看得到语句开始时数据的删除，可能漏掉执行期间写入的后继。核心会重复删除，直到连续两轮为 0（最多 8 轮），但这只缩小窗口。契约套件无法对任意介质验证这一条，不满足的适配器须在自己的文档写明后果，见「升级到契约套件 7.0.0（v0.18.0）」第 6 项。
 
 撤销一个用户的授权时（`services.PersistedGrantService.RemoveAllGrantsAsync`，见 [API 契约 · 按用户撤销授权](./api-contracts.md#按用户撤销授权)），核心依次调用上表按用户或按用户加 client 的方法与 `PersistedGrantStore.RemoveAll`。
 
-## 升级到契约套件 7.0.0
+## 升级到契约套件 7.0.0（v0.18.0）
 
 本版本做端口契约的第六次统一升版：`storagetest`、`sessiontest`、`keymgmttest` 三套 lockstep 由 `6.0.0` 升至 `7.0.0`。判定依据是六个存储端口共新增 10 个方法（改了既有接口），`RemoveReferenceTokens` 的匹配规则也有变化，属大版本；`sessiontest` 与 `keymgmttest` 没有用例变化，只因 lockstep 同步，宿主仍只比一个数。只实现旧端口的适配器与本版本编译即失败。wicket 本身不检查 `ConformsTo()`；按相等比较 `ConformsTo()` 与 `SuiteVersion` 的宿主，会在自己的装配校验中拒绝仍返回 `6.0.0` 的适配器。
 
@@ -491,7 +491,7 @@ PAR 存储的契约套件入口为 `storagetest.RunPushedAuthorizationRequestSto
 
 - 按相等比较 `ConformsTo()` 的宿主，比较值随 `storagetest.SuiteVersion` 变为 `7.0.0`；在适配器仓发布对应版本前，须暂留在与其凭证相符的 wicket 版本。
 - 自行包装 store 的宿主（例如加指标、审计的装饰器）须补上新方法的转发；内嵌端口接口的包装无须改动即可编译，但要确认其指标或审计逻辑覆盖新方法。
-- `RemoveAllGrantsAsync` 现在真的撤销令牌，`services/impl.NewPersistedGrantService` 的参数也变了，见 [API 契约 · 按用户撤销授权](./api-contracts.md#按用户撤销授权)与 `CHANGELOG.md` 的 `[Unreleased]`。
+- `RemoveAllGrantsAsync` 现在真的撤销令牌，`services/impl.NewPersistedGrantService` 的参数也变了，见 [API 契约 · 按用户撤销授权](./api-contracts.md#按用户撤销授权)与 `CHANGELOG.md` 的 `[0.18.0]`。
 - 自定义 `BackchannelAuthenticationUserValidator` 须给出带 `sub` 的主体，或由宿主在批准时写入，否则兑换答 `invalid_grant`。使用默认校验器且 hint 不等于用户标识的宿主（包括以 `id_token_hint` 发起），须替换校验器，或在批准时写入正确的 `Subject`，否则按真实用户撤销不到，`IsActive` 也认不出用户。
 - `ProfileService.IsActive` 会以新的 caller `BackchannelAuthenticationValidation` 被调用；查询用户库失败时须置为 false。扩展授权（caller `ExtensionGrantValidation`）现在收到扩展授权结果的主体。
 - 批准或拒绝 CIBA 请求得到 `ErrNotFound` 时，视为请求已不存在，不得重新创建。
