@@ -134,7 +134,7 @@ jobs:
             exit 1
           fi
           go test $pkgs
-          go test -race ./di/... ./dynamicscheme/... ./auth/core/...
+          go test -race ./di/... ./dynamicscheme/... ./auth/core/... ./keymgmt/...
 
       # 断言 tests/e2e 的每个顶层测试恰属执行名单或排除名单之一（名单见 job 的 env，
       # 以变量名传入），断言全部在 .github/scripts/check-test-lists.sh：
