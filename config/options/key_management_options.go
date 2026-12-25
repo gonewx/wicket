@@ -17,6 +17,12 @@ import (
 // left nil. The key record store is injected through the ServerConfig store
 // seam, not through this options type. Business packages do not read the
 // environment; a host loads configuration and injects it here.
+//
+// ServerConfig.Freeze reads and checks these options; what a host changes
+// afterwards has no effect. Automatic keys replace the signing credential
+// stores of the host, so Freeze fails when both are configured. It looks for
+// signing credentials only once: those a provider function returns later are
+// neither used for signing nor reported.
 type KeyManagementOptions struct {
 	// Enabled turns on automatic key management.
 	Enabled bool
@@ -53,8 +59,18 @@ type KeyManagementOptions struct {
 	// long enough, instead of only the preferred one. It does not affect how many
 	// keys are active: surplus ones stay active until they expire.
 	AllowMultipleActive bool
-	// Protector protects private key material; nil uses the default provider.
+	// Protector protects private key material; nil uses the data protection of
+	// the container, see ServerConfig.EnableDataProtection. With an injected key
+	// store Freeze fails when the provider in use only encodes. It also fails
+	// when the container protects with a random key, but it does not recognize
+	// that key behind a wrapper: a host that sets a wrapper around the container
+	// data protection here must call ServerConfig.SetDataProtectionKey itself.
 	Protector dp.DataProtectionProvider
+	// AllowUnencryptedKeys lets Freeze accept an injected key store together
+	// with a data protection provider that only encodes. Anyone who can read the
+	// store can then read the private keys and forge tokens. Freeze logs a
+	// warning while it applies. The high security profile ignores it.
+	AllowUnencryptedKeys bool
 	// Clock is the injected time source; nil uses the default clock.
 	Clock keymgmt.Clock
 	// Entropy is the injected random source; nil uses crypto/rand.

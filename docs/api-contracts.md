@@ -1032,7 +1032,7 @@ cfg.Freeze()
 | `request_uri` 寿命 | PAR 的 `RequestUriLifetime`（取默认值后）< 600 秒 |
 | 算法集非空 | DPoP、`private_key_jwt` 启用时，配置算法与 {PS256, ES256} 的交集非空 |
 | 静态 client 不冲突 | `SetClients` / `SetClientsProvider` 列表中与档位冲突的 client 逐个列出 client_id 与冲突项 |
-| 服务端签名凭据算法 | 只允许 PS256、ES256（单一来源 `validators/impl.HighSecurityProfileSigningAlgorithms()`）。来源与签发时一致、二选一：任一已绑定的 `WicketOptions.KeyManagement.Enabled` 为 true 时检查 `KeyManagement.AllowedAlgorithms`，集外的每个算法一条缺项（默认 `[RS256]` 即失败；`keymgmt` 不能生成 PS* 密钥，实际须设 `AllowedAlgorithms=[ES256]`、`DefaultAlgorithm=ES256`；收紧后管理器立即新建允许算法的密钥，`AutoCreate` 关闭时除外；密钥库中已有的 RS256 密钥不再用于签名，公钥继续发布到自然到期），宿主签名 store 不参与；否则在 `Freeze` 时逐个调用 `SigningCredentialStores()` 的 `GetSigningCredentials`，凭据算法不在集内一条缺项（点名 store 序号与算法），store 返回错误一条缺项（只点名 store 序号，不含错误原文与密钥材料）。nil store、nil 凭据跳过；没有任何签名凭据不算缺项。只在 `Freeze` 时检查一次，宿主 store 之后改换的凭据不再检查 |
+| 服务端签名凭据算法 | 只允许 PS256、ES256（单一来源 `validators/impl.HighSecurityProfileSigningAlgorithms()`）。来源与签发时一致、二选一：启用自动密钥管理时，检查 `Freeze` 确定的那份配置（签发用的也是它，见[自动签名密钥管理](#自动签名密钥管理默认关闭)）的 `AllowedAlgorithms`，集外的每个算法一条缺项（默认 `[RS256]` 即失败；`keymgmt` 不能生成 PS* 密钥，实际须设 `AllowedAlgorithms=[ES256]`、`DefaultAlgorithm=ES256`；收紧后管理器立即新建允许算法的密钥，`AutoCreate` 关闭时除外；密钥库中已有的 RS256 密钥不再用于签名，公钥继续发布到自然到期），同时配置了宿主签名 store 时 `Freeze` 失败；否则在 `Freeze` 时逐个调用 `SigningCredentialStores()` 的 `GetSigningCredentials`，凭据算法不在集内一条缺项（点名 store 序号与算法），store 返回错误一条缺项（只点名 store 序号，不含错误原文与密钥材料）。nil store、nil 凭据跳过；没有任何签名凭据不算缺项。只在 `Freeze` 时检查一次，宿主 store 之后改换的凭据不再检查 |
 | 重放登记来源 | 注入重放登记（`SetReplayRegistry` / `SetReplayRegistryProvider`）或声明 `AllowInMemoryReplayRegistryFallback()`，供 CIBA request object 的 `jti` 重放拒绝使用。此项不在上述汇总消息内：由重放登记注入缝检查报出，panic 消息点名特性 `ciba_request_object` 并提示注入 registry 或调用 `AllowInMemoryReplayRegistryFallback` |
 
 **生效值**
@@ -1109,10 +1109,125 @@ cfg.Freeze()
 - **算法**：子密钥 = HKDF-SHA256（宿主密钥，salt 为空，info = `wicket.dataprotection.v1` 后接 purpose 链，每段带 4 字节大端长度前缀），AES-256-GCM 加密，AAD 同 info；载荷为 `0x01 ‖ nonce(12) ‖ 密文+标签`，外层 base64url（无填充）。purpose 链无歧义：`Create("a.b")`、`Create("a").Create("b")`、`Create("b")` 的子密钥互不相同，彼此解不开。每次保护使用随机 nonce，同一明文的输出各不相同。
 - **拒绝而不回退**：`Unprotect` 对篡改、截断、未知版本、他钥或他 purpose 的输出、明文 base64 伪造一律返回 error，绝不回退到 base64 解码。end-session 回调读不出句柄即答 400，不向任何 RP 投递背通道登出。
 - **随机密钥**：开启而未设密钥时，`Freeze` 从 `crypto/rand` 生成仅本进程持有的随机密钥，并经 `SetLogger` 的 logger（未设时为 `server.DefaultLogger()`，与 `Freeze` 的 store seam 告警同一回退）输出一条 WARN。这条 WARN 与 store seam 告警都只在 `Freeze` 执行时发出，须在 `Freeze` 之前调用 `SetLogger` 才能由宿主的 logger 收到；之后仍可调用 `SetLogger`，但不会补发此前已发出的告警。
-- **多实例与轮换**：服务同一批 client 的多个实例必须共享同一密钥，否则一个实例写出的句柄在另一个实例上解不开。重启（随机密钥）或换钥之后，此前保护的数据全部无法解开：消息句柄与消息 cookie 失效、经它保护的 PAR 载荷与会话 cookie 失效、外部登录（Google/Facebook OAuth）的 state 失效（进行中的外部登录失败）；keymgmt 私钥记录解不开时保持原有阶段，公钥照常发布：`AutoCreate` 开启时本实例另建自己的密钥，不 panic，未到期的记录多了以后逐步放慢，直到原因消除（规则见 [存储持久化接入指南 · 签名密钥存储](./storage-persistence-guide.md#签名密钥存储)）；`AutoCreate` 关闭时没有可用签名密钥，令牌签名失败，直到宿主另行提供密钥。随机密钥配合持久化记录存储时，每次重启都会新建一条密钥记录（受同一规则限制），解不开的旧记录留在存储里。
-- **生效时机**：绑定在 `NewRoot()` 内就已构造，早于宿主配置，因此它在每次 `Protect`/`Unprotect` 时读取当前生效的提供者；`Freeze` 之前（即使已声明开启）以及未开启时，行为与以往逐字节相同（base64url 编码）。密钥在 `Freeze` 内一次性确定，之后不变。
+- **多实例与轮换**：服务同一批 client 的多个实例必须共享同一密钥，否则一个实例写出的句柄在另一个实例上解不开。重启（随机密钥）或换钥之后，此前保护的数据全部无法解开：消息句柄与消息 cookie 失效、经它保护的 PAR 载荷与会话 cookie 失效、外部登录（Google/Facebook OAuth）的 state 失效（进行中的外部登录失败）；keymgmt 私钥记录解不开时保持原有阶段，公钥照常发布：`AutoCreate` 开启时本实例另建自己的密钥，不 panic，未到期的记录多了以后逐步放慢，直到原因消除（规则见 [存储持久化接入指南 · 签名密钥存储](./storage-persistence-guide.md#签名密钥存储)）；`AutoCreate` 关闭时没有可用签名密钥，令牌签名失败，直到宿主另行提供密钥。启用自动密钥管理并注入了密钥存储、而数据保护用的是随机密钥时，`Freeze` 失败。
+- **生效时机**：绑定在 `NewRoot()` 内就已构造，早于宿主配置，因此它在每次 `Protect`/`Unprotect` 时读取当前生效的提供者；`Freeze` 之前（即使已声明开启）以及未开启时，行为与以往逐字节相同（base64url 编码）。密钥在 `Freeze` 内一次性确定，之后不变。启用自动密钥管理时，`Freeze` 随后用随机数据检查私钥实际使用的提供者能否还原、是否只编码，见[自动签名密钥管理](#自动签名密钥管理默认关闭)。
 - **座位**：未开启数据保护时，把 `root.DataProtectionProvider()` 注入 PAR（`SetPushedAuthorizationDataProtectionProvider`）或会话 cookie（`SetSessionCookieDataProtectionProvider`）座位，与注入默认 base64 提供者一样被 `Freeze` 拒绝；开启后可以注入。宿主也可以直接注入 `services/impl.NewAEADDataProtectionProvider(key)`。
 - 不改 `services/impl.NewDataProtectionProvider()`（仍只编码），也不改 keymgmt 记录格式标签。
+
+## 自动签名密钥管理（默认关闭）
+
+启用后由 wicket 生成、发布、轮换签名密钥，不再使用宿主的签名凭据。配置入口是 `WicketOptions.KeyManagement`，密钥记录存放在 `ServerConfig.SetRecordStore` 注入的存储里，私钥经容器的[数据保护](#数据保护aead默认关闭)加密：
+
+```go
+root, err := di.NewRoot()
+if err != nil {
+	return err
+}
+cfg := root.ServerConfig()
+cfg.SetRecordStore(records) // 各实例共用的密钥存储
+cfg.EnableDataProtection()
+cfg.SetDataProtectionKey(key) // 各实例相同，至少 32 字节随机数
+
+options := godi.GetRequired[*config_options.WicketOptions](root)
+options.KeyManagement.Enabled = true
+// 其余注入与配置照常
+cfg.Freeze()
+```
+
+`Freeze()` 读取一次 `KeyManagement` 并保存副本，签发、公钥集合与高安全档位检查都用这一份；之后再改选项、再次调用 `Freeze()` 都不起作用。`cfg.KeyManagementEnabled()` 报告结果。`Freeze()` 失败时密钥管理保持未启用，宿主可以改正 `KeyManagement` 的字段后再次调用；`ServerConfig` 的设置方法则和其他失败一样，不能再用。
+
+`Freeze()` 不访问密钥存储，也不生成密钥；第一把密钥在首次签名或读取公钥集合时生成。要在接流量之前确认能签名，可在 `Freeze()` 之后调用 `root.Ptr_Manager().SigningCandidates(ctx)`。`root.Close()` 先关闭密钥管理器，再关闭密钥存储，此后管理器的调用返回 `keymgmt.ErrClosed`。
+
+### 选项
+
+| `KeyManagementOptions` 字段 | 默认值 | 含义 |
+| --- | --- | --- |
+| `AllowedAlgorithms`、`DefaultAlgorithm` | `[RS256]`、`RS256` | 允许签名的算法，以及新密钥的算法。支持 RS256、RS384、RS512、ES256、ES384、ES512，不支持 PS* 与 EdDSA |
+| `RotationInterval` | 90 天 | 每把密钥的签名期限 |
+| `ActivationLeadTime` | 24 小时与轮换周期四分之一中较短的 | 新密钥先发布这么久才签名，至少按 `CacheTTL` 加 `ClockSkew` 计。它也决定密钥存储不可用时还能签名多久 |
+| `RetentionDuration` | 14 天 | 停止签名后公钥继续发布的时间，应覆盖最长的令牌寿命，加上故障期间沿用旧快照的期限与 `ClockSkew` |
+| `CacheTTL`、`ClockSkew` | 各 5 分钟 | 重新读取密钥存储的间隔；任意两个实例之间允许的时钟差 |
+| `AutoCreate` | 开启 | 没有可用密钥时是否新建。关闭后仍会为可用的密钥提前建后继，但一把可用的都没有时签名失败 |
+| `AllowUnencryptedKeys` | 关闭 | 接受只编码的数据保护，见下 |
+
+### Freeze 的检查
+
+启用时以下任一项不满足，`Freeze()` 都会 panic，消息以 `key management cannot be served: ` 开头，一次列出全部问题：
+
+- **选项无效**：算法集合为空，含不支持的算法，默认算法不在集合内，时间为负，或提前量不短于轮换周期。
+- **同时配置了签名凭据**：两种来源只能选一种。去掉 `SetSigningCredentialStores`，或把 `Enabled` 设为 false。`SetValidationKeysStores` 的公钥可以并存，会与自动密钥一起发布。签名凭据只在 `Freeze()` 时检查一次：`SetSigningCredentialStoresProvider` 的函数当时返回空、之后才返回凭据的，那些凭据不会用来签名，也不会报错。
+- **数据保护提供者还原不出原数据。**
+- **注入了密钥存储，而数据保护只编码**：能读存储的人就能读出私钥。应调用 `EnableDataProtection` 与 `SetDataProtectionKey`，或给 `KeyManagement.Protector` 设一个加密的提供者。确实要接受时设 `AllowUnencryptedKeys`，`Freeze()` 改为记 WARN；高安全档位下它不起作用。
+- **注入了密钥存储，而数据保护用的是随机密钥**：重启后存储里的私钥全部解不开。应调用 `SetDataProtectionKey`；开发环境也可以不注入密钥存储。此项没有放行开关。宿主把容器的数据保护再包一层、设为 `KeyManagement.Protector` 时，这项检查认不出随机密钥，须自己调用 `SetDataProtectionKey` 设固定密钥。
+
+检查只能认出常见编码（原样、十六进制、base64），通过检查不等于加密可靠。
+
+以下情形只记 WARN：
+
+- **没有注入密钥存储**（已声明 `AllowInMemoryFallback()`）：密钥只在内存中，重启后已签发的令牌全部验不过，多个实例各签各的。只适合开发环境。
+- 提前量过短，密钥存储不可用后不到 1 小时就会停止签名。
+- 静态列表中的 client 或 API 资源要求的签名算法不含 `DefaultAlgorithm`。管理器只生成默认算法的密钥，这样的令牌请求会失败。
+
+### 运行中的行为
+
+- 对密钥存储的要求、存储故障期间的行为、密钥数量上限与人工处理，见[存储持久化接入指南 · 签名密钥存储](./storage-persistence-guide.md#签名密钥存储)。
+- 没有可用的签名密钥时，令牌端点与 discovery 返回 500，JWKS 端点照常返回公钥。
+- 轮换由请求触发，没有定时任务。长时间没有请求的部署可能错过提前发布的时间，应让探活请求定期访问 JWKS 端点，间隔不超过提前量的一半。
+- discovery 的 `id_token_signing_alg_values_supported` 只列当前能签的算法。只允许 ES256 时不含 RS256，**这不符合 OpenID Connect Discovery 1.0 §3 与 Core 1.0 §15.1 对 RS256 的要求**，是有意的偏离：宣告一个签不了的算法只会更糟。没有登记签名算法、默认按 RS256 验证 ID token 的 client 会失败，切换前须逐个改为 ES256。
+- 停用后仍可用 `root.Ptr_Manager().ExportValidationMaterial(ctx)` 导出旧公钥，须在 `Freeze()` 之后调用。
+
+### 从宿主凭据切换
+
+1. **先发布新公钥。** `Enabled` 保持 false，签名仍用原凭据。用将来要用的密钥存储、数据保护密钥和选项直接构造一个 `keymgmt.Manager`，把它的公钥与原验证公钥一起注入，部署到**全部**实例：
+
+   ```go
+   // managedKeys 把管理器的公钥作为 storage.ValidationKeysStore 提供。
+   type managedKeys struct{ manager *keymgmt.Manager }
+
+   func (s managedKeys) GetValidationKeys(ctx context.Context) ([]*models.SecurityKeyInfo, error) {
+   	return s.manager.ValidationKeys(ctx)
+   }
+   ```
+
+   ```go
+   protection, err := impl.NewAEADDataProtectionProvider(key) // services/impl；key 与将来的 SetDataProtectionKey 相同
+   if err != nil {
+   	return err
+   }
+   manager := keymgmt.NewManager(keymgmt.Config{
+   	Enabled:           true,
+   	AutoCreate:        true,
+   	AllowedAlgorithms: []string{keymgmt.AlgRS256},
+   	DefaultAlgorithm:  keymgmt.AlgRS256,
+   }, records, protection, nil, nil, logger)
+   cfg.SetSigningCredentialStores(hostSigning)
+   cfg.SetValidationKeysStores([]storage.ValidationKeysStore{hostValidation, managedKeys{manager}})
+   ```
+
+2. **等待**一个 `CacheTTL`、`Discovery.ResponseCacheInterval` 与依赖方的 JWKS 缓存时间之和，建议 24 小时。
+3. **启用。** 去掉 `SetSigningCredentialStores` 与第 1 步的管理器（并 `Close` 它），设 `Enabled = true`，**保留原验证公钥**，滚动部署。签名用的就是第 1 步已发布的密钥，新旧实例签发的令牌在任何实例上都能验证。需要退回时恢复第 1 步的配置。
+4. 从最后一个旧实例停止签名起，等过最长的令牌寿命加 `ClockSkew`，再移除原验证公钥。
+
+登记了签名算法的 client 与 API 资源，须先确认其中包含 `DefaultAlgorithm`。
+
+**退回宿主凭据**时顺序相同：先用 `ExportValidationMaterial` 导出自动密钥的公钥，经 `SetValidationKeysStores` 发布，直到自动密钥签发的令牌全部过期。
+
+**退回 v0.18.0 或更早版本**前也要先完成上面的切换：那些版本经 `di.NewRoot()` 装配时不会使用自动密钥，没有签名凭据就签不出令牌，没有发布自动密钥的公钥，已签发的令牌就验不过。
+
+### 撤下泄露的密钥
+
+1. **确定范围。** 数据保护密钥或整个密钥存储泄露时，`active`、`candidate`、`retained` 记录都算泄露，不要漏掉尚未启用的 `candidate`。只泄露单把私钥时，只处理那一条。
+2. **先确保有后继。**
+   - 数据保护密钥泄露：先在**全部**实例上换成新的保护密钥，停掉所有旧实例，确认新实例已能签名，再做第 3 步。换到一半就撤，还没更换的实例会立即新建一把仍用泄露的保护密钥加密的密钥。
+   - 只泄露单把私钥、`AutoCreate` 开启：撤下后，管理器在下次刷新自动新建。新密钥可能来不及提前发布，依赖方须重新读取 JWKS。
+   - `AutoCreate` 关闭：用同一密钥存储和（新的）保护密钥临时构造一个 `AutoCreate` 为 true 的 `keymgmt.Manager`，调用一次 `SigningCandidates` 后 `Close`。换了保护密钥的，在启动新实例之前就做，没有空窗；只泄露单把私钥的，须在第 3 步之后做，其间签名短暂中断。
+3. **撤下受影响的记录。** 经 `Update` 改为 `retired`，版本冲突时重读重试。数据保护密钥或存储泄露时，范围是除新保护密钥下建立的记录以外的全部 `active`、`candidate`、`retained`。完成后再 `List` 一次，确认没有漏掉或新出现的。不要直接删除，也不要只改为 `retained`。
+4. **重启全部实例**，丢弃内存中的旧快照。不重启时，存储正常则最迟一个 `CacheTTL` 后停用；存储故障时，旧快照会继续使用泄露的密钥，默认最长 23 小时 55 分。
+5. 依赖方在自己缓存的 JWKS 过期之前仍可能信任旧公钥。要立即失效，须通知依赖方，或同时撤销授权。
+6. 由这些密钥签发、尚未过期的令牌从此验不过，这是目的。
+7. 等过一个 `CacheTTL` 加 10 秒，并确认没有未重启的实例后，才可从存储和备份中删除这些记录。
+
+曾以可读形式保存过的私钥应视为已暴露：开启加密并建出新密钥后，等旧密钥签发的令牌全部过期，再把旧记录改为 `retired` 并删除；怀疑已泄露时直接按以上步骤处理。
 
 ## 请求/响应模型
 

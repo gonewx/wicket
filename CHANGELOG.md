@@ -9,17 +9,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `(*keymgmt.Manager).Close`, `keymgmt.CheckProtection`, `keymgmt.ErrClosed` and `keymgmt.ErrProtectionReversible`.
+- Automatic signing key management can now be enabled in a server built with `di.NewRoot()`: set `WicketOptions.KeyManagement.Enabled` and inject the key store with `ServerConfig.SetRecordStore` before `Freeze()`. It is off by default. `Freeze()` checks the options, reports every problem at once, and keeps a copy: later changes have no effect. `ServerConfig.KeyManagementEnabled()` reports the result. See "自动签名密钥管理" in `docs/api-contracts.md`.
+- `KeyManagementOptions.AllowUnencryptedKeys` accepts a data protection provider that only encodes. The high security profile ignores it.
+- `(*keymgmt.Manager).Close`, `keymgmt.CheckProtection`, `keymgmt.ErrClosed` and `keymgmt.ErrProtectionReversible`. Closing the root closes its key manager before the key store.
+- `keymgmt.NewDeferredManager`, `keymgmt.Assembly`, `keymgmt.Config.WithDefaults` and `keymgmt.Config.Validate`, for hosts that assemble a manager before its configuration is complete.
 
 ### Changed
 
+- **Breaking**: `WicketOptions.KeyManagement.Enabled` had no effect in a server built with `di.NewRoot()` and now takes effect. `Freeze()` fails when signing credential stores are configured as well: remove them, or set `Enabled` to false. Validation key stores are still published beside the managed keys.
+- **Breaking**: with key management enabled and a key store injected, `Freeze()` fails when the data protection provider only encodes, because private keys would be stored readable, and when the data protection key is random, because the stored keys would be unusable after a restart. Call `EnableDataProtection` and `SetDataProtectionKey`. Without a key store, which needs `AllowInMemoryFallback`, the keys live in memory and `Freeze()` logs a warning.
 - **Breaking**: `ActivationLeadTime` defaults to 24 hours, or a quarter of `RotationInterval` when that is shorter, instead of `CacheTTL`.
 - **Breaking**: while the key store cannot be read, signing and the key set both use the last snapshot for the activation lead time less the clock skew, at most 24 hours, and then fail. Signing used to continue without limit, and the key set used to fail at once. An explicit short `ActivationLeadTime` makes this period short: with 5 minutes and the other defaults it is 5 minutes.
 - **Breaking**: the key manager refreshes in a short-lived goroutine started by a request. The key store no longer receives the values of the request context, and a host that builds a `keymgmt.Manager` itself should call `Close`.
 - **Breaking**: an active key record that a host writes itself signs only once it has been published for the activation lead time, 24 hours by default, while an older usable key can still sign. A higher `Priority` or a past `NotBefore` does not bring this forward; it used to sign from the next refresh on. To switch at once, move the older records into the retained phase as well. **When a key has leaked, retire its record**: writing a new record alone leaves the leaked key signing, and a retained key stays trusted.
 - **Breaking**: with `AutoCreate` off and no successor, signing returns `keymgmt.ErrNoSigningKey` once the last key has expired or was withdrawn.
 - `ValidationKeys` no longer fails because the data protection provider is unavailable: it returns the public keys the store holds. Signing fails when no key can be recovered.
-- The key manager limits how many keys it creates. While it can use none of the unexpired records it still creates one at once below 16 of them; from 16 on it waits 1, 2, 4, … minutes after the newest one, and at 48 it stops, as rotation does. It logs a warning from 8 records on, and an error when it has to wait and every hour after that. A data protection key that changes with every deployment is the usual cause. Surplus active keys are no longer demoted; with `AllowMultipleActive` off only the preferred one signs.
+- The key manager limits how many keys it creates. While it can use none of the unexpired records it still creates one at once below 16 of them; from 16 on it waits 1, 2, 4, … minutes after the newest one, and at 48 it stops, as rotation does. It logs a warning from 8 records on, and an error when it has to wait and every hour after that. The warning that a key could not be created is likewise logged at once and then hourly, not with every refresh. A data protection key that changes with every deployment is the usual cause. Surplus active keys are no longer demoted; with `AllowMultipleActive` off only the preferred one signs.
 - A manager built with `keymgmt.NewManager` and a data protection provider that only encodes logs an error, also without a logger. A future major version will refuse to run with such a provider.
 
 ### Fixed
@@ -34,7 +39,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Upgrading
 
-- Hosts that run a `keymgmt.Manager`: upgrade every instance that shares the key store first. Change the data protection key or narrow `AllowedAlgorithms` only when no instance of an older version is left. An older instance that cannot use the active key keeps creating keys, and the new limits do not bind it.
+Hosts that neither enable key management nor run a `keymgmt.Manager` have nothing to do. The others go in this order:
+
+1. Before the upgrade, look for `KeyManagement.Enabled = true` in a server built with `di.NewRoot()`. It did nothing so far. Set it to false if the server signs with a signing credential store; otherwise `Freeze()` fails. It also fails if a key store is injected with `SetRecordStore` but no data protection key is set: call `EnableDataProtection` and `SetDataProtectionKey` first.
+2. Upgrade every instance that shares the key store.
+3. Only when no instance of an older version is left, change the data protection key or narrow `AllowedAlgorithms`. An older instance that cannot use the active key keeps creating keys, and the new limits do not bind it. Private keys that were stored readable count as exposed: once encryption is on and the tokens they signed have expired, retire their records.
+4. To move from a signing credential to managed keys, first publish the managed public key from every instance beside the old one, wait until relying parties have fetched it, a day is a good value, then remove the signing credential store and enable key management, and keep the old public key in the validation key store until the last token it signed has expired. "从宿主凭据切换" in `docs/api-contracts.md` has the details and the way back.
+5. Before you go back to an older version, restore the signing credential store, set `Enabled` to false, and publish the public keys of the managed keys, from `ExportValidationMaterial`, with `SetValidationKeysStores` until the tokens they signed have expired. An older server built with `di.NewRoot()` neither signs with managed keys nor publishes them.
+
+With only `ES256` allowed, discovery no longer lists `RS256`: register `ES256` for clients that verify ID tokens with the default algorithm before you switch.
 
 ## [0.18.0] - 2026-12-24
 

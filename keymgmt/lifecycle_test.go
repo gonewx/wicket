@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1169,6 +1170,96 @@ func TestHeldBackCreationIsLoggedHourly(t *testing.T) {
 			signingKid(t, m)
 			hostUpdate(t, store, key.PublicID, func(r *Record) { r.Phase = PhaseRetired })
 			clock.advance(5 * time.Minute)
+		}
+	})
+}
+
+// switchedKeyring is a protection provider that can stop returning what it
+// protected.
+type switchedKeyring struct {
+	keyring
+	broken *atomic.Bool
+}
+
+func (k switchedKeyring) Create(string) dp.DataProtector { return k }
+
+func (k switchedKeyring) Unprotect(data []byte) ([]byte, error) {
+	if k.broken.Load() {
+		return nil, errors.New("unavailable")
+	}
+	return k.keyring.Unprotect(data)
+}
+
+// switchedEntropy is a random source that can fail.
+type switchedEntropy struct{ broken atomic.Bool }
+
+func (e *switchedEntropy) Read(b []byte) (int, error) {
+	if e.broken.Load() {
+		return 0, errors.New("unavailable")
+	}
+	return rand.Read(b)
+}
+
+func TestFailedKeyCreationIsLoggedHourly(t *testing.T) {
+	t.Parallel()
+
+	failures := func(logs *logRecorder) int {
+		n := 0
+		for _, e := range logs.all() {
+			if e.message == "a signing key could not be created" {
+				n++
+			}
+		}
+		return n
+	}
+
+	t.Run("without a key", func(t *testing.T) {
+		t.Parallel()
+		clock, store, logs := newFakeClock(), NewMemoryRecordStore(), &logRecorder{}
+		provider, entropy := switchedKeyring{ring(1), &atomic.Bool{}}, &switchedEntropy{}
+		provider.broken.Store(true)
+		m := NewManager(defaultsConfig(), store, provider, clock, entropy, logs.logger())
+		callEvery(m, clock, 30*time.Second, 10*time.Hour-30*time.Minute)
+		if got := failures(logs); got != 10 {
+			t.Fatalf("%d warnings in ten hours, want 10", got)
+		}
+
+		// Another reason is logged at once.
+		entropy.broken.Store(true)
+		callEvery(m, clock, 30*time.Second, 5*time.Minute)
+		if got := failures(logs); got != 11 {
+			t.Fatalf("%d warnings after the reason changed, want 11", got)
+		}
+
+		// So is a failure that follows a recovery.
+		provider.broken.Store(false)
+		entropy.broken.Store(false)
+		clock.advance(time.Minute)
+		kid := signingKid(t, m)
+		m.settle()
+		hostUpdate(t, store, kid, func(r *Record) { r.Phase = PhaseRetired })
+		entropy.broken.Store(true)
+		clock.advance(6 * time.Minute)
+		callEvery(m, clock, 30*time.Second, 5*time.Minute)
+		if got := failures(logs); got != 12 {
+			t.Fatalf("%d warnings after a recovery, want 12", got)
+		}
+	})
+	t.Run("while rotation is due", func(t *testing.T) {
+		t.Parallel()
+		clock, store, logs := newFakeClock(), NewMemoryRecordStore(), &logRecorder{}
+		entropy := &switchedEntropy{}
+		entropy.broken.Store(true)
+		seedRecord(t, store, ring(1), AlgES256, func(r *Record) {
+			r.CreatedAt = clock.Now().Add(-80 * day)
+			r.NotAfter = clock.Now().Add(20 * time.Hour)
+		})
+		m := NewManager(defaultsConfig(), store, ring(1), clock, entropy, logs.logger())
+		if failed := callEvery(m, clock, 5*time.Minute, 10*time.Hour); failed != 0 {
+			t.Fatalf("signing failed %d times", failed)
+		}
+		if got := failures(logs); got != 10 {
+			t.Fatalf("%d warnings in ten hours, want 10", got)
 		}
 	})
 }

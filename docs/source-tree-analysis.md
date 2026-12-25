@@ -31,7 +31,7 @@ wicket/                          # Module: github.com/gonewx/wicket
 │   ├── dsl_pluggable_services.go # 可插拔服务注册
 │   ├── server_config.go        # ServerConfig 运行时配置缝
 │   ├── inmemory.go             # 内存存储注册
-│   ├── key_management.go       # 密钥管理注册
+│   ├── key_management.go       # 自动密钥管理：Freeze 检查与交付
 │   ├── pluggable_services.go   # 可插拔服务注册
 │   ├── lifecycle.go            # 根生命周期（清理、关闭）
 │   ├── runtime_helpers.go      # 运行时辅助

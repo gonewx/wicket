@@ -316,22 +316,14 @@ func TestPushedAuthorizationStoreSeamRejectsNilProvidedStore(t *testing.T) {
 	}
 }
 
-// pinnedKeyRecord resolves the key manager through the container of root,
-// with key management enabled, lets it create a signing key and returns the
-// record it wrote to the injected record store.
-//
-// The container builds its key manager singleton eagerly in NewRoot, while
-// key management is still disabled by default. To run the container's own
-// factory with key management enabled, the test enables it in the resolved
-// options and clears the generated singleton state so the next resolution
-// runs the registered factory again.
+// pinnedKeyRecord lets the key manager of root, which the caller has enabled
+// before Freeze, create a signing key and returns the record it wrote to the
+// injected record store.
 func pinnedKeyRecord(t *testing.T, root *Root, records *keymgmt.MemoryRecordStore) *keymgmt.Record {
 	t.Helper()
-	godi.GetRequired[*config_options.WicketOptions](root).KeyManagement.Enabled = true
-	root.st_Ptr_Manager = 0
 	manager := godi.GetRequired[*keymgmt.Manager](root)
 	if !manager.Enabled() {
-		t.Fatal("re-resolved key manager is not enabled")
+		t.Fatal("the key manager is not enabled")
 	}
 	if _, err := manager.SigningCandidates(context.Background()); err != nil {
 		t.Fatalf("key manager signing candidates: %v", err)
@@ -384,6 +376,10 @@ func TestPushedAuthorizationSeamLeavesContainerDataProtectionUnchanged(t *testin
 		records := keymgmt.NewMemoryRecordStore()
 		cfg.SetRecordStore(records)
 		cfg.AllowInMemoryFallback()
+		// The test is about the default provider, which only encodes.
+		keyManagement := godi.GetRequired[*config_options.WicketOptions](root).KeyManagement
+		keyManagement.Enabled = true
+		keyManagement.AllowUnencryptedKeys = true
 		protection := &recordingDataProtectionProvider{}
 		if withPushedAuthorization {
 			cfg.SetPushedAuthorizationRequestStore(storage_memory.NewMemoryPushedAuthorizationRequestStore())

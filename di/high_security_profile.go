@@ -11,6 +11,7 @@ import (
 	"time"
 
 	config_options "github.com/gonewx/wicket/config/options"
+	"github.com/gonewx/wicket/keymgmt"
 	validators_impl "github.com/gonewx/wicket/validators/impl"
 )
 
@@ -148,7 +149,7 @@ func (c *ServerConfig) applyHighSecurityProfileToOptions() {
 // including token endpoint authentication signing algorithms outside the
 // narrowed set or listed without private_key_jwt (the algorithm rule of the
 // default client configuration validator).
-func (c *ServerConfig) highSecurityProfileDeficiencies() []string {
+func (c *ServerConfig) highSecurityProfileDeficiencies(keyManagement keymgmt.Config) []string {
 	if !c.HighSecurityProfileEnabled() {
 		return nil
 	}
@@ -170,7 +171,7 @@ func (c *ServerConfig) highSecurityProfileDeficiencies() []string {
 	if c.DPoPEnabled() && len(c.DPoPOptions().SigningAlgorithms) == 0 {
 		missing = append(missing, "DPoP accepts neither PS256 nor ES256")
 	}
-	missing = append(missing, c.highSecurityProfileSigningCredentialDeficiencies()...)
+	missing = append(missing, c.highSecurityProfileSigningCredentialDeficiencies(keyManagement)...)
 	for _, client := range c.Clients() {
 		if client == nil {
 			continue
@@ -188,18 +189,16 @@ func (c *ServerConfig) highSecurityProfileDeficiencies() []string {
 
 // highSecurityProfileSigningCredentialDeficiencies lists the server signing
 // material the profile does not accept, from the source the key material
-// service signs with: the automatic key manager when a bound WicketOptions
-// enables it, the injected signing credential stores otherwise. A store
+// service signs with: the automatic key manager when Freeze resolved it as
+// enabled, the injected signing credential stores otherwise. A store
 // error is reported by store position only; neither the error text nor any
 // key material reaches the message.
-func (c *ServerConfig) highSecurityProfileSigningCredentialDeficiencies() []string {
+func (c *ServerConfig) highSecurityProfileSigningCredentialDeficiencies(keyManagement keymgmt.Config) []string {
 	var missing []string
-	if keyManagement := c.boundEnabledKeyManagement(); len(keyManagement) > 0 {
-		for _, options := range keyManagement {
-			for _, algorithm := range options.AllowedAlgorithms {
-				if !slices.Contains(highSecurityProfileSigningAlgorithms, algorithm) {
-					missing = append(missing, fmt.Sprintf("automatic key management allows the signing algorithm %s, which is neither PS256 nor ES256", algorithm))
-				}
+	if keyManagement.Enabled {
+		for _, algorithm := range keyManagement.AllowedAlgorithms {
+			if !slices.Contains(highSecurityProfileSigningAlgorithms, algorithm) {
+				missing = append(missing, fmt.Sprintf("automatic key management allows the signing algorithm %s, which is neither PS256 nor ES256", algorithm))
 			}
 		}
 		return missing
@@ -223,24 +222,10 @@ func (c *ServerConfig) highSecurityProfileSigningCredentialDeficiencies() []stri
 	return missing
 }
 
-// boundEnabledKeyManagement returns the key management options of every
-// bound WicketOptions value that enables automatic key management.
-func (c *ServerConfig) boundEnabledKeyManagement() []*config_options.KeyManagementOptions {
-	c.highSecurityProfileOptionsMu.Lock()
-	defer c.highSecurityProfileOptionsMu.Unlock()
-	var enabled []*config_options.KeyManagementOptions
-	for _, options := range c.highSecurityProfileOptions {
-		if options != nil && options.KeyManagement != nil && options.KeyManagement.Enabled && !slices.Contains(enabled, options.KeyManagement) {
-			enabled = append(enabled, options.KeyManagement)
-		}
-	}
-	return enabled
-}
-
 // requireHighSecurityProfile panics with every deficiency of the enabled
 // profile at once, and applies the profile to the bound options otherwise.
-func (c *ServerConfig) requireHighSecurityProfile() {
-	if missing := c.highSecurityProfileDeficiencies(); len(missing) > 0 {
+func (c *ServerConfig) requireHighSecurityProfile(keyManagement keymgmt.Config) {
+	if missing := c.highSecurityProfileDeficiencies(keyManagement); len(missing) > 0 {
 		panic("high security profile cannot be served: " + strings.Join(missing, "; "))
 	}
 	c.applyHighSecurityProfileToOptions()

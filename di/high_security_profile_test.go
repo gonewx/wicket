@@ -4,6 +4,7 @@
 package di
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"slices"
@@ -320,6 +321,8 @@ func TestHighSecurityProfileSigningCredentials(t *testing.T) {
 		// failsWith lists the texts of the panic; nil means Freeze succeeds.
 		failsWith []string
 		absent    []string
+		// prefix starts the panic text; empty means that of the profile.
+		prefix string
 	}{
 		"host ES256 credential":        {stores: []storage.SigningCredentialStore{fixedSigningCredentialStore{credential: signingCredentialOf("ES256")}}},
 		"host PS256 credential":        {stores: []storage.SigningCredentialStore{fixedSigningCredentialStore{credential: signingCredentialOf("PS256")}}},
@@ -336,12 +339,19 @@ func TestHighSecurityProfileSigningCredentials(t *testing.T) {
 			absent:    []string{secretText},
 		},
 		"automatic keys with the defaults": {
-			stores:        []storage.SigningCredentialStore{fixedSigningCredentialStore{credential: signingCredentialOf("ES256")}},
 			keyManagement: func(*config_options.KeyManagementOptions) {},
 			failsWith:     []string{"automatic key management allows the signing algorithm RS256"},
 		},
-		"automatic ES256 keys ignore the host store": {
-			stores: []storage.SigningCredentialStore{fixedSigningCredentialStore{credential: signingCredentialOf("RS256")}},
+		"automatic ES256 keys beside a host store": {
+			stores: []storage.SigningCredentialStore{fixedSigningCredentialStore{credential: signingCredentialOf("ES256")}},
+			keyManagement: func(options *config_options.KeyManagementOptions) {
+				options.AllowedAlgorithms = []string{"ES256"}
+				options.DefaultAlgorithm = "ES256"
+			},
+			prefix:    "key management cannot be served: ",
+			failsWith: []string{"signing credential stores are configured as well", "remove them", "set KeyManagement.Enabled to false"},
+		},
+		"automatic ES256 keys": {
 			keyManagement: func(options *config_options.KeyManagementOptions) {
 				options.AllowedAlgorithms = []string{"ES256"}
 				options.DefaultAlgorithm = "ES256"
@@ -363,10 +373,16 @@ func TestHighSecurityProfileSigningCredentials(t *testing.T) {
 			}
 			if tc.failsWith == nil {
 				cfg.Freeze()
+				if tc.keyManagement != nil {
+					candidates, err := root.Ptr_Manager().SigningCandidates(context.Background())
+					if err != nil || len(candidates) != 1 || candidates[0].Credential.Algorithm != "ES256" {
+						t.Fatalf("signing candidates = %v, %v; want one ES256 key", candidates, err)
+					}
+				}
 				return
 			}
 			text := panicText(t, cfg.Freeze)
-			if !strings.HasPrefix(text, "high security profile cannot be served: ") {
+			if !strings.HasPrefix(text, cmp.Or(tc.prefix, "high security profile cannot be served: ")) {
 				t.Fatalf("panic text %q", text)
 			}
 			for _, want := range tc.failsWith {

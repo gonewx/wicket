@@ -173,6 +173,11 @@ type ServerConfig struct {
 	dataProtectionDeclared bool
 	dataProtectionKey      []byte
 	dataProtectionActive   atomic.Pointer[services_impl.AEADDataProtectionProvider]
+
+	// Automatic signing key management, see key_management.go. The container
+	// registers the seams while it is built; Freeze publishes the result.
+	keyManagementSeams  *keyManagementSeams
+	keyManagementActive atomic.Pointer[resolvedKeyManagement]
 }
 
 func NewServerConfig() *ServerConfig {
@@ -359,13 +364,21 @@ func (c *ServerConfig) mustBeMutable(name string) {
 // (server.DefaultLogger()) when none is set. These warnings are logged only
 // while Freeze runs: a host that wants them in its own logger must call
 // SetLogger before Freeze.
+//
+// Freeze reads WicketOptions.KeyManagement once and copies it; changes made
+// afterwards have no effect. When Freeze panics, automatic key management stays
+// off; a host may correct the options and call Freeze again, while the setters
+// of ServerConfig keep panicking.
 func (c *ServerConfig) Freeze() {
 	c.frozen = true
 	c.requireUserInteractionUrls()
 	// Data protection resolves before the seam checks: they accept the
 	// container binding only once its AEAD provider is published.
 	c.resolveDataProtection()
-	c.requireHighSecurityProfile()
+	// The key protection check needs the data protection in effect, and the
+	// profile judges the algorithms of the resolved key management.
+	keyManagement := c.resolveKeyManagement()
+	c.requireHighSecurityProfile(keyManagement.config)
 	c.requirePrivateKeyJwtOptions()
 	c.requireDPoPOptions()
 	c.requireDPoPNonceKeySeam()
@@ -380,8 +393,10 @@ func (c *ServerConfig) Freeze() {
 		logger = defaultLogger()
 	}
 	validateStoreSeams(c.storeSeams(), c.allowInMemoryFallback, logger)
-	c.warnIncompleteAssembly(logger)
+	c.warnIncompleteAssembly(logger, keyManagement.config.Enabled)
+	c.warnKeyManagement(keyManagement, logger)
 	c.warnUnscopedTokenClaims(logger)
+	c.publishKeyManagement(keyManagement)
 }
 
 func (c *ServerConfig) Frozen() bool {

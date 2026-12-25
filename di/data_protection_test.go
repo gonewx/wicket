@@ -10,6 +10,7 @@ import (
 	"encoding/base64"
 	"log"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 
@@ -21,6 +22,7 @@ import (
 	optspkg "github.com/gonewx/wicket/di/options"
 	"github.com/gonewx/wicket/dp"
 	"github.com/gonewx/wicket/keymgmt"
+	core_models "github.com/gonewx/wicket/models"
 	services_impl "github.com/gonewx/wicket/services/impl"
 )
 
@@ -356,6 +358,7 @@ func TestDataProtectionProtectsKeyRecordsAndMessageCookies(t *testing.T) {
 	cfg.SetRecordStore(records)
 	cfg.EnableDataProtection()
 	cfg.SetDataProtectionKey(dataProtectionTestKey(5))
+	godi.GetRequired[*config_options.WicketOptions](root).KeyManagement.Enabled = true
 	cfg.Freeze()
 
 	record := pinnedKeyRecord(t, root, records)
@@ -384,6 +387,9 @@ func TestDataProtectionSkipsUnreadableKeyRecords(t *testing.T) {
 
 	before, beforeCfg := newAssertionRoot(t)
 	beforeCfg.SetRecordStore(records)
+	beforeOptions := godi.GetRequired[*config_options.WicketOptions](before).KeyManagement
+	beforeOptions.Enabled = true
+	beforeOptions.AllowUnencryptedKeys = true
 	beforeCfg.Freeze()
 	old := pinnedKeyRecord(t, before, records)
 
@@ -391,9 +397,9 @@ func TestDataProtectionSkipsUnreadableKeyRecords(t *testing.T) {
 	afterCfg.SetLogger(slog.New(slog.DiscardHandler))
 	afterCfg.SetRecordStore(records)
 	afterCfg.EnableDataProtection()
-	afterCfg.Freeze()
+	afterCfg.SetDataProtectionKey(dataProtectionTestKey(6))
 	godi.GetRequired[*config_options.WicketOptions](after).KeyManagement.Enabled = true
-	after.st_Ptr_Manager = 0
+	afterCfg.Freeze()
 	manager := godi.GetRequired[*keymgmt.Manager](after)
 	candidates, err := manager.SigningCandidates(context.Background())
 	if err != nil {
@@ -411,6 +417,14 @@ func TestDataProtectionSkipsUnreadableKeyRecords(t *testing.T) {
 	}
 	if stored[0].Handle == stored[1].Handle || (stored[0].Handle != old.Handle && stored[1].Handle != old.Handle) {
 		t.Fatal("the unreadable record was not kept next to the new one")
+	}
+	kept, err := records.Get(context.Background(), old.Handle)
+	if err != nil || kept.Phase != keymgmt.PhaseActive {
+		t.Fatalf("the unreadable record = %+v, %v; want it still active", kept, err)
+	}
+	published, err := manager.ValidationKeys(context.Background())
+	if err != nil || !slices.ContainsFunc(published, func(key *core_models.SecurityKeyInfo) bool { return key.KeyId == old.PublicID }) {
+		t.Fatalf("published keys = %v, %v; want the unreadable one among them", published, err)
 	}
 }
 

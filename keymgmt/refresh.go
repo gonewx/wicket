@@ -127,6 +127,12 @@ func isClosed(ch <-chan struct{}) bool {
 // currentSnapshot returns a snapshot to answer from, refreshing it when it is
 // outdated. It returns nil without an error when the manager is disabled.
 func (m *Manager) currentSnapshot(ctx context.Context) (*snapshot, error) {
+	if !m.ready() {
+		if m.isClosed() {
+			return nil, ErrClosed
+		}
+		return nil, nil
+	}
 	configErr := m.validateConfig()
 	for {
 		now := m.clock.Now()
@@ -266,6 +272,9 @@ func (m *Manager) refreshOnce(ctx context.Context, run *refresh) {
 	m.publish(run, m.clock.Now(), snap, snap.signingErr)
 	if !p.heldBack {
 		delete(m.work.notices, noticeHeldBack)
+	}
+	if !p.createFailed {
+		delete(m.work.notices, noticeFailed)
 	}
 	if snap.signingErr == nil {
 		delete(m.work.notices, noticeNoKey)

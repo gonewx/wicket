@@ -10,7 +10,9 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gonewx/wicket/dp"
@@ -73,6 +75,13 @@ type SigningCandidate struct {
 // time and limited to ten seconds; there is no permanent or timed background
 // work. Close ends a running refresh.
 type Manager struct {
+	// resolve hands over the assembly of a deferred manager; it is nil when
+	// NewManager has set the fields that follow. assembled is set after them,
+	// so whoever sees it may read them without a lock.
+	resolve    func() *Assembly
+	assembled  atomic.Bool
+	assemblyMu sync.Mutex
+
 	cfg       Config
 	store     RecordStore
 	protector *keyProtector
@@ -102,6 +111,17 @@ type Manager struct {
 	reported   map[string]bool
 }
 
+// Assembly holds everything a Manager runs on. The fields are those NewManager
+// takes; the same defaults replace nil ones.
+type Assembly struct {
+	Config     Config
+	Store      RecordStore
+	Protection dp.DataProtectionProvider
+	Clock      Clock
+	Entropy    Entropy
+	Logger     *slog.Logger
+}
+
 // NewManager builds a manager from resolved configuration and injected seams.
 // It resolves zero-value defaults but defers validation and the first key
 // bootstrap until the first signing or validation access, so an assembled but
@@ -114,27 +134,82 @@ type Manager struct {
 // goroutine as well as from callers. Close the manager when it is no longer
 // needed.
 func NewManager(cfg Config, store RecordStore, provider dp.DataProtectionProvider, clock Clock, entropy Entropy, logger *slog.Logger) *Manager {
-	if store == nil {
-		store = NewMemoryRecordStore()
-	}
-	if clock == nil {
-		clock = systemClock{}
-	}
-	if entropy == nil {
-		entropy = rand.Reader
-	}
+	m := newManager()
+	m.assemble(&Assembly{Config: cfg, Store: store, Protection: provider, Clock: clock, Entropy: entropy, Logger: logger})
+	return m
+}
+
+// NewDeferredManager returns a manager that takes its assembly from resolve on
+// first use, for a composition root that builds the manager before the host has
+// finished its configuration. While resolve returns nil the manager behaves as
+// disabled, and ExportValidationMaterial fails with ErrConfiguration instead of
+// reporting that there are no keys. The first assembly is kept; resolve is not
+// called again.
+//
+// Whoever supplies the assembly validates it: see Config.Validate and
+// CheckProtection. Unlike one from NewManager, a deferred manager does not
+// report a provider that only encodes. The manager never runs two calls of
+// resolve at the same time.
+func NewDeferredManager(resolve func() *Assembly) *Manager {
+	m := newManager()
+	m.resolve = resolve
+	m.work.protectionChecked = true
+	return m
+}
+
+func newManager() *Manager {
 	base, stop := context.WithCancel(context.Background())
-	return &Manager{
-		cfg:       resolveDefaults(cfg),
-		store:     store,
-		protector: newKeyProtector(provider),
-		clock:     clock,
-		entropy:   entropy,
-		logger:    logger,
-		base:      base,
-		stop:      stop,
-		reported:  map[string]bool{},
+	return &Manager{base: base, stop: stop, reported: map[string]bool{}}
+}
+
+// assemble sets what the manager runs on. A disabled manager uses no protection
+// provider, so it does not touch the one it was given.
+func (m *Manager) assemble(a *Assembly) {
+	m.cfg = a.Config.WithDefaults()
+	m.cfg.AllowedAlgorithms = slices.Clone(m.cfg.AllowedAlgorithms)
+	m.store = a.Store
+	if m.store == nil {
+		m.store = NewMemoryRecordStore()
 	}
+	m.clock = a.Clock
+	if m.clock == nil {
+		m.clock = systemClock{}
+	}
+	m.entropy = a.Entropy
+	if m.entropy == nil {
+		m.entropy = rand.Reader
+	}
+	m.logger = a.Logger
+	provider := a.Protection
+	if !m.cfg.Enabled {
+		provider = nil
+	}
+	m.protector = newKeyProtector(provider)
+	m.assembled.Store(true)
+}
+
+// ready reports whether the manager has its assembly, and fetches it if it can.
+func (m *Manager) ready() bool {
+	if m.assembled.Load() {
+		return true
+	}
+	if m.resolve == nil {
+		return false
+	}
+	m.assemblyMu.Lock()
+	defer m.assemblyMu.Unlock()
+	if !m.assembled.Load() {
+		if a := m.resolve(); a != nil {
+			m.assemble(a)
+		}
+	}
+	return m.assembled.Load()
+}
+
+func (m *Manager) isClosed() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.closed
 }
 
 // systemClock is the wall-clock fallback for a nil injected clock.
@@ -142,8 +217,9 @@ type systemClock struct{}
 
 func (systemClock) Now() time.Time { return time.Now() }
 
-// resolveDefaults fills conservative defaults for zero-valued fields.
-func resolveDefaults(cfg Config) Config {
+// WithDefaults returns the configuration with the defaults of the manager in
+// place of zero values.
+func (cfg Config) WithDefaults() Config {
 	if cfg.CacheTTL == 0 {
 		cfg.CacheTTL = defaultCacheTTL
 	}
@@ -165,12 +241,61 @@ func resolveDefaults(cfg Config) Config {
 	return cfg
 }
 
+// Validate reports everything that keeps a manager from running with the
+// configuration, after its defaults were applied, in one error that wraps
+// ErrConfiguration. A disabled configuration is always valid.
+func (cfg Config) Validate() error {
+	if !cfg.Enabled {
+		return nil
+	}
+	cfg = cfg.WithDefaults()
+	var problems []string
+	if len(cfg.AllowedAlgorithms) == 0 {
+		problems = append(problems, "AllowedAlgorithms is empty")
+	} else {
+		for _, alg := range cfg.AllowedAlgorithms {
+			if !isSupportedAlgorithm(alg) {
+				problems = append(problems, fmt.Sprintf("AllowedAlgorithms holds %q, for which no key can be created", alg))
+			}
+		}
+		if !slices.Contains(cfg.AllowedAlgorithms, cfg.DefaultAlgorithm) {
+			problems = append(problems, fmt.Sprintf("DefaultAlgorithm %q is not one of AllowedAlgorithms", cfg.DefaultAlgorithm))
+		}
+	}
+	negative := false
+	for _, field := range []struct {
+		name  string
+		value time.Duration
+	}{
+		{"RotationInterval", cfg.RotationInterval},
+		{"ActivationLeadTime", cfg.ActivationLeadTime},
+		{"RetentionDuration", cfg.RetentionDuration},
+		{"CacheTTL", cfg.CacheTTL},
+		{"ClockSkew", cfg.ClockSkew},
+	} {
+		if field.value < 0 {
+			negative = true
+			problems = append(problems, field.name+" is negative")
+		}
+	}
+	if !negative && cfg.ActivationLeadTime >= cfg.RotationInterval {
+		problems = append(problems, "ActivationLeadTime is not shorter than RotationInterval")
+	}
+	if len(problems) == 0 {
+		return nil
+	}
+	return fmt.Errorf("%w: %s", ErrConfiguration, strings.Join(problems, "; "))
+}
+
 // Enabled reports whether the manager provides signing material.
-func (m *Manager) Enabled() bool { return m.cfg.Enabled }
+func (m *Manager) Enabled() bool { return m.ready() && m.cfg.Enabled }
 
 // AllowedAlgorithms returns the configured allowed algorithm set used to
 // constrain signing selection when the manager is enabled.
 func (m *Manager) AllowedAlgorithms() []string {
+	if !m.ready() {
+		return nil
+	}
 	return append([]string(nil), m.cfg.AllowedAlgorithms...)
 }
 
@@ -185,30 +310,8 @@ func (m *Manager) checkConfig() error {
 	if !m.cfg.Enabled {
 		return nil
 	}
-	if len(m.cfg.AllowedAlgorithms) == 0 {
-		return fmt.Errorf("%w: enabled manager requires at least one allowed algorithm", ErrConfiguration)
-	}
-	for _, alg := range m.cfg.AllowedAlgorithms {
-		if !isSupportedAlgorithm(alg) {
-			return fmt.Errorf("%w: unsupported allowed algorithm %q", ErrConfiguration, alg)
-		}
-	}
-	if !m.algorithmAllowed(m.cfg.DefaultAlgorithm) {
-		return fmt.Errorf("%w: default algorithm %q not in allowed set", ErrConfiguration, m.cfg.DefaultAlgorithm)
-	}
-	for name, d := range map[string]time.Duration{
-		"RotationInterval":   m.cfg.RotationInterval,
-		"ActivationLeadTime": m.cfg.ActivationLeadTime,
-		"RetentionDuration":  m.cfg.RetentionDuration,
-		"CacheTTL":           m.cfg.CacheTTL,
-		"ClockSkew":          m.cfg.ClockSkew,
-	} {
-		if d < 0 {
-			return fmt.Errorf("%w: %s must not be negative", ErrConfiguration, name)
-		}
-	}
-	if m.cfg.ActivationLeadTime >= m.cfg.RotationInterval {
-		return fmt.Errorf("%w: ActivationLeadTime must be shorter than RotationInterval", ErrConfiguration)
+	if err := m.cfg.Validate(); err != nil {
+		return err
 	}
 	// Signing-gap and retention adequacy are warnings, not startup failures.
 	// An instance may keep signing with a key for as long as it serves an old
@@ -298,11 +401,11 @@ func (m *Manager) ValidationKeys(ctx context.Context) ([]*core_models.SecurityKe
 // manager, so already-issued tokens keep resolving through JWKS. It reads the
 // store in the calling goroutine, with the context of the caller.
 func (m *Manager) ExportValidationMaterial(ctx context.Context) ([]*core_models.SecurityKeyInfo, error) {
-	m.mu.Lock()
-	closed := m.closed
-	m.mu.Unlock()
-	if closed {
+	if m.isClosed() {
 		return nil, ErrClosed
+	}
+	if !m.ready() {
+		return nil, fmt.Errorf("%w: the manager has no assembly yet", ErrConfiguration)
 	}
 	records, err := m.store.List(ctx)
 	if err != nil {

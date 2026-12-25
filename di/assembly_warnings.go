@@ -14,8 +14,8 @@ import (
 // warnIncompleteAssembly names the settings without which the assembled server
 // starts but cannot serve its clients. They are warnings, not failures: a host
 // may serve only the endpoints that work without them.
-func (c *ServerConfig) warnIncompleteAssembly(logger *slog.Logger) {
-	if len(c.boundEnabledKeyManagement()) == 0 {
+func (c *ServerConfig) warnIncompleteAssembly(logger *slog.Logger, managedKeys bool) {
+	if !managedKeys {
 		switch {
 		case c.signingCredentialStoresProvider == nil:
 			logger.Warn("no signing credential configured: no token can be issued; call SetSigningCredentialStores and SetValidationKeysStores")

@@ -69,7 +69,7 @@ cfg.SetPersistedGrantStore(pgadapter.NewPersistedGrantStore(pool))
 cfg.SetDeviceFlowStore(pgadapter.NewDeviceFlowStore(pool))
 cfg.SetBackchannelAuthenticationRequestStore(pgadapter.NewBackchannelAuthenticationRequestStore(pool))
 cfg.SetSessionStore(pgadapter.NewSessionStore(pool))
-cfg.SetRecordStore(pgadapter.NewKeyRecordStore(pool)) // 签名密钥记录
+cfg.SetRecordStore(pgadapter.NewKeyRecordStore(pool)) // 签名密钥记录，仅启用自动密钥管理时使用
 cfg.SetDistributedCache(cache)                        // 设备码轮询节流用，见下
 ```
 
@@ -77,7 +77,7 @@ cfg.SetDistributedCache(cache)                        // 设备码轮询节流�
 
 ### 签名密钥存储
 
-本节适用于直接用 `keymgmt.NewManager` 构造密钥管理器的宿主，以及 `keymgmt.RecordStore` 的适配器。
+本节适用于启用了[自动签名密钥管理](./api-contracts.md#自动签名密钥管理默认关闭)的宿主、直接用 `keymgmt.NewManager` 构造密钥管理器的宿主，以及 `keymgmt.RecordStore` 的适配器。`SetRecordStore` 注入的存储只在启用自动密钥管理时用于签名，未启用时只供导出旧公钥；它仍是必需缝，未注入时 `Freeze()` 照常失败。
 
 **对存储的要求：**
 
@@ -91,7 +91,7 @@ cfg.SetDistributedCache(cache)                        // 设备码轮询节流�
 **宿主自己写入新的 `active` 记录时**，只要旧密钥仍可用，新密钥要等到 `CreatedAt` 加 `ActivationLeadTime`（默认 24 小时，至少为 `CacheTTL` 加 `ClockSkew`）之后才用来签名，这样依赖方能先取得它的公钥。`Priority` 更高、`NotBefore` 已过都不会提前。要立即切换，须同时撤下全部旧的可用记录，管理器在下次刷新时改用新密钥：
 
 - 普通换钥：把旧记录改为 `retained`，公钥继续发布到 `RetainUntil`，已签发的令牌仍能验证。
-- **因密钥泄露换钥：必须把旧记录改为 `retired`**，未启用的 `candidate` 若也泄露，一并处理。只写入新记录时，泄露的密钥还会继续签名；改为 `retained` 时不再签名，但公钥仍在 JWKS 中，伪造的令牌仍能通过验证。随后重启全部实例，丢弃内存中的旧快照。依赖方自己缓存的 JWKS 过期之前，仍可能信任旧公钥。
+- **因密钥泄露换钥：必须把旧记录改为 `retired`**，未启用的 `candidate` 若也泄露，一并处理。只写入新记录时，泄露的密钥还会继续签名；改为 `retained` 时不再签名，但公钥仍在 JWKS 中，伪造的令牌仍能通过验证。随后重启全部实例，丢弃内存中的旧快照。依赖方自己缓存的 JWKS 过期之前，仍可能信任旧公钥。完整步骤见[撤下泄露的密钥](./api-contracts.md#撤下泄露的密钥)。
 
 **升级时**先把共用同一存储的全部实例升级完，再更换数据保护密钥或收紧 `AllowedAlgorithms`。旧版本的实例遇到自己不能用的活动密钥时会反复新建密钥，不受下述限制约束。
 
@@ -103,11 +103,11 @@ cfg.SetDistributedCache(cache)                        // 设备码轮询节流�
 | 同上，16 ≤ n < 48 | 距最近一条记录的创建时间满 2^(n−16) 分钟才新建，其间记 ERROR，`retryAt` 为下次可新建的时刻 |
 | n ≥ 48 | 不再新建，轮换也停止，记 ERROR |
 
-ERROR 在情况出现或变化时立即记一次，此后每小时一次。
+ERROR 在情况出现或变化时立即记一次，此后每小时一次。生成或保护新密钥失败时的 WARN（`a signing key could not be created`）也是如此。
 
 新建的密钥读回后不可用，或过了一个 `CacheTTL` 仍读不到时，本进程 1 小时内不再新建，再次发生则为 2、4、8……小时。
 
-- 条数增加通常是因为数据保护密钥每次部署都在变。约每 3 天或更频繁地更换它，最终会中断签名。
+- 条数增加通常是因为数据保护密钥每次部署都在变。经容器启用时，`Freeze()` 会拒绝随机密钥，但认不出每次部署都换的密钥。约每 3 天或更频繁地更换它，最终会中断签名。
 - 原因消除后会自行恢复，最多等完当前这一次间隔；间隔翻倍，所以最长的等待与故障已持续的时间同一量级。
 - 各用一把数据保护密钥的实例组共用同一存储时，不宜超过 24 组。
 

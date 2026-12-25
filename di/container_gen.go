@@ -7,7 +7,6 @@ import (
 	"context"
 	"reflect"
 
-	"crypto/rand"
 	"fmt"
 	"github.com/gonewx/godi"
 	"github.com/gonewx/godi/runtime"
@@ -1882,45 +1881,7 @@ func (r *Root) get_Ptr_Manager() *keymgmt.Manager {
 			}
 		}
 	}()
-	v := (func(p godi.Provider) *keymgmt.Manager {
-		opts := godi.GetRequired[*options.KeyManagementOptions](p)
-
-		// TokenLifetimeCeiling stays unset here: token lifetimes are per-client
-		// runtime data, so no ceiling is visible at composition time. A host
-		// constructing the manager directly may supply one to arm the retention
-		// adequacy warning.
-		cfg := keymgmt.Config{
-			Enabled:             opts.Enabled,
-			AutoCreate:          resolveAutoCreate(opts),
-			RotationInterval:    opts.RotationInterval,
-			ActivationLeadTime:  opts.ActivationLeadTime,
-			RetentionDuration:   opts.RetentionDuration,
-			AllowedAlgorithms:   opts.AllowedAlgorithms,
-			DefaultAlgorithm:    opts.DefaultAlgorithm,
-			CacheTTL:            opts.CacheTTL,
-			ClockSkew:           opts.ClockSkew,
-			AllowMultipleActive: opts.AllowMultipleActive,
-		}
-
-		store := godi.GetRequired[keymgmt.RecordStore](p)
-
-		var provider dp.DataProtectionProvider = opts.Protector
-		if provider == nil {
-			provider = godi.GetRequired[dp.DataProtectionProvider](p)
-		}
-
-		var clock keymgmt.Clock = opts.Clock
-		if clock == nil {
-			clock = godi.GetRequired[services.SystemClock](p)
-		}
-
-		var entropy keymgmt.Entropy = opts.Entropy
-		if entropy == nil {
-			entropy = rand.Reader
-		}
-
-		return keymgmt.NewManager(cfg, store, provider, clock, entropy, godi.GetRequired[*slog.Logger](p))
-	})(r)
+	v := (newContainerKeyManager)(r)
 	r.f_Ptr_Manager = v
 	r.disp.TrackAny(v)
 	r.st_Ptr_Manager = 2

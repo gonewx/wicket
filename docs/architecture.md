@@ -44,7 +44,7 @@ Wicket 采用分层服务架构，以 godi 依赖注入组合根为核心装配�
 - `di/dsl_*.go` — godi DSL 声明文件（`dsl_core.go` 核心服务、`dsl_anchor.go` 锚点、`dsl_inmemory.go` 内存存储扩展、`dsl_key_management.go` 密钥管理、`dsl_pluggable_services.go` 可插拔服务、`dsl_phone.go` / `dsl_wechat.go` 外部验证配置扩展点等）
 - `di/server_config.go` — `ServerConfig` 运行时配置缝（宿主注入存储、客户端、密钥等）
 - `di/inmemory.go` — 内存存储注册扩展
-- `di/key_management.go` — 密钥管理服务注册
+- `di/key_management.go` — 自动密钥管理：在 `Freeze()` 中检查配置并交付给管理器
 - `di/pluggable_services.go` — 可插拔服务注册
 - `di/lifecycle.go` — 根生命周期（lazy store 构造与 `Close` 资源释放；过期数据的回收由宿主逐 store 调用 `RemoveExpired` / `DeleteExpired`）
 - `di/container_gen.go` — godi-gen 生成物（禁止手编）
@@ -110,9 +110,9 @@ Wicket 采用分层服务架构，以 godi 依赖注入组合根为核心装配�
 
 ### 密钥管理（keymgmt/）
 
-- `Manager` — 四阶段密钥生命周期（candidate → active → retained → retired），幂等轮换、单一签名选择规则
+- `Manager` — 四阶段密钥生命周期（candidate → active → retained → retired），幂等轮换、单一签名选择规则。默认关闭；经容器装配时，配置在 `ServerConfig.Freeze()` 中检查并确定，`root.Close()` 先关闭管理器、再关闭密钥存储
 - `RecordStore` — 密钥记录持久化接口（乐观并发标记）
-- `Protection` — 密钥加密保护
+- `CheckProtection` — 检查数据保护提供者能否还原、是否只编码；私钥经该提供者保护后才写入存储
 - 契约套件 `keymgmttest` 供适配器作者校验
 
 ### 外部令牌验证（oidcverify / wechatverify / phoneverify）

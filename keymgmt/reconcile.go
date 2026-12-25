@@ -75,6 +75,7 @@ type notice struct {
 const (
 	noticeNoKey    = "no signing key"
 	noticeHeldBack = "creation held back"
+	noticeFailed   = "creation failed"
 )
 
 // noteworthy reports whether to log a lasting condition: at once when it is new
@@ -130,6 +131,8 @@ type pass struct {
 	// heldBack is set when a limit on the number of keys kept this refresh
 	// from creating one.
 	heldBack bool
+	// createFailed is set when a key could not be generated or protected.
+	createFailed bool
 	// failure is the redacted error that kept the refresh from completing.
 	failure error
 	// conflicted holds the version at which an update of a handle was refused.
@@ -588,7 +591,10 @@ func (p *pass) create(predecessor *Record) bool {
 		if errors.Is(err, ErrProtectorUnavailable) {
 			cause = "the data protection provider does not return the private key it was given"
 		}
-		p.m.log(slog.LevelWarn, "a signing key could not be created", "reason", cause)
+		p.createFailed = true
+		if p.m.work.noteworthy(noticeFailed, cause, p.now) {
+			p.m.log(slog.LevelWarn, "a signing key could not be created", "reason", cause)
+		}
 		return false
 	}
 	reason := p.missingReason()
