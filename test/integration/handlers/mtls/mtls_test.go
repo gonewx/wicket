@@ -237,6 +237,63 @@ func TestIntrospectionAliasIsServedByTheIntrospectionHandler(t *testing.T) {
 	}
 }
 
+func TestIntrospectionAliasChecksTheAudience(t *testing.T) {
+	s := enabledScene(t)
+	issue := func(resource string) string {
+		t.Helper()
+		form := url.Values{"client_secret": {sharedSecret}}
+		if resource != "" {
+			form.Set("resource", resource)
+		}
+		token := s.post(integration_common.TokenEndpoint, tokenRequest(secretClientId, form), presented{})
+		mustIssueToken(t, "secret client", token)
+		return token.field("access_token")
+	}
+	introspect := func(path, api, token string) string {
+		t.Helper()
+		request, err := http.NewRequest(http.MethodPost, s.pipeline.TestServer.URL+path,
+			strings.NewReader(url.Values{"token": {token}}.Encode()))
+		if err != nil {
+			t.Fatalf("request: %v", err)
+		}
+		request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		request.SetBasicAuth(url.QueryEscape(api), sharedSecret)
+		response, err := http.DefaultClient.Do(request)
+		if err != nil {
+			t.Fatalf("post %s: %v", path, err)
+		}
+		defer response.Body.Close()
+		body, err := io.ReadAll(response.Body)
+		if err != nil {
+			t.Fatalf("read %s: %v", path, err)
+		}
+		if response.StatusCode != http.StatusOK {
+			t.Fatalf("%s as %s: status %d body %s", path, api, response.StatusCode, body)
+		}
+		return strings.TrimSpace(string(body))
+	}
+
+	unnamed, named := issue(""), issue(isolatedApiName)
+	for _, tc := range []struct {
+		api, token string
+		active     bool
+	}{
+		{apiName, unnamed, true},
+		{isolatedApiName, unnamed, false},
+		{isolatedApiName, named, true},
+		{apiName, named, false},
+	} {
+		alias := introspect("/"+wicket.ProtocolRoutePathsMtlsIntrospection, tc.api, tc.token)
+		main := introspect(integration_common.IntrospectionEndpoint, tc.api, tc.token)
+		if alias != main {
+			t.Fatalf("as %s: the alias answered %s, the main endpoint %s", tc.api, alias, main)
+		}
+		if tc.active && !strings.Contains(alias, `"active":true`) || !tc.active && alias != `{"active":false}` {
+			t.Fatalf("as %s: %s, want active %v", tc.api, alias, tc.active)
+		}
+	}
+}
+
 func listOf(value any) []string {
 	values, _ := value.([]any)
 	out := make([]string, 0, len(values))

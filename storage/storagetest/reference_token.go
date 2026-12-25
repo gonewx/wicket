@@ -6,6 +6,7 @@ package storagetest
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -372,7 +373,41 @@ func RunReferenceTokenStoreSuite(t *testing.T, newStore func() storage.Reference
 			_ = store.RemoveReferenceTokens(context.Background(), "subject-1", "client-a")
 		})
 	})
+	// Introspection compares the audiences of the record with API resource
+	// names, byte for byte, to keep tokens and API resources with
+	// RequireResourceGap apart. An adapter that loses them makes every
+	// reference token inactive to such a resource, and lets others that share
+	// a scope accept the tokens issued to it. Their order has no meaning. The
+	// case is MAY-graded because adapters that lose the field have passed the
+	// suite so far.
+	cfg.mayCase(t, "AudiencesRoundTrip", func(t *testing.T) {
+		t.Parallel()
+		store := newStore()
+		for handle, audiences := range map[string][]string{
+			"one":     {"https://api.example/a"},
+			"several": {"https://api.example/a", "https://api.example/A", "urn:example:b"},
+		} {
+			token := newReferenceToken("client-a")
+			token.Audiences = slices.Clone(audiences)
+			if err := store.StoreReferenceToken(context.Background(), handle, token); err != nil {
+				t.Fatalf("store %s: %v", handle, err)
+			}
+			got, err := store.GetReferenceToken(context.Background(), handle)
+			if err != nil {
+				t.Fatalf("Get %s: %v", handle, err)
+			}
+			expectAudiences(t, handle, got.Audiences, audiences)
+		}
+	})
 	cfg.maybeAssertConformsTo(t, "ConformsToCredential", newStore())
+}
+
+// expectAudiences compares audiences without regard to their order.
+func expectAudiences(t *testing.T, what string, got, want []string) {
+	t.Helper()
+	if !slices.Equal(slices.Sorted(slices.Values(got)), slices.Sorted(slices.Values(want))) {
+		t.Fatalf("Audiences of %s = %q, want %q in any order", what, got, want)
+	}
 }
 
 // storeSubjectReferenceTokens stores tokens of subject-1 for two clients, one

@@ -1335,11 +1335,26 @@ client 用 `resource` 参数指明令牌要面向的 API 资源（其 `Name`，�
 
 这是有意的设计：refresh token 代表整个授权，不带 `resource` 时换取面向非隔离资源的通用令牌，client 因此可以只为隔离资源写 `resource`。它偏离 RFC 8707 §2 的一条 SHOULD，即把受众限制在 `resource` 指明的资源；scope 仍限于 client 允许且用户同意的范围。受众含多个资源的 bearer token 可以被其中一个资源转用于另一个（§3）。需要严格限制时，把这些资源设为 `RequireResourceGap=true`，代价是它们的令牌须带 `resource` 逐个换取。
 
+**内省**：
+
+- 隔离资源发起内省时，令牌的 `aud` 必须含有它的 `Name`（逐字节相同），否则答 `{"active":false}`。没有 `aud` 的令牌同样如此。
+- 其他资源不在 `aud` 中、而 `aud` 含有隔离资源时，也答 `{"active":false}`，已停用的隔离资源也算。为此会读一次资源 store，读取失败答 500。
+- 回答与无效令牌相同，不说明原因。日志记一条只含发起查询的资源名称的 Warn。
+- 宿主的 `TokenService` 自己写受众时，须包含每个要接受该令牌的隔离资源；`aud` 含有隔离资源时，还须包含其他要接受它的资源。
+- 直接构造 `IntrospectionHandler` 的宿主须调用 `SetAudienceResourceStore`，否则只有第一条生效：发给隔离资源的令牌，仍会被共用 scope 的其他资源接受。首次遇到需要查询的请求时，每个 handler 记一条 Warn `Introspection does not check whether the token audience names isolated API resources: call SetAudienceResourceStore`；logger 为 nil 时没有提示。
+- 宿主自己的资源 store 按名称查询时须返回已停用的资源，否则停用隔离资源会放宽第二条。
+
+经内省判断时，隔离因此在两侧都成立。要取得隔离资源的令牌，授权请求（或 CIBA 请求）与令牌请求都要带 `resource`；client credentials 只有令牌请求；设备授权不支持。
+
 **`RequireResourceGap` 目前的限制**：
 
-- 内省不比较令牌的受众与发起查询的资源。隔离资源不要与任何其他资源共用 scope，包括非隔离资源；资源服务器在本地验证令牌时须检查 `aud`。
 - 开启隔离不改变已保存的受众：未开启 `UpdateAccessTokenClaimsOnRefresh` 时，刷新沿用随 refresh token 保存的 `aud`，只去掉不再授予的 scope（宿主的 `TokenService` 自行加入的 scope 保留）。开启隔离后应[撤销旧授权](#按用户撤销授权)，或为 client 打开 `UpdateAccessTokenClaimsOnRefresh`。
 - 已签发的 JWT access token 有效到过期。
+- 在本地验证 JWT 的资源服务器不经过内省，须自己检查 `aud`。
+- 两个非隔离资源之间不检查受众：共用 scope 时，发给其中一个的令牌，另一个内省也得 `active=true`。
+- `aud` 中查不到的名称不算隔离资源。隔离资源改名或删除后，发给旧名称的令牌在过期前可能被共用 scope 的资源接受，应先撤销授权。
+- 资源服务器缓存的内省结果由它自行过期。
+- userinfo 不检查受众。隔离资源不要在 `Scopes` 里列出 `openid`。
 
 ### 令牌响应
 
@@ -1598,8 +1613,8 @@ token=<refresh_token_or_reference_access_token>
 资源服务器可要求 introspection 端点以签名 JWT 返回内省结果，以便转发给第三方或事后校验来源。
 
 - **请求**：在 `Accept` 请求头中列出 `application/token-introspection+jwt`（`wicket.MediaTypesTokenIntrospectionJwt`）。判定按逗号拆分媒体范围，去掉参数后不区分大小写比较；该项 `q` 为 0（或无法解析）时不算请求，缺省视为 1。`*/*`、`application/*` 等通配不触发 JWT。其他请求（包括无 `Accept`）一律返回与此前完全相同的 JSON。
-- **响应**：200，`Content-Type: application/token-introspection+jwt`，`Cache-Control`/`Pragma` 与 JSON 内省响应相同，body 为紧凑序列化 JWT（无末尾换行）。JOSE 头 `typ` 为 `token-introspection+jwt`（`wicket.JwtTypesTokenIntrospection`），`alg` 为签名凭据的算法，凭据有 key id 时带 `kid`。载荷顶层恰好四个 claim：`iss`（当前 issuer）、`aud`（已认证 API 的名称，字符串）、`iat`（签发时刻，Unix 秒）与 `token_introspection`（`wicket.ClaimTypesTokenIntrospection`，即 JSON 形态的内省对象，原样；非活跃 token 为 `{"active":false}`）。顶层不放 `sub`、`exp`、`jti` 等其他 claim，因此该 JWT 不会被当作访问令牌或 ID token。
-- **签名来源**：`KeyMaterialService.GetSigningCredentials(ctx, nil)`，即 KeyManagement 的统一选择规则，不按 API 的 `AllowedAccessTokenSigningAlgorithms` 限定。签名可用 discovery `jwks_uri` 公布的 JWKS 验证。取不到凭据或签名失败时请求以错误结束（中间件既有 5xx），不回退到 JSON。
+- **响应**：200，`Content-Type: application/token-introspection+jwt`，`Cache-Control`/`Pragma` 与 JSON 内省响应相同，body 为紧凑序列化 JWT（无末尾换行）。JOSE 头 `typ` 为 `token-introspection+jwt`（`wicket.JwtTypesTokenIntrospection`），`alg` 为签名凭据的算法，凭据有 key id 时带 `kid`。载荷顶层恰好四个 claim：`iss`（当前 issuer）、`aud`（已认证 API 的名称，字符串）、`iat`（签发时刻，Unix 秒）与 `token_introspection`（`wicket.ClaimTypesTokenIntrospection`，即 JSON 形态的内省对象，原样；非活跃 token 为 `{"active":false}`，因受众被拒绝的令牌相同，见[资源指示（RFC 8707）](#资源指示rfc-8707)）。顶层不放 `sub`、`exp`、`jti` 等其他 claim，因此该 JWT 不会被当作访问令牌或 ID token。
+- **签名来源**：`KeyMaterialService.GetSigningCredentials(ctx, nil)`，即 KeyManagement 的统一选择规则，不按 API 的 `AllowedAccessTokenSigningAlgorithms` 限定。签名可用 discovery `jwks_uri` 公布的 JWKS 验证。取不到凭据或签名失败时请求以错误结束（中间件既有 5xx），不回退到 JSON；查询受众中的资源失败时同样如此。
 - **错误路径**：开关关闭（404）、非 POST（405）、非表单（415）、表单解析失败（400）、API 认证失败（401）、认证不可用（500 固定体）、请求校验失败（400）的响应与不请求 JWT 时完全相同，不看 `Accept`。API 认证失败一律为 **401** `{"error":"invalid_client"}`（`application/json`，不含 `error_description`），带 `Cache-Control: no-store` 等禁止缓存的头与 `WWW-Authenticate`：带 `Authorization` 头时按撤销节的规则（Basic 方案或无法识别的方案为 `Basic realm="wicket"`，其他方案回写方案名），未带该头时为 `Basic realm="wicket"`（RFC 7662 §2.1 要求保护该端点，RFC 9110 §15.5.2 要求 401 带挑战）。
 - **宣告**：discovery 与授权服务器元数据文档宣告 `introspection_signing_alg_values_supported`，条件见下文「按装配事实过滤」。
 - **装配**：组合根总是为 introspection handler 注入签名依赖（`(*handlers.IntrospectionHandler).ServeSignedResponses`），并为 discovery handler 声明签名内省（`(*handlers.DiscoveryHandler).ServeSignedIntrospection`），无新增开关。以 `handlers.NewIntrospectionHandler` / `NewIntrospectionHandlerWithOptions` 直接构造且未调用 `ServeSignedResponses` 的 handler 对任何请求都返回 JSON（RFC 9701 允许不支持的服务器这样做）。

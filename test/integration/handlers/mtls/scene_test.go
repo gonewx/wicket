@@ -36,6 +36,9 @@ const (
 	sharedSecret   = "secret"
 	apiName        = "api1"
 	scopeName      = "api"
+	// isolatedApiName is an API resource that shares scopeName with apiName
+	// and is only reached by tokens requested for it.
+	isolatedApiName = "https://api.example/isolated"
 	// certificateHeader carries the test client's certificate chain to the
 	// injected certificate source: base64 DER values separated by commas,
 	// leaf first. It exists only in these tests; wicket trusts no header.
@@ -172,7 +175,12 @@ func newScene(t *testing.T, o sceneOptions) *scene {
 	apiSecret.Value = utils.Sha256(sharedSecret)
 	api.ApiSecrets = []*storage_models.Secret{apiSecret}
 	api.Scopes = []string{scopeName}
-	s.pipeline.ApiResources = append(s.pipeline.ApiResources, api)
+	isolated := storage_models.NewApiResource()
+	isolated.Name = isolatedApiName
+	isolated.RequireResourceGap = true
+	isolated.ApiSecrets = []*storage_models.Secret{apiSecret}
+	isolated.Scopes = []string{scopeName}
+	s.pipeline.ApiResources = append(s.pipeline.ApiResources, api, isolated)
 	scope := storage_models.NewApiScope()
 	scope.Name = scopeName
 	s.pipeline.ApiScopes = append(s.pipeline.ApiScopes, scope)

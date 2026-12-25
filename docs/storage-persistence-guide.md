@@ -485,6 +485,10 @@ PAR 存储的契约套件入口为 `storagetest.RunPushedAuthorizationRequestSto
 
 **refresh token 的空资源列表不是 nil。** `RefreshToken.AuthorizedResourceGaps` 为 nil 表示签发时没有授权步骤，刷新时可以指明任何允许的资源；非 nil 的空切片表示用户没有授权任何指明的资源，刷新时指明资源一律答 `invalid_target`。适配器须区分两者（如数组列用可空类型，nil 存为 `NULL`），把空切片读回为 nil 会放开这一限制。MAY 用例 `EmptyResourceRestrictionRoundTrips` 检查这一点，以 `storagetest.WithMay(true)` 运行。授权码与 CIBA 请求的 `RequestedResourceGaps` 不必区分，核心对两者同样处理。
 
+**令牌的受众须往返。** `Token.Audiences` 须原样保存，值区分大小写。内省按它判断隔离资源（`RequireResourceGap`）：reference token 的记录丢失它时，隔离资源的全部 reference token 都会被判为不活跃，发给隔离资源的令牌则可能被共用 scope 的其他资源接受。随 refresh token 保存的 access token 有同样的字段，刷新会沿用它。MAY 用例 `AudiencesRoundTrip` 检查 reference token，`AccessTokenAudiencesRoundTrip` 检查 refresh token 中保存的 access token（保存与更新之后），都以 `storagetest.WithMay(true)` 运行。
+
+**资源 store 须返回已停用的资源。** `ResourceStore.FindApiResourcesByName` 按名称返回资源，不论 `Enabled`，由调用方自行检查。滤去停用的资源，会使发给已停用隔离资源的令牌重新被共用 scope 的其他资源接受，而且没有提示。契约套件不检查这一点。
+
 **按 client、按会话、按用户批量删除。** 以下方法返回删除条数，只有两个例外：`RemoveUserConsent` 与 `RemoveReferenceTokens` 是已有方法，只返回错误。
 
 | 端口 | 按 `client_id` | 按会话标识 | 按用户 | 按用户加 client | 用户标识 |

@@ -34,6 +34,13 @@
 // compliance. MAY cases cover enhanced behavior; they are skipped by default
 // and enabled with WithMay(true).
 //
+// Two MAY cases check that the audiences of an access token are read back as
+// stored, in any order: AudiencesRoundTrip those of a reference token, and
+// AccessTokenAudiencesRoundTrip those of the access tokens saved with a
+// refresh token, after a store and after an update. Introspection relies on
+// them to tell the tokens of API resources with RequireResourceGap apart, so
+// an adapter should pass both, although it can claim compliance without them.
+//
 // # Removal and take semantics
 //
 // The suite pins the removal and take semantics declared on the ports.

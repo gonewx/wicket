@@ -216,10 +216,8 @@ func TestSharedWithNonIsolatedResourceKeepsScope(t *testing.T) {
 	got := f.granted(t, request{client: implicitClient, responseType: "id_token token", scope: "openid mix"})
 	require.Equal(t, "M2 | mix openid", f.reach(t, got.AccessToken()))
 
-	// Introspection does not look at the audience yet: it takes the token for
-	// one of M1 because of the scope. This has to change to active=false with
-	// the check of the audience.
-	introspected := f.introspect(t, "M1", got.AccessToken())
+	f.requireInactive(t, "M1", got.AccessToken())
+	introspected := f.introspect(t, "M2", got.AccessToken())
 	require.Equal(t, "true", introspected.get("active"))
 	require.Equal(t, "mix", introspected.get("scope"))
 }

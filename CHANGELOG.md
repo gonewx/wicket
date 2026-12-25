@@ -7,6 +7,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `(*handlers.IntrospectionHandler).SetAudienceResourceStore` sets the store in which a handler looks up the API resources of a token's audience. The container always calls it. **A host that builds the handler itself has to call it**; see Upgrading.
+- `storagetest` has two new MAY cases: `AudiencesRoundTrip` for the `Audiences` of a reference token, and `AccessTokenAudiencesRoundTrip` for those of the access tokens saved with a refresh token, after a store and after an update. They must be read back as stored, in any order. Both are skipped by default, and the suite version stays at `7.0.0`. An adapter that already runs the suites with `storagetest.WithMay(true)` may see them fail; see Upgrading.
+
+### Changed
+
+- **Breaking**, **Security**: introspection by an API resource with `RequireResourceGap` answers `{"active":false}` unless the audience of the token contains the name of that resource. A shared scope, or an identity scope listed by the resource, used to be enough.
+- **Breaking**, **Security**: introspection by any other API resource answers `{"active":false}` when the audience does not contain its name but contains an API resource with `RequireResourceGap`, even a disabled one. To find out, the API resources of the audience are read when the asking one is not in it; when that fails, the answer is a 500.
+- **Security**: a host that builds an `IntrospectionHandler` itself gets the second of these checks only after it calls `SetAudienceResourceStore`. Without it the code still compiles and tokens issued to an API resource with `RequireResourceGap` are still accepted for others that share a scope; the handler logs one warning.
+- `storage.ResourceStore.FindApiResourcesByName` is now documented to return disabled API resources as well. The default store always has.
+- Both checks hold for JWT and reference tokens and for signed responses. Each refusal logs a warning that names only the API resource that asks.
+
+### Upgrading
+
+No data migration is needed. Hosts that have no API resource with `RequireResourceGap` get the same answers as before; with a resource store of your own, note the additional read. If you construct `handlers.IntrospectionHandler` yourself, do step 5: the compiler does not point it out.
+
+1. Check your clients. A token reaches an API resource with `RequireResourceGap` only when it was requested for it. Tokens that were accepted because of a shared scope are now reported as inactive to that resource.
+   - Authorization code, also with PAR or a request object: name the resource in `resource` in the authorization request and again when the code is redeemed and at every refresh. If the authorization request did not name it, naming it at the token endpoint is answered with `invalid_target`; let the user sign in again, which replaces the old refresh token. Tokens issued by the authorization endpoint never reach such a resource; redeem a code instead.
+   - CIBA: name the resource in the CIBA request. With a single one the first token request may leave it out; with several, name one in the first token request and get the tokens for the others by refresh, which needs `offline_access`. Name the resource at every refresh. An earlier request that did not name it has to be made again.
+   - Client credentials: name the resource in the token request. No user is involved.
+   - Device authorization does not support `resource`, so its tokens cannot reach such a resource. Use one of the other flows.
+2. If you use token stores of your own, run `storagetest.RunReferenceTokenStoreSuite` and `storagetest.RunRefreshTokenStoreSuite` with `storagetest.WithMay(true)` before the upgrade is deployed. A store that fails `AudiencesRoundTrip` loses the audience of reference tokens: each of them is then inactive to an API resource with `RequireResourceGap`, and other API resources that share a scope may still accept tokens issued to it. A store that fails `AccessTokenAudiencesRoundTrip` has the same effect on refreshed tokens, JWTs included, of clients without `UpdateAccessTokenClaimsOnRefresh`.
+3. If a `TokenService` of your own sets the audience, it has to contain the `Name`, spelled exactly as registered, of each API resource with `RequireResourceGap` that is to accept the token. If it contains such a resource, it also has to contain every other API resource that is to accept the token.
+4. If you replace the token validator or the introspection request validator, keep the `aud` claim in the result. If you replace the `ApiSecretValidator`, return the API resource with its `RequireResourceGap`.
+5. If you build an `IntrospectionHandler` with `NewIntrospectionHandler` or `NewIntrospectionHandlerWithOptions`, call `SetAudienceResourceStore` with your resource store. If the log shows `Introspection does not check whether the token audience names isolated API resources: call SetAudienceResourceStore`, the call is missing; each handler logs it once, and a handler with a nil logger never does. An endpoint of your own that calls the validator and the response generator directly has neither check.
+6. If you have a resource store of your own, let `FindApiResourcesByName` return disabled API resources too. Otherwise disabling an API resource with `RequireResourceGap` lets others that share a scope accept the tokens issued to it.
+7. After the upgrade, look for the warning `Introspection refused: the token is not issued for the API resource that asks`.
+8. Do not remove `RequireResourceGap` to get the old answers back unless tokens requested without `resource` may reach the API resource.
+
+What does not change:
+
+- A resource server that validates JWTs itself has to check `aud`. Introspection results it has cached are its own to expire.
+- Setting `RequireResourceGap` on an API resource does not change the audience saved with existing refresh tokens, and issued JWT access tokens are valid until they expire.
+- Between API resources without `RequireResourceGap` the audience is not compared. Names in the audience that are not registered do not count, so revoke the grants before you rename or delete an API resource with `RequireResourceGap`.
+- Userinfo does not look at the audience. Do not list `openid` in the `Scopes` of an API resource with `RequireResourceGap`.
+
 ## [0.21.0] - 2026-12-25
 
 Three changes need attention before you upgrade: how a sign-in continues an existing session, which API resources and scopes a token reaches when an API resource sets `RequireResourceGap` or a request carries `resource`, and when CIBA clients in ping mode are notified. Read "Upgrading" below first.

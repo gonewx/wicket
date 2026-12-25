@@ -172,6 +172,10 @@ type ClientRegistrationStore interface {
 type ResourceStore interface {
 	GetAllEnabledResources(ctx context.Context) (*models.Resources, error)
 	FindResourcesByScope(ctx context.Context, scopes []string) (*models.Resources, error)
+	// FindApiResourcesByName returns the API resources with the given names,
+	// disabled ones included; the caller checks Enabled. A store that leaves
+	// disabled API resources out makes introspection accept the tokens issued
+	// to a disabled one with RequireResourceGap for others that share a scope.
 	FindApiResourcesByName(ctx context.Context, names []string) ([]*models.ApiResource, error)
 	FindApiScopesByName(ctx context.Context, names []string) ([]*models.ApiScope, error)
 	FindIdentityResourcesByScope(ctx context.Context, scopes []string) ([]*models.IdentityResource, error)

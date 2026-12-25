@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"sync"
 
 	"github.com/gonewx/wicket"
 	"github.com/gonewx/wicket/clientassertion"
@@ -15,6 +16,7 @@ import (
 	"github.com/gonewx/wicket/extensions"
 	"github.com/gonewx/wicket/handlers/results"
 	"github.com/gonewx/wicket/responses"
+	"github.com/gonewx/wicket/storage"
 	"github.com/gonewx/wicket/validators"
 )
 
@@ -31,6 +33,14 @@ import (
 // NewIntrospectionHandler or NewIntrospectionHandlerWithOptions and never
 // given that material answers with JSON, which RFC 9701 permits for a server
 // that does not support signed responses.
+//
+// A token is inactive to an API resource with RequireResourceGap unless its
+// audience names that resource, and to any other API resource the audience
+// does not name when it names one with RequireResourceGap. The second check
+// needs a resource store. The composition root sets it; a host that builds the
+// handler itself has to call SetAudienceResourceStore, or the audience is not
+// checked for isolated API resources. Each such handler logs a single warning
+// about it, and none when its logger is nil.
 type IntrospectionHandler struct {
 	apiValidator     validators.ApiSecretValidator
 	requestValidator validators.IntrospectionRequestValidator
@@ -40,12 +50,22 @@ type IntrospectionHandler struct {
 
 	// signing is set by ServeSignedResponses; nil answers with JSON only.
 	signing *introspectionSigning
+
+	// audienceResources is set by SetAudienceResourceStore; nil leaves the
+	// audience unchecked for isolated API resources other than the caller.
+	audienceResources storage.ResourceStore
+	// audienceUnchecked guards the one warning about a missing store.
+	audienceUnchecked sync.Once
 }
 
 // NewIntrospectionHandler builds an introspection handler that holds no
 // options. It does not enforce Endpoints.EnableIntrospectionEndpoint and serves
 // whatever the switch says; use NewIntrospectionHandlerWithOptions for a
 // handler that honors the switch.
+//
+// Call SetAudienceResourceStore on the handler. Without it, it does not check
+// the audience of a token for isolated API resources; it logs one warning
+// about that, and none when logger is nil.
 //
 // Deprecated: Use NewIntrospectionHandlerWithOptions, which enforces
 // Endpoints.EnableIntrospectionEndpoint.
@@ -62,6 +82,10 @@ func NewIntrospectionHandler(
 // options and enforces Endpoints.EnableIntrospectionEndpoint: while the switch
 // is off the handler answers 404 to every request. The switch is read on each
 // request. Nil options leave the endpoint on.
+//
+// Call SetAudienceResourceStore on the handler. Without it, it does not check
+// the audience of a token for isolated API resources; it logs one warning
+// about that, and none when logger is nil.
 func NewIntrospectionHandlerWithOptions(
 	apiValidator validators.ApiSecretValidator,
 	requestValidator validators.IntrospectionRequestValidator,
@@ -120,13 +144,21 @@ func (h *IntrospectionHandler) Process(w http.ResponseWriter, r *http.Request) e
 		return results.NewBadRequestResult(validationResult.Error, validationResult.Description).Execute(w, r)
 	}
 
+	// The caller is the API resource that authenticated, whatever the request
+	// validator reports.
+	if api := apiResult.Resource; api != nil && validationResult.IsActive {
+		allowed, err := h.audienceAllows(r.Context(), api, validationResult.Claims)
+		if err != nil {
+			return err
+		}
+		if !allowed {
+			validationResult = h.refuseIntrospection(api, validationResult)
+		}
+	}
+
 	introspection := h.generator.Handle(r.Context(), validationResult)
 	if h.signing != nil && acceptsIntrospectionJwt(r.Header.Values("Accept")) {
-		audience := ""
-		if validationResult.Api != nil {
-			audience = validationResult.Api.Name
-		}
-		signed, err := h.signing.sign(r.Context(), audience, introspection)
+		signed, err := h.signing.sign(r.Context(), apiResourceName(validationResult.Api), introspection)
 		if err != nil {
 			return err
 		}

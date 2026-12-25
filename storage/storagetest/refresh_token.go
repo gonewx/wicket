@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -460,6 +461,56 @@ func RunRefreshTokenStoreSuite(t *testing.T, newStore func() storage.RefreshToke
 		if got.AuthorizedResourceGaps == nil || len(got.AuthorizedResourceGaps) != 0 {
 			t.Fatalf("AuthorizedResourceGaps after update = %#v, want an empty non-nil slice", got.AuthorizedResourceGaps)
 		}
+	})
+	// Unless the client updates the claims on refresh, the next access token
+	// takes its audience from the saved one, and introspection relies on it as
+	// it does for a reference token. The case is MAY-graded because adapters
+	// that lose the field have passed the suite so far.
+	cfg.mayCase(t, "AccessTokenAudiencesRoundTrip", func(t *testing.T) {
+		t.Parallel()
+		store := newStore()
+		const resource = "https://api.example"
+		token := func(audiences map[string][]string) *models.RefreshToken {
+			refresh := newRefreshToken("client-a")
+			refresh.AccessTokens = map[string]*models.Token{}
+			for key, list := range audiences {
+				refresh.AccessTokens[key] = &models.Token{ClientId: "client-a", Audiences: slices.Clone(list)}
+			}
+			return refresh
+		}
+		read := func(when string, want map[string][]string) *models.RefreshToken {
+			t.Helper()
+			got, err := store.GetRefreshToken(context.Background(), "handle-1")
+			if err != nil {
+				t.Fatalf("Get %s: %v", when, err)
+			}
+			for key, audiences := range want {
+				access := got.AccessTokens[key]
+				if access == nil {
+					t.Fatalf("AccessTokens[%q] %s is missing; entries: %d", key, when, len(got.AccessTokens))
+				}
+				expectAudiences(t, fmt.Sprintf("AccessTokens[%q] %s", key, when), access.Audiences, audiences)
+			}
+			return got
+		}
+
+		stored := map[string][]string{
+			"":       {"https://api.example/a", "https://api.example/A", "urn:example:b"},
+			resource: {resource},
+		}
+		if err := store.StoreRefreshToken(context.Background(), "handle-1", token(stored)); err != nil {
+			t.Fatalf("store: %v", err)
+		}
+		got := read("after store", stored)
+
+		updated := map[string][]string{
+			"":       {"urn:example:c"},
+			resource: {resource, "https://API.example"},
+		}
+		if err := store.UpdateRefreshToken(context.Background(), "handle-1", token(updated), got.Version); err != nil {
+			t.Fatalf("update: %v", err)
+		}
+		read("after update", updated)
 	})
 	mustCase(t, "NoBackgroundGoroutines", func(t *testing.T) {
 		runNoBackgroundGoroutinesCase(t, newStore, func(store storage.RefreshTokenStore) {

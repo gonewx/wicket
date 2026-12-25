@@ -74,6 +74,12 @@ func dropEmptyResourceGaps(token *models.RefreshToken) {
 	}
 }
 
+func dropAccessTokenAudiences(token *models.RefreshToken) {
+	for _, access := range token.AccessTokens {
+		access.Audiences = nil
+	}
+}
+
 func flawedClient(flaw func(*models.Client)) func(t *testing.T) {
 	return func(t *testing.T) {
 		RunClientRegistrationStoreSuite(t, func() storage.ClientRegistrationStore {
@@ -200,6 +206,26 @@ var suiteDoubles = []suiteDouble{
 	}, rejectedByMay: []string{"EmptyResourceRestrictionRoundTrips"}},
 	// The case is optional: without the MAY cases such a double passes.
 	{name: "refresh-drops-empty-resource-restriction-without-may", run: flawedRefresh(dropEmptyResourceGaps, true)},
+	// A refresh token double that loses the audiences of the saved access
+	// tokens, on both writes, only on the store or only on the update.
+	{name: "refresh-drops-access-token-audiences", run: func(t *testing.T) {
+		RunRefreshTokenStoreSuite(t, func() storage.RefreshTokenStore {
+			return &lossyRefreshTokenStore{fakeRefreshTokenStore: newFakeRefreshTokenStore(), flaw: dropAccessTokenAudiences, onStore: true}
+		}, WithMay(true))
+	}, rejectedByMay: []string{"AccessTokenAudiencesRoundTrip"}},
+	{name: "refresh-drops-access-token-audiences-on-store", run: func(t *testing.T) {
+		RunRefreshTokenStoreSuite(t, func() storage.RefreshTokenStore { return newStoreLossyRefreshTokenStore(dropAccessTokenAudiences) }, WithMay(true))
+	}, rejectedByMay: []string{"AccessTokenAudiencesRoundTrip"}},
+	{name: "refresh-drops-access-token-audiences-on-update", run: func(t *testing.T) {
+		RunRefreshTokenStoreSuite(t, func() storage.RefreshTokenStore {
+			return &lossyRefreshTokenStore{fakeRefreshTokenStore: newFakeRefreshTokenStore(), flaw: dropAccessTokenAudiences}
+		}, WithMay(true))
+	}, rejectedByMay: []string{"AccessTokenAudiencesRoundTrip"}},
+	{name: "refresh-drops-access-token-audiences-without-may", run: flawedRefresh(dropAccessTokenAudiences, true)},
+	{name: "refresh-drops-access-token-audiences-on-store-without-may", run: func(t *testing.T) {
+		RunRefreshTokenStoreSuite(t, func() storage.RefreshTokenStore { return newStoreLossyRefreshTokenStore(dropAccessTokenAudiences) })
+	}},
+	{name: "refresh-drops-access-token-audiences-on-update-without-may", run: flawedRefresh(dropAccessTokenAudiences, false)},
 	// Refresh token doubles whose update of a missing handle is wrong.
 	{name: "refresh-update-upserts-missing-handle", run: func(t *testing.T) {
 		RunRefreshTokenStoreSuite(t, func() storage.RefreshTokenStore {
@@ -397,6 +423,17 @@ var suiteDoubles = []suiteDouble{
 			return &singleSubjectReferenceTokenStore{fakeReferenceTokenStore: newFakeReferenceTokenStore()}
 		})
 	}, rejectedBy: []string{"RemoveBySubjectUsesFirstSubject"}},
+	// A reference token double that loses the audiences.
+	{name: "reference-drops-audiences", run: func(t *testing.T) {
+		RunReferenceTokenStoreSuite(t, func() storage.ReferenceTokenStore {
+			return &audienceLosingReferenceTokenStore{fakeReferenceTokenStore: newFakeReferenceTokenStore()}
+		}, WithMay(true))
+	}, rejectedByMay: []string{"AudiencesRoundTrip"}},
+	{name: "reference-drops-audiences-without-may", run: func(t *testing.T) {
+		RunReferenceTokenStoreSuite(t, func() storage.ReferenceTokenStore {
+			return &audienceLosingReferenceTokenStore{fakeReferenceTokenStore: newFakeReferenceTokenStore()}
+		})
+	}},
 }
 
 // TestDoubleRunsSuite is the child entry. Run normally it does nothing; with
@@ -522,6 +559,20 @@ func (s *lossyRefreshTokenStore) UpdateRefreshToken(ctx context.Context, handle 
 		token.Version = lossy.Version
 	}
 	return err
+}
+
+// storeLossyRefreshTokenStore applies flaw to every token it is given to
+// store, and updates tokens as they are.
+type storeLossyRefreshTokenStore struct {
+	*lossyRefreshTokenStore
+}
+
+func newStoreLossyRefreshTokenStore(flaw func(*models.RefreshToken)) *storeLossyRefreshTokenStore {
+	return &storeLossyRefreshTokenStore{&lossyRefreshTokenStore{fakeRefreshTokenStore: newFakeRefreshTokenStore(), flaw: flaw, onStore: true}}
+}
+
+func (s *storeLossyRefreshTokenStore) UpdateRefreshToken(ctx context.Context, handle string, token *models.RefreshToken, expectedVersion int) error {
+	return s.fakeRefreshTokenStore.UpdateRefreshToken(ctx, handle, token, expectedVersion)
 }
 
 // checkThenWriteBarrier is how long an update waits, after reading the
@@ -1423,6 +1474,17 @@ func (s *singleSubjectReferenceTokenStore) StoreReferenceToken(ctx context.Conte
 	row.subjectId = token.SubjectId()
 	s.rows[handle] = row
 	return nil
+}
+
+// audienceLosingReferenceTokenStore stores every token without its audiences.
+type audienceLosingReferenceTokenStore struct {
+	*fakeReferenceTokenStore
+}
+
+func (s *audienceLosingReferenceTokenStore) StoreReferenceToken(ctx context.Context, handle string, token *models.Token) error {
+	lossy := *token
+	lossy.Audiences = nil
+	return s.fakeReferenceTokenStore.StoreReferenceToken(ctx, handle, &lossy)
 }
 
 // findThenRemoveBySubjectCodeStore looks the codes of a subject up, lets other

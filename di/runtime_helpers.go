@@ -306,6 +306,7 @@ func newIntrospectionHandlerFromProvider(p godi.Provider) *handlers.Introspectio
 		godi.GetRequired[services.IssuerNameService](p),
 		godi.GetRequired[services.SystemClock](p),
 	)
+	handler.SetAudienceResourceStore(godi.GetRequired[storage.ResourceStore](p))
 	return handler
 }
 
