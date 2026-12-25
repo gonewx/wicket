@@ -202,7 +202,7 @@ cfg.Freeze()
 |------|------|------|
 | `SigningAlgorithms` | `clientassertion.SupportedSigningAlgorithms()`（RS/PS/ES 256/384/512） | 接受的 proof 签名算法，只能是该集合的子集，不得重复；`none` 与 `HS*` 永远不接受 |
 | `ProofLifetime` | 60s | `iat` 之后 proof 仍被接受的时长，上限 10 分钟 |
-| `ClockSkew` | 60s | 判定 `iat` 与服务端 nonce 的时钟偏差容忍，上限 10 分钟。零值与其他字段一样取默认值 60s，因此无法配置严格的零偏差（最小可配 1ns） |
+| `ClockSkew` | 60s | 判定 `iat` 与服务端 nonce 的时钟偏差容忍，上限 10 分钟。零值与其他字段一样取默认值 60s，因此无法配置严格的零偏差（最小可配 1ns）。高安全档位下为 10 到 60 秒 |
 | `RequireNonce` | false | 要求 token、PAR、userinfo 三个端点的每个 proof 携带服务端 nonce（见下文"服务端 nonce"）；开启后 nonce 密钥缝为条件必需 |
 | `NonceLifetime` | 5 分钟 | nonce 签发后被接受的时长，不得为负，上限 10 分钟；只在 `RequireNonce` 时起作用 |
 
@@ -1233,7 +1233,7 @@ godi.GetRequired[*options.WicketOptions](root).IssuerUri = "https://as.example.c
 cfg.Freeze()
 ```
 
-档位不改写宿主在 `ServerConfig` 上声明的特性选项：这些收紧以「单项声明 ∨ 档位」计入 getter 返回的生效值，开关调用顺序不影响结果。例外是 `WicketOptions` 的三个字段：`Freeze` 把 `UseSeeOtherRedirects` 与 `EmitIssuerIdentificationResponseParameter` 置为 true，覆盖宿主显式设置的 false；并在 `UserInteraction.ConsentAnswerLifetime` ≤0 时将其置为 5 分钟，宿主设的正值保留。需要宿主注入缝的特性（PAR、DPoP、`private_key_jwt`、mTLS）档位不代开，也不静默降级。
+档位不改写宿主在 `ServerConfig` 上声明的特性选项：这些收紧以「单项声明 ∨ 档位」计入 getter 返回的生效值，开关调用顺序不影响结果。例外是 `WicketOptions` 的四个字段：`Freeze` 把 `UseSeeOtherRedirects` 与 `EmitIssuerIdentificationResponseParameter` 置为 true，覆盖宿主显式设置的 false；并在 `UserInteraction.ConsentAnswerLifetime` ≤0 时将其置为 5 分钟，宿主设的正值保留；`JwtRequestClockSkew` 被限制在 10 到 60 秒，改动非零值时记 WARN。需要宿主注入缝的特性（PAR、DPoP、`private_key_jwt`、mTLS）档位不代开，也不静默降级。
 
 **装配期前置（`Freeze` 一次汇总全部缺项后 panic，消息以 `high security profile cannot be served: ` 开头）**
 
@@ -1260,12 +1260,14 @@ cfg.Freeze()
 | 浏览器重定向 303 | `Freeze` 把 `WicketOptions.UseSeeOtherRedirects` 置真 |
 | 授权响应带 `iss` | `Freeze` 把 `WicketOptions.EmitIssuerIdentificationResponseParameter` 置真 |
 | 签名算法 | `PrivateKeyJwtOptions()`、`DPoPOptions()` 的 `SigningAlgorithms` = 配置值 ∩ {PS256, ES256}（保持配置顺序）；client 的 `TokenEndpointAuthSigningAlgorithms` 照旧须落在生效集内 |
+| 时钟偏差 10 到 60 秒 | 客户端断言（`clientassertion.Options.ClockSkew`）、DPoP proof（`dpop.Options.ClockSkew`）、授权请求与 CIBA 的 request object（`WicketOptions.JwtRequestClockSkew`）。范围内的配置值原样使用，范围外取最近的边界，不报错；`JwtRequestClockSkew` 未配置时为 10 秒，另两项未配置时为默认的 60 秒。宿主配置的非零值被改动时，`Freeze` 为每个字段记一条 WARN `the high security profile changed a clock skew`，带 `option`、`configured`、`effective`。断言与 DPoP 原本就不合法的值（负数、超过 10 分钟）仍使 `Freeze` 失败。`JwtRequestClockSkew` 在 `Freeze` 之后不要再改：`Freeze` 只检查一次，之后写入的值不受这一范围限制，也不告警 |
+| 客户端断言的 `aud` | `PrivateKeyJwtOptions().RequireStringAudience` 为 true：只接受等于 issuer 的字符串，数组一律拒绝 |
 | 外呼地址过滤（仅 DCR 已启用时） | `ClientRegistrationOutboundFilteringEnabled()` 为 true：注册与更新拒绝 http 或字面非公网地址的 `jwks_uri`、`backchannel_logout_uri`、`client_uri`、`logo_uri`，自建外呼 client 拒绝非公网地址，同 `clientregistration.Options.RefusePrivateNetworkUris`（见「动态客户端注册」**外呼地址过滤**）。未启用 DCR 时档位不改变外呼行为 |
 | 数据保护（AEAD） | `DataProtectionEnabled()` 为 true：容器的 `dp.DataProtectionProvider` 绑定自 `Freeze` 起改用 AEAD，见「数据保护（AEAD，默认关闭）」 |
 | 登出时撤销在线 refresh token | `RevokeOnlineRefreshTokensOnLogout()` 为 true，见「登出时撤销在线 refresh token」；不新增 `Freeze` 前置 |
 | consent 答案有效期 | 宿主未设正值时 `Freeze` 把 `WicketOptions.UserInteraction.ConsentAnswerLifetime` 置为 5 分钟；宿主设的正值保留。见「授权与同意（consent 答案）」 |
 
-`WicketOptions` 在构建根容器时就已物化，早于宿主调用开关；因此档位只在物化时登记该值，303 与 `iss` 两项在 `Freeze` 时置真，consent 答案有效期也在 `Freeze` 时写入。
+`WicketOptions` 在构建根容器时就已物化，早于宿主调用开关；因此档位只在物化时登记该值，303 与 `iss` 两项在 `Freeze` 时置真，consent 答案有效期与 `JwtRequestClockSkew` 也在 `Freeze` 时写入。
 
 档位对资源端 JWT Bearer handler（`auth/jwt`）只有一项作用：容器物化的 `jwt.Options`（经 `OptionsMonitor[*jwt.Options]` 取得，容器默认构造的 handler 与按集成示例从容器取选项的 handler 都用它）的 `IncludeBearerChallenge` 被置为 true，质询 401 带 RFC 6750 `WWW-Authenticate: Bearer` 头（认证失败时带 `error="invalid_token"`，见 [外部提供者指南 · Bearer 质询](./external-providers-guide.md#bearer-质询includebearerchallenge)）；宿主手工构造、不经容器取选项（使用自有选项）的 handler 不受影响，档位也不代开其他开关。资源服务器应自行收紧：建议开启 `TokenValidationParameters.RequireExpirationTime`（拒绝无 `exp` 的 token）；使用 DPoP 校验时设置 `DPoPValidationConfig.RequireDPoP`（只接受 DPoP 方案），不启用 DPoP 校验时设置 `jwt.Options.RejectDPoPBoundBearerTokens`（拒绝以 Bearer 出示的 DPoP 绑定 token），见 [资源端 JWT Bearer handler](#资源端-jwt-bearer-handler)。
 
@@ -1301,7 +1303,7 @@ client 的 `AllowedIdentityTokenSigningAlgorithms` 如果只含集外算法（�
 
 **discovery**（openid-configuration 与 RFC 8414 元数据是同一文档）只删减、不新增未实现的宣告：`require_pushed_authorization_requests` 为 `true`；`code_challenge_methods_supported` 只留 `S256`；`token_endpoint_auth_methods_supported` 只留已启用的非对称方法；`response_types_supported` 只留 `code`；`grant_types_supported` 去掉 `password`、`implicit`；`authorization_response_iss_parameter_supported` 为 `true`；`token_endpoint_auth_signing_alg_values_supported`、`dpop_signing_alg_values_supported` 与生效算法集一致；`id_token_signing_alg_values_supported`、`request_object_signing_alg_values_supported`、`backchannel_authentication_request_signing_alg_values_supported`、`introspection_signing_alg_values_supported` 四个签名算法键只留 PS256、ES256（含宿主同名自定义值），过滤后为空则删除该键。
 
-**已满足、无需档位处理**：客户端断言的 `aud` 只接受 issuer 单值（`clientassertion` 的 `soleAudience`）。
+**客户端断言的 `aud`**：档位下 `aud` 只接受等于 issuer 的字符串，数组一律拒绝，包括只含 issuer 的数组（FAPI 2.0 Security Profile §5.3.2.1）。日志原因为 `audience_array`，见 [private_key_jwt 接入指南](private-key-jwt-guide.md#aud-规则与迁移提示)。
 
 **不纳入档位**
 

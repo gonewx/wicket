@@ -178,6 +178,9 @@ type ServerConfig struct {
 	highSecurityProfileEnabled   bool
 	highSecurityProfileOptionsMu sync.Mutex
 	highSecurityProfileOptions   []*config_options.WicketOptions
+	// highSecurityProfileRequestSkews holds what Freeze changed of
+	// WicketOptions.JwtRequestClockSkew.
+	highSecurityProfileRequestSkews []clockSkewChange
 	// withheldSigningAlgorithms holds the algorithms for which a signing
 	// credential was refused and logged, see key_material_assembly.go.
 	withheldSigningAlgorithms sync.Map

@@ -284,6 +284,44 @@ func (h attributeHandler) Handle(_ context.Context, record slog.Record) error {
 	return nil
 }
 
+func TestVerifyRequiresAStringAudience(t *testing.T) {
+	key := keyFor(t, "ES256", "k1")
+	principal := Principal{ID: "client", Jwks: keySet(t, key)}
+	for _, tc := range []struct {
+		name     string
+		required bool
+		aud      any
+		reason   string
+	}{
+		{"off, string", false, testAudience, ""},
+		{"off, single element array", false, []string{testAudience}, ""},
+		{"off, two elements", false, []string{testAudience, "https://other.example"}, "audience"},
+		{"on, string", true, testAudience, ""},
+		{"on, single element array", true, []string{testAudience}, "audience_array"},
+		{"on, two elements", true, []string{testAudience, "https://other.example"}, "audience_array"},
+		{"on, empty array", true, []string{}, "audience_array"},
+		{"on, another server", true, "https://other.example", "audience"},
+		{"on, object", true, map[string]string{"aud": testAudience}, "audience"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(Options{RequireStringAudience: tc.required})
+			claims := f.claims("client")
+			claims["aud"] = tc.aud
+			err := f.verifier.Verify(context.Background(), principal, testAudience, key.sign(t, "ES256", claims))
+			if tc.reason == "" {
+				if err != nil {
+					t.Fatalf("Verify: %v", err)
+				}
+				return
+			}
+			mustReject(t, f, err)
+			if !strings.Contains(f.logs.String(), "reason="+tc.reason+" ") {
+				t.Fatalf("log %q, want the reason %s", f.logs.String(), tc.reason)
+			}
+		})
+	}
+}
+
 func TestVerifyRejectsEveryAssertionWithoutAnIssuerIdentifier(t *testing.T) {
 	f := newFixture(Options{})
 	key := keyFor(t, "ES256", "k1")

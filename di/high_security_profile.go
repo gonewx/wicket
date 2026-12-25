@@ -6,6 +6,7 @@ package di
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"time"
@@ -19,12 +20,13 @@ import (
 // Security Profile behind one switch. It does not rewrite the feature
 // options the host declared on ServerConfig: those tightenings are folded
 // into the effective value a getter returns ("declared or profile"), so the
-// order in which the host calls the switches does not matter. Three
+// order in which the host calls the switches does not matter. Four
 // WicketOptions fields are the exception: Freeze sets UseSeeOtherRedirects
 // and EmitIssuerIdentificationResponseParameter to true on the bound
-// options, overriding an explicit false of the host, and sets
+// options, overriding an explicit false of the host, sets
 // UserInteraction.ConsentAnswerLifetime to five minutes unless the host set
-// a positive lifetime. Features that need host seams
+// a positive lifetime, and moves JwtRequestClockSkew into the range of 10 to
+// 60 seconds. Features that need host seams
 // (pushed authorization, DPoP, private_key_jwt, mutual TLS) are not enabled
 // by the profile; Freeze reports every missing one at once, together with
 // every server signing credential whose algorithm the profile does not
@@ -44,6 +46,26 @@ const highSecurityProfileRequestUriLifetimeLimit = validators_impl.HighSecurityP
 // profile sets when the host set none.
 const highSecurityProfileConsentAnswerLifetime = 5 * time.Minute
 
+// The bounds of every clock skew under the profile. FAPI 2.0 Security Profile
+// section 5.3.2.1 wants a JWT whose iat or nbf lies up to 10 seconds ahead
+// accepted, and one more than 60 seconds ahead refused.
+const (
+	highSecurityProfileMinClockSkew = 10 * time.Second
+	highSecurityProfileMaxClockSkew = 60 * time.Second
+)
+
+// highSecurityProfileClockSkew returns the nearest clock skew the profile
+// allows.
+func highSecurityProfileClockSkew(configured time.Duration) time.Duration {
+	return min(max(configured, highSecurityProfileMinClockSkew), highSecurityProfileMaxClockSkew)
+}
+
+// clockSkewChange is a clock skew the host set and the profile changed.
+type clockSkewChange struct {
+	option                string
+	configured, effective time.Duration
+}
+
 // EnableHighSecurityProfile declares the high security profile enabled. It
 // must be called before Freeze. A repeated call has no further effect.
 //
@@ -55,7 +77,10 @@ const highSecurityProfileConsentAnswerLifetime = 5 * time.Minute
 // private_key_jwt assertions and DPoP proofs are
 // accepted only with PS256 or ES256 among the configured algorithms, request
 // objects (authorization, pushed authorization and CIBA) only with PS256 or
-// ES256, and discovery advertises only those two under the ID token, request
+// ES256, client assertions have to carry the issuer as a string in aud, the
+// clock skew for client assertions, DPoP proofs and request objects is kept
+// between 10 and 60 seconds, with a warning when that changes a value the host
+// set, and discovery advertises only those two under the ID token, request
 // object, CIBA request and introspection signing algorithm keys; it also
 // enables data protection (see EnableDataProtection), with a random key and a
 // warning when the host set none, and it revokes the online refresh tokens
@@ -121,6 +146,11 @@ func (c *ServerConfig) bindHighSecurityProfileOptions(options *config_options.Wi
 	}
 	if c.HighSecurityProfileEnabled() {
 		applyHighSecurityProfileOptions(options)
+		// Before Freeze the host may still set the skew, and Freeze reports
+		// the value it finds.
+		if c.frozen {
+			options.JwtRequestClockSkew = highSecurityProfileClockSkew(options.JwtRequestClockSkew)
+		}
 	}
 }
 
@@ -145,6 +175,35 @@ func (c *ServerConfig) applyHighSecurityProfileToOptions() {
 	defer c.highSecurityProfileOptionsMu.Unlock()
 	for _, options := range c.highSecurityProfileOptions {
 		applyHighSecurityProfileOptions(options)
+		configured := options.JwtRequestClockSkew
+		options.JwtRequestClockSkew = highSecurityProfileClockSkew(configured)
+		if configured != 0 && configured != options.JwtRequestClockSkew {
+			c.highSecurityProfileRequestSkews = append(c.highSecurityProfileRequestSkews,
+				clockSkewChange{"WicketOptions.JwtRequestClockSkew", configured, options.JwtRequestClockSkew})
+		}
+	}
+}
+
+// warnHighSecurityProfileClockSkews names every clock skew the host set that
+// the enabled profile changed.
+func (c *ServerConfig) warnHighSecurityProfileClockSkews(logger *slog.Logger) {
+	if !c.HighSecurityProfileEnabled() {
+		return
+	}
+	var changes []clockSkewChange
+	if configured := c.privateKeyJwtOptions.ClockSkew; c.PrivateKeyJwtEnabled() && configured != 0 {
+		changes = append(changes, clockSkewChange{"clientassertion.Options.ClockSkew", configured, c.PrivateKeyJwtOptions().ClockSkew})
+	}
+	if configured := c.dpopOptions.ClockSkew; c.DPoPEnabled() && configured != 0 {
+		changes = append(changes, clockSkewChange{"dpop.Options.ClockSkew", configured, c.DPoPOptions().ClockSkew})
+	}
+	for _, change := range append(changes, c.highSecurityProfileRequestSkews...) {
+		if change.configured != change.effective {
+			logger.Warn("the high security profile changed a clock skew",
+				slog.String("option", change.option),
+				slog.String("configured", change.configured.String()),
+				slog.String("effective", change.effective.String()))
+		}
 	}
 }
 

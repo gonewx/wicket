@@ -20,7 +20,8 @@ const dpopFeatureName = "dpop"
 // SetDPoPNonceKeys), and the token, pushed authorization request and
 // userinfo endpoints all demand server nonces issued on one surface. A zero
 // options.ClockSkew takes the 60 second default; a strict zero tolerance
-// cannot be configured.
+// cannot be configured. The high security profile keeps the skew between 10
+// and 60 seconds.
 func (c *ServerConfig) EnableDPoP(options dpop.Options) {
 	c.mustBeMutable("EnableDPoP")
 	options.SigningAlgorithms = slices.Clone(options.SigningAlgorithms)
@@ -35,7 +36,8 @@ func (c *ServerConfig) DPoPEnabled() bool {
 
 // DPoPOptions returns a copy of the declared options with every unset field
 // replaced by its default. While the high security profile is enabled, the
-// signing algorithms are narrowed to PS256 and ES256 and may end up empty.
+// signing algorithms are narrowed to PS256 and ES256 and may end up empty, and
+// the clock skew is kept between 10 and 60 seconds.
 // It returns the zero value while DPoP is not enabled.
 func (c *ServerConfig) DPoPOptions() dpop.Options {
 	if !c.DPoPEnabled() {
@@ -59,6 +61,10 @@ func (c *ServerConfig) DPoPOptions() dpop.Options {
 	}
 	if c.HighSecurityProfileEnabled() {
 		options.SigningAlgorithms = highSecurityProfileAlgorithms(options.SigningAlgorithms)
+		// An invalid skew stays as it is, for Freeze to report.
+		if (dpop.Options{ClockSkew: options.ClockSkew}).Validate() == nil {
+			options.ClockSkew = highSecurityProfileClockSkew(options.ClockSkew)
+		}
 	}
 	return options
 }

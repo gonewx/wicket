@@ -67,6 +67,10 @@ type Options struct {
 	// Without IssuerUri the issuer follows the Host of the request. A host that
 	// builds a Verifier itself has to set Issuers then: nothing checks it.
 	Issuers []string
+	// RequireStringAudience refuses every assertion whose aud is an array, also
+	// one that holds only the issuer (FAPI 2.0 Security Profile section
+	// 5.3.2.1). While it is off, such a single element array is accepted.
+	RequireStringAudience bool
 	// ClockSkew is the tolerated clock difference when time claims are judged.
 	ClockSkew time.Duration
 	// MaxAssertionLifetime bounds how far in the future exp may lie.

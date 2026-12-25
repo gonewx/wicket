@@ -187,6 +187,9 @@ func checkClaims(payload []byte, id string, audience string, now time.Time, opti
 	if len(options.Issuers) > 0 && !slices.Contains(options.Issuers, audience) {
 		return time.Time{}, "", reject(reasonIssuerNotListed)
 	}
+	if raw := claims["aud"]; options.RequireStringAudience && len(raw) > 0 && raw[0] == '[' {
+		return time.Time{}, "", reject(reasonAudienceArray)
+	}
 	if !soleAudience(claims["aud"], audience) {
 		return time.Time{}, "", reject(reasonAudience)
 	}

@@ -51,7 +51,8 @@ func (c *ServerConfig) PrivateKeyJwtEnabled() bool {
 // PrivateKeyJwtOptions returns a copy of the declared options with every
 // unset field replaced by its default. While the high security profile is
 // enabled, the signing algorithms are narrowed to PS256 and ES256 and may end
-// up empty. While ClientRegistrationOutboundFilteringEnabled reports true,
+// up empty, an aud that is an array is refused, and the clock skew is kept
+// between 10 and 60 seconds. While ClientRegistrationOutboundFilteringEnabled reports true,
 // RefusePrivateNetworkAddresses is set; a host that declared it true keeps it
 // true either way. It returns the zero value while the feature is not
 // enabled.
@@ -90,6 +91,11 @@ func (c *ServerConfig) PrivateKeyJwtOptions() clientassertion.Options {
 	}
 	if c.HighSecurityProfileEnabled() {
 		options.SigningAlgorithms = highSecurityProfileAlgorithms(options.SigningAlgorithms)
+		options.RequireStringAudience = true
+		// An invalid skew stays as it is, for Freeze to report.
+		if (clientassertion.Options{ClockSkew: options.ClockSkew}).Validate() == nil {
+			options.ClockSkew = highSecurityProfileClockSkew(options.ClockSkew)
+		}
 	}
 	if c.ClientRegistrationOutboundFilteringEnabled() {
 		options.RefusePrivateNetworkAddresses = true
@@ -140,6 +146,7 @@ func (c *ServerConfig) boundWicketOptions() []*config_options.WicketOptions {
 // warnClientAuthentication logs the settings of client authentication that
 // assemble but do not work as the host may expect.
 func (c *ServerConfig) warnClientAuthentication(logger *slog.Logger) {
+	c.warnHighSecurityProfileClockSkews(logger)
 	if !c.PrivateKeyJwtEnabled() || !c.ClientCertificateAuthenticationEnabled() {
 		return
 	}

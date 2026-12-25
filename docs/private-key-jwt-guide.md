@@ -111,7 +111,7 @@ introspection 认证的主体是 API 资源而不是 client。API 资源以其�
 
 `aud` 必须以授权服务器的 **issuer 标识**为唯一值（RFC 10070 对 RFC 7523 的修订）：
 
-- 接受：等于 issuer 的字符串；恰含一个元素且该元素等于 issuer 的数组。
+- 接受：等于 issuer 的字符串；恰含一个元素且该元素等于 issuer 的数组。高安全档位或 `RequireStringAudience` 开启时只接受字符串，数组一律拒绝。
 - 拒绝：token 端点 URL 或任何其他端点 URL；两个及以上元素的数组（即使每个元素都等于 issuer）；缺失或空数组。
 - 比较是逐字节的：不增删末尾斜杠，不折叠大小写。issuer 取自 `IssuerNameService`，与 discovery 文档的 `issuer` 相同。
 
@@ -140,7 +140,8 @@ introspection 认证的主体是 API 资源而不是 client。API 资源以其�
 | 字段 | 默认值 | 说明 |
 | --- | --- | --- |
 | `Issuers` | 空 | 服务器可能使用的全部 issuer，见“固定 issuer”。每项为带主机的 http 或 https URL，不含用户信息、query、fragment，不以 `/` 结尾；http 仅用于本地开发 |
-| `ClockSkew` | 60s | 时间 claim 的时钟偏差容忍；上限 10min |
+| `RequireStringAudience` | false | 为 true 时拒绝数组形式的 `aud`，包括只含 issuer 的数组。高安全档位下总是 true |
+| `ClockSkew` | 60s | 时间 claim 的时钟偏差容忍；上限 10min。高安全档位下为 10 到 60 秒，范围外的值取最近的边界，`Freeze()` 记一条 WARN |
 | `MaxAssertionLifetime` | 5min | `exp` 距当前时刻的上限；上限 1h |
 | `SigningAlgorithms` | 全部九种 | 接受的签名算法，须为上表九种的子集且不重复；同时是 discovery 宣告的值 |
 | `MaxAssertionBytes` | 16384 | 断言长度上限 |
@@ -172,7 +173,7 @@ introspection 认证的主体是 API 资源而不是 client。API 资源以其�
 ## 日志
 
 - 会记录：client id（或 API 资源名）、`alg`、截断后的 `kid`、失败类别（如 `expired`、`audience`、`signature`、`replay`、`key_not_found`、`registry_unavailable`）、`jwks_uri` 的 scheme 与 host。
-- `aud` 相关的失败类别（WARN `client assertion rejected` 的 `reason`）：`issuer_not_listed` 表示本次请求的 issuer 不在 `Issuers` 内，是宿主或代理的配置问题，日志另以 `issuer` 写出该值（来自请求的 Host，最长 256 字节，不可打印的字符写成 `?`），可据此看出大小写、端口或转发的 Host 是否不同；`audience` 表示断言的 `aud` 不对，要改 client。
+- `aud` 相关的失败类别（WARN `client assertion rejected` 的 `reason`）：`issuer_not_listed` 表示本次请求的 issuer 不在 `Issuers` 内，是宿主或代理的配置问题，日志另以 `issuer` 写出该值（来自请求的 Host，最长 256 字节，不可打印的字符写成 `?`），可据此看出大小写、端口或转发的 Host 是否不同；`audience_array` 表示 `aud` 是数组而服务器只接受字符串，要改 client；`audience` 表示断言的 `aud` 不对，要改 client。
 - 不会记录：断言原文及其任何一段、签名、`jti`、登记键、`client_secret`、取回的 JWKS 内容、`Authorization` 头，以及登记适配器返回的错误文本（只记其 Go 类型名）。
 
 ## 自建端点的宿主须知
