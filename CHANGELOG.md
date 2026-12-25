@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Security**: with the high security profile enabled, the server signs with PS256 and ES256 only, also after `Freeze()`. The algorithm of a host signing credential was checked once at `Freeze()`, so a store that later returned, for example, an RS256 credential had ID tokens, JWT access tokens, logout tokens and signed introspection responses signed with it, while discovery no longer advertised any algorithm. Such a credential is now skipped, with one warning per algorithm.
 - **Security**: the default `BackchannelAuthenticationUserValidator` no longer takes the text of a CIBA hint for the user. It used `login_hint`, `login_hint_token` or the whole `id_token_hint` as the `sub` without verifying anything. It now accepts an `id_token_hint` that this server issued to the requesting client, expired or not, whose user `ProfileService.IsActive` accepts, and uses its `sub`. Revoking the grants of a user and `IsActive` therefore recognize the user of such a request.
+- With automatic key management enabled, `Freeze()` no longer warns that token requests fail for an API resource whose `AllowedAccessTokenSigningAlgorithms` lacks the default algorithm. That list does not take part in signing, and such requests succeed. The warning about the `AllowedIdentityTokenSigningAlgorithms` of a client stays.
 
 ### Upgrading
 

@@ -212,11 +212,6 @@ func (c *ServerConfig) warnKeyManagement(resolved *resolvedKeyManagement, logger
 			logger.Warn(mismatch, slog.String("clientId", client.ClientId), slog.String("defaultAlgorithm", config.DefaultAlgorithm))
 		}
 	}
-	for _, resource := range c.ApiResources() {
-		if resource != nil && refuses(resource.AllowedAccessTokenSigningAlgorithms) {
-			logger.Warn(mismatch, slog.String("apiResource", resource.Name), slog.String("defaultAlgorithm", config.DefaultAlgorithm))
-		}
-	}
 }
 
 // publishKeyManagement hands the result to the key manager. It is the last step

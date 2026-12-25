@@ -1184,7 +1184,7 @@ cfg.Freeze()
 
 - **没有注入密钥存储**（已声明 `AllowInMemoryFallback()`）：密钥只在内存中，重启后已签发的令牌全部验不过，多个实例各签各的。只适合开发环境。
 - 提前量过短，密钥存储不可用后不到 1 小时就会停止签名。
-- 静态列表中的 client 或 API 资源要求的签名算法不含 `DefaultAlgorithm`。管理器只生成默认算法的密钥，这样的令牌请求会失败。
+- 静态列表中的 client 登记了 `AllowedIdentityTokenSigningAlgorithms`，而其中不含 `DefaultAlgorithm`。管理器只生成默认算法的密钥，这样的 client 请求 ID Token 会失败。API 资源的 `AllowedAccessTokenSigningAlgorithms` 目前不影响签名，不作检查。
 
 ### 运行中的行为
 
@@ -1226,7 +1226,7 @@ cfg.Freeze()
 3. **启用。** 去掉 `SetSigningCredentialStores` 与第 1 步的管理器（并 `Close` 它），设 `Enabled = true`，**保留原验证公钥**，滚动部署。签名用的就是第 1 步已发布的密钥，新旧实例签发的令牌在任何实例上都能验证。需要退回时恢复第 1 步的配置。
 4. 从最后一个旧实例停止签名起，等过最长的令牌寿命加 `ClockSkew`，再移除原验证公钥。
 
-登记了签名算法的 client 与 API 资源，须先确认其中包含 `DefaultAlgorithm`。
+登记了 `AllowedIdentityTokenSigningAlgorithms` 的 client，须先确认其中包含 `DefaultAlgorithm`。
 
 **退回宿主凭据**时顺序相同：先用 `ExportValidationMaterial` 导出自动密钥的公钥，经 `SetValidationKeysStores` 发布，直到自动密钥签发的令牌全部过期。
 

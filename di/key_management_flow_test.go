@@ -308,6 +308,30 @@ func TestEnabledKeyManagementServesTokensAndKeys(t *testing.T) {
 	}
 }
 
+// The algorithms an API resource lists do not take part in signing: a token for
+// it is issued with a managed key of another algorithm, and Freeze does not
+// announce a failure.
+func TestAlgorithmsListedByAnApiResourceDoNotStopTokens(t *testing.T) {
+	t.Parallel()
+
+	var logs bytes.Buffer
+	enable := withKeys(keymgmt.NewMemoryRecordStore(), dataProtectionKeyOf(1), nil, es256Keys)
+	s := startKeyFlowServer(t, func(cfg *di.ServerConfig, options *config_options.WicketOptions) {
+		enable(cfg, options)
+		cfg.ApiResources()[0].AllowedAccessTokenSigningAlgorithms = []string{keymgmt.AlgRS256}
+		cfg.SetLogger(slog.New(slog.NewTextHandler(&logs, nil)))
+	})
+	s.root.ServerConfig().SetLogger(slog.New(slog.DiscardHandler))
+	token := s.issue()
+	s.verify(token)
+	if _, algorithm := signedWith(t, token); algorithm != keymgmt.AlgES256 {
+		t.Errorf("the token is signed with %s", algorithm)
+	}
+	if strings.Contains(logs.String(), "token requests fail") {
+		t.Errorf("Freeze announces failing token requests: %s", logs.String())
+	}
+}
+
 // Replacing the whole options value enables key management as well.
 func TestKeyManagementOptionsMayBeReplaced(t *testing.T) {
 	t.Parallel()

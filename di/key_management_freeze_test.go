@@ -299,9 +299,9 @@ func TestFreezeWarnsAboutShortBridgingAndAlgorithms(t *testing.T) {
 	for text, want := range map[string]int{
 		"stop soon after the key store": 1,
 		"period=5m0s":                   1,
-		"creates no key for":            2,
+		"creates no key for":            1,
 		"clientId=rsa-client":           1,
-		"apiResource=rsa-resource":      1,
+		"rsa-resource":                  0,
 	} {
 		if got := strings.Count(out.String(), text); got != want {
 			t.Errorf("%q appears %d times, want %d, in %s", text, got, want, out)
