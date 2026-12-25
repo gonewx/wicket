@@ -22,6 +22,7 @@ type AuthorizeResponse struct {
 	Issuer              string
 	Error               error
 	ErrorDescription    string
+	AccessTokenScopes   []string
 }
 
 func NewAuthorizeResponse() *AuthorizeResponse {
@@ -49,6 +50,9 @@ func (r *AuthorizeResponse) State() string {
 }
 
 func (r *AuthorizeResponse) Scope() string {
+	if r.AccessToken != "" && r.AccessTokenScopes != nil {
+		return strings.Join(r.AccessTokenScopes, " ")
+	}
 	if r.Request == nil || r.Request.ValidatedResources == nil {
 		return ""
 	}

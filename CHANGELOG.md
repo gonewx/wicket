@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+Two changes need attention before you upgrade: how a sign-in continues an existing session, and which API resources and scopes a token reaches when an API resource sets `RequireResourceGap` or a request carries `resource`. Read "Upgrading" below first.
+
+### Added
+
+- `responses/models.AuthorizeResponse.AccessTokenScopes` holds the scope of the access token issued by the authorization endpoint. `Scope()` returns it while the response carries an access token.
+- `storagetest` has a new MAY case for refresh tokens, `EmptyResourceRestrictionRoundTrips`: an empty `AuthorizedResourceGaps` must not be read back as nil. It is skipped by default, and the suite version stays at `7.0.0`. An adapter that already runs the suite with `storagetest.WithMay(true)` may see it fail; see Upgrading.
+
 ### Changed
 
 - **Breaking** for hosts with server-side sessions enabled: a user who signs in again in the same browser continues the unexpired session instead of getting a new one. The `sid` stays the same, and the sign-in calls `session.Store.GetSession` and `RenewSession` instead of `CreateSession`. `SignIn` fails when `RenewSession` returns an error other than `session.ErrSessionNotFound`. `auth_time`, `amr`, `acr` and `idp` still come from the new sign-in. This was the case only with `SetRevokeGrantsOnSessionSubjectChange`, where an expired session is continued as well, as before.
@@ -14,9 +21,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A sign-in after `SignOut` or `RemoveSessionIdCookie` in the same request always starts a new session, also with `SetRevokeGrantsOnSessionSubjectChange`.
 - A session whose record is deleted while it is being renewed is no longer continued: a sign-in starts a new session and logs a warning, and any other request has no session. Its grants are then not revoked when another user signs in later.
 - A failure to read the session store no longer leaves the rest of the request without a session: the next use of the session reads the store again. Each failed read logs a warning.
+- **Breaking**, **Security**: an access token issued by the authorization endpoint (`response_type` with `token`) no longer reaches an API resource with `RequireResourceGap`, whether or not the request names it in `resource`. Its audience and scope are those a token request without `resource` gets for the same grant, and the `scope` of the response states them. The code of a hybrid response still gets a token for the resource at the token endpoint.
+- **Breaking**: when no scope but `offline_access` is left for such an access token, the authorization request is refused with `invalid_target`, delivered to the client's redirect URI with `state` and `iss`. An `invalid_target` found while the request is validated is still shown on the error page.
+- **Breaking**, **Security**: when an authorization request carries `resource`, the scopes that belong only to API resources that were not selected are left out of the grant, the tokens and the `scope` of the response. The request does not fail. Identity scopes, `offline_access` and scopes that belong to no API resource are kept. When the request asks for `offline_access`, the API resources without `RequireResourceGap` count as selected, as before; if the user then refuses `offline_access`, those the request did not name are left out of the grant, with the scopes that belong only to them.
+- **Breaking**: scopes that belong to no API resource are no longer lost when a token request without `resource` leaves out an API resource with `RequireResourceGap`. This holds for every grant. A `client_credentials` client that sends no `scope` gets those of its `AllowedScopes` as well.
+- **Breaking**: a refresh without `UpdateAccessTokenClaimsOnRefresh` leaves out the saved scopes that the refresh token was authorized for but the refresh does not grant, also for tokens saved by earlier versions. Scopes that a `TokenService` of your own added are kept, and so is the saved audience.
 
 ### Fixed
 
+- A code for which the user granted only a part of the scope can be redeemed. When every scope of a resource named in `resource` was refused, the token endpoint answered `invalid_target` and the code was lost. The refused resource is now dropped from the grant; asking for it is still answered with `invalid_target`.
+- **Security**: a refresh token no longer loses its restriction to the authorized resources when the store returns an empty list instead of nil for an authorization code or a CIBA request without resources.
+- `offline_access` is granted only when the request asked for it, even if the consent page submits it.
+- **Breaking**: a consent answer that leaves no scope to grant is answered with `access_denied`, delivered to the client's redirect URI. The client used to get a code or an access token without scope.
 - Logout notifies the relying parties of every sign-in in the browser session. After a user had signed in again, for example because of `prompt=login`, the relying parties of the earlier sign-in received neither a back-channel nor a front-channel notification.
 - **Security**: in a host that calls `EnsureSessionIdCookie`, a cross-site request no longer clears the session cookie, which kept the relying parties from being notified at logout.
 - **Security**: with `SetRevokeGrantsOnSessionSubjectChange`, `EnsureSessionIdCookie` no longer clears the cookie of another user's session without revoking the grants of that session.
@@ -26,7 +42,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Upgrading
 
-Hosts without server-side sessions have nothing to do. No data migration is needed.
+No data migration is needed. Hosts without server-side sessions can skip the first list. Hosts that have no API resource with `RequireResourceGap`, whose clients send no `resource` and whose `TokenService` is the default one can skip the second.
+
+Server-side sessions:
 
 1. Check the session store before the upgrade: without `SetRevokeGrantsOnSessionSubjectChange`, `RenewSession` was never called so far, and a faulty one now fails the sign-in of returning users. Run `sessiontest` 7.0.0 against the store you inject, including your own decorators. `RenewSession` has to
    - be implemented and really write: not a stub, and not over a read-only connection or an account without the right to update;
@@ -39,6 +57,23 @@ Hosts without server-side sessions have nothing to do. No data migration is need
 4. If you relied on a new sign-in to replace a session after a password change or a suspected theft, delete the session record explicitly and invalidate the old authentication ticket.
 5. If your logout clears the cookies itself, call `SignOut` with the default sign-out scheme instead, or `RemoveSessionIdCookie`. A session cookie left behind makes the next sign-in of the same user continue the session that was logged out.
 6. If you call `EnsureSessionIdCookie`, check the changes listed above.
+
+API resources and scopes:
+
+1. List the API resources with `RequireResourceGap`, and the clients that use the implicit flow or a hybrid `response_type` with `token`. If such a client needs a token for one of these resources, let it redeem a code at the token endpoint with `resource` first. If it cannot, weigh whether the resource can do without `RequireResourceGap`.
+2. Check the authorization requests that carry `resource`, above all those without `offline_access`. A client that needs the scopes of another API resource has to name that resource as well. Earlier versions accept several `resource` values, so clients can change before the upgrade.
+3. Check the scopes that belong to no API resource. Remove those a client should not get from its `AllowedScopes`, above all for `client_credentials` clients that send no `scope`.
+4. Let implicit clients handle `invalid_target` in the callback, also for silent renewal with `prompt=none`.
+5. If you approve CIBA requests by writing to the store, check your code against the rules in "CIBA 令牌兑换" in `docs/api-contracts.md`.
+6. After the upgrade, revoke the grants that earlier versions issued with too much: those of requests that named a `resource` together with scopes of other resources, and those of a store that returns an empty list for no resources. Use the revocation by user. Without it they stay as they are until they expire; JWT access tokens are valid until they expire in any case.
+7. If you replace the `AuthorizeInteractionResponseGenerator`, narrow the requested resources and `offline_access` to the consent yourself, leave out the resources that were not named when `offline_access` is refused, and answer `access_denied` when no scope is left.
+8. If your refresh token store fails the new case `EmptyResourceRestrictionRoundTrips`, which runs with `storagetest.WithMay(true)`, fix the store: keep an empty `AuthorizedResourceGaps` distinct from nil, for example as an empty array and SQL `NULL`.
+
+What does not change, and what `RequireResourceGap` does not cover yet:
+
+- Introspection does not compare the audience of a token with the API resource that asks. Do not let an API resource with `RequireResourceGap` share a scope with any other API resource.
+- Setting `RequireResourceGap` on an API resource does not change the audience saved with existing refresh tokens. Revoke them, or set `UpdateAccessTokenClaimsOnRefresh` for the client.
+- When `offline_access` is granted, a token request without `resource` may reach API resources without `RequireResourceGap` that the authorization request did not name but that share a granted scope. Set `RequireResourceGap` on them to keep them out. See "资源指示（RFC 8707）" in `docs/api-contracts.md`.
 
 ## [0.20.0] - 2026-12-24
 

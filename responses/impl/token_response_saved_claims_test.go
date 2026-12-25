@@ -149,7 +149,10 @@ func newSavedFixture(s savedSetup) *savedFixture {
 
 	f.api = storage_models.NewApiResource()
 	f.api.Name = "orders"
+	f.api.Scopes = []string{"orders.read"}
 	f.api.UserClaims = s.registered
+	scope := storage_models.NewApiScope()
+	scope.Name = "orders.read"
 	f.validated = validators_models.NewValidatedTokenRequest()
 	f.validated.SetClient(f.client, nil, "")
 	f.validated.ClientId = "client"
@@ -158,6 +161,7 @@ func newSavedFixture(s savedSetup) *savedFixture {
 	f.validated.RefreshTokenHandle = "handle"
 	f.validated.ValidatedResources = validators_models.NewResourceValidationResultWithResources(storage_models.NewResources(
 		storage_models.WithResourcesApiResources([]*storage_models.ApiResource{f.api}),
+		storage_models.WithResourcesApiScopes([]*storage_models.ApiScope{scope}),
 	))
 
 	inner := services_impl.NewTokenService(s.selector, f.references, f.issued, orderClock{}, nil, config_options.NewWicketOptions(), slog.Default(), nil, nil)
@@ -270,7 +274,7 @@ func TestReassembledAccessTokenCarriesRegisteredClaimsOnly(t *testing.T) {
 	f := newSavedFixture(savedSetup{update: true})
 	_, err := f.refresh()
 	require.NoError(t, err)
-	require.Equal(t, []string{"sub", "auth_time", "amr", "amr", "acr", "sid", "client_id", "jti"}, typesOf(f.issued.last().Claims))
+	require.Equal(t, []string{"sub", "auth_time", "amr", "amr", "acr", "sid", "client_id", "scope", "jti"}, typesOf(f.issued.last().Claims))
 	require.Same(t, f.issued.last(), f.store.updated.GetAccessToken(""), "the new model replaces the saved one")
 	require.Equal(t, typesOf(savedClaims()), typesOf(f.store.updated.Subject.Claims()))
 }

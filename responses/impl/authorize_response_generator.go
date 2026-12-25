@@ -129,14 +129,19 @@ func (g *AuthorizeResponseGenerator) createImplicitFlow(ctx context.Context, req
 
 	accessTokenValue := ""
 	accessTokenLifetime := 0
+	var accessTokenScopes []string
 
 	responseTypes := strings.Split(req.ResponseType, " ")
 
 	if utils.Contains(responseTypes, wicket.ResponseTypesToken) {
+		resources, err := frontChannelResources(req.ValidatedResources)
+		if err != nil {
+			return nil, err
+		}
+		accessTokenScopes = resources.RawScopeValues()
 		tokenRequest := &responses_models.TokenCreationRequest{
-			Subject: req.Subject,
-			// implicit responses do not allow resource gap, so no resource gap filtering needed here
-			ValidatedResources: req.ValidatedResources,
+			Subject:            req.Subject,
+			ValidatedResources: resources,
 			ValidatedRequest:   req.ValidatedRequest,
 		}
 		accessToken, err := g.TokenService.CreateAccessToken(ctx, tokenRequest)
@@ -188,6 +193,7 @@ func (g *AuthorizeResponseGenerator) createImplicitFlow(ctx context.Context, req
 	response.Request = req
 	response.AccessToken = accessTokenValue
 	response.AccessTokenLifetime = accessTokenLifetime
+	response.AccessTokenScopes = accessTokenScopes
 	response.IdentityToken = jwt
 	response.Issuer = req.IssuerName
 	response.SessionState = req.GenerateSessionStateValue()

@@ -68,6 +68,12 @@ func flawedRefresh(flaw func(*models.RefreshToken), onStore bool) func(t *testin
 	}
 }
 
+func dropEmptyResourceGaps(token *models.RefreshToken) {
+	if len(token.AuthorizedResourceGaps) == 0 {
+		token.AuthorizedResourceGaps = nil
+	}
+}
+
 func flawedClient(flaw func(*models.Client)) func(t *testing.T) {
 	return func(t *testing.T) {
 		RunClientRegistrationStoreSuite(t, func() storage.ClientRegistrationStore {
@@ -181,6 +187,19 @@ var suiteDoubles = []suiteDouble{
 			access.IncludeJwtId = false
 		}
 	}, false), rejectedBy: refreshRoundTripCases},
+	// A refresh token double that reads an empty resource list back as nil.
+	{name: "refresh-drops-empty-resource-restriction", run: func(t *testing.T) {
+		RunRefreshTokenStoreSuite(t, func() storage.RefreshTokenStore {
+			return &lossyRefreshTokenStore{fakeRefreshTokenStore: newFakeRefreshTokenStore(), flaw: dropEmptyResourceGaps, onStore: true}
+		}, WithMay(true))
+	}, rejectedByMay: []string{"EmptyResourceRestrictionRoundTrips"}},
+	{name: "refresh-drops-empty-resource-restriction-on-update", run: func(t *testing.T) {
+		RunRefreshTokenStoreSuite(t, func() storage.RefreshTokenStore {
+			return &lossyRefreshTokenStore{fakeRefreshTokenStore: newFakeRefreshTokenStore(), flaw: dropEmptyResourceGaps}
+		}, WithMay(true))
+	}, rejectedByMay: []string{"EmptyResourceRestrictionRoundTrips"}},
+	// The case is optional: without the MAY cases such a double passes.
+	{name: "refresh-drops-empty-resource-restriction-without-may", run: flawedRefresh(dropEmptyResourceGaps, true)},
 	// Refresh token doubles whose update of a missing handle is wrong.
 	{name: "refresh-update-upserts-missing-handle", run: func(t *testing.T) {
 		RunRefreshTokenStoreSuite(t, func() storage.RefreshTokenStore {

@@ -149,6 +149,7 @@ func (v *ResourceValidator) ValidateRequestedResources(ctx context.Context, requ
 				}
 			}
 		}
+		result.ParsedScopes = scopesOfSelectedResources(result.ParsedScopes, identityByName, apiResources, selectedApiResources)
 	}
 
 	apiScopeNamesToKeep := map[string]struct{}{}

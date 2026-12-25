@@ -81,6 +81,9 @@ func (h *authorizeBaseHandler) dispatch(ctx context.Context, validation *validat
 		return refused, err
 	}
 	response, err := h.generator.Create(ctx, request)
+	if errors.Is(err, wicket.AuthorizeErrorsInvalidTarget) {
+		return results.NewAuthorizeClientErrorResult(h.errorResult(request, wicket.AuthorizeErrorsInvalidTarget, "").Response), nil
+	}
 	if err != nil {
 		// A generator failure is surfaced to the client through the authorize
 		// result: safe errors return to the client, everything else renders the

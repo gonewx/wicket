@@ -475,6 +475,8 @@ PAR 存储的契约套件入口为 `storagetest.RunPushedAuthorizationRequestSto
 
 **删除不存在的句柄返回 nil。** 全部单句柄删除（`RemoveAuthorizationCode`、`RemoveRefreshToken`、`RemoveReferenceToken`、`RemoveUserConsent`、`PersistedGrantStore.Remove`、`DeviceFlowStore.RemoveByDeviceCode`、`RemoveBackchannelAuthenticationRequest`）对不存在或已删除的句柄必须返回 nil；`RemoveReferenceTokens(subjectId, clientId)` 零匹配同样返回 nil；它按 `Token.GrantSubjectId()`（第一个 `sub` 声明）匹配用户，`subjectId` 为空时匹配该 client 下没有用户的令牌，这与下文各批量删除方法对空参数的处理不同。并发重复撤销时，后到的请求会删一个已不存在的句柄，若适配器报错，撤销端点会以服务器错误应答。
 
+**refresh token 的空资源列表不是 nil。** `RefreshToken.AuthorizedResourceGaps` 为 nil 表示签发时没有授权步骤，刷新时可以指明任何允许的资源；非 nil 的空切片表示用户没有授权任何指明的资源，刷新时指明资源一律答 `invalid_target`。适配器须区分两者（如数组列用可空类型，nil 存为 `NULL`），把空切片读回为 nil 会放开这一限制。MAY 用例 `EmptyResourceRestrictionRoundTrips` 检查这一点，以 `storagetest.WithMay(true)` 运行。授权码与 CIBA 请求的 `RequestedResourceGaps` 不必区分，核心对两者同样处理。
+
 **按 client、按会话、按用户批量删除。** 以下方法返回删除条数，只有两个例外：`RemoveUserConsent` 与 `RemoveReferenceTokens` 是已有方法，只返回错误。
 
 | 端口 | 按 `client_id` | 按会话标识 | 按用户 | 按用户加 client | 用户标识 |

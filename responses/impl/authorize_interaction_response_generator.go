@@ -245,7 +245,7 @@ func (g *AuthorizeInteractionResponseGenerator) HandleConsent(ctx context.Contex
 		}
 	}
 
-	granted := req.ValidatedResources.Filter(consent.ScopesValuesConsented)
+	granted := grantedResources(req, consent.ScopesValuesConsented)
 
 	if req.Client != nil && req.Client.AllowRememberConsent {
 		var remembered []*validators_models.ParsedScopeValue
@@ -260,7 +260,11 @@ func (g *AuthorizeInteractionResponseGenerator) HandleConsent(ctx context.Contex
 		}
 	}
 
-	req.ValidatedResources = granted
+	narrowRequest(req, granted)
+	// a grant without any scope is a refusal, not a code or token for nothing.
+	if len(req.ValidatedResources.ParsedScopes) == 0 {
+		return &responses_models.InteractionResponse{Error: wicket.AuthorizeErrorsAccessDenied}
+	}
 	return &responses_models.InteractionResponse{IsConsent: false}
 }
 

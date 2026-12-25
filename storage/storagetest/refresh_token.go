@@ -428,6 +428,39 @@ func RunRefreshTokenStoreSuite(t *testing.T, newStore func() storage.RefreshToke
 			t.Fatalf("DPoPKeyThumbprint after update = %q, want %q", got.DPoPKeyThumbprint, "refresh-key-thumbprint")
 		}
 	})
+	// An empty, non-nil AuthorizedResourceGaps says that the user authorized
+	// no resource, so a refresh may not name one; nil says that there was no
+	// authorization step and restricts nothing. An adapter that reads the
+	// empty list back as nil lifts the restriction. The case is MAY-graded
+	// because adapters that lose the difference have passed the suite so far.
+	cfg.mayCase(t, "EmptyResourceRestrictionRoundTrips", func(t *testing.T) {
+		t.Parallel()
+		store := newStore()
+		token := newRefreshToken("client-a")
+		token.AuthorizedResourceGaps = []string{}
+		if err := store.StoreRefreshToken(context.Background(), "handle-1", token); err != nil {
+			t.Fatalf("store: %v", err)
+		}
+		got, err := store.GetRefreshToken(context.Background(), "handle-1")
+		if err != nil {
+			t.Fatalf("Get after store: %v", err)
+		}
+		if got.AuthorizedResourceGaps == nil || len(got.AuthorizedResourceGaps) != 0 {
+			t.Fatalf("AuthorizedResourceGaps after store = %#v, want an empty non-nil slice", got.AuthorizedResourceGaps)
+		}
+		update := newRefreshToken("client-a")
+		update.AuthorizedResourceGaps = []string{}
+		if err := store.UpdateRefreshToken(context.Background(), "handle-1", update, got.Version); err != nil {
+			t.Fatalf("update: %v", err)
+		}
+		got, err = store.GetRefreshToken(context.Background(), "handle-1")
+		if err != nil {
+			t.Fatalf("Get after update: %v", err)
+		}
+		if got.AuthorizedResourceGaps == nil || len(got.AuthorizedResourceGaps) != 0 {
+			t.Fatalf("AuthorizedResourceGaps after update = %#v, want an empty non-nil slice", got.AuthorizedResourceGaps)
+		}
+	})
 	mustCase(t, "NoBackgroundGoroutines", func(t *testing.T) {
 		runNoBackgroundGoroutinesCase(t, newStore, func(store storage.RefreshTokenStore) {
 			_ = store.StoreRefreshToken(context.Background(), "handle-1", newRefreshToken("client-a"))

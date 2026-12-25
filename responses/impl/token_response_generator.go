@@ -506,10 +506,7 @@ func (g *TokenResponseGenerator) createAccessToken(ctx context.Context, request 
 }
 
 func cloneResourceGaps(values []string) []string {
-	if values == nil {
-		return []string{}
-	}
-	return append([]string(nil), values...)
+	return append([]string{}, values...)
 }
 
 func selectedResourceGaps(value string) []string {

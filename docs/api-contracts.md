@@ -1301,6 +1301,45 @@ grant_type=authorization_code
 - 客户端认证失败（RFC 6749 §5.2）：认证结果为 `invalid_client` 且请求带 `Authorization` 头时，返回 **401**、`{"error":"invalid_client"}`（不含 `error_description`），带 `WWW-Authenticate`（Basic 方案或无法识别的方案为 `Basic realm="wicket"`，其他方案回写方案名）。三个认证器（共享密钥、`private_key_jwt`、mTLS）与 `RequireClientCredentialsAuthentication()` 的拒绝都适用；`RequireNonce` 下带 `DPoP` 头的请求同时带新 `DPoP-Nonce`。以下仍为 **400**：凭据在请求体或缺失（未带 `Authorization` 头）时的 `invalid_client`；客户端认证阶段的 `invalid_request`（请求中解析不出 client：`Authorization: Basic`（方案名不区分大小写）的 base64 无效时一律如此；缺 `:` 或 client id 为空的 Basic 头视为未带凭据，转而读取请求体，请求体也没有 client 时才落到这里，否则按请求体凭据认证，失败时因带 `Authorization` 头而答 401）；认证成功之后由请求校验或令牌签发产出的 `invalid_client`（如 client 的协议类型不符）。认证基础设施不可用 → 500 固定体，不看 `Authorization` 头。上述 401 与 400 响应都是 `application/json`，带 `Cache-Control: no-store` 等禁止缓存的头。
 - 授权码只能兑换一次：授权码在兑换时被原子取出，再次兑换得 400 `invalid_grant`。已知限制：再次兑换不撤销第一次兑换已签发的令牌（RFC 6749 §4.1.2 对此为 SHOULD）。JWT access token 没有服务端状态，在到期前仍然有效；OpenID 一致性套件的 `attempt-reuse-authorization-code-after-one-second` 模块因此记 WARNING。
 
+### 资源指示（RFC 8707）
+
+client 用 `resource` 参数指明令牌要面向的 API 资源（其 `Name`，绝对 URI）。授权请求、PAR、request object 与 CIBA 请求可带多个，令牌请求只带一个；设备授权不支持。`ApiResource.RequireResourceGap=true` 的资源（下称隔离资源）只在令牌请求指明它时才进入令牌的受众。
+
+**令牌面向哪些资源**
+
+| 令牌请求 | 受众与 scope |
+|---|---|
+| 带 `resource` | 只面向该资源，scope 只含该资源的 scope 与 `offline_access`。用授权码、CIBA 请求或 refresh token 换取时，它须在原请求的 `resource` 之中，否则答 `invalid_target`；原请求没有指明任何资源的，刷新时也不能再指明 |
+| 不带 `resource` | 面向授权范围内的非隔离资源。只属于隔离资源的 scope 去掉；identity scope、`offline_access` 与不属于任何 API 资源的 scope 保留。没有资源时令牌不含 `aud`。CIBA 首次兑换例外：请求只指明了一个资源时，等同于带上它 |
+
+令牌与请求的 scope 不同时，以响应的 `scope` 为准。
+
+**授权请求带 `resource`**：只属于未选中资源的 scope 不进入授权，请求照常继续，由响应的 `scope` 告知。identity scope、`offline_access`、不属于任何 API 资源的 scope 与至少属于一个选中资源的 scope 保留。是否属于某个资源按解析后的 scope 名称判断。建议 client 在授权请求里列出要调用的每个资源。
+
+**部分同意**：用户同意后，授权只保留至少有一个已同意 scope 的所请求资源。其余资源在兑换或刷新时指明，答 `invalid_target`。资源全部被拒而仍有其他 scope 时，授权照常成功。`offline_access` 只有在请求与同意都含时才授予，同意页多提交的不算。请求带 `resource` 且含 `offline_access`、而用户没有同意 `offline_access` 时，未列入 `resource` 的资源及只属于它们的 scope 不进入授权；记住的同意不受影响。一个 scope 都不剩时答 `access_denied`，带回 client 的 redirect URI。替换授权交互生成器（`responses.AuthorizeInteractionResponseGenerator`）的宿主须自行收窄。
+
+**授权端点签发的 access token**（`response_type` 含 `token`）：
+
+- 不面向隔离资源，不论请求是否带 `resource`；受众与 scope 等于不带 `resource` 的令牌请求所得，响应的 `scope` 是该令牌的 scope。hybrid client 须用授权码在令牌端点带 `resource` 换取隔离资源的令牌。
+- 除 `offline_access` 外没有 scope 可用时，不签发令牌，以 `invalid_target` 答复，按请求的 `response_mode` 带回 client 的 redirect URI，并带 `state` 与（启用时的）`iss`。`prompt=none` 时相同，client 须处理。hybrid 请求也不返回授权码。
+- 只有 client 与 redirect URI 校验通过之后才会这样带回。校验阶段发现的 `invalid_target`（未知资源、implicit 请求带 `resource` 等）仍显示错误页。
+
+**未列入 `resource` 的非隔离资源**：以下条件同时成立时，令牌也会面向授权请求没有列出的非隔离资源：
+
+- 授权请求带了 `resource`；
+- 已授予的 scope 也属于该非隔离资源；
+- 令牌来自不带 `resource` 的刷新；或者请求含且用户同意 `offline_access`，而令牌来自不带 `resource` 的授权码兑换，或由授权端点签发。
+
+例：R1、R2 都不隔离且都含 scope `sh`，授权请求为 `resource=R1`、`scope=openid sh offline_access`，不带 `resource` 兑换或刷新得到面向 R1 与 R2 的令牌，带 `resource=R1` 只面向 R1。
+
+这是有意的设计：refresh token 代表整个授权，不带 `resource` 时换取面向非隔离资源的通用令牌，client 因此可以只为隔离资源写 `resource`。它偏离 RFC 8707 §2 的一条 SHOULD，即把受众限制在 `resource` 指明的资源；scope 仍限于 client 允许且用户同意的范围。受众含多个资源的 bearer token 可以被其中一个资源转用于另一个（§3）。需要严格限制时，把这些资源设为 `RequireResourceGap=true`，代价是它们的令牌须带 `resource` 逐个换取。
+
+**`RequireResourceGap` 目前的限制**：
+
+- 内省不比较令牌的受众与发起查询的资源。隔离资源不要与任何其他资源共用 scope，包括非隔离资源；资源服务器在本地验证令牌时须检查 `aud`。
+- 开启隔离不改变已保存的受众：未开启 `UpdateAccessTokenClaimsOnRefresh` 时，刷新沿用随 refresh token 保存的 `aud`，只去掉不再授予的 scope（宿主的 `TokenService` 自行加入的 scope 保留）。开启隔离后应[撤销旧授权](#按用户撤销授权)，或为 client 打开 `UpdateAccessTokenClaimsOnRefresh`。
+- 已签发的 JWT access token 有效到过期。
+
 ### 令牌响应
 
 ```json
@@ -1427,6 +1466,11 @@ grant_type=urn:openid:params:grant-type:ciba
   - 写回 Consumed 以校验时读到的记录版本做带守卫的写入（`UpdateBackchannelAuthenticationRequest` 的 `expectedVersion`）：同一已批准 `auth_req_id` 的多次并发兑换即使都已通过校验，也恰有一次成功签发；其余答 400 `invalid_grant`，不签发也不保存任何令牌。写回时记录已被删除（例如用户的授权在校验之后被撤销）同样答 400 `invalid_grant`，不重建记录。
 - 轮询写回带守卫：请求仍为 pending 时，每次轮询把轮询时刻与节流间隔以读到的版本写回。写回与宿主的批准或拒绝（或另一次轮询）并发而冲突时，该轮询不再写入，重读一次记录并按最新状态作答（已批准则本次兑换签发令牌，已拒绝答 `access_denied`，仍为 pending 则按节流判定答 `slow_down` 或 `authorization_pending`），不会把批准或拒绝覆盖回 pending。写回时记录已被删除的，同样重读一次，答 `invalid_grant`，不重建记录。
 - 宿主批准或拒绝：`FindBackchannelAuthenticationRequest` 读出记录 → 复制 → 把副本的 `Status` 改为 Approved 或 Denied → 以读到的 `Version` 调 `UpdateBackchannelAuthenticationRequest(ctx, id, &copy, read.Version)`。轮询会推进版本，因此得 `storage.ErrVersionConflict` 时须重读：仍为 pending 则以重读到的版本重新写入，否则请求已被处理（已批准、已拒绝或已兑换），不再写入。request id 不存在时得 `storage.ErrNotFound`，不会新建记录；这可能是因为用户的授权已撤销，宿主须视为请求已不存在，不得重新创建。
+- 用户只同意一部分 scope 时，宿主在批准的同一次更新里收窄 `RequestedScopes` 与 `RequestedResourceGaps`，并遵守下列规则。库无法从记录里发现违反的情形：
+  - 两者都只能是记录原值的子集，不得加入原来没有的 scope 或资源；
+  - `RequestedResourceGaps` 只留仍有已批准 scope 的资源。留下没有 scope 的资源，兑换答 `invalid_target`；
+  - 请求原本带有资源、批准后一个都不剩时，只有批准的 scope 都不属于任何 API 资源（identity scope、`offline_access`、不属于任何资源的 API scope），才可以清空资源（写 nil 或空切片，效果相同）；其中有属于某个 API 资源的 scope 时，应拒绝该请求。
+- 首次兑换只面向 CIBA 请求指明的资源，之后的刷新见「[资源指示](#资源指示rfc-8707)」。
 - `id_token` 仅在 CIBA 请求的 scope 含 `openid` 时签发（否则响应中没有 `id_token` 成员）：`iss` 为签发者，`aud` 为 client id，主体的声明取自随 CIBA 请求保存的主体（即 `BackchannelAuthenticationUserValidator` 给出的主体，或宿主在批准时写入的主体），与同一次兑换的 access token 一样按「[令牌里的用户声明](#令牌里的用户声明)」收窄：`sub`、`auth_time`、`acr`、`amr` 有就带，其他声明须由已授权的身份资源（access token 为 API 资源或 API scope）登记才带，由服务端写入的名称不取自主体；之后用 refresh token 换发时同样收窄；`at_hash` 按 `id_token` 的签名算法对返回的 access token 计算；不含 `nonce`（CIBA 请求没有 nonce）。
 - refresh token 仅在请求含 `offline_access` 且 client 允许离线访问时签发。
 

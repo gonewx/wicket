@@ -112,6 +112,7 @@ func (r *ResourceValidationResult) FilterByResourceGap(resourceIndicator string)
 			scopeNamesToKeep = append(scopeNamesToKeep, utils.Select(r.Resources.IdentityResources(), func(x *storage_models.IdentityResource) string {
 				return x.Name
 			})...)
+			scopeNamesToKeep = append(scopeNamesToKeep, r.standaloneScopeNames()...)
 		}
 		apiScopesToKeep = utils.Where(apiScopesToKeep, func(x *storage_models.ApiScope) bool {
 			return utils.Contains(scopeNamesToKeep, x.Name)
