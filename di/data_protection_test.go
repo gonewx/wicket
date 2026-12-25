@@ -6,10 +6,15 @@ package di
 import (
 	"bytes"
 	"context"
+	"crypto/aes"
+	"crypto/cipher"
 	"crypto/x509"
 	"encoding/base64"
+	"errors"
 	"log"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -482,11 +487,46 @@ func TestDataProtectionProtectsExternalLoginState(t *testing.T) {
 	}
 	properties := auth.NewProperties()
 	properties.Items["marker"] = "external-login-state"
+
+	// The format encrypts the state with the key of a login, so start one.
+	request, recorder := httptest.NewRequest(http.MethodGet, "/", nil), httptest.NewRecorder()
+	handler := google.NewHandler(fixedGoogleOptions{options}, slog.New(slog.DiscardHandler), services_impl.NewSystemClock())
+	if err := handler.Initialize(request, recorder, auth.NewScheme(wicket.GoogleAuthenticationScheme, "google")); err != nil {
+		t.Fatal(err)
+	}
+	if err := handler.GenerateCorrelationId(properties); err != nil {
+		t.Fatal(err)
+	}
 	state, err := options.StateDataFormat().Protect(properties)
 	if err != nil {
 		t.Fatal(err)
 	}
-	protected, err := base64.StdEncoding.DecodeString(state) // the format's own transport encoding
+	cookie := recorder.Result().Cookies()[0]
+	request.AddCookie(cookie)
+	if got := handler.ReadState(options.StateDataFormat(), state); got == nil || got.Items["marker"] != "external-login-state" {
+		t.Fatalf("state round trip = %+v", got)
+	}
+
+	// Remove that encryption: what is inside has to be protected as well.
+	id, sealed, _ := strings.Cut(state, ".")
+	data, errData := base64.RawURLEncoding.DecodeString(sealed)
+	key, errKey := base64.RawURLEncoding.DecodeString(cookie.Value)
+	if err := errors.Join(errData, errKey); err != nil {
+		t.Fatal(err)
+	}
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	aead, err := cipher.NewGCM(block)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inner, err := aead.Open(nil, data[:aead.NonceSize()], data[aead.NonceSize():], []byte(id+"."+wicket.GoogleAuthenticationScheme))
+	if err != nil {
+		t.Fatal(err)
+	}
+	protected, err := base64.StdEncoding.DecodeString(string(inner)) // the format's own transport encoding
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -499,7 +539,11 @@ func TestDataProtectionProtectsExternalLoginState(t *testing.T) {
 	if err != nil || !bytes.Contains(plain, []byte("external-login-state")) {
 		t.Fatalf("container provider cannot unprotect the external login state: %q, %v", plain, err)
 	}
-	if got := options.StateDataFormat().Unprotect(state); got == nil || got.Items["marker"] != "external-login-state" {
-		t.Fatalf("state round trip = %+v", got)
-	}
 }
+
+// fixedGoogleOptions is an options monitor with one set of options.
+type fixedGoogleOptions struct{ options *google.Options }
+
+func (o fixedGoogleOptions) CurrentValue() (*google.Options, error) { return o.options, nil }
+
+func (o fixedGoogleOptions) Get(string) (*google.Options, error) { return o.options, nil }

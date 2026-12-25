@@ -20,6 +20,7 @@ import (
 
 	"github.com/gonewx/wicket/auth"
 	cookiespkg "github.com/gonewx/wicket/cookies"
+	"github.com/gonewx/wicket/dp"
 	"github.com/gonewx/wicket/test/common"
 	"github.com/stretchr/testify/require"
 )
@@ -410,6 +411,24 @@ func TestOwnRemoteHandlerIsLimited(t *testing.T) {
 		require.Len(t, removedBy(recorder), 6)
 	})
 
+	t.Run("encrypted state, cookie gone", func(t *testing.T) {
+		t.Parallel()
+		format := NewLoginStateFormat("ext", passingProtector{})
+		starter, _ := newOwnHandler(loginTestStart, "/challenge", all)
+		properties := auth.NewProperties()
+		require.NoError(t, starter.GenerateCorrelationId(properties))
+		state, err := format.Protect(properties)
+		require.NoError(t, err)
+		back, _ := newOwnHandler(loginTestStart.Add(time.Hour), "/signin-ext", nil)
+		read := back.ReadState(format, state)
+		require.NotNil(t, read)
+		require.Equal(t, map[string]string{CorrelationProperty: properties.Items[CorrelationProperty]}, read.Items)
+		back.state = read.Items
+		_, err = back.HandleRemoteAuthenticate()
+		require.ErrorIs(t, err, ErrRemoteLoginExpired)
+		require.Nil(t, back.ReadState(format, "x"+state))
+	})
+
 	t.Run("state with the correlation id only", func(t *testing.T) {
 		t.Parallel()
 		starter, _ := newOwnHandler(loginTestStart, "/challenge", func(p *auth.Properties) map[string]string {
@@ -420,6 +439,155 @@ func TestOwnRemoteHandlerIsLimited(t *testing.T) {
 		require.ErrorIs(t, err, ErrRemoteLoginExpired)
 	})
 }
+
+// TestReadState checks what a handler of a host gets from LoginStateFormat
+// when it reads the state of a login.
+func TestReadState(t *testing.T) {
+	t.Parallel()
+
+	format := NewLoginStateFormat("ext", passingProtector{})
+	start := func(t *testing.T) (string, string, *http.Cookie) {
+		t.Helper()
+		h, recorder := loginTestHandler(loginTestStart, "/challenge", nil)
+		properties := auth.NewProperties()
+		target := "/after"
+		properties.SetRedirectUri(&target)
+		require.NoError(t, h.GenerateCorrelationId(properties))
+		state, err := format.Protect(properties)
+		require.NoError(t, err)
+		return state, properties.Items[CorrelationProperty], recorder.Result().Cookies()[0]
+	}
+	late := loginTestStart.Add(15*time.Minute + time.Second)
+
+	t.Run("round trip", func(t *testing.T) {
+		t.Parallel()
+		state, _, cookie := start(t)
+		h, _ := loginTestHandler(loginTestStart, "/signin-ext", nil)
+		h.Request().AddCookie(cookie)
+		properties := h.ReadState(format, state)
+		require.NotNil(t, properties)
+		require.Equal(t, "/after", *properties.RedirectUri())
+		valid, err := h.ValidateCorrelationId(properties)
+		require.NoError(t, err)
+		require.True(t, valid)
+	})
+
+	t.Run("cookie gone, login may be under way", func(t *testing.T) {
+		t.Parallel()
+		state, _, _ := start(t)
+		h, _ := loginTestHandler(loginTestStart.Add(15*time.Minute), "/signin-ext", nil)
+		require.Nil(t, h.ReadState(format, state))
+	})
+
+	t.Run("cookie gone, login over", func(t *testing.T) {
+		t.Parallel()
+		state, id, _ := start(t)
+		for _, sent := range []string{state, id, id + ".anything"} {
+			h, recorder := loginTestHandler(late, "/signin-ext", nil)
+			properties := h.ReadState(format, sent)
+			require.NotNil(t, properties)
+			require.Equal(t, map[string]string{CorrelationProperty: id}, properties.Items)
+			require.Empty(t, properties.Parameters())
+			valid, err := h.ValidateCorrelationId(properties)
+			require.ErrorIs(t, err, ErrRemoteLoginExpired)
+			require.False(t, valid)
+			require.Empty(t, recorder.Header().Values("Set-Cookie"))
+		}
+	})
+
+	t.Run("cookie gone, longest limit", func(t *testing.T) {
+		t.Parallel()
+		state, id, _ := start(t)
+		unlimited := func(o *RemoteOptions) { o.SetRemoteAuthenticationTimeout(math.MaxInt64) }
+		h, _ := loginTestHandler(loginTestStart.Add(24*time.Hour), "/signin-ext", unlimited)
+		require.Nil(t, h.ReadState(format, state))
+		h, _ = loginTestHandler(loginTestStart.Add(401*24*time.Hour), "/signin-ext", unlimited)
+		properties := h.ReadState(format, state)
+		require.NotNil(t, properties)
+		require.Equal(t, map[string]string{CorrelationProperty: id}, properties.Items)
+	})
+
+	t.Run("id of another form", func(t *testing.T) {
+		t.Parallel()
+		state, id, cookie := start(t)
+		_, sealed, _ := strings.Cut(state, ".")
+		for _, other := range []string{
+			"", "session", id[1:], id + "x", id[loginStartDigits:], "x" + id[1:], "+" + id[1:], id[:55] + "=", id[:55] + " ", id[:20] + ";" + id[21:],
+			strings.Repeat("0", loginStartDigits), strings.Repeat("0", loginStartDigits) + "session",
+		} {
+			h, _ := loginTestHandler(late, "/signin-ext", nil)
+			// The browser has a cookie of that name, with a valid key.
+			h.Request().Header.Set("Cookie", CorrelationPrefix+other+"="+cookie.Value)
+			require.Nil(t, h.ReadState(format, other+"."+sealed), "%q", other)
+			require.Nil(t, h.ReadState(format, other), "%q", other)
+		}
+	})
+
+	t.Run("format of the host", func(t *testing.T) {
+		t.Parallel()
+		own := NewPropertiesDataFormat(passingProtector{})
+		properties := auth.NewProperties()
+		properties.Items["item"] = "value"
+		state, err := own.Protect(properties)
+		require.NoError(t, err)
+		h, _ := loginTestHandler(late, "/signin-ext", nil)
+		require.Equal(t, "value", h.ReadState(own, state).Items["item"])
+	})
+}
+
+// TestLoginStateFormatNeedsALogin checks the format without a request.
+func TestLoginStateFormatNeedsALogin(t *testing.T) {
+	t.Parallel()
+
+	format := NewLoginStateFormat("ext", passingProtector{})
+	plain := auth.NewProperties()
+	named := auth.NewProperties()
+	named.Items[CorrelationProperty] = fakeId(1000, 1)
+	for name, properties := range map[string]*auth.Properties{"nil": nil, "empty": plain, "id without a key": named} {
+		_, err := format.Protect(properties)
+		require.Error(t, err, name)
+	}
+	started, _ := startLoginAt(t, loginTestStart, nil)
+	state, err := format.Protect(started)
+	require.NoError(t, err)
+	require.Nil(t, format.Unprotect(state))
+	require.Nil(t, format.UnprotectWithPurpose(state, ""))
+	again, err := format.Protect(started)
+	require.NoError(t, err)
+	require.NotEqual(t, state, again, "two states of a login share a nonce")
+}
+
+// TestLoginStateFormatBindsToTheLogin checks both ties of a state to its
+// login on its own: either alone refuses the state of another one.
+func TestLoginStateFormatBindsToTheLogin(t *testing.T) {
+	t.Parallel()
+
+	format := NewLoginStateFormat("ext", passingProtector{})
+	key := make([]byte, loginKeyLength)
+	value := base64.RawURLEncoding.EncodeToString(key)
+	seal := func(boundTo, inside string) string {
+		t.Helper()
+		properties := auth.NewProperties()
+		properties.Items[CorrelationProperty] = inside
+		text, err := format.inner.Protect(properties)
+		require.NoError(t, err)
+		aead, err := holdLoginKey(key).aead()
+		require.NoError(t, err)
+		nonce := make([]byte, aead.NonceSize())
+		return base64.RawURLEncoding.EncodeToString(aead.Seal(nonce, nonce, []byte(text), format.boundTo(boundTo)))
+	}
+	mine, others := fakeId(1000, 1), fakeId(1000, 2)
+	require.NotNil(t, format.open(mine, seal(mine, mine), value))
+	require.Nil(t, format.open(mine, seal(others, mine), value), "encrypted for another login")
+	require.Nil(t, format.open(mine, seal(mine, others), value), "properties of another login")
+}
+
+// passingProtector is data protection that is off.
+type passingProtector struct{}
+
+func (passingProtector) Create(string) dp.DataProtector        { return passingProtector{} }
+func (passingProtector) Protect(data []byte) []byte            { return data }
+func (passingProtector) Unprotect(data []byte) ([]byte, error) { return data, nil }
 
 // TestInvalidCorrelationValueIsNotLogged checks that the value of a cookie
 // that does not belong to a login appears in no record.

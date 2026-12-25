@@ -98,8 +98,8 @@ func TestGenerateCorrelationIdWiresInjectedClock(t *testing.T) {
 			}
 
 			cookie := correlationCookie(t, rec)
-			if cookie.Value != CorrelationMarker {
-				t.Fatalf("expected correlation marker %q, got %q", CorrelationMarker, cookie.Value)
+			if !isRandomKey(cookie.Value) {
+				t.Fatalf("expected a login key, got %q", cookie.Value)
 			}
 			// AC#4 zero-drift: a session cookie carries no Expires; the injected
 			// clock only changes the stamp when an Expiration is configured, which

@@ -13,6 +13,7 @@ import (
 	"sync"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/gonewx/godi"
 	"github.com/stretchr/testify/require"
@@ -23,6 +24,7 @@ import (
 	authevents "github.com/gonewx/wicket/auth/core/events"
 	"github.com/gonewx/wicket/auth/facebook"
 	oauthcore "github.com/gonewx/wicket/auth/oauth/core"
+	"github.com/gonewx/wicket/claims"
 	"github.com/gonewx/wicket/di"
 	optspkg "github.com/gonewx/wicket/di/options"
 	"github.com/gonewx/wicket/hosting"
@@ -46,6 +48,8 @@ type upstream struct {
 
 	mu        sync.Mutex
 	elsewhere int
+	// forms are the token requests that succeeded.
+	forms []url.Values
 }
 
 func (u *upstream) RoundTrip(r *http.Request) (*http.Response, error) {
@@ -68,7 +72,12 @@ func (u *upstream) RoundTrip(r *http.Request) (*http.Response, error) {
 		handler = u.user
 	}
 	if r.Method == http.MethodPost {
-		handler = func(w http.ResponseWriter, _ *http.Request) {
+		handler = func(w http.ResponseWriter, r *http.Request) {
+			body, _ := io.ReadAll(r.Body)
+			form, _ := url.ParseQuery(string(body))
+			u.mu.Lock()
+			u.forms = append(u.forms, form)
+			u.mu.Unlock()
 			_, _ = io.WriteString(w, `{"access_token":"`+upstreamToken+`","token_type":"Bearer"}`)
 		}
 		if u.token != nil {
@@ -89,6 +98,8 @@ type externalOptions struct {
 	upstream *upstream
 	// options changes the options of the handler.
 	options func(*facebook.Options)
+	// otherCallback, when set, is the callback path of a second scheme.
+	otherCallback string
 }
 
 // externalScene is a server with an external login handler. Its options are
@@ -122,6 +133,9 @@ func newExternalScene(t *testing.T, o externalOptions) *externalScene {
 	configure := o.scene.configure
 	o.scene.configure = func(root *di.Root) {
 		s.addHandler(t, root, wicket.FacebookAuthenticationScheme, o.options)
+		if o.otherCallback != "" {
+			s.addHandler(t, root, wicket.GoogleAuthenticationScheme, func(options *facebook.Options) { options.SetCallbackPath(o.otherCallback) })
+		}
 		if configure != nil {
 			configure(root)
 		}
@@ -138,6 +152,21 @@ func newExternalScene(t *testing.T, o externalOptions) *externalScene {
 		if err := godi.GetRequired[auth.Service](hosting.ScopeFrom(r.Context())).Challenge(r, w, scheme, properties); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 		}
+	})
+	// The page a host has to have: it maps the external identity to a user.
+	s.hostPages.HandleFunc("/host/external", func(w http.ResponseWriter, r *http.Request) {
+		service := godi.GetRequired[auth.Service](hosting.ScopeFrom(r.Context()))
+		result, err := service.Authenticate(r, w, wicket.ExternalCookieAuthenticationScheme)
+		if err != nil || result.Principal == nil || result.Principal.FindFirst(claims.NameIdentifier).Value != "upstream-user" {
+			http.Error(w, "no external identity", http.StatusUnauthorized)
+			return
+		}
+		user := ticketOf("alice", time.Now().Unix(), wicket.FacebookAuthenticationScheme)
+		if err := service.SignIn(r, w, wicket.DefaultCookieAuthenticationScheme, user, auth.NewProperties()); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		http.Redirect(w, r, r.URL.Query().Get("returnUrl"), http.StatusFound)
 	})
 	return s
 }

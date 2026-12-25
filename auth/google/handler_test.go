@@ -48,6 +48,8 @@ func newTestOptions(configure func(*google.Options)) *google.Options {
 
 	dpProvider := svcimpl.NewDataProtectionProvider()
 	pc := oauthcore.NewPostConfigureOptions[*google.Options](dpProvider)
+	// A state format that needs no login to be started.
+	opts.SetStateDataFormat(authcore.NewPropertiesDataFormat(dpProvider.Create("state")))
 	if configure != nil {
 		configure(opts)
 	}

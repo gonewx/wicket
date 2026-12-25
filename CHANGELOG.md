@@ -14,7 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `clientassertion.Options.Issuers` lists the issuers a server may answer under, for servers that serve several host names without `WicketOptions.IssuerUri`. `RequireStringAudience` refuses assertions whose `aud` is an array.
 - Native apps can use redirect URIs without a host, such as `com.example.app:/oauth2redirect`. For a registered redirect URI on `http://127.0.0.1` or `http://[::1]` the request may name any port (RFC 8252), but only for a client that requires PKCE without `AllowPlainTextPkce` and is allowed neither the implicit nor the hybrid grant. All other clients, and `localhost`, are still compared exactly.
 - `auth/oauth/core.SendBackchannel` sends a request to a provider without following redirects and without quoting its address or credentials in errors. Use it for requests of your own in `OnCreatingTicket`.
-- `auth/core.ErrRemoteLoginExpired`, `ErrInvalidRemoteAuthenticationTimeout` and `auth/oauth/core.ErrBackchannelResponseTooLarge`.
+- `auth/core.NewLoginStateFormat` and `RemoteHandler.ReadState` protect the state of a handler built directly on `RemoteHandler` the way the OAuth handlers do; `auth/core.ErrRemoteLoginExpired`, `ErrInvalidRemoteAuthenticationTimeout` and `auth/oauth/core.ErrBackchannelResponseTooLarge`.
 
 ### Changed
 
@@ -52,7 +52,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking**, **Security**: errors and logs of external logins no longer contain the address of a request, response headers, the reason phrase or the response body. A failed token request reports the status and the error code. The errors no longer match `*url.Error`; timeouts and cancellations are still recognised.
 - **Security**: a token response over 1 MiB fails the login. Requests to the provider end when the browser disconnects.
 - **Breaking**, **Security**: `RemoteAuthenticationTimeout` takes effect, also for handlers built directly on `RemoteHandler`. A login that comes back after it, 15 minutes by default, fails with `ErrRemoteLoginExpired`. With a value of zero or less no login can be started.
-- **Security**: the correlation cookie is always `HttpOnly`.
+- **Breaking**, **Security**: the state of external logins is encrypted with a key of that login, which the correlation cookie holds. This needs no configuration and works across instances. Data protection, when enabled, protects the state in addition. A login started by an earlier version is refused.
+- **Security**: the debug logs of external logins no longer contain cookies, and the correlation cookie is always `HttpOnly`.
 
 ### Fixed
 
@@ -101,14 +102,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 28. Native apps with a private-use scheme should use the `query` response mode.
 29. If a client that uses the authorization code grant with PKCE has a redirect URI on a loopback address, any port of that address is now accepted for it. Remove the address when the client is not a native app. Clients with the implicit or hybrid grant are not affected; give a native app a client of its own that uses the authorization code grant only.
 30. Redirect URIs that are already registered with a character that is not allowed in a URI keep working, but the next update of that registration (PUT) is refused until they are corrected. When you change the registered value to its percent-encoded form, change the client at the same time: its authorization requests and its token requests have to send the redirect URI in the same form, because the values are compared as strings.
-31. External logins under way during the upgrade fail once; the user has to start again. Upgrade the instances quickly or keep each browser on one instance meanwhile.
-32. Check `SetRemoteAuthenticationTimeout`. It had no effect before. Remove a value of zero or less, and raise the limit if your users need more than 15 minutes at the provider.
-33. If a proxy removes a path prefix before requests reach your server, set an `auth.Feature` with that prefix, or set the `Path` of the correlation cookie yourself. The cookie is no longer sent to every path.
-34. If you changed the token or user information endpoint of a provider, make sure that it answers without a redirect.
-35. If you read the text of the errors in `OnRemoteFailure`, or match them against `*url.Error`, change that. `Properties` is nil when the time limit has passed: send the user to the start of the login.
-36. If you make requests of your own in `OnCreatingTicket`, send them with `SendBackchannel`: `ctx.Backchannel` still follows redirects.
-37. If you built a handler directly on `RemoteHandler`, make sure that its state carries all entries of `Properties.Items`, not only the correlation id. Without the deadline every login is refused. The time limit and the cookie rules then apply without further changes; send your requests with `SendBackchannel`.
-38. Facebook tokens may be present in logs written by earlier versions. Restrict access to these logs or delete them.
+31. External logins under way during the upgrade fail once, in both directions between the old and the new version; the user has to start again. Upgrade the instances quickly or keep each browser on one instance meanwhile.
+32. We recommend `EnableDataProtection` and `SetDataProtectionKey`, with the same key on all instances, for external logins too. They work without it, but it adds protection. Over HTTPS, also give the correlation cookie a name that starts with `__Host-`, and leave its `Path` unset.
+33. Check `SetRemoteAuthenticationTimeout`. It had no effect before. Remove a value of zero or less, and raise the limit if your users need more than 15 minutes at the provider.
+34. If a proxy removes a path prefix before requests reach your server, set an `auth.Feature` with that prefix, or set the `Path` of the correlation cookie yourself. The cookie is no longer sent to every path.
+35. If you changed the token or user information endpoint of a provider, make sure that it answers without a redirect.
+36. If you read the text of the errors in `OnRemoteFailure`, or match them against `*url.Error`, change that. `Properties` is nil when the time limit has passed: send the user to the start of the login.
+37. If you make requests of your own in `OnCreatingTicket`, send them with `SendBackchannel`: `ctx.Backchannel` still follows redirects.
+38. If you call `Protect` or `Unprotect` of the default `StateDataFormat` yourself, call `GenerateCorrelationId` first and read the state with `RemoteHandler.ReadState`, or set a format of your own.
+39. If you built a handler directly on `RemoteHandler`, make sure that its state carries all entries of `Properties.Items`, not only the correlation id. Without the deadline every login is refused. The time limit and the cookie rules then apply without further changes; to encrypt the state, use `NewLoginStateFormat` and `ReadState`, and send your requests with `SendBackchannel`.
+40. Keep `Cookie` and `Set-Cookie` headers out of your logs: the correlation cookie holds a key.
+41. Facebook tokens may be present in logs written by earlier versions. Restrict access to these logs or delete them.
 
 ## [0.22.0] - 2026-12-25
 

@@ -20,6 +20,7 @@ import (
 
 	"github.com/gonewx/wicket"
 	"github.com/gonewx/wicket/auth"
+	authcore "github.com/gonewx/wicket/auth/core"
 	authevents "github.com/gonewx/wicket/auth/core/events"
 	"github.com/gonewx/wicket/auth/facebook"
 	"github.com/gonewx/wicket/auth/oauth"
@@ -49,6 +50,8 @@ func newTestOptions(configure func(*facebook.Options)) *facebook.Options {
 
 	dpProvider := svcimpl.NewDataProtectionProvider()
 	pc := oauthcore.NewPostConfigureOptions[*facebook.Options](dpProvider)
+	// A state format that needs no login to be started.
+	opts.SetStateDataFormat(authcore.NewPropertiesDataFormat(dpProvider.Create("state")))
 	if configure != nil {
 		configure(opts)
 	}

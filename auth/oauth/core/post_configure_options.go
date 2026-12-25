@@ -40,7 +40,7 @@ func (o *PostConfigureOptions[T]) PostConfigure(name string, options T) error {
 	}
 	if options.StateDataFormat() == nil {
 		dataProtector := options.DataProtectionProvider().Create("wicket.Authentication.OAuth" + name + "v1")
-		options.SetStateDataFormat(authcore.NewPropertiesDataFormat(dataProtector))
+		options.SetStateDataFormat(authcore.NewLoginStateFormat(name, dataProtector))
 	}
 
 	return nil

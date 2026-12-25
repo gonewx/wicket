@@ -853,13 +853,15 @@ options.SetSignInScheme(wicket.ExternalCookieAuthenticationScheme)
 
 - `sub`：本地用户的标识。
 - `auth_time`：用户在外部提供者处认证的时间。上游刚认证过就写当前时间；上游给出了自己的 `auth_time` 时可以沿用。
-- `idp`：外部方案名。
+- `idp`：外部方案名。设过 `ClaimsIssuer` 时必须自己写。
 
 客户端要求重新登录（`prompt=login`、`max_age`）时，须把 `prompt=login` 传给上游。上游没有重新认证而宿主照抄旧的 `auth_time` 时，授权端点答 `login_required`。
 
 ## 外部登录的安全规则
 
-**关联 cookie**：生产环境须用 HTTPS；TLS 在代理处终止时，请设置可信代理，或把 cookie 的 `SecurePolicy` 设为 `CookieSecurePolicyAlways`。代理去掉了路径前缀时，请设置带该前缀的 `auth.Feature`，或自己设置 cookie 的 `Path`。
+**登录状态**：每次登录的状态用一把随机密钥加密，密钥放在关联 cookie 里。不用配置，多实例可以互相接手。仍建议开启数据保护并在各实例共用密钥。要阻止别人写入关联 cookie，请给它的名称加上 `__Host-` 前缀，不要设置它的 `Path`，并使用 HTTPS。
+
+**关联 cookie**：它含有密钥，不要把 `Cookie` 与 `Set-Cookie` 头写进日志。生产环境须用 HTTPS；TLS 在代理处终止时，请设置可信代理，或把 cookie 的 `SecurePolicy` 设为 `CookieSecurePolicyAlways`。代理去掉了路径前缀时，请设置带该前缀的 `auth.Feature`，或自己设置 cookie 的 `Path`。
 
 **时限**：从跳往提供者到返回，默认 15 分钟，用 `SetRemoteAuthenticationTimeout` 调整，须为正数，超过 400 天按 400 天计。设得很短时，请保证各实例的时钟一致。超时的登录失败，可在 `OnRemoteFailure` 里用 `errors.Is(ctx.Failure, authcore.ErrRemoteLoginExpired)` 识别；此时 `ctx.Properties` 为 nil，应让用户重新登录。
 
@@ -880,6 +882,7 @@ options.SetSignInScheme(wicket.ExternalCookieAuthenticationScheme)
 **自写处理器**：直接基于 `authcore.RemoteHandler` 的处理器，发起时调用 `GenerateCorrelationId`，回调时调用 `ValidateCorrelationId`，就自动得到时限、cookie 的属性与清理。以下几项须自己做：
 
 - state 带回 `Properties.Items` 的全部内容；
+- 用 `authcore.NewLoginStateFormat` 加密、用 `ReadState` 读取，读出后必须再调用 `ValidateCorrelationId`，通过之前不要使用其中的内容；
 - 用 `oauthcore.SendBackchannel` 发请求；
 - 限制响应大小；
 - 不把令牌写进错误和日志。

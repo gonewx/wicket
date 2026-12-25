@@ -59,8 +59,9 @@ func (h *RemoteHandler[T]) loginTimeLimit() time.Duration {
 }
 
 // startLogin completes and writes the correlation cookie of the login that
-// properties start: it dates the correlation id, sets the deadline, bounds the
-// lifetime of the cookie and gives up the oldest logins beyond the limit.
+// properties start: it dates the correlation id, sets the deadline, makes the
+// key of the login, bounds the lifetime of the cookie and gives up the oldest
+// logins beyond the limit.
 func (h *RemoteHandler[T]) startLogin(properties *auth.Properties, cookie *http.Cookie) error {
 	limit := h.loginTimeLimit()
 	if limit <= 0 {
@@ -75,7 +76,12 @@ func (h *RemoteHandler[T]) startLogin(properties *auth.Properties, cookie *http.
 	deadline := strconv.FormatInt(roundUpToSecond(now.Add(limit)), 10)
 	properties.SetString(RemoteLoginDeadlineProperty, &deadline)
 
+	key, err := newLoginKey(properties)
+	if err != nil {
+		return err
+	}
 	options := h.correlationCookieOptions()
+	cookie.Value = key
 	cookie.Name = h.Options.CorrelationCookie().Name() + id
 	cookie.Path = options.Path
 	cookie.HttpOnly = options.HttpOnly
@@ -226,11 +232,12 @@ func loginStart(id string) (int64, bool) {
 	return start, err == nil
 }
 
-// isLoginValue reports whether value is one a correlation cookie has.
-func isLoginValue(value string) bool { return value == CorrelationMarker }
+// isLoginValue reports whether value is one a correlation cookie has: a login
+// key, or the marker of earlier versions.
+func isLoginValue(value string) bool { return isRandomKey(value) || value == CorrelationMarker }
 
 // isRandomKey reports whether text is 32 bytes in base64url without padding.
 func isRandomKey(text string) bool {
 	decoded, err := base64.RawURLEncoding.Strict().DecodeString(text)
-	return err == nil && len(decoded) == 32 && len(text) == base64.RawURLEncoding.EncodedLen(32)
+	return err == nil && len(decoded) == loginKeyLength && len(text) == base64.RawURLEncoding.EncodedLen(loginKeyLength)
 }

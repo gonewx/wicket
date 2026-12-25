@@ -154,7 +154,7 @@ func (h *Handler[T]) HandleRemoteAuthenticate() (*auth.HandleRequestResult, erro
 	query := h.Request().URL.Query()
 
 	state := query.Get("state")
-	properties := h.Options.StateDataFormat().Unprotect(state)
+	properties := h.ReadState(h.Options.StateDataFormat(), state)
 
 	if properties == nil {
 		return auth.HandleRequestFail(fmt.Errorf("The oauth state was missing or invalid."), nil), nil
@@ -401,9 +401,6 @@ func (h *Handler[T]) HandleChallenge(properties *auth.Properties) error {
 		}
 		properties.SetRedirectUri(&redirectUri)
 	}
-	cookiet := h.Response().Header().Get("Set-Cookie")
-
-	h.Logger.Debug("HandleChallenge show cookie.", slog.String("Cookie", cookiet))
 
 	// OAuth2 10.12 CSRF
 	if err := h.GenerateCorrelationId(properties); err != nil {
@@ -423,11 +420,7 @@ func (h *Handler[T]) HandleChallenge(properties *auth.Properties) error {
 	if location == "" {
 		location = "(not set)"
 	}
-	cookie := h.Response().Header().Get("Set-Cookie")
-	if cookie == "" {
-		cookie = "(not set)"
-	}
-	h.Logger.Debug("HandleChallenge with Location and Set-Cookie.", slog.String("Location", location), slog.String("Cookie", cookie))
+	h.Logger.Debug("HandleChallenge with Location.", slog.String("Location", location))
 
 	return nil
 }
