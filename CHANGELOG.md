@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking**, **Security**: `auth/jwt.Options.ValidateOptions` takes effect. It used to be ignored without notice, so a token failing a check given there, such as `jwt.WithIssuer` or `jwt.WithAudience`, was accepted. The checks apply in addition to `TokenValidationParameters`; a token has to satisfy both.
+- **Breaking**: `jwt.WithTruncation` in `TokenValidationParameters.ValidateOptions` takes effect. It used to be replaced by one second. A nil entry there is skipped instead of causing a panic.
+- The JWT bearer handler logs a warning when `Authority`, `MetadataAddress`, `RequireHttpsMetadata`, `BackchannelHttpHandler`, `RefreshOnIssuerKeyNotFound`, `RefreshInterval` or `AutomaticRefreshInterval` is set, and a second one when `Authority` or `MetadataAddress` is set together with keys but without `ValidIssuer`, because the issuer of a token is then not checked.
+
+### Upgrading
+
+1. If you set `auth/jwt.Options.ValidateOptions`, check each entry. Tokens failing them are now refused. `jwt.WithAcceptableSkew` and `jwt.WithClock` replace the values of `TokenValidationParameters` and may accept tokens refused before. `jwt.WithResetValidators(true)` is ignored; set `ValidateLifetime` instead. With `ValidateLifetime` false and no other check configured every token used to be refused; tokens satisfying `ValidateOptions` are now accepted, expired ones included. When `ValidateOptions` is set, the `Options` an event receives are a copy made for the request: a change an event makes there no longer lasts to the next request, and an event that replaces `TokenValidationParameters` as a whole has to carry the checks over into the new `TokenValidationParameters.ValidateOptions`.
+2. If you give `jwt.WithTruncation` in either `ValidateOptions`, also in the one of `TokenValidationParameters`, check its value. It had no effect before; anything coarser than one second may accept tokens that have expired or are not valid yet.
+3. If you relied on `Authority` or `MetadataAddress`, set `TokenValidationParameters.Keys` and `ValidIssuer`. Without `ValidIssuer` a token of any issuer signed with one of the keys is accepted.
+
 ## [0.22.0] - 2026-12-25
 
 Two changes need attention before you upgrade: which tokens introspection reports as active to an API resource when one with `RequireResourceGap` is involved, and the check session page, which now tells relying parties when the user signs out or another user signs in. The second one matters to every host with server-side sessions enabled: relying parties start to act on sign-outs and changes of user. If you run more than one instance, the order in which you upgrade them matters as well. Read "Upgrading" below first.

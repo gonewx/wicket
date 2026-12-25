@@ -113,8 +113,8 @@ func (h *SecurityTokenHandler) validateClaims(
 	if parameters.ClockSkew > 0 {
 		opts = append(opts, jwxjwt.WithAcceptableSkew(parameters.ClockSkew))
 	}
-	opts = append(opts, parameters.ValidateOptions...)
 	opts = append(opts, jwxjwt.WithTruncation(time.Second))
+	opts = append(opts, presentOptions(parameters.ValidateOptions)...)
 
 	if parameters.ValidateLifetime {
 		return jwxjwt.Validate(token, opts...)

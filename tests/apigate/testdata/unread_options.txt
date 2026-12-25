@@ -10,7 +10,6 @@ auth/jwt.Options.MetadataAddress
 auth/jwt.Options.RefreshInterval
 auth/jwt.Options.RefreshOnIssuerKeyNotFound
 auth/jwt.Options.RequireHttpsMetadata
-auth/jwt.Options.ValidateOptions
 config/options.AuthenticationOptions.CheckSessionCookieDomain
 config/options.AuthenticationOptions.CoordinateClientLifetimesWithUserSession
 config/options.BackchannelAuthenticationOptions.Enabled

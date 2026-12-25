@@ -193,24 +193,28 @@ opts.SetAppSecret("your-facebook-app-secret")
 
 | 字段 | 类型 | 默认 | 说明 |
 |------|------|------|------|
-| `Authority` | `string` | — | OIDC 发行者 URL（自动发现 JWKS） |
-| `MetadataAddress` | `string` | — | 元数据端点（覆盖 Authority 发现） |
+| `Authority` | `string` | — | **不起作用**，设置时记一条警告，见表后说明 |
+| `MetadataAddress` | `string` | — | **不起作用**，设置时记一条警告，见表后说明 |
 | `Audience` | `string` | — | 有效受众值；`TokenValidationParameters.ValidAudience` 为空时生效，非空时以后者为准。二者都为空则**不检查受众**，会接受同一签发者发给其他 API 的 token，资源服务器应设置其一 |
-| `RequireHttpsMetadata` | `bool` | `true` | 是否要求 HTTPS 元数据 |
+| `RequireHttpsMetadata` | `bool` | — | **不起作用**，设置时记一条警告，见表后说明 |
 | `Challenge` | `string` | 空（即 `Bearer`） | Bearer 质询的方案部分；空或全空白即 `Bearer`，可带参数（如 `Bearer realm="api"`，此时 error 等参数以 `, ` 追加）；仅 `IncludeBearerChallenge` 开启且 `DPoP` 为 nil 时使用 |
 | `SaveToken` | `bool` | — | 验证后是否存储令牌到 Properties |
 | `IncludeErrorDetails` | `bool` | `true`（`jwt.NewOptions`） | Bearer 质询是否带 `error="invalid_token"` 与固定映射的 `error_description`；仅 `IncludeBearerChallenge` 开启时生效 |
 | `IncludeBearerChallenge` | `bool` | false | 仅 `DPoP` 为 nil 时生效：质询 401 带 RFC 6750 `WWW-Authenticate` 头，见下文"Bearer 质询"。容器构造的 handler 在高安全档位下自动开启；宿主手工构造 handler 时不受档位影响 |
-| `RefreshOnIssuerKeyNotFound` | `bool` | `true` | 密钥未找到时自动刷新元数据 |
-| `AutomaticRefreshInterval` | `time.Duration` | 1 天 | 元数据自动刷新间隔 |
-| `RefreshInterval` | `time.Duration` | 30 秒 | 最小刷新间隔 |
+| `RefreshOnIssuerKeyNotFound` | `bool` | — | **不起作用**，设置时记一条警告，见表后说明 |
+| `AutomaticRefreshInterval` | `time.Duration` | — | **不起作用**，设置时记一条警告，见表后说明 |
+| `RefreshInterval` | `time.Duration` | — | **不起作用**，设置时记一条警告，见表后说明 |
 | `TokenValidationParameters` | `*TokenValidationParameters` | — | 令牌验证参数；其 `RequireExpirationTime`（默认 false）开启后拒绝无 `exp` 的 token（`jwt.ErrTokenExpirationRequired`），见下文"要求过期时间" |
-| `ValidateOptions` | `[]jwt.ValidateOption` | — | jwx 验证选项 |
+| `ValidateOptions` | `[]jwt.ValidateOption` | — | 附加的 jwx 校验，与 `TokenValidationParameters` 同时适用，令牌须全部满足。时钟、偏差、精度覆盖参数里的值，又被 `TokenValidationParameters.ValidateOptions` 覆盖。`WithResetValidators(true)` 被忽略并告警，是否检查有效期只由 `ValidateLifetime` 决定。`WithClock(nil)` 与负的偏差使全部令牌被拒。自定义 `SecurityTokenValidator` 须自行执行收到的参数。在事件里改它不起作用；事件若整个替换 `TokenValidationParameters`，须把这些校验一并放进新的 `TokenValidationParameters.ValidateOptions`，否则它们随之丢失。设了它时，事件上下文的 `Options` 是每个请求的副本，在事件里所做的修改不会留到下一个请求 |
 | `SecurityTokenValidators` | `[]SecurityTokenValidator` | `[SecurityTokenHandler]` | 验证器链 |
-| `BackchannelHttpHandler` | `http.RoundTripper` | — | 自定义 HTTP 传输 |
+| `BackchannelHttpHandler` | `http.RoundTripper` | — | **不起作用**，设置时记一条警告，见表后说明 |
 | `DPoP` | `*jwt.DPoPValidation` | nil | DPoP 校验（RFC 9449），须由 `jwt.NewDPoPValidation` 构造；nil 关闭，见下文"DPoP 校验" |
 | `DPoP` 的 `RequireDPoP`（`DPoPValidationConfig` 字段） | `bool` | false | 只接受 `DPoP` 方案：以 Bearer 出示的一切 token 在校验前以 `jwt.ErrDPoPRequired` 拒绝，无 token 质询只给 `DPoP algs="…"`；见下文"只接受 DPoP" |
 | `RejectDPoPBoundBearerTokens` | `bool` | false | 仅 `DPoP` 为 nil 时生效：带 `cnf.jkt`（或 `cnf` 畸形 / 读不到）的 token 以 Bearer 出示时拒绝，答 401 `Bearer realm="wicket", error="invalid_token"`；见下文"DPoP 关闭时拒绝绑定 token" |
+
+本 handler 不会自动获取元数据。须把签发者的公钥放进 `TokenValidationParameters.Keys`，并设 `ValidIssuer` 与 `Audience`；密钥轮换时由宿主更新。只设 `Authority` 不会检查签发者：任何签发者的令牌，只要由所配密钥签名就会被接受。
+
+这类配置的警告在第一个用到该方案的请求时记录，每份 `Options` 一次；同一方案名最多为 16 份记录。`jwt.NewHandler` 的 logger 不可为 nil，否则认证时会 panic。
 
 ### 集成示例
 
