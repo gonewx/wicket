@@ -748,8 +748,11 @@ func TestNewVerifierKeepsSuppliedClient(t *testing.T) {
 	}
 
 	impl := v.(*verifier)
-	if impl.client != supplied {
-		t.Error("client was replaced, want the supplied client kept")
+	if impl.client.Timeout != 3*time.Second {
+		t.Errorf("client timeout = %v, want the one of the supplied client", impl.client.Timeout)
+	}
+	if supplied.Transport != nil || supplied.CheckRedirect != nil || supplied.Timeout != 3*time.Second {
+		t.Error("the supplied client was changed")
 	}
 }
 

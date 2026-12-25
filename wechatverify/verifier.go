@@ -20,6 +20,8 @@ import (
 	"net/http"
 	"net/url"
 	"time"
+
+	"github.com/gonewx/wicket/internal/backchannel"
 )
 
 // DefaultEndpoint is the mobile-app credential exchange endpoint. It is not
@@ -280,7 +282,8 @@ type Config struct {
 	UserInfoEndpoint string
 
 	// HTTPClient overrides the internally constructed client. When nil a
-	// client bounded by Timeout is built instead.
+	// client bounded by Timeout is built instead. It is copied, not changed;
+	// redirects are not followed and its CheckRedirect is not called.
 	HTTPClient *http.Client
 
 	// Timeout bounds the internally constructed client. Ignored when
@@ -450,16 +453,7 @@ func newVerifier(cfg Config) (*verifier, error) {
 		if timeout <= 0 {
 			timeout = defaultTimeout
 		}
-		client = &http.Client{
-			Timeout: timeout,
-			// The secret travels in the query string, and a followed
-			// redirect puts the previous URL in the Referer header of the
-			// request to the new host. Redirects are not part of this
-			// exchange, so the response is surfaced as-is instead.
-			CheckRedirect: func(*http.Request, []*http.Request) error {
-				return http.ErrUseLastResponse
-			},
-		}
+		client = &http.Client{Timeout: timeout}
 	}
 
 	return &verifier{
@@ -468,6 +462,9 @@ func newVerifier(cfg Config) (*verifier, error) {
 		endpoint:         endpoint,
 		refreshEndpoint:  refreshEndpoint,
 		userInfoEndpoint: userInfoEndpoint,
-		client:           client,
+		// The secret travels in the query string, and a followed redirect
+		// puts the previous URL in the Referer header of the request to the
+		// new host. A redirect is therefore a response like any other.
+		client: backchannel.NoRedirects(client),
 	}, nil
 }

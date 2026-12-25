@@ -519,10 +519,10 @@ wicket 提供两类「后端直调验证能力」，机制不同，适用场景�
 | `Endpoint` | `string` | 覆盖默认交换端点；留空取 `DefaultEndpoint` |
 | `RefreshEndpoint` | `string` | 覆盖默认续期端点；留空取 `DefaultRefreshEndpoint` |
 | `UserInfoEndpoint` | `string` | 覆盖默认用户资料端点；留空取 `DefaultUserInfoEndpoint` |
-| `HTTPClient` | `*http.Client` | 覆盖内建客户端；留空时按 `Timeout` 构造 |
+| `HTTPClient` | `*http.Client` | 覆盖内建客户端；留空时按 `Timeout` 构造。跳转一律不跟随，`CheckRedirect` 不起作用。构造时复制，之后对它的修改不生效 |
 | `Timeout` | `time.Duration` | 内建客户端超时（默认 10 秒），提供 `HTTPClient` 时忽略 |
 
-三个端点都在构造期校验（须为 `http`/`https`、带主机、不带 query），任一非法即返回 `ErrUnavailable`。三个调用共用同一个 HTTP 客户端（内建客户端不跟随重定向）。
+三个端点都在构造期校验（须为 `http`/`https`、带主机、不带 query），任一非法即返回 `ErrUnavailable`。三个调用共用同一个 HTTP 客户端（一律不跟随重定向）。
 
 ### 身份投影与降级标注
 

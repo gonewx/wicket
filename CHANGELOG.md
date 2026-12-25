@@ -46,6 +46,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking**, **Security**: values of `prompt` the server does not know are ignored one by one. They used to make it ignore the whole list, a `login` next to them included. `none` together with any other value, known or not, is refused with `invalid_request`. Additional spaces between the values no longer matter.
 - **Breaking**, **Security**: `Validation.InvalidRedirectUriPrefixes` also applies to authorization requests, and so to clients configured by the host. `vbscript:` is refused whatever the list holds. Redirect URIs with a fragment are refused.
 - **Breaking**: client registration refuses redirect URIs holding a character that is not allowed in a URI, such as a space, a double quote or an angle bracket. Percent-encode them. It also refuses `http` and `https` redirect URIs without a host, which could not be used in practice.
+- **Security**: `wechatverify` no longer follows redirects with an `HTTPClient` of the host either. A redirect fails the login.
 
 ### Fixed
 
