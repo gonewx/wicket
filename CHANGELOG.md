@@ -12,7 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The authorization endpoint honours `id_token_hint`. Expired hints are accepted; signature, issuer and audience are checked.
 - `server.ErrSignInWithoutSubject`, `server.ErrSignInAuthenticationTime` and `responses/models.ErrInteractionUnavailable`.
 - `clientassertion.Options.Issuers` lists the issuers a server may answer under, for servers that serve several host names without `WicketOptions.IssuerUri`. `RequireStringAudience` refuses assertions whose `aud` is an array.
-- Native apps can use redirect URIs without a host, such as `com.example.app:/oauth2redirect`.
+- Native apps can use redirect URIs without a host, such as `com.example.app:/oauth2redirect`. For a registered redirect URI on `http://127.0.0.1` or `http://[::1]` the request may name any port (RFC 8252), but only for a client that requires PKCE without `AllowPlainTextPkce` and is allowed neither the implicit nor the hybrid grant. All other clients, and `localhost`, are still compared exactly.
 
 ### Changed
 
@@ -90,6 +90,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 26. Look for clients that send `prompt` with values of another vendor. The known values next to them now take effect.
 27. Check the redirect URIs of your configured clients: remove fragments and schemes listed in `Validation.InvalidRedirectUriPrefixes`, or change that list. This includes prefixes you added yourself: with `http:` in the list, every `http` redirect URI is refused, loopback addresses too. An empty list means the default one; it does not turn the check off.
 28. Native apps with a private-use scheme should use the `query` response mode.
+29. If a client that uses the authorization code grant with PKCE has a redirect URI on a loopback address, any port of that address is now accepted for it. Remove the address when the client is not a native app. Clients with the implicit or hybrid grant are not affected; give a native app a client of its own that uses the authorization code grant only.
 
 ## [0.22.0] - 2026-12-25
 

@@ -401,10 +401,20 @@ request object 经 `request`、`request_uri` 或推送（PAR）传来时，规�
 
 - **形式**：绝对 URI，不含 `#`。`http`、`https` 地址必须有主机；其他 scheme 不要求，原生应用可用 `com.example.app:/oauth2redirect` 这样的地址（RFC 8252 §7.1）。
 - **前缀**：不以 `WicketOptions.Validation.InvalidRedirectUriPrefixes` 中的任一前缀开头。这张表对宿主静态登记的 client 与动态注册的 client 同样生效，默认表、大小写和空列表的处理见「[动态客户端注册](#动态客户端注册rfc-7591)」的 `redirect_uris` 一行。宿主自己加入的前缀也算：表中有 `http:` 时，所有 `http` 地址都被拒绝，包括环回地址。`vbscript:` 总是被拒绝，与表的内容无关。因前缀被拒时记一条 Debug 日志，指出这个选项。
-- **登记**：与 client 登记的某个地址完全相同。
+- **登记**：与 client 登记的某个地址完全相同。唯一的例外是环回地址的端口，见下。
+
+**环回端口**（RFC 8252 §7.3）：登记值与请求值都以 `http://127.0.0.1` 或 `http://[::1]` 开头时，比较时忽略端口，登记值带不带端口都可以。请求中的端口须是 1 至 65535 的十进制数字；主机、路径和查询仍须逐字符相同，两个地址不能互换。这只适用于同时满足以下三项的 client：
+
+- `RequirePkce` 为 true（默认）；
+- `AllowPlainTextPkce` 为 false（默认）；
+- `AllowedGrantTypes` 不含 implicit 与 hybrid。
+
+本机任何程序都可能占用请求中的端口。满足这三项时，截获响应的程序没有 `code_verifier`，不能兑换授权码，响应里也没有令牌。其他 client 仍按端口精确比较。`localhost`、其他 127.0.0.0/8 地址和 `https` 环回地址都不适用，原生应用应登记 IP 形式的地址。
 
 另外：
 
+- 兑换授权码时，`redirect_uri` 须与授权请求中的完全相同，包括端口，否则答 `invalid_grant`。
+- 登出后的跳转地址（`post_logout_redirect_uri`）始终精确比较。
 - 原生应用应使用 `query` 响应模式。浏览器向自定义 scheme 提交表单时，应用不一定收得到表单内容。
 - `response_mode=form_post` 的页面把回调地址按 HTML 属性转义后写入表单的 `action`。浏览器提交到的就是登记的地址，查询参数不变。
 

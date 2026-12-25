@@ -3564,6 +3564,15 @@ func (r *Root) NewPtr_PushedAuthorizationRequestHandler() *handlers.PushedAuthor
 	return v
 }
 
+func (r *Root) NewRedirectUriValidator() validators.RedirectUriValidator {
+	if r.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
+	v := (redirectUriValidatorFromProvider)(r)
+	r.disp.TrackAny(v)
+	return v
+}
+
 func (r *Root) newRefreshTokenService__2() services.RefreshTokenService {
 	if r.guard.Closed() {
 		panic(godi.ProviderClosedError())
@@ -4318,7 +4327,7 @@ func (r *Root) GetService(t reflect.Type) any {
 	case 145: // validators.TokenRequestValidator
 		return r.NewTokenRequestValidator()
 	case 146: // validators.RedirectUriValidator
-		return r.NewStrictRedirectUriValidator()
+		return r.NewRedirectUriValidator()
 	case 147: // validators.TokenValidator
 		return r.NewTokenValidator()
 	case 148: // validators.IntrospectionRequestValidator
@@ -5031,7 +5040,7 @@ func (r *Root) GetKeyedServices(t reflect.Type, key any) []any {
 		case reflect.TypeFor[validators.TokenRequestValidator]():
 			return []any{r.NewTokenRequestValidator()}
 		case reflect.TypeFor[validators.RedirectUriValidator]():
-			return []any{r.NewStrictRedirectUriValidator()}
+			return []any{r.NewStrictRedirectUriValidator(), r.NewRedirectUriValidator()}
 		case reflect.TypeFor[validators.TokenValidator]():
 			return []any{r.NewTokenValidator()}
 		case reflect.TypeFor[validators.IntrospectionRequestValidator]():
@@ -5423,7 +5432,7 @@ func (s *RootScope) GetService(t reflect.Type) any {
 	case 145: // validators.TokenRequestValidator
 		return s.NewTokenRequestValidator()
 	case 146: // validators.RedirectUriValidator
-		return s.NewStrictRedirectUriValidator()
+		return s.NewRedirectUriValidator()
 	case 147: // validators.TokenValidator
 		return s.NewTokenValidator()
 	case 148: // validators.IntrospectionRequestValidator
@@ -6115,7 +6124,7 @@ func (s *RootScope) GetKeyedServices(t reflect.Type, key any) []any {
 		case reflect.TypeFor[validators.TokenRequestValidator]():
 			return []any{s.NewTokenRequestValidator()}
 		case reflect.TypeFor[validators.RedirectUriValidator]():
-			return []any{s.NewStrictRedirectUriValidator()}
+			return []any{s.NewStrictRedirectUriValidator(), s.NewRedirectUriValidator()}
 		case reflect.TypeFor[validators.TokenValidator]():
 			return []any{s.NewTokenValidator()}
 		case reflect.TypeFor[validators.IntrospectionRequestValidator]():
@@ -7520,6 +7529,15 @@ func (s *RootScope) NewPtr_PushedAuthorizationRequestHandler() *handlers.PushedA
 		panic(godi.ProviderClosedError())
 	}
 	v := (newPushedAuthorizationRequestHandlerFromProvider)(s)
+	s.disp.TrackAny(v)
+	return v
+}
+
+func (s *RootScope) NewRedirectUriValidator() validators.RedirectUriValidator {
+	if s.guard.Closed() || s.root.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
+	v := (redirectUriValidatorFromProvider)(s)
 	s.disp.TrackAny(v)
 	return v
 }
