@@ -37,6 +37,7 @@ Two changes need attention before you upgrade. Read "Upgrading" below first.
 ### Fixed
 
 - **Security**: `services.PersistedGrantService.RemoveAllGrantsAsync` revokes what the user granted. It removed only the records of `PersistedGrantStore`, where wicket keeps none of its tokens, and returned nil while refresh tokens, reference tokens, unredeemed codes and remembered consents went on working. It now removes user consents, authorization codes, device codes, refresh tokens, reference tokens and persisted grants, in that order, for every client or for the one given. Every store is asked even when another fails, the removals are not cancelled with the context (a deadline of the caller has no effect either), and the call may be repeated after an error.
+- **Security**: the extension grant passes the subject of the grant result to `ProfileService.IsActive`. It passed a subject that had not been set yet, so a host that looks the user up could not refuse a disabled one, or refused every user. Hosts whose `IsActive` works around a missing subject for the caller `ExtensionGrantValidation` should remove that.
 - Reference tokens that carry more than one `sub` claim are matched by the first one. They belonged to no user before, so revoking a refresh token at `/connect/revocation` left them valid; it now removes them with the others of the same user and client.
 
 ### Upgrading

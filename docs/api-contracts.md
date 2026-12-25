@@ -738,7 +738,7 @@ if err := grants.RemoveAllGrantsAsync(ctx, subjectId, "", ""); err != nil {
 | `client_credentials` | 客户端凭据 |
 | `urn:ietf:params:oauth:grant-type:device_code` | 设备授权流（RFC 8628），设备码先经设备授权端点获取，见下文"设备授权" |
 | `urn:openid:params:grant-type:ciba` | CIBA 后端通道 |
-| 扩展授权 | 通过 `ExtensionGrantValidator` 接口扩展 |
+| 扩展授权 | 通过 `ExtensionGrantValidator` 接口扩展。结果带主体时，以该主体调用 `ProfileService.IsActive`（caller 为 `ExtensionGrantValidation`），用户停用答 `invalid_grant` |
 
 > `password`（资源所有者密码）**默认不支持**：默认实现 `NotSupportedResourceOwnerPasswordValidator` 直接拒绝，宿主需注入 `ResourceOwnerPasswordValidator` 方可启用。
 

@@ -733,7 +733,7 @@ func (s *TokenRequestValidator) validateExtensionGrantRequest(ctx context.Contex
 
 	if result.Subject != nil {
 		// make sure user is enabled
-		isActiveCtx := models_contexts.NewIsActiveContext(s.validatedRequest.Subject, s.validatedRequest.Client, wicket.ProfileIsActiveCallersExtensionGrantValidation)
+		isActiveCtx := models_contexts.NewIsActiveContext(result.Subject, s.validatedRequest.Client, wicket.ProfileIsActiveCallersExtensionGrantValidation)
 
 		s.Profile.IsActive(isActiveCtx)
 
