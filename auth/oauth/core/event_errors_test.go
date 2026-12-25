@@ -77,6 +77,7 @@ func TestOAuthAccessDeniedEventError(t *testing.T) {
 	errEvent := errors.New("access denied event failed")
 	props := auth.NewProperties()
 	props.Items[authcore.CorrelationProperty] = "cid"
+	props.Items[authcore.RemoteLoginDeadlineProperty] = "4102444800"
 
 	var remoteFailureCalls atomic.Int32
 	events := oauthcore.NewEvents[*oauthcore.Options]()
@@ -130,6 +131,7 @@ func TestOAuthAccessDeniedNilInnerResult(t *testing.T) {
 
 			props := auth.NewProperties()
 			props.Items[authcore.CorrelationProperty] = "cid"
+			props.Items[authcore.RemoteLoginDeadlineProperty] = "4102444800"
 			var failures atomic.Int32
 			events := oauthcore.NewEvents[*oauthcore.Options]()
 			events.OnAccessDenied = func(ctx *authevents.AccessDeniedContext[*oauthcore.Options]) error {
@@ -178,6 +180,7 @@ func TestOAuthAccessDeniedWithoutResult(t *testing.T) {
 
 	props := auth.NewProperties()
 	props.Items[authcore.CorrelationProperty] = "cid"
+	props.Items[authcore.RemoteLoginDeadlineProperty] = "4102444800"
 	var failures atomic.Int32
 	var gotProperties *auth.Properties
 	events := oauthcore.NewEvents[*oauthcore.Options]()

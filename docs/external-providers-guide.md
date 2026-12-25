@@ -34,7 +34,7 @@ Wicket 支持多种外部身份提供者（IdP），允许用户通过第三方�
 
 `auth/core` 的 `RemoteOptions.Validate` 强制以下约束：`CallbackPath` 不得为空或仅含空白，须以 `/` 开头且首尾不带空白，且不得含 `?`、`#`、`%`、`;`、`\` 或控制字符，不得以 `.` 或 `..` 作为完整路径段（如 `/a/../cb`），并须为合法 UTF-8。
 
-填写未编码的路径。关联 cookie 的 Path（在 cookie builder 上显式设置的 Path 除外，原样使用）与 `redirect_uri`（授权请求与 code 兑换取值相同）使用同一百分号编码形式（`auth/core` 的 `EncodeCallbackPath`）：空格、`"`、`<`、`>`、`^`、`` ` ``、`{`、`}` 与非 ASCII 字符按 UTF-8 字节编码为大写 `%XX`，其余允许的字符（包括 `!`、`'`、`(`、`)`、`*`、`[`、`]`、`|`）保留原样。例如 `/a b` 对应 `/a%20b`，`/signin-回调` 对应 `/signin-%E5%9B%9E%E8%B0%83`，`/signin-google` 不变。`[`、`]`、`|` 严格按 RFC 3986 不属于 path 字符，含它们的 `redirect_uri` 不是严格合法的 URI。
+填写未编码的路径。关联 cookie 的 Path（在 cookie builder 上显式设置的 Path 除外，原样使用；没有设置 feature 时即为回调路径；名称以 `__Host-` 开头时为 `/`）与 `redirect_uri`（授权请求与 code 兑换取值相同）使用同一百分号编码形式（`auth/core` 的 `EncodeCallbackPath`）：空格、`"`、`<`、`>`、`^`、`` ` ``、`{`、`}` 与非 ASCII 字符按 UTF-8 字节编码为大写 `%XX`，其余允许的字符（包括 `!`、`'`、`(`、`)`、`*`、`[`、`]`、`|`）保留原样。例如 `/a b` 对应 `/a%20b`，`/signin-回调` 对应 `/signin-%E5%9B%9E%E8%B0%83`，`/signin-google` 不变。`[`、`]`、`|` 严格按 RFC 3986 不属于 path 字符，含它们的 `redirect_uri` 不是严格合法的 URI。
 
 配置与部署时还须注意：
 
@@ -859,6 +859,14 @@ options.SetSignInScheme(wicket.ExternalCookieAuthenticationScheme)
 
 ## 外部登录的安全规则
 
+**关联 cookie**：生产环境须用 HTTPS；TLS 在代理处终止时，请设置可信代理，或把 cookie 的 `SecurePolicy` 设为 `CookieSecurePolicyAlways`。代理去掉了路径前缀时，请设置带该前缀的 `auth.Feature`，或自己设置 cookie 的 `Path`。
+
+**时限**：从跳往提供者到返回，默认 15 分钟，用 `SetRemoteAuthenticationTimeout` 调整，须为正数，超过 400 天按 400 天计。设得很短时，请保证各实例的时钟一致。超时的登录失败，可在 `OnRemoteFailure` 里用 `errors.Is(ctx.Failure, authcore.ErrRemoteLoginExpired)` 识别；此时 `ctx.Properties` 为 nil，应让用户重新登录。
+
+**多个标签页**：可以同时登录，互不影响。同一浏览器未完成的登录超过 20 个时，较早的会被放弃。
+
+**重复回调**：登录完成后浏览器会删除关联 cookie，再次回调会失败。同时到达的重复回调由提供者的一次性授权码限制。
+
 **跳转**：wicket 不跟随提供者的令牌端点和用户信息端点返回的跳转，这类响应按失败处理。自定义端点时请填最终地址。
 
 **错误与日志**：错误只含状态码和提供者的错误码，Facebook 只有状态码；不含令牌、密钥、授权码和请求地址。需要更多信息时，请到提供者后台查看。
@@ -868,6 +876,13 @@ options.SetSignInScheme(wicket.ExternalCookieAuthenticationScheme)
     response, err := oauthcore.SendBackchannel(ctx.Request.Context(), ctx.Backchannel, request)
 
 提供者支持时，把令牌放在 `Authorization` 头里。Facebook 的文档只记载 `access_token` 参数，wicket 按此发送；你若在自己的 Transport 或出口代理里记录请求地址，请去掉 `access_token` 与 `appsecret_proof`。
+
+**自写处理器**：直接基于 `authcore.RemoteHandler` 的处理器，发起时调用 `GenerateCorrelationId`，回调时调用 `ValidateCorrelationId`，就自动得到时限、cookie 的属性与清理。以下几项须自己做：
+
+- state 带回 `Properties.Items` 的全部内容；
+- 用 `oauthcore.SendBackchannel` 发请求；
+- 限制响应大小；
+- 不把令牌写进错误和日志。
 
 ## 外部认证失败处理
 

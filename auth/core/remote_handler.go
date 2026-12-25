@@ -501,9 +501,8 @@ func (h *RemoteHandler[T]) GenerateCorrelationId(properties *auth.Properties) er
 	if cookieOptions.MaxAge != nil {
 		cookie.MaxAge = int(cookieOptions.MaxAge.Seconds())
 	}
-	http.SetCookie(h.Response(), cookie)
 
-	return nil
+	return h.startLogin(properties, cookie)
 }
 
 // validateCorrelationId Validates that the current request correlates wit hthe
@@ -522,7 +521,10 @@ func (h *RemoteHandler[T]) ValidateCorrelationId(properties *auth.Properties) (b
 
 	cookieName := h.Options.CorrelationCookie().Name() + correlationId
 
-	correlationCookie, err := h.Request().Cookie(cookieName)
+	correlationCookie, err := h.finishLogin(properties, cookieName)
+	if errors.Is(err, ErrRemoteLoginExpired) {
+		return false, err
+	}
 	if err != nil {
 		// 未找到 correlation cookie（http.ErrNoCookie）属于 correlation 校验失败，
 		// 应作为 "Correlation failed." 返回，而不是当成系统级错误向上抛，
@@ -539,7 +541,7 @@ func (h *RemoteHandler[T]) ValidateCorrelationId(properties *auth.Properties) (b
 	// Stamp the correlation cookie through the injected clock (see
 	// GenerateCorrelationId — set at the use site to survive per-request cloning).
 	h.Options.CorrelationCookie().SetClock(h.Clock)
-	cookieOptions := h.Options.CorrelationCookie().Build(h.Request())
+	cookieOptions := h.correlationCookieOptions()
 	cookie := &http.Cookie{
 		Name:     cookieName,
 		Path:     cookieOptions.Path,

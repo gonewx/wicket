@@ -70,6 +70,7 @@ func driveRemoteAuthFailureCallbackWithLogger(t *testing.T, logger *slog.Logger,
 	const correlationId = "cid"
 	props := auth.NewProperties()
 	props.Items[authcore.CorrelationProperty] = correlationId
+	props.Items[authcore.RemoteLoginDeadlineProperty] = "4102444800"
 	props.Items["custom-item"] = "custom-value"
 
 	obs := &remoteFailureObservation{}

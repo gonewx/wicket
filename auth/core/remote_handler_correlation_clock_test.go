@@ -230,6 +230,7 @@ func TestValidateCorrelationIdRejectsMissingCookie(t *testing.T) {
 
 	props := auth.NewProperties()
 	props.Items[CorrelationProperty] = "some-correlation-id"
+	props.Items[RemoteLoginDeadlineProperty] = "4102444800"
 
 	req := httptest.NewRequest(http.MethodGet, "http://example.com/signin-ext", nil)
 	rec := httptest.NewRecorder()
