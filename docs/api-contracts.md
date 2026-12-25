@@ -1470,6 +1470,7 @@ grant_type=urn:openid:params:grant-type:ciba
   - 两者都只能是记录原值的子集，不得加入原来没有的 scope 或资源；
   - `RequestedResourceGaps` 只留仍有已批准 scope 的资源。留下没有 scope 的资源，兑换答 `invalid_target`；
   - 请求原本带有资源、批准后一个都不剩时，只有批准的 scope 都不属于任何 API 资源（identity scope、`offline_access`、不属于任何资源的 API scope），才可以清空资源（写 nil 或空切片，效果相同）；其中有属于某个 API 资源的 scope 时，应拒绝该请求。
+- 请求带 `resource` 时，保存的 `RequestedScopes` 不含只属于其他 API 资源的 scope。受理时只选中所指明的资源，含 `offline_access` 时也不选入未列出的非隔离资源。升级前保存的请求不改写。
 - 首次兑换只面向 CIBA 请求指明的资源，之后的刷新见「[资源指示](#资源指示rfc-8707)」。
 - `id_token` 仅在 CIBA 请求的 scope 含 `openid` 时签发（否则响应中没有 `id_token` 成员）：`iss` 为签发者，`aud` 为 client id，主体的声明取自随 CIBA 请求保存的主体（即 `BackchannelAuthenticationUserValidator` 给出的主体，或宿主在批准时写入的主体），与同一次兑换的 access token 一样按「[令牌里的用户声明](#令牌里的用户声明)」收窄：`sub`、`auth_time`、`acr`、`amr` 有就带，其他声明须由已授权的身份资源（access token 为 API 资源或 API scope）登记才带，由服务端写入的名称不取自主体；之后用 refresh token 换发时同样收窄；`at_hash` 按 `id_token` 的签名算法对返回的 access token 计算；不含 `nonce`（CIBA 请求没有 nonce）。
 - refresh token 仅在请求含 `offline_access` 且 client 允许离线访问时签发。

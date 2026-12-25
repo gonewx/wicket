@@ -219,7 +219,7 @@ func (v *BackchannelAuthenticationRequestValidator) Validate(ctx context.Context
 		ClientId:                   client.ClientId,
 		SubjectId:                  userCtx.LoginHint,
 		Subject:                    userCtx.Subject,
-		RequestedScopes:            scopes,
+		RequestedScopes:            validation.RawScopeValues(),
 		RequestedResourceGaps:      resources,
 		DeliveryMode:               mode,
 		BindingMessage:             values.Get(wicket.BackchannelAuthenticationRequestBindingMessage),
