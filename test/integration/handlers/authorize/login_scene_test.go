@@ -557,7 +557,7 @@ func (s *loginScene) serveError(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "no error message", http.StatusBadRequest)
 		return
 	}
-	_ = json.NewEncoder(w).Encode(map[string]string{"error": message.Error, "description": message.ErrorDescription})
+	_ = json.NewEncoder(w).Encode(map[string]string{"error": message.Error, "description": message.ErrorDescription, "client": message.RedirectUri})
 }
 
 func (s *loginScene) get(target string) *http.Response {
@@ -725,6 +725,8 @@ type step struct {
 	// code, err and description are what the client receives, err and
 	// description also what the error page shows.
 	code, err, description string
+	// clientAddress is the address of the client the error page got.
+	clientAddress string
 }
 
 func (s *loginScene) open(target string) step {
@@ -752,7 +754,7 @@ func (s *loginScene) open(target string) step {
 		result.page = "error"
 		shown := map[string]string{}
 		require.NoError(s.t, json.NewDecoder(s.get(location.String()).Body).Decode(&shown))
-		result.err, result.description = shown["error"], shown["description"]
+		result.err, result.description, result.clientAddress = shown["error"], shown["description"], shown["client"]
 	default:
 		result.page = strings.TrimPrefix(location.Path, "/")
 	}

@@ -11,12 +11,11 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
-	"slices"
 	"strings"
 
 	"github.com/gonewx/wicket"
-	config_options "github.com/gonewx/wicket/config/options"
 	"github.com/gonewx/wicket/di"
+	"github.com/gonewx/wicket/internal/redirecturi"
 	"github.com/gonewx/wicket/internal/storeerr"
 	"github.com/gonewx/wicket/storage"
 	"github.com/gonewx/wicket/storage/models"
@@ -48,15 +47,9 @@ func newHandler(services di.ClientRegistrationServices, options Options) *handle
 
 // invalidRedirectUriPrefixes returns the URI prefixes registration and
 // update refuse in redirect_uris, client_uri, logo_uri and
-// backchannel_logout_uri: those of the host's validation options, or of the
-// default options when the services carry none or a list without a
-// non-empty prefix (fail closed: such a list never turns the scheme check
-// off).
+// backchannel_logout_uri.
 func (h *handler) invalidRedirectUriPrefixes() []string {
-	if h.services.Validation == nil || !slices.ContainsFunc(h.services.Validation.InvalidRedirectUriPrefixes, func(prefix string) bool { return prefix != "" }) {
-		return config_options.NewValidationOptions().InvalidRedirectUriPrefixes
-	}
-	return h.services.Validation.InvalidRedirectUriPrefixes
+	return redirecturi.RefusedPrefixes(h.services.Validation)
 }
 
 // Process serves the client registration endpoint and, on the same route

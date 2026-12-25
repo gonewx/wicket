@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/gonewx/wicket"
+	"github.com/gonewx/wicket/internal/redirecturi"
 	"github.com/gonewx/wicket/netguard"
 	"github.com/gonewx/wicket/storage/models"
 	validators_impl "github.com/gonewx/wicket/validators/impl"
@@ -233,10 +234,10 @@ func clientFromMetadata(request metadataRequest, options Options, highSecurityPr
 }
 
 // checkUriSchemes refuses a client_uri, logo_uri or backchannel_logout_uri
-// that starts with one of refusedPrefixes (see hasRefusedPrefix), so that a
-// javascript: or data: URI never reaches a consent page or the back-channel
-// logout. An empty value is skipped; the form of the URI is otherwise left
-// to checkOutboundUris.
+// that starts with one of refusedPrefixes (see
+// redirecturi.HasRefusedPrefix), so that a javascript: or data: URI never
+// reaches a consent page or the back-channel logout. An empty value is
+// skipped; the form of the URI is otherwise left to checkOutboundUris.
 func checkUriSchemes(client *models.Client, refusedPrefixes []string) *registrationError {
 	members := []struct {
 		name  string
@@ -247,33 +248,11 @@ func checkUriSchemes(client *models.Client, refusedPrefixes []string) *registrat
 		{memberBackchannelLogoutUri, client.BackChannelLogoutUri},
 	}
 	for _, member := range members {
-		if member.value != "" && hasRefusedPrefix(member.value, refusedPrefixes) {
+		if member.value != "" && redirecturi.HasRefusedPrefix(member.value, refusedPrefixes) {
 			return invalidMetadata("%s uses a refused scheme", member.name)
 		}
 	}
 	return nil
-}
-
-// hasRefusedPrefix reports whether value starts with one of refusedPrefixes,
-// compared without regard to case. The value is first preprocessed as the
-// WHATWG URL parser does: leading and trailing C0 controls and spaces
-// (U+0000 to U+0020) are trimmed and every ASCII tab or newline is removed,
-// so that " javascript:x" and "java\tscript:x" match javascript:. An empty
-// prefix matches nothing.
-func hasRefusedPrefix(value string, refusedPrefixes []string) bool {
-	value = strings.TrimFunc(value, func(r rune) bool { return r <= 0x20 })
-	value = strings.Map(func(r rune) rune {
-		if r == '\t' || r == '\n' || r == '\r' {
-			return -1
-		}
-		return r
-	}, value)
-	for _, prefix := range refusedPrefixes {
-		if prefix != "" && len(value) >= len(prefix) && strings.EqualFold(value[:len(prefix)], prefix) {
-			return true
-		}
-	}
-	return false
 }
 
 // checkOutboundUris refuses a jwks_uri, backchannel_logout_uri, client_uri
@@ -394,7 +373,7 @@ func checkResponseTypes(request metadataRequest, grantTypes []string) *registrat
 
 // mapRedirectUris maps redirect_uris: every value must be an absolute URI
 // without a fragment that does not start with one of
-// invalidRedirectUriPrefixes (see hasRefusedPrefix), and a client
+// invalidRedirectUriPrefixes (see redirecturi.HasRefusedPrefix), and a client
 // of the authorization code grant must register at least one.
 func mapRedirectUris(request metadataRequest, client *models.Client, grantTypes []string, invalidRedirectUriPrefixes []string) *registrationError {
 	values, _, err := request.strings(memberRedirectUris)
@@ -409,7 +388,7 @@ func mapRedirectUris(request metadataRequest, client *models.Client, grantTypes 
 		if strings.Contains(value, "#") {
 			return invalidRedirectUri("redirect URI %q contains a fragment", value)
 		}
-		if hasRefusedPrefix(value, invalidRedirectUriPrefixes) {
+		if redirecturi.HasRefusedPrefix(value, invalidRedirectUriPrefixes) {
 			return invalidRedirectUri("redirect URI %q uses a refused scheme", value)
 		}
 	}

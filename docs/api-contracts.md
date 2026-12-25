@@ -397,6 +397,15 @@ request object 经 `request`、`request_uri` 或推送（PAR）传来时，规�
 
 ## 回调地址（`redirect_uri`）
 
+授权请求（含 PAR）中的 `redirect_uri` 须同时满足以下各项，否则答 `invalid_request`（`Invalid redirect_uri`）。此时不会重定向到该地址：授权端点显示错误页，推送端点答 400。
+
+- **形式**：绝对 URI，不含 `#`。`http`、`https` 地址必须有主机；其他 scheme 不要求，原生应用可用 `com.example.app:/oauth2redirect` 这样的地址（RFC 8252 §7.1）。
+- **前缀**：不以 `WicketOptions.Validation.InvalidRedirectUriPrefixes` 中的任一前缀开头。这张表对宿主静态登记的 client 与动态注册的 client 同样生效，默认表、大小写和空列表的处理见「[动态客户端注册](#动态客户端注册rfc-7591)」的 `redirect_uris` 一行。宿主自己加入的前缀也算：表中有 `http:` 时，所有 `http` 地址都被拒绝，包括环回地址。`vbscript:` 总是被拒绝，与表的内容无关。因前缀被拒时记一条 Debug 日志，指出这个选项。
+- **登记**：与 client 登记的某个地址完全相同。
+
+另外：
+
+- 原生应用应使用 `query` 响应模式。浏览器向自定义 scheme 提交表单时，应用不一定收得到表单内容。
 - `response_mode=form_post` 的页面把回调地址按 HTML 属性转义后写入表单的 `action`。浏览器提交到的就是登记的地址，查询参数不变。
 
 ## 账户创建（`prompt=create`）

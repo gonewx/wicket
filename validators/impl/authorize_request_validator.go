@@ -349,7 +349,7 @@ func (v *AuthorizeRequestValidator) validateClient(request *validators_models.Va
 		return invalid(request, wicket.AuthorizeErrorsInvalidRequest, "Invalid redirect_uri")
 	}
 
-	if !utils.IsUri(redirectUri) {
+	if !v.redirectUriAccepted(redirectUri) {
 		return invalid(request, wicket.AuthorizeErrorsInvalidRequest, "Invalid redirect_uri")
 	}
 

@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The authorization endpoint honours `id_token_hint`. Expired hints are accepted; signature, issuer and audience are checked.
 - `server.ErrSignInWithoutSubject`, `server.ErrSignInAuthenticationTime` and `responses/models.ErrInteractionUnavailable`.
 - `clientassertion.Options.Issuers` lists the issuers a server may answer under, for servers that serve several host names without `WicketOptions.IssuerUri`. `RequireStringAudience` refuses assertions whose `aud` is an array.
+- Native apps can use redirect URIs without a host, such as `com.example.app:/oauth2redirect`.
 
 ### Changed
 
@@ -43,6 +44,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking**: The high security profile keeps the clock skew for client assertions, DPoP proofs and request objects between 10 and 60 seconds. `Freeze` logs a warning when it changes a value you set.
 - **Breaking**, **Security**: a parameter in a request object always replaces the one of the same name in the query, also when the latter is empty. When the request object gives the parameter as `null` or as an empty array and the query holds it too, the request is refused with `invalid_request_object`.
 - **Breaking**, **Security**: values of `prompt` the server does not know are ignored one by one. They used to make it ignore the whole list, a `login` next to them included. `none` together with any other value, known or not, is refused with `invalid_request`. Additional spaces between the values no longer matter.
+- **Breaking**, **Security**: `Validation.InvalidRedirectUriPrefixes` also applies to authorization requests, and so to clients configured by the host. `vbscript:` is refused whatever the list holds. Redirect URIs with a fragment are refused.
 
 ### Fixed
 
@@ -86,6 +88,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 24. If you enable the high security profile, find the clients that send `aud` in client assertions as an array: ask their developers, or run an upgraded test instance against them and look for the warning "client assertion rejected" with the reason `audience_array` and the `client_id`. Some JWT libraries write an array even for a single value. These clients have to send the issuer as a string, which the old version accepts too, so change them before you upgrade.
 25. If you enable the high security profile and set a clock skew above 60 seconds, clients whose clock runs further ahead are now refused. Correct their clocks, and look for the warning "the high security profile changed a clock skew" at startup.
 26. Look for clients that send `prompt` with values of another vendor. The known values next to them now take effect.
+27. Check the redirect URIs of your configured clients: remove fragments and schemes listed in `Validation.InvalidRedirectUriPrefixes`, or change that list. This includes prefixes you added yourself: with `http:` in the list, every `http` redirect URI is refused, loopback addresses too. An empty list means the default one; it does not turn the check off.
+28. Native apps with a private-use scheme should use the `query` response mode.
 
 ## [0.22.0] - 2026-12-25
 
