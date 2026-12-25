@@ -65,6 +65,16 @@ type BackchannelAuthenticationRequestIdValidator interface {
 
 // BackchannelAuthenticationUserValidator resolves a CIBA user hint into a subject.
 // input: validation context -> behavior: set subject or error -> output: error.
+// It is only asked about a request that carries exactly one hint. On success
+// it sets Subject to the user, whose sub is the host's own user identifier; it
+// may leave Subject empty when the host sets it on the stored request before
+// approving it, since a request without a user is never redeemed.
+// These errors, wrapped or not, are answered to the client as they are:
+// wicket.BackchannelAuthenticationErrorsUnknownUserId,
+// wicket.BackchannelAuthenticationErrorsExpiredLoginHintToken and
+// wicket.TokenErrorsInvalidRequest. wicket.AuthorizeErrorsServerError is
+// answered with a 500, any other error as invalid_request; both are logged by
+// their Go type only, because their text may repeat the hint.
 type BackchannelAuthenticationUserValidator interface {
 	Validate(ctx context.Context, validation *validators_models.BackchannelAuthenticationUserValidationContext) error
 }

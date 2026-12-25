@@ -102,7 +102,7 @@ func newCIBAObjectScene(t *testing.T) *cibaObjectScene {
 		options,
 		store,
 		NewResourceValidator(resourceStore, NewScopeParser(), slog.Default()),
-		NewBackchannelAuthenticationUserValidator(),
+		loginHintUsers{},
 		services_impl.NewBackchannelAuthenticationNotificationService(nil),
 		&cibaTestClock{now: time.Now()},
 		slog.Default(),

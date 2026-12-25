@@ -34,6 +34,7 @@ import (
 
 	"github.com/gonewx/godi"
 	"github.com/gonewx/wicket"
+	"github.com/gonewx/wicket/claims"
 	"github.com/gonewx/wicket/clientassertion"
 	"github.com/gonewx/wicket/clientcert"
 	config_options "github.com/gonewx/wicket/config/options"
@@ -42,6 +43,7 @@ import (
 	storage_models "github.com/gonewx/wicket/storage/models"
 	integration_common "github.com/gonewx/wicket/test/integration/common"
 	"github.com/gonewx/wicket/utils"
+	validators_models "github.com/gonewx/wicket/validators/models"
 )
 
 const (
@@ -96,6 +98,22 @@ type countingRegistry struct {
 func (r *countingRegistry) Register(ctx context.Context, key string, expiresAt time.Time) error {
 	r.registers.Add(1)
 	return r.Registry.Register(ctx, key, expiresAt)
+}
+
+// loginHintUsers is a host's user validator whose clients send the user's
+// identifier as the login_hint.
+type loginHintUsers struct{}
+
+func (loginHintUsers) Validate(_ context.Context, validation *validators_models.BackchannelAuthenticationUserValidationContext) error {
+	if validation.LoginHint == "" {
+		return wicket.BackchannelAuthenticationErrorsUnknownUserId
+	}
+	validation.Subject = claims.NewClaimsPrincipal(claims.WithClaimsPrincipalIdentity(claims.NewClaimsIdentity(
+		claims.WithAuthenticationType("test"),
+		claims.WithClaims([]*claims.Claim{
+			claims.NewClaim(claims.WithClaimType(wicket.JwtClaimTypesSubject), claims.WithClaimValue(validation.LoginHint)),
+		}))))
+	return nil
 }
 
 // options selects the hardening options a scene declares.
@@ -315,6 +333,7 @@ func newScene(t *testing.T, o options) *scene {
 		flaggedCiba.BackchannelAuthenticationRequestSigningAlgorithm = "RS256"
 	}
 
+	s.pipeline.BackchannelAuthenticationUserValidator = loginHintUsers{}
 	s.pipeline.Clients = []*storage_models.Client{
 		requestObject, symmetricOnly, public, confidential, tls, wrongMethod, ciba, flaggedCiba,
 		assertionClient(assertionClientId, nil),

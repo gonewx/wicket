@@ -48,6 +48,10 @@ const (
 	// the Error record written when a stored request whose ping notification
 	// failed cannot be removed.
 	backchannelAuthenticationRequestRemovalFailureMessage = "Backchannel authentication request removal failed"
+	// backchannelAuthenticationUserValidationFailureMessage is the message of
+	// the Error record written when the user validator fails with an error
+	// that is no answer to the client.
+	backchannelAuthenticationUserValidationFailureMessage = "Backchannel authentication user validation failed"
 )
 
 // backchannelAuthenticationRequestRemovalTimeout is the deadline given
@@ -166,6 +170,9 @@ func (v *BackchannelAuthenticationRequestValidator) Validate(ctx context.Context
 		}
 		return validators_models.NewBackchannelAuthenticationRequestValidationError(wicket.TokenErrorsInvalidScope, "")
 	}
+	if !carriesExactlyOneHint(values) {
+		return validators_models.NewBackchannelAuthenticationRequestValidationError(wicket.TokenErrorsInvalidRequest, "")
+	}
 	userCtx := &validators_models.BackchannelAuthenticationUserValidationContext{
 		LoginHint:      values.Get(wicket.BackchannelAuthenticationRequestLoginHint),
 		IdTokenHint:    values.Get(wicket.BackchannelAuthenticationRequestIdTokenHint),
@@ -178,7 +185,7 @@ func (v *BackchannelAuthenticationRequestValidator) Validate(ctx context.Context
 		return validators_models.NewBackchannelAuthenticationRequestValidationError(wicket.TokenErrorsInvalidRequest, "")
 	}
 	if err := v.users.Validate(ctx, userCtx); err != nil {
-		return validators_models.NewBackchannelAuthenticationRequestValidationError(wicket.TokenErrorsInvalidRequest, "")
+		return validators_models.NewBackchannelAuthenticationRequestValidationError(v.userValidationAnswer(client.ClientId, err), "")
 	}
 	if tooLong(values.Get(wicket.BackchannelAuthenticationRequestBindingMessage), v.options.InputLengthRestrictions.BindingMessage) ||
 		tooLong(values.Get(wicket.BackchannelAuthenticationRequestUserCode), v.options.InputLengthRestrictions.UserCode) {
@@ -241,6 +248,60 @@ func (v *BackchannelAuthenticationRequestValidator) Validate(ctx context.Context
 	result.ExpiresIn = lifetime
 	result.Interval = interval
 	return result
+}
+
+// carriesExactlyOneHint reports whether values names the user with exactly one
+// of the three hints, given once (OpenID Connect CIBA Core 1.0, sections 7.1,
+// 7.2 and 13). An empty parameter counts as absent, unless it is repeated.
+func carriesExactlyOneHint(values url.Values) bool {
+	given := 0
+	for _, name := range []string{
+		wicket.BackchannelAuthenticationRequestLoginHint,
+		wicket.BackchannelAuthenticationRequestLoginHintToken,
+		wicket.BackchannelAuthenticationRequestIdTokenHint,
+	} {
+		if len(values[name]) > 1 {
+			return false
+		}
+		if values.Get(name) != "" {
+			given++
+		}
+	}
+	return given == 1
+}
+
+// userValidationAnswer returns the protocol error for an error of the user
+// validator, see validators.BackchannelAuthenticationUserValidator. An error
+// that is no protocol error is logged by its type, or by that of the store
+// error it holds: its text may repeat the hint.
+func (v *BackchannelAuthenticationRequestValidator) userValidationAnswer(clientId string, err error) error {
+	for _, answer := range []error{
+		wicket.BackchannelAuthenticationErrorsUnknownUserId,
+		wicket.BackchannelAuthenticationErrorsExpiredLoginHintToken,
+		wicket.TokenErrorsInvalidRequest,
+	} {
+		if errors.Is(err, answer) {
+			return answer
+		}
+	}
+	logBackchannelAuthenticationRequestFailure(v.logger, backchannelAuthenticationUserValidationFailureMessage, clientId, storeerr.Attr(redactedCause(err)))
+	if errors.Is(err, wicket.AuthorizeErrorsServerError) {
+		return wicket.AuthorizeErrorsServerError
+	}
+	return wicket.TokenErrorsInvalidRequest
+}
+
+// redactedCause returns the error behind the innermost redaction of
+// internal/storeerr in the chain of err, or err when it holds none. Its text
+// may be a store's own, so only its type may be logged.
+func redactedCause(err error) error {
+	for {
+		var redacted *storeerr.OpError
+		if !errors.As(err, &redacted) {
+			return err
+		}
+		err = redacted.Unwrap()
+	}
 }
 
 // removeUnnotifiedRequest removes a stored request whose ping notification

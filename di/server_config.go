@@ -40,6 +40,10 @@ type ServerConfig struct {
 	// token, see unscoped_token_claims.go.
 	unscopedTokenClaimsAllowed bool
 
+	// loginHintAsSubjectAllowed has the default CIBA user validator take the
+	// login_hint for the subject, see backchannel_authentication_users.go.
+	loginHintAsSubjectAllowed bool
+
 	// logger is read on every log call through the late-bound core logger
 	// (see newServerConfigLogger), so it is stored atomically to let hosts call
 	// SetLogger after NewRoot() without racing request handling.
@@ -399,6 +403,7 @@ func (c *ServerConfig) Freeze() {
 	c.warnIncompleteAssembly(logger, keyManagement.config.Enabled)
 	c.warnKeyManagement(keyManagement, logger)
 	c.warnUnscopedTokenClaims(logger)
+	c.warnBackchannelAuthenticationUsers(logger)
 	c.publishKeyManagement(keyManagement)
 }
 

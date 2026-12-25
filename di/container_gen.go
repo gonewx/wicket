@@ -3215,12 +3215,7 @@ func (r *Root) NewBackchannelAuthenticationUserValidator() validators.Backchanne
 	if r.guard.Closed() {
 		panic(godi.ProviderClosedError())
 	}
-	v := (func(p godi.Provider) validators.BackchannelAuthenticationUserValidator {
-		if override := godi.GetRequired[*ServerConfig](p).BackchannelAuthenticationUserValidator(); override != nil {
-			return override
-		}
-		return impl2.NewBackchannelAuthenticationUserValidator()
-	})(r)
+	v := (backchannelAuthenticationUserValidatorFromProvider)(r)
 	r.disp.TrackAny(v)
 	return v
 }
@@ -7142,12 +7137,7 @@ func (s *RootScope) NewBackchannelAuthenticationUserValidator() validators.Backc
 	if s.guard.Closed() || s.root.guard.Closed() {
 		panic(godi.ProviderClosedError())
 	}
-	v := (func(p godi.Provider) validators.BackchannelAuthenticationUserValidator {
-		if override := godi.GetRequired[*ServerConfig](p).BackchannelAuthenticationUserValidator(); override != nil {
-			return override
-		}
-		return impl2.NewBackchannelAuthenticationUserValidator()
-	})(s)
+	v := (backchannelAuthenticationUserValidatorFromProvider)(s)
 	s.disp.TrackAny(v)
 	return v
 }

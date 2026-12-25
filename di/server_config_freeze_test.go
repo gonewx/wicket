@@ -40,6 +40,7 @@ type serverConfigMutator struct {
 var serverConfigMutators = []serverConfigMutator{
 	{"AllowInMemoryFallback", (*ServerConfig).AllowInMemoryFallback},
 	{"AllowInMemoryReplayRegistryFallback", (*ServerConfig).AllowInMemoryReplayRegistryFallback},
+	{"AllowLoginHintAsSubject", (*ServerConfig).AllowLoginHintAsSubject},
 	{"AllowUnscopedTokenClaims", (*ServerConfig).AllowUnscopedTokenClaims},
 	{"EnableClientCertificateAuthentication", func(c *ServerConfig) { c.EnableClientCertificateAuthentication(clientcert.Options{}) }},
 	{"EnableClientRegistration", func(c *ServerConfig) {

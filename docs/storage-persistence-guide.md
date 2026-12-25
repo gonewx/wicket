@@ -532,7 +532,7 @@ PAR 存储的契约套件入口为 `storagetest.RunPushedAuthorizationRequestSto
 - 按相等比较 `ConformsTo()` 的宿主，比较值随 `storagetest.SuiteVersion` 变为 `7.0.0`；在适配器仓发布对应版本前，须暂留在与其凭证相符的 wicket 版本。
 - 自行包装 store 的宿主（例如加指标、审计的装饰器）须补上新方法的转发；内嵌端口接口的包装无须改动即可编译，但要确认其指标或审计逻辑覆盖新方法。
 - `RemoveAllGrantsAsync` 现在真的撤销令牌，`services/impl.NewPersistedGrantService` 的参数也变了，见 [API 契约 · 按用户撤销授权](./api-contracts.md#按用户撤销授权)与 `CHANGELOG.md` 的 `[0.18.0]`。
-- 自定义 `BackchannelAuthenticationUserValidator` 须给出带 `sub` 的主体，或由宿主在批准时写入，否则兑换答 `invalid_grant`。使用默认校验器且 hint 不等于用户标识的宿主（包括以 `id_token_hint` 发起），须替换校验器，或在批准时写入正确的 `Subject`，否则按真实用户撤销不到，`IsActive` 也认不出用户。
+- 自定义 `BackchannelAuthenticationUserValidator` 须给出带 `sub` 的主体，或由宿主在批准时写入，否则兑换答 `invalid_grant`。v0.18.0 与 v0.19.0 中，使用默认校验器且 hint 不等于用户标识的宿主（包括以 `id_token_hint` 发起），须替换校验器，或在批准时写入正确的 `Subject`，否则按真实用户撤销不到，`IsActive` 也认不出用户；之后的版本中，默认校验器只接受验证过的 `id_token_hint`，见 [API 契约 · CIBA 认证请求的提示](./api-contracts.md#ciba-认证请求的提示)。
 - `ProfileService.IsActive` 会以新的 caller `BackchannelAuthenticationValidation` 被调用；查询用户库失败时须置为 false。扩展授权（caller `ExtensionGrantValidation`）现在收到扩展授权结果的主体。
 - 批准或拒绝 CIBA 请求得到 `ErrNotFound` 时，视为请求已不存在，不得重新创建。
 - 曾经允许没有 `sub` 的 CIBA 请求兑换的宿主，须清理由此签发的 refresh token：它们没有主体，续期时跳过用户有效性检查，也不能按用户撤销，升级不会使其失效。用 `RefreshTokenStore.RemoveRefreshTokensByClient` 按 client 删除，该 client 的所有用户都须重新授权；能直接查询存储的，可以只删用户列为空的行。

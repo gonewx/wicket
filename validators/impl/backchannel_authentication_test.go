@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/gonewx/wicket"
+	"github.com/gonewx/wicket/claims"
 	config_options "github.com/gonewx/wicket/config/options"
 	services_impl "github.com/gonewx/wicket/services/impl"
 	"github.com/gonewx/wicket/storage/memory"
@@ -197,6 +198,22 @@ func TestBackchannelAuthenticationRequestIdValidatorTable(t *testing.T) {
 	}
 }
 
+// loginHintUsers is a host's user validator whose clients send the user's
+// identifier as the login_hint.
+type loginHintUsers struct{}
+
+func (loginHintUsers) Validate(_ context.Context, validation *validators_models.BackchannelAuthenticationUserValidationContext) error {
+	if validation.LoginHint == "" {
+		return wicket.BackchannelAuthenticationErrorsUnknownUserId
+	}
+	validation.Subject = claims.NewClaimsPrincipal(claims.WithClaimsPrincipalIdentity(claims.NewClaimsIdentity(
+		claims.WithAuthenticationType("test"),
+		claims.WithClaims([]*claims.Claim{
+			claims.NewClaim(claims.WithClaimType(wicket.JwtClaimTypesSubject), claims.WithClaimValue(validation.LoginHint)),
+		}))))
+	return nil
+}
+
 func newCIBARequestValidator(t *testing.T, options *config_options.WicketOptions, store *memory.MemoryBackchannelAuthenticationRequestStore) *BackchannelAuthenticationRequestValidator {
 	t.Helper()
 
@@ -215,7 +232,7 @@ func newCIBARequestValidator(t *testing.T, options *config_options.WicketOptions
 		options,
 		store,
 		NewResourceValidator(resourceStore, NewScopeParser(), slog.Default()),
-		NewBackchannelAuthenticationUserValidator(),
+		loginHintUsers{},
 		services_impl.NewBackchannelAuthenticationNotificationService(nil),
 		&cibaTestClock{now: time.Date(2026, 7, 8, 8, 0, 0, 0, time.UTC)},
 		slog.Default(),

@@ -8,7 +8,6 @@ import (
 	"errors"
 
 	"github.com/gonewx/wicket"
-	"github.com/gonewx/wicket/claims"
 	"github.com/gonewx/wicket/internal/storeerr"
 	"github.com/gonewx/wicket/services"
 	"github.com/gonewx/wicket/storage"
@@ -226,34 +225,4 @@ func (v *BackchannelAuthenticationRequestIdValidator) answer(ctx context.Context
 		}
 	}
 	return false, nil
-}
-
-type BackchannelAuthenticationUserValidator struct{}
-
-func NewBackchannelAuthenticationUserValidator() BackchannelAuthenticationUserValidator {
-	return BackchannelAuthenticationUserValidator{}
-}
-
-func (BackchannelAuthenticationUserValidator) Validate(ctx context.Context, validation *validators_models.BackchannelAuthenticationUserValidationContext) error {
-	if validation == nil || (validation.LoginHint == "" && validation.IdTokenHint == "" && validation.LoginHintToken == "") {
-		return wicket.TokenErrorsInvalidRequest
-	}
-	subjectID := validation.LoginHint
-	if subjectID == "" {
-		subjectID = validation.LoginHintToken
-	}
-	if subjectID == "" {
-		subjectID = validation.IdTokenHint
-	}
-	validation.Subject = claims.NewClaimsPrincipal(
-		claims.WithClaimsPrincipalIdentity(
-			claims.NewClaimsIdentity(
-				claims.WithAuthenticationType(wicket.WicketAuthenticationType),
-				claims.WithClaims([]*claims.Claim{
-					claims.NewClaim(claims.WithClaimType(wicket.JwtClaimTypesSubject), claims.WithClaimValue(subjectID)),
-				}),
-			),
-		),
-	)
-	return nil
 }

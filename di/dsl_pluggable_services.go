@@ -127,12 +127,7 @@ func registerPluggableServicesAndValidators() {
 		return services_impl.NewBackchannelAuthenticationNotificationService(godi.GetRequired[*ServerConfig](p).BackchannelAuthenticationNotificationHttpClient())
 	})
 	godi.AddTransient[validators.BackchannelAuthenticationRequestIdValidator, validators_impl.BackchannelAuthenticationRequestIdValidator](&r)
-	godi.AddTransientFactory[validators.BackchannelAuthenticationUserValidator](&r, func(p godi.Provider) validators.BackchannelAuthenticationUserValidator {
-		if override := godi.GetRequired[*ServerConfig](p).BackchannelAuthenticationUserValidator(); override != nil {
-			return override
-		}
-		return validators_impl.NewBackchannelAuthenticationUserValidator()
-	})
+	godi.AddTransientFactory[validators.BackchannelAuthenticationUserValidator](&r, backchannelAuthenticationUserValidatorFromProvider)
 	godi.AddTransient[validators.BackchannelAuthenticationRequestValidator, validators_impl.BackchannelAuthenticationRequestValidator](&r)
 	// From: IdentityServer4/src/IdentityServer/Configuration/DependencyInjection/BuilderExtensions/Core.cs#L185 (TryAddTransient)
 	godi.AddTransientFactory[services.TokenService](&r, tokenServiceFromProvider)

@@ -715,7 +715,11 @@ if err := grants.RemoveAllGrantsAsync(ctx, subjectId, "", ""); err != nil {
 
 - **JWT access token**：没有服务端状态，到期前仍然有效。需要立即失效的 API 应使用 reference token 或较短的 JWT 寿命。
 - **登录与服务端会话**：用户仍处于登录状态，浏览器可以立即发起新的授权请求。
-- **主体不是该用户的 CIBA 请求**：CIBA 请求按其主体的第一个 `sub` 匹配（`BackchannelAuthenticationRequest.GrantSubjectId()`），不看 `SubjectId` 字段。默认的 `BackchannelAuthenticationUserValidator` 不解析 hint，把 hint 原文直接写成主体的 `sub`；因此以 `id_token_hint`、`login_hint_token` 发起的请求，以及 `login_hint` 不是用户标识（如邮箱）的请求，按真实用户标识撤销匹配不到，撤销仍返回 nil。这类宿主须替换校验器，在发起时就给出真实用户的主体（推荐，请求从一开始就能按用户撤销）；或在批准时经 `UpdateBackchannelAuthenticationRequest` 写入正确的 `Subject`，批准之前的请求仍匹配不到。发起时没有主体的请求同样要到宿主写入用户之后才能匹配。
+- **主体不是该用户的 CIBA 请求**：CIBA 请求按其主体的第一个 `sub` 匹配（`BackchannelAuthenticationRequest.GrantSubjectId()`），不看 `SubjectId` 字段。以下请求按真实用户标识撤销时匹配不到，撤销仍返回 nil：
+  - 发起时没有主体的请求（自定义校验器没有给出用户）：要到宿主在批准时经 `UpdateBackchannelAuthenticationRequest` 写入 `Subject` 之后才能匹配。推荐由校验器在发起时就给出用户。
+  - 声明了 `AllowLoginHintAsSubject()`，而 `login_hint` 不是用户标识（如邮箱）的请求。
+  - 由 v0.19.0 及更早版本的默认校验器写入的请求，其 `sub` 是 hint 原文；由这类请求签发的 refresh token 与 reference token 同样匹配不到。处理办法见 `CHANGELOG.md` 的 Upgrading。
+- **已签发的 ID Token**：撤销不使其失效，client 仍可用它作 `id_token_hint` 发起新的 CIBA 请求，但须用户再次批准。要连发起也阻止，须停用用户，见「[CIBA 认证请求的提示](#ciba-认证请求的提示)」。
 - **已提交、尚未使用的同意答案**：只要登录仍有效，授权回调读取它之后仍会签发授权码，用户勾选过记住时还会重新写入同意。
 - **正在处理的请求**：撤销时已取出码而未写令牌的兑换、密码模式与扩展授权、已判定登录与同意而未写码的授权请求、正在提交的同意、正在批准的设备码，以及已消费请求而未写令牌的 CIBA 兑换，都可能在删除之后写入新的记录。声明了 `RefreshTokenRemovedOnRedemption` 且存储不满足上述可串行化要求时，续期也可能留下一个 refresh token。
 
@@ -1320,6 +1324,54 @@ orders.UserClaims = []string{"role"} // 授权了 orders 的 access token 带 ro
 
 **过渡开关**：`ServerConfig.AllowUnscopedTokenClaims()` 让每个令牌带上登录用户的全部声明，不看授权了哪些 scope，也不调用 `ClaimsService`；查询用 `UnscopedTokenClaimsAllowed()`。它对整个服务端生效，默认关闭，须在 `Freeze()` 之前调用（之后调用会 panic），重复调用幂等；声明后 `Freeze` 记一条 WARN。刷新且未开启 `UpdateAccessTokenClaimsOnRefresh` 时，access token 只能带回保存的声明里已有的：升级前或开关打开期间签发的 refresh token 保存了全部声明；开关关闭期间签发的只保存了收窄后的声明，补不回其余声明，须让用户重新登录或开启 `UpdateAccessTokenClaimsOnRefresh`。它只供升级过渡：登记好所需的 `UserClaims` 后应去掉。
 
+### CIBA 认证请求的提示
+
+`POST /connect/ciba` 的请求用 `login_hint`、`login_hint_token`、`id_token_hint` 之一指明用户（OpenID Connect CIBA Core 1.0 §7.1）。
+
+**个数**：三者须恰好给出一个，且只出现一次，否则答 400 `invalid_request`，不调用用户校验器。空值视为未给出，但重复出现的参数即使为空也会被拒。这条规则对自定义校验器同样生效，不带提示、由宿主自行确定用户的请求也会被拒。请求使用签名 request object 时，检查的是对象中的参数，表单里的同名参数照旧忽略。
+
+**默认校验器**：没有调用 `SetBackchannelAuthenticationUserValidator` 时，只接受 `id_token_hint`：
+
+| 提示 | 处理 |
+|------|------|
+| `id_token_hint` | 须是本服务端签给该 client 的 ID Token：签名、签发者、`aud` 都要相符，并有字符串类型的 `sub`。随后以该 `sub` 调用 `ProfileService.IsActive`，caller 为 `BackchannelAuthenticationValidation`。通过后请求的主体只含这个 `sub` |
+| `login_hint`、`login_hint_token` | 答 `unknown_user_id`，要使用须注入自己的校验器 |
+
+- 已过期的 ID Token 仍接受（CIBA Core §14），且不另设时长上限：换钥后旧公钥仍在发布时可用，撤下后答 `unknown_user_id`。长期不换钥就等于没有期限，需要上限的宿主须注入自己的校验器。
+- 不检查登录会话是否仍在。
+- 登出令牌、access token 等其他 JWT 不能作提示：头部 `typ` 须缺省或为 `JWT`，且不得带 `client_id` 声明。声明了 `AllowUnscopedTokenClaims()` 且用户自身带有 `client_id` 声明时，签发的 ID Token 也带有它，作提示会被拒；从用户声明中去掉 `client_id`，或注入自己的校验器即可。
+- `sub` 是真实用户有两个前提：宿主没有改写令牌里的 `sub`（例如按 client 给出不同标识），否则须注入校验器还原；宿主没有用 `TokenTools` 签发 `aud` 为 client 的其他 JWT，这种 JWT 与 ID Token 无法区分，会被接受。
+
+**错误**：
+
+| 情况 | 答复 |
+|------|------|
+| 提示不被支持、无效，或用户停用 | 400 `unknown_user_id`，不区分原因；日志记一条 WARN `Backchannel authentication hint refused`，属性为 `clientId` 与 `reason`（`hint_type_not_supported`、`id_token_hint_not_valid`、`id_token_hint_without_subject`、`user_not_active`），不含提示 |
+| 验证提示时 client store 或验证公钥来源故障 | 500 固定体 |
+
+**自定义校验器**：实现 `validators.BackchannelAuthenticationUserValidator`，经 `SetBackchannelAuthenticationUserValidator` 注入。每次调用恰有一个提示。
+
+- 识别出用户时，把 `Subject` 设为带 `sub` 的主体，`sub` 用宿主自己的用户标识，按用户撤销与 `IsActive` 才认得出。用户是否停用由校验器自行检查，兑换时还会再查一次。
+- 返回 nil 而不设 `Subject`，请求仍会保存，宿主须在批准时写入；届时仍没有，兑换答 `invalid_grant`。
+- 返回的错误可以包装，client 只看到错误码：
+
+| 返回 | 答复 |
+|------|------|
+| `wicket.BackchannelAuthenticationErrorsUnknownUserId` | 400 `unknown_user_id` |
+| `wicket.BackchannelAuthenticationErrorsExpiredLoginHintToken` | 400 `expired_login_hint_token` |
+| `wicket.TokenErrorsInvalidRequest` | 400 `invalid_request` |
+| `wicket.AuthorizeErrorsServerError` | 500 固定体，记 ERROR |
+| 其他错误 | 400 `invalid_request`，记 ERROR |
+
+ERROR 只含 `clientId` 与错误的 Go 类型 `errorType`，不含错误文本，因为文本里可能有提示。
+
+**过渡开关**：`ServerConfig.AllowLoginHintAsSubject()` 让默认校验器把 `login_hint` 原文当作 `sub`，除 `IsActive` 外不作验证；查询用 `LoginHintAsSubjectAllowed()`。默认关闭，须在 `Freeze()` 之前调用（之后调用会 panic），声明后 `Freeze` 记一条 WARN。
+
+- 只适用于 `login_hint` 本来就是用户标识的宿主，供编写自己的校验器期间过渡。另外两种提示的处理不变；已注入校验器时不起作用。
+- **风险**：打开后，如果 `IsActive` 会查用户库，已认证的 client 可以凭 200 与 `unknown_user_id` 的差别探测某个用户是否存在。
+
+未注入校验器、CIBA 端点开启，而静态 client 中有允许 CIBA 的，`Freeze` 记一条 WARN，说明只接受 `id_token_hint`。标准没有定义声明所支持提示的 discovery 元数据，须由宿主告知 client。
+
 ### CIBA 令牌兑换
 
 ```
@@ -1336,7 +1388,7 @@ grant_type=urn:openid:params:grant-type:ciba
 - 兑换时检查用户：请求已批准、未过期且属于该 client 时，在校验资源与 scope 之前以请求保存的主体调用 `ProfileService.IsActive`，caller 为 `BackchannelAuthenticationValidation`（`wicket.ProfileIsActiveCallersBackchannelAuthenticationValidation`）。用户停用，或请求没有主体、主体没有字符串类型的 `sub`（此时不调用 `IsActive`），答 400 `invalid_grant`，不签发也不保存任何令牌。
   - 请求不被消耗：状态与版本都不变，过期前重新启用用户后，同一 `auth_req_id` 仍可兑换。要永久作废，由宿主[撤销该用户的授权](#按用户撤销授权)。
   - `IsActiveContext.IsActive` 的初值为 true，`IsActive` 也不能返回错误：宿主查询用户库失败时必须自己把它置为 false，否则等于放行。这对所有授权流程都成立。
-  - 使用默认的 `BackchannelAuthenticationUserValidator` 时，`IsActive` 收到的 `sub` 是 hint 原文。hint 不是用户标识的宿主须替换校验器，或在批准时写入正确的 `Subject`，见「[管不到什么](#管不到什么)」。
+  - 使用默认的 `BackchannelAuthenticationUserValidator` 时，`IsActive` 收到的是 `id_token_hint` 中验证过的 `sub`；仅在声明 `AllowLoginHintAsSubject()` 且以 `login_hint` 发起时，收到的才是提示原文。见「[CIBA 认证请求的提示](#ciba-认证请求的提示)」。
 - 用户的授权被撤销后，请求已删除，轮询与兑换都答 `invalid_grant`。
 - 先消费后签发：兑换时先把请求以 Consumed 状态写回 `BackchannelAuthenticationRequestStore`，再依次签发 access token、`id_token`（见下），最后创建并保存 refresh token。
   - 写回 Consumed 因 store 故障失败（非版本冲突，也非记录已删除）→ 500 固定体，不签发也不保存任何令牌，请求仍为 Approved，store 恢复后同一 `auth_req_id` 可再兑换一次。
@@ -1344,7 +1396,7 @@ grant_type=urn:openid:params:grant-type:ciba
   - 写回 Consumed 以校验时读到的记录版本做带守卫的写入（`UpdateBackchannelAuthenticationRequest` 的 `expectedVersion`）：同一已批准 `auth_req_id` 的多次并发兑换即使都已通过校验，也恰有一次成功签发；其余答 400 `invalid_grant`，不签发也不保存任何令牌。写回时记录已被删除（例如用户的授权在校验之后被撤销）同样答 400 `invalid_grant`，不重建记录。
 - 轮询写回带守卫：请求仍为 pending 时，每次轮询把轮询时刻与节流间隔以读到的版本写回。写回与宿主的批准或拒绝（或另一次轮询）并发而冲突时，该轮询不再写入，重读一次记录并按最新状态作答（已批准则本次兑换签发令牌，已拒绝答 `access_denied`，仍为 pending 则按节流判定答 `slow_down` 或 `authorization_pending`），不会把批准或拒绝覆盖回 pending。写回时记录已被删除的，同样重读一次，答 `invalid_grant`，不重建记录。
 - 宿主批准或拒绝：`FindBackchannelAuthenticationRequest` 读出记录 → 复制 → 把副本的 `Status` 改为 Approved 或 Denied → 以读到的 `Version` 调 `UpdateBackchannelAuthenticationRequest(ctx, id, &copy, read.Version)`。轮询会推进版本，因此得 `storage.ErrVersionConflict` 时须重读：仍为 pending 则以重读到的版本重新写入，否则请求已被处理（已批准、已拒绝或已兑换），不再写入。request id 不存在时得 `storage.ErrNotFound`，不会新建记录；这可能是因为用户的授权已撤销，宿主须视为请求已不存在，不得重新创建。
-- `id_token` 仅在 CIBA 请求的 scope 含 `openid` 时签发（否则响应中没有 `id_token` 成员）：`iss` 为签发者，`aud` 为 client id，主体的声明取自随 CIBA 请求保存的主体（即宿主 `BackchannelAuthenticationUserValidator` 给出的主体），与同一次兑换的 access token 一样按「[令牌里的用户声明](#令牌里的用户声明)」收窄：`sub`、`auth_time`、`acr`、`amr` 有就带，其他声明须由已授权的身份资源（access token 为 API 资源或 API scope）登记才带，由服务端写入的名称不取自主体；之后用 refresh token 换发时同样收窄；`at_hash` 按 `id_token` 的签名算法对返回的 access token 计算；不含 `nonce`（CIBA 请求没有 nonce）。
+- `id_token` 仅在 CIBA 请求的 scope 含 `openid` 时签发（否则响应中没有 `id_token` 成员）：`iss` 为签发者，`aud` 为 client id，主体的声明取自随 CIBA 请求保存的主体（即 `BackchannelAuthenticationUserValidator` 给出的主体，或宿主在批准时写入的主体），与同一次兑换的 access token 一样按「[令牌里的用户声明](#令牌里的用户声明)」收窄：`sub`、`auth_time`、`acr`、`amr` 有就带，其他声明须由已授权的身份资源（access token 为 API 资源或 API scope）登记才带，由服务端写入的名称不取自主体；之后用 refresh token 换发时同样收窄；`at_hash` 按 `id_token` 的签名算法对返回的 access token 计算；不含 `nonce`（CIBA 请求没有 nonce）。
 - refresh token 仅在请求含 `offline_access` 且 client 允许离线访问时签发。
 
 ### 令牌撤销（Revocation Endpoint，RFC 7009）

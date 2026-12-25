@@ -58,9 +58,11 @@ type setup struct {
 	consumption services.RefreshTokenConsumption
 	// jwt issues JWT access tokens instead of reference tokens.
 	jwt bool
-	// users resolves the hints of a CIBA request; nil keeps the default,
-	// which takes the hint itself for the subject.
+	// users resolves the hints of a CIBA request; nil stands for a host that
+	// knows alice and bob by their identifiers.
 	users validators.BackchannelAuthenticationUserValidator
+	// defaultUsers sets no user validator, whatever users says.
+	defaultUsers bool
 	// configure changes the server configuration before it is frozen.
 	configure func(*di.ServerConfig)
 }
@@ -84,7 +86,13 @@ func newScene(t *testing.T, s setup) *scene {
 	pipeline := integration_common.NewWicketPipeline()
 	cfg := pipeline.Root.ServerConfig()
 	cfg.SetRefreshTokenConsumption(s.consumption)
-	pipeline.BackchannelAuthenticationUserValidator = s.users
+	switch {
+	case s.defaultUsers:
+	case s.users != nil:
+		pipeline.BackchannelAuthenticationUserValidator = s.users
+	default:
+		pipeline.BackchannelAuthenticationUserValidator = resolvedUsers{alice: principal([]string{alice}), bob: principal([]string{bob})}
+	}
 	if s.configure != nil {
 		s.configure(cfg)
 	}

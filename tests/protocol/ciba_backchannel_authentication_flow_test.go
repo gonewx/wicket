@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/gonewx/wicket"
+	"github.com/gonewx/wicket/claims"
 	config_options "github.com/gonewx/wicket/config/options"
 	"github.com/gonewx/wicket/handlers"
 	services_impl "github.com/gonewx/wicket/services/impl"
@@ -24,6 +25,7 @@ import (
 	storage_models "github.com/gonewx/wicket/storage/models"
 	"github.com/gonewx/wicket/validators"
 	validators_impl "github.com/gonewx/wicket/validators/impl"
+	validators_models "github.com/gonewx/wicket/validators/models"
 )
 
 type cibaE2EClock struct {
@@ -155,6 +157,22 @@ func TestCIBABackchannelAuthenticationErrorsE2E(t *testing.T) {
 	}
 }
 
+// cibaE2EUsers is a host's user validator whose clients send the user's
+// identifier as the login_hint.
+type cibaE2EUsers struct{}
+
+func (cibaE2EUsers) Validate(_ context.Context, validation *validators_models.BackchannelAuthenticationUserValidationContext) error {
+	if validation.LoginHint == "" {
+		return wicket.BackchannelAuthenticationErrorsUnknownUserId
+	}
+	validation.Subject = claims.NewClaimsPrincipal(claims.WithClaimsPrincipalIdentity(claims.NewClaimsIdentity(
+		claims.WithAuthenticationType("test"),
+		claims.WithClaims([]*claims.Claim{
+			claims.NewClaim(claims.WithClaimType(wicket.JwtClaimTypesSubject), claims.WithClaimValue(validation.LoginHint)),
+		}))))
+	return nil
+}
+
 func newCIBAE2EFixture(t *testing.T) *cibaE2EFixture {
 	t.Helper()
 
@@ -191,7 +209,7 @@ func newCIBAE2EFixture(t *testing.T) *cibaE2EFixture {
 		options,
 		requestStore,
 		validators_impl.NewResourceValidator(resourceStore, validators_impl.NewScopeParser(), logger),
-		validators_impl.NewBackchannelAuthenticationUserValidator(),
+		cibaE2EUsers{},
 		services_impl.NewBackchannelAuthenticationNotificationService(nil),
 		clock,
 		logger,

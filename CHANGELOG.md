@@ -10,14 +10,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `(*services/impl.KeyMaterialService).RestrictSigningAlgorithms` takes a function that tells which algorithms a service may sign with, for hosts that build it themselves.
+- `(*di.ServerConfig).AllowLoginHintAsSubject()` lets the default validator take the `login_hint` for the `sub` again, for the time a host needs to write its own validator. It is off by default, must be called before `Freeze`, and does not cover the other two hints. `LoginHintAsSubjectAllowed()` reports it. While it is on, a client may learn from the answers which users exist, if your `IsActive` looks the user up.
+- `wicket.BackchannelAuthenticationErrorsUnknownUserId` and `wicket.BackchannelAuthenticationErrorsExpiredLoginHintToken`.
 
 ### Changed
 
 - **Breaking** for hosts on the high security profile: when the signing credential stores hold no PS256 or ES256 credential, requests that need a signature are answered with a 500 and back-channel logout tokens are not sent. Check that every key rotation yields one of the two algorithms. Requests also fail for a client whose `AllowedIdentityTokenSigningAlgorithms` lists neither of the two: add one of them or clear the list. Hosts without the profile are not affected.
+- **Breaking**: without a user validator of your own, `login_hint` and `login_hint_token` are answered with `unknown_user_id`. `Freeze()` logs a warning when a client of the static list may use CIBA and no validator is set.
+- **Breaking**: a CIBA request must carry exactly one hint, given once (CIBA Core §7.1, §7.2, §13), whichever user validator is in use. A request with no hint, an empty one, several hints or a repeated one is answered with `invalid_request`, and the validator is not called. A validator of your own that named the user without a hint accepted such requests before.
+- **Breaking**: `validators/impl.NewBackchannelAuthenticationUserValidator` takes `(tokens, profile, loginHintAsSubject, logger)` and returns a pointer. `loginHintAsSubject` is `false` unless `AllowLoginHintAsSubject()` was called.
+- A user validator may return `wicket.BackchannelAuthenticationErrorsUnknownUserId` or `wicket.BackchannelAuthenticationErrorsExpiredLoginHintToken`, which reach the client, or `wicket.AuthorizeErrorsServerError`, which is answered with a 500. Any other error is still answered with `invalid_request` and is now logged by its type.
 
 ### Fixed
 
 - **Security**: with the high security profile enabled, the server signs with PS256 and ES256 only, also after `Freeze()`. The algorithm of a host signing credential was checked once at `Freeze()`, so a store that later returned, for example, an RS256 credential had ID tokens, JWT access tokens, logout tokens and signed introspection responses signed with it, while discovery no longer advertised any algorithm. Such a credential is now skipped, with one warning per algorithm.
+- **Security**: the default `BackchannelAuthenticationUserValidator` no longer takes the text of a CIBA hint for the user. It used `login_hint`, `login_hint_token` or the whole `id_token_hint` as the `sub` without verifying anything. It now accepts an `id_token_hint` that this server issued to the requesting client, expired or not, whose user `ProfileService.IsActive` accepts, and uses its `sub`. Revoking the grants of a user and `IsActive` therefore recognize the user of such a request.
+
+### Upgrading
+
+1. If your clients send `login_hint` or `login_hint_token`, set a validator with `SetBackchannelAuthenticationUserValidator` that resolves the hint to your user identifier. If the `login_hint` already is that identifier, `AllowLoginHintAsSubject()` keeps it working meanwhile.
+2. If you have a user validator, check that every client sends exactly one hint.
+3. CIBA requests made before the upgrade keep the hint as their `sub`. After the last old instance has stopped, let them expire (300 seconds by default) or remove them.
+4. Refresh tokens issued for such requests keep it too: neither `IsActive` nor a revocation by user recognizes the user, and the upgrade does not invalidate them. Unless your `login_hint` was the user identifier, remove them with `RefreshTokenStore.RemoveRefreshTokensByClient`; the users of that client then have to authorize it again. Reference tokens issued for such requests are not recognized either: let them expire, or remove them with `ReferenceTokenStore.RemoveReferenceTokensByClient`. JWT access tokens stay valid until they expire.
 
 ## [0.19.0] - 2026-12-24
 

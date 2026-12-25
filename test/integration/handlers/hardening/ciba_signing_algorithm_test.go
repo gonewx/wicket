@@ -38,6 +38,7 @@ const (
 func TestCibaRequestSigningAlgorithmEnforced(t *testing.T) {
 	keys := newKeys(t)
 	pipeline := integration_common.NewWicketPipeline()
+	pipeline.BackchannelAuthenticationUserValidator = loginHintUsers{}
 	registry := &countingRegistry{Registry: replay.NewMemoryRegistry()}
 
 	client := func(clientId, algorithm string) *storage_models.Client {
@@ -171,6 +172,7 @@ func TestCibaRequestSigningAlgorithmEnforced(t *testing.T) {
 // not find it, while a client without the algorithm is served as before.
 func TestCibaRequestSigningAlgorithmWithoutSignedRequests(t *testing.T) {
 	pipeline := integration_common.NewWicketPipeline()
+	pipeline.BackchannelAuthenticationUserValidator = loginHintUsers{}
 	client := func(clientId, algorithm string) *storage_models.Client {
 		secret := storage_models.NewSecret()
 		secret.Value = utils.Sha256(sharedSecret)
