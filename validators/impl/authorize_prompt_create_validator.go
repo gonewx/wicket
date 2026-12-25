@@ -5,6 +5,7 @@ package impl
 
 import (
 	"context"
+	"log/slog"
 	"net/url"
 	"slices"
 	"strings"
@@ -34,15 +35,26 @@ const promptCreateNotSupported = "prompt value create is not supported"
 // Lists holding another unknown value, and requests without create, are left
 // as the wrapped validator settled them. An error result of the wrapped
 // validator is returned unchanged.
+//
+// A request that has a parameter only outside its request object, while the
+// request object gives it as null or as an empty array, is refused with
+// invalid_request_object.
 type AuthorizePromptCreateValidator struct {
 	inner           validators.AuthorizeRequestValidator
 	accountCreation bool
+	logger          *slog.Logger
 }
 
 // NewAuthorizePromptCreateValidator wraps inner. accountCreation says whether
 // the assembly offers an account creation page for the create prompt.
 func NewAuthorizePromptCreateValidator(inner validators.AuthorizeRequestValidator, accountCreation bool) *AuthorizePromptCreateValidator {
 	return &AuthorizePromptCreateValidator{inner: inner, accountCreation: accountCreation}
+}
+
+// SetLogger sets the logger that records which parameter made a request object
+// refused. Without one nothing is recorded.
+func (v *AuthorizePromptCreateValidator) SetLogger(logger *slog.Logger) {
+	v.logger = logger
 }
 
 // Inner returns the wrapped validator.
@@ -62,6 +74,13 @@ func (v *AuthorizePromptCreateValidator) Validate(ctx context.Context, values ur
 	}
 	request := result.ValidatedRequest
 	parameters := validatedParameters(request)
+	if name, found := unsetParameterFromOutside(request, parameters); found {
+		if v.logger != nil {
+			v.logger.Warn("Authorization request refused, its request object gives a parameter as null or as an empty array and the parameter is also given outside it",
+				slog.String("clientId", request.ClientId), slog.String("parameter", loggableParameterName(name)))
+		}
+		return validators_models.NewAuthorizeRequestValidationResultWithErr(request, wicket.AuthorizeErrorsInvalidRequestObject, "Invalid JWT request")
+	}
 
 	changed := false
 	if prompts, ok := createPromptList(parameters.Get(wicket.AuthorizeRequestPrompt)); ok {

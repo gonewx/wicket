@@ -41,6 +41,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking**, **Security**: `Freeze` panics when private_key_jwt is enabled and neither `WicketOptions.IssuerUri` nor `clientassertion.Options.Issuers` is set, and when both are set but the list does not hold the `IssuerUri`. It logs a warning when private_key_jwt cannot be used at the host of `MutualTls.DomainName`.
 - **Breaking**, **Security**: Under the high security profile, the `aud` of a client assertion has to be a string. An array is refused, also when it holds only the issuer (FAPI 2.0 Security Profile, section 5.3.2.1).
 - **Breaking**: The high security profile keeps the clock skew for client assertions, DPoP proofs and request objects between 10 and 60 seconds. `Freeze` logs a warning when it changes a value you set.
+- **Breaking**, **Security**: a parameter in a request object always replaces the one of the same name in the query, also when the latter is empty. When the request object gives the parameter as `null` or as an empty array and the query holds it too, the request is refused with `invalid_request_object`.
 
 ### Fixed
 
@@ -49,6 +50,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Security**: A certificate from a trusted authority could pass as another client's when the two subjects differed only in repeated common names or in the order of their attributes.
 - **Security**: Without a fixed issuer, a request with a forged `Host` header could use a client assertion made for another authorization server.
 - The high security profile refused request objects issued a few seconds ahead of the server's clock.
+- `max_age` given as a number of 1000000 or more in a request object is accepted.
 
 ### Deprecated
 

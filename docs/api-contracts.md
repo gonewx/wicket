@@ -378,6 +378,23 @@ DPoP 启用时 discovery 文档写入 `dpop_signing_alg_values_supported`（配�
 - 开启 `ConsentAnswerLifetime`（或高安全档位），把截获值可被回放的窗口限定在有效期内；
 - 全站使用 HTTPS：请求以 TLS 到达 wicket 时消息 cookie 带 `Secure`（消息 cookie 始终带 `HttpOnly`），降低被截获的可能；在终止 TLS 的反向代理之后，到达 wicket 的请求不带 TLS 状态，cookie 不会带 `Secure`。
 
+## request object 与外层参数
+
+request object 经 `request`、`request_uri` 或推送（PAR）传来时，规则相同。“外层参数”指与它一同出现在授权请求地址或推送表单里的参数。
+
+| 情形 | 结果 |
+| --- | --- |
+| request object 给出了参数，空串也算 | 以 request object 为准。外层同名参数一律不用，无论是否为空、出现几次。空串等于没有给出该参数 |
+| request object 中的值为 `null` 或空数组，外层没有同名参数 | 等于没有给出该参数 |
+| request object 中的值为 `null` 或空数组，外层有同名参数，空值也算 | 答 `invalid_request_object`，不采用外层值 |
+| 参数只在外层出现 | 采用外层值 |
+
+- 最后一行意味着外层参数没有签名保护。**凡依赖其值的参数，client 都应放进 request object**，包括 `prompt`、`max_age`、`response_mode` 和 `resource`。
+- 除 `resource` 外，参数须写成单个字符串或数字，不要写成数组。
+- 数字按十进制展开读取：`max_age` 可写 `2592000`，也可写 `3000.0`。非整数、负数、布尔值和超出 64 位整数范围的值答 `invalid_request`（`Invalid max_age`）。
+- 因 `null` 或空数组被拒时，回答与其他无效的 request object 相同。服务端记一条 WARN，含 `clientId` 与参数名 `parameter`，不含参数值。
+- `null` 与空数组只在 request object 是 JWS 时检查，内置的 `JwtRequestValidator` 只接受 JWS。**宿主自定义的 `validators.JwtRequestValidator` 若接受加密等其他格式，须自己处理**：成员的值为 `null` 或空数组时返回错误，否则外层的同名参数会被采用。
+
 ## 账户创建（`prompt=create`）
 
 OpenID Connect Prompt Create 1.0 为 `prompt` 增加取值 `create`（`wicket.PromptModesCreate`）：RP 请求 OP 展示账户创建界面而不是登录界面。wicket 不带 UI，账户创建页由宿主提供。

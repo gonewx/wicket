@@ -103,8 +103,10 @@ func authorizeRequestValidatorFromProvider(p godi.Provider) validators.Authorize
 	if godi.GetRequired[*ServerConfig](p).DPoPEnabled() {
 		validator.SetDPoPKeyBinding()
 	}
+	prompts := validators_impl.NewAuthorizePromptCreateValidator(validator, accountCreationUrlFromProvider(p) != "")
+	prompts.SetLogger(godi.GetRequired[*slog.Logger](p))
 	evidence := validators_impl.NewAuthorizeLoginEvidenceValidator(
-		validators_impl.NewAuthorizePromptCreateValidator(validator, accountCreationUrlFromProvider(p) != ""),
+		prompts,
 		godi.GetRequired[services.KeyMaterialService](p),
 		godi.GetRequired[*ServerConfig](p).loginReceiptProcessKey(),
 		godi.GetRequired[validators.TokenValidator](p),

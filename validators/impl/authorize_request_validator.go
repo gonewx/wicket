@@ -7,7 +7,6 @@ package impl
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"net/url"
 	"strconv"
@@ -318,15 +317,12 @@ func (v *AuthorizeRequestValidator) validateRequestObject(request *validators_mo
 	for _, claimType := range utils.Distinct(utils.Select(payload, func(c *claimspkg.Claim) string {
 		return c.Type
 	})) {
-		qsValue := request.Raw.Get(claimType)
-		if qsValue != "" {
-			request.Raw.Del(claimType)
-		}
+		request.Raw.Del(claimType)
 	}
 
 	// 2. copy over the value
 	for _, claim := range payload {
-		request.Raw.Add(claim.Type, fmt.Sprint(claim.Value))
+		request.Raw.Add(claim.Type, requestObjectParameter(claim.Value))
 	}
 
 	ruri := request.Raw.Get(wicket.AuthorizeRequestRequestUri)
