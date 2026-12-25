@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Breaking**, **Security**: `auth/jwt.Options.ValidateOptions` takes effect. It used to be ignored without notice, so a token failing a check given there, such as `jwt.WithIssuer` or `jwt.WithAudience`, was accepted. The checks apply in addition to `TokenValidationParameters`; a token has to satisfy both.
 - **Breaking**: `jwt.WithTruncation` in `TokenValidationParameters.ValidateOptions` takes effect. It used to be replaced by one second. A nil entry there is skipped instead of causing a panic.
+- **Breaking**: a profile service, resource owner validator, CIBA user validator or authorization parameters store supplied by the host is no longer closed at the end of a request. It belongs to the host, and `Root.Close` does not close it either. This includes instances a provider function creates on every call: nothing closes them any more. An instance with a `Close` or `CloseAsync` method is returned by `ServerConfig` and the container behind a type with the methods of its interface only. Authentication handlers are still closed with the request they were made for.
 - The JWT bearer handler logs a warning when `Authority`, `MetadataAddress`, `RequireHttpsMetadata`, `BackchannelHttpHandler`, `RefreshOnIssuerKeyNotFound`, `RefreshInterval` or `AutomaticRefreshInterval` is set, and a second one when `Authority` or `MetadataAddress` is set together with keys but without `ValidIssuer`, because the issuer of a token is then not checked.
 
 ### Upgrading
@@ -18,6 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 1. If you set `auth/jwt.Options.ValidateOptions`, check each entry. Tokens failing them are now refused. `jwt.WithAcceptableSkew` and `jwt.WithClock` replace the values of `TokenValidationParameters` and may accept tokens refused before. `jwt.WithResetValidators(true)` is ignored; set `ValidateLifetime` instead. With `ValidateLifetime` false and no other check configured every token used to be refused; tokens satisfying `ValidateOptions` are now accepted, expired ones included. When `ValidateOptions` is set, the `Options` an event receives are a copy made for the request: a change an event makes there no longer lasts to the next request, and an event that replaces `TokenValidationParameters` as a whole has to carry the checks over into the new `TokenValidationParameters.ValidateOptions`.
 2. If you give `jwt.WithTruncation` in either `ValidateOptions`, also in the one of `TokenValidationParameters`, check its value. It had no effect before; anything coarser than one second may accept tokens that have expired or are not valid yet.
 3. If you relied on `Authority` or `MetadataAddress`, set `TokenValidationParameters.Keys` and `ValidIssuer`. Without `ValidIssuer` a token of any issuer signed with one of the keys is accepted.
+4. If the function given to `SetProfileProvider` or `SetAuthorizationParametersMessageStoreProvider` returns a new instance on every call and that instance holds something to release, change it: nothing closes these instances any more, and they would leak. Return one shared instance, or one holding nothing that has to be released.
+5. Close your shared instances yourself after `Root.Close` has returned.
+6. Authentication handlers need no change. Make sure that none embeds a shared resource such as a connection pool: the first request would close it.
 
 ## [0.22.0] - 2026-12-25
 

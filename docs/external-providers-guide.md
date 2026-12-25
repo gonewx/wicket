@@ -914,6 +914,8 @@ Wicket 预留两个 Cookie 方案名：
 - **与其他方案的区别**：对 Google / Facebook / JWT Bearer 方案，同一注入缝是**覆盖**内置 Handler；未注入时使用内置 Handler，而非 unsupported handler。其他方案名不查该注入缝。
 - Handler provider 在每个请求内按方案缓存已激活的 Handler。
 
+工厂每次须返回新的 handler，因为 handler 保存它初始化时的请求。handler 若有 `Close` 方法，会在请求处理结束后被调用。连接池等由多个请求共享的资源须放在具名字段里，不要内嵌，也不要在 handler 的 `Close` 里关闭：内嵌会把资源的 `Close` 变成 handler 的 `Close`，第一个请求结束时就会关掉它。handler 只有 `CloseAsync` 时，每个请求记一条错误日志，应改为提供 `Close`。
+
 宿主注入示例（与仓库内测试宿主 `test/integration/common/client_registration_host.go`、`test/conformance/fapi2host/main.go` 的做法一致）：
 
 ```go

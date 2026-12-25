@@ -566,6 +566,11 @@ func (c *ServerConfig) ApiScopes() []*storage_models.ApiScope {
 	return c.apiScopesProvider()
 }
 
+// SetAuthorizationParametersMessageStoreProvider installs the source of the
+// authorization parameters store. It is called several times per request and
+// should return one shared store, or one holding nothing that has to be
+// released: wicket closes no store it returns, neither at the end of a request
+// nor in Root.Close.
 func (c *ServerConfig) SetAuthorizationParametersMessageStoreProvider(provider func() storage.AuthorizationParametersMessageStore) {
 	c.mustBeMutable("SetAuthorizationParametersMessageStoreProvider")
 	c.authorizationParametersMessageStoreProvider = provider
@@ -580,7 +585,11 @@ func (c *ServerConfig) AuthorizationParametersMessageStore() storage.Authorizati
 	if c == nil || c.authorizationParametersMessageStoreProvider == nil {
 		return nil
 	}
-	return c.authorizationParametersMessageStoreProvider()
+	store := c.authorizationParametersMessageStoreProvider()
+	if closable(store) {
+		return hostAuthorizationParametersMessageStore{store}
+	}
+	return store
 }
 
 func (c *ServerConfig) SetPersistedGrantStoreProvider(provider func() storage.PersistedGrantStore) {
@@ -762,6 +771,9 @@ func (c *ServerConfig) BackchannelAuthenticationUserValidator() validators.Backc
 	if c == nil {
 		return nil
 	}
+	if closable(c.backchannelAuthenticationUserValidator) {
+		return hostBackchannelAuthenticationUserValidator{c.backchannelAuthenticationUserValidator}
+	}
 	return c.backchannelAuthenticationUserValidator
 }
 
@@ -773,6 +785,9 @@ func (c *ServerConfig) SetResourceOwnerValidator(validator validators.ResourceOw
 func (c *ServerConfig) ResourceOwnerValidator() validators.ResourceOwnerPasswordValidator {
 	if c == nil {
 		return nil
+	}
+	if closable(c.resourceOwnerValidator) {
+		return hostResourceOwnerPasswordValidator{c.resourceOwnerValidator}
 	}
 	return c.resourceOwnerValidator
 }
@@ -787,6 +802,12 @@ func (c *ServerConfig) ResourceOwnerValidator() validators.ResourceOwnerPassword
 // bearer schemes it overrides the built-in handler. No other scheme name
 // consults it. The scheme must also be registered with the scheme provider
 // (AddScheme), or no handler is resolved for it.
+//
+// The factory has to return a new handler every time, because a handler holds
+// the request it was initialized with. A handler with a Close method is closed
+// after the request was served. Keep resources shared by requests, such as a
+// connection pool, in a named field and do not close them there: embedding one
+// promotes its Close method, and the first request then closes it for all.
 func (c *ServerConfig) SetAuthenticationHandlerProvider(scheme string, provider func(godi.Provider) auth.Handler) {
 	c.mustBeMutable("SetAuthenticationHandlerProvider")
 	if c.authenticationHandlerProviders == nil {
@@ -802,6 +823,10 @@ func (c *ServerConfig) AuthenticationHandlerProvider(scheme string) func(godi.Pr
 	return c.authenticationHandlerProviders[scheme]
 }
 
+// SetProfileProvider installs the source of the profile service. It is called
+// several times per request and should return one shared service, or one
+// holding nothing that has to be released: wicket closes no service it
+// returns, neither at the end of a request nor in Root.Close.
 func (c *ServerConfig) SetProfileProvider(provider func() services.ProfileService) {
 	c.mustBeMutable("SetProfileProvider")
 	c.profileProvider = provider
@@ -811,7 +836,16 @@ func (c *ServerConfig) ProfileProvider() func() services.ProfileService {
 	if c == nil {
 		return nil
 	}
-	return c.profileProvider
+	if c.profileProvider == nil {
+		return nil
+	}
+	return func() services.ProfileService {
+		service := c.profileProvider()
+		if closable(service) {
+			return hostProfileService{service}
+		}
+		return service
+	}
 }
 
 // SetBackChannelLogoutHttpClient injects the client used to post back-channel

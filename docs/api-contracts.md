@@ -1651,6 +1651,7 @@ return nil // 仍为 pending，或已兑换
 - 关闭开始之后的决定返回 `ErrBackchannelAuthenticationDecisionServiceClosed`。
 - 5 秒只是这一项的上限。各单例依次关闭，总时长是各项之和，例如自动密钥管理也可能等待，宿主的存储适配器另有耗时。
 - 并发的第二次 `Root.Close` 不等待，立即返回 nil。
+- `Root.Close` 不关闭经 `SetProfileProvider`、`SetResourceOwnerValidator`、`SetBackchannelAuthenticationUserValidator`、`SetAuthorizationParametersMessageStore`（及其 `Provider` 形式）注入的实例，请求结束时也不关闭。它们归宿主所有，须在 `Root.Close` 返回之后由宿主关闭。`SetProfileProvider` 与 `SetAuthorizationParametersMessageStoreProvider` 的函数每个请求可能调用多次，应返回同一个共享实例，或返回不持有需释放资源的实例；每次返回的新实例没有人关闭。
 
 ### 令牌撤销（Revocation Endpoint，RFC 7009）
 

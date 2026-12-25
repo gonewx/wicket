@@ -34,6 +34,12 @@
 // still running does not wait and returns nil; do not exit the process before
 // the first call has returned.
 //
+// A profile service, resource owner validator, CIBA user validator or
+// authorization parameters store of the host is closed neither at the end of a
+// request nor by Root.Close: the host closes it after Root.Close has returned.
+// An authentication handler of the host is made for one request and is closed
+// when that request was served.
+//
 // The host owns the close sequence: it stops its HTTP server first, and it must
 // stop using the container and its resolved adapters before calling Root.Close.
 // Apart from the CIBA decision service, using an adapter while the container is
