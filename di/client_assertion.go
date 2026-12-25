@@ -4,9 +4,11 @@
 package di
 
 import (
+	"fmt"
 	"log/slog"
 	"net/http"
 	"slices"
+	"strings"
 
 	"github.com/gonewx/godi"
 	"github.com/gonewx/wicket/clientassertion"
@@ -25,9 +27,17 @@ const privateKeyJwtFeatureName = "private_key_jwt"
 // EnablePrivateKeyJwt declares private_key_jwt client authentication enabled
 // with the given options. It must be called before Freeze. A repeated call
 // replaces the options.
+//
+// The server needs a fixed issuer, because without one the issuer an assertion
+// has to name follows the Host of the request: set WicketOptions.IssuerUri, or
+// list every issuer in options.Issuers. Freeze panics when both are empty, and
+// when IssuerUri is not in a list that is not empty. Do not change IssuerUri
+// after Freeze: it is not checked again. With WicketOptions.MutualTls.DomainName
+// only IssuerUri works at the mutual TLS host.
 func (c *ServerConfig) EnablePrivateKeyJwt(options clientassertion.Options) {
 	c.mustBeMutable("EnablePrivateKeyJwt")
 	options.SigningAlgorithms = slices.Clone(options.SigningAlgorithms)
+	options.Issuers = slices.Clone(options.Issuers)
 	c.privateKeyJwtOptions = options
 	c.enableReplayDependentFeature(privateKeyJwtFeatureName)
 }
@@ -50,6 +60,7 @@ func (c *ServerConfig) PrivateKeyJwtOptions() clientassertion.Options {
 		return clientassertion.Options{}
 	}
 	options := c.privateKeyJwtOptions
+	options.Issuers = slices.Clone(options.Issuers)
 	defaults := clientassertion.DefaultOptions()
 	if options.ClockSkew == 0 {
 		options.ClockSkew = defaults.ClockSkew
@@ -87,13 +98,56 @@ func (c *ServerConfig) PrivateKeyJwtOptions() clientassertion.Options {
 }
 
 // requirePrivateKeyJwtOptions panics when the feature is enabled with
-// options that do not validate.
+// options that do not validate, or without a fixed issuer.
 func (c *ServerConfig) requirePrivateKeyJwtOptions() {
 	if !c.PrivateKeyJwtEnabled() {
 		return
 	}
 	if err := c.PrivateKeyJwtOptions().Validate(); err != nil {
 		panic("private_key_jwt options invalid: " + err.Error())
+	}
+	c.requireFixedIssuer(c.privateKeyJwtOptions.Issuers)
+}
+
+// requireFixedIssuer panics unless every bound WicketOptions value names the
+// issuer, or issuers lists all of them, so that the issuer client assertions
+// have to name never follows from the request alone.
+func (c *ServerConfig) requireFixedIssuer(issuers []string) {
+	bound := c.boundWicketOptions()
+	if len(bound) == 0 {
+		bound = []*config_options.WicketOptions{{}}
+	}
+	for _, options := range bound {
+		// The issuer name service drops trailing slashes as well.
+		issuer := strings.TrimRight(options.IssuerUri, "/")
+		if len(issuers) == 0 && issuer == "" {
+			panic("private_key_jwt needs a fixed issuer, otherwise the issuer follows the Host of the request and assertions made for another server could be used here: set WicketOptions.IssuerUri, or list every issuer of the server in clientassertion.Options.Issuers")
+		}
+		if len(issuers) > 0 && options.IssuerUri != "" && !slices.Contains(issuers, issuer) {
+			panic(fmt.Sprintf("private_key_jwt: the issuer %q of WicketOptions.IssuerUri is not in clientassertion.Options.Issuers", issuer))
+		}
+	}
+}
+
+// boundWicketOptions returns the WicketOptions values bound to the
+// configuration.
+func (c *ServerConfig) boundWicketOptions() []*config_options.WicketOptions {
+	c.highSecurityProfileOptionsMu.Lock()
+	defer c.highSecurityProfileOptionsMu.Unlock()
+	return slices.Clone(c.highSecurityProfileOptions)
+}
+
+// warnClientAuthentication logs the settings of client authentication that
+// assemble but do not work as the host may expect.
+func (c *ServerConfig) warnClientAuthentication(logger *slog.Logger) {
+	if !c.PrivateKeyJwtEnabled() || !c.ClientCertificateAuthenticationEnabled() {
+		return
+	}
+	for _, options := range c.boundWicketOptions() {
+		if options.IssuerUri == "" && options.MutualTls != nil && options.MutualTls.DomainName != "" {
+			logger.Warn("private_key_jwt cannot be used at the mutual TLS host: its issuer differs from the one clients read from discovery; set WicketOptions.IssuerUri",
+				slog.String("domain_name", options.MutualTls.DomainName))
+		}
 	}
 }
 

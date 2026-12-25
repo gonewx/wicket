@@ -369,7 +369,9 @@ func newScene(t *testing.T, o options) *scene {
 	if o.clientCredentials {
 		cfg.RequireClientCredentialsAuthentication()
 	}
-	godi.GetRequired[*config_options.WicketOptions](s.pipeline.Root).Endpoints.EnableJwtRequestUri = true
+	wicketOptions := godi.GetRequired[*config_options.WicketOptions](s.pipeline.Root)
+	wicketOptions.Endpoints.EnableJwtRequestUri = true
+	wicketOptions.IssuerUri = "https://issuer.example"
 	s.pipeline.Initialize()
 	t.Cleanup(s.pipeline.TestServer.Close)
 
@@ -399,7 +401,7 @@ func (s *scene) discovery() map[string]any {
 func (s *scene) requestClaims(clientId string) map[string]any {
 	return map[string]any{
 		"iss":           clientId,
-		"aud":           s.pipeline.TestServer.URL,
+		"aud":           s.issuer,
 		"exp":           time.Now().Add(time.Minute).Unix(),
 		"client_id":     clientId,
 		"response_type": "id_token",

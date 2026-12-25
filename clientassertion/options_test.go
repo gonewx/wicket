@@ -36,6 +36,22 @@ func TestSupportedSigningAlgorithmsReturnsACopy(t *testing.T) {
 	}
 }
 
+func TestOptionsRefuseMalformedIssuers(t *testing.T) {
+	for _, issuer := range []string{
+		"", "as.example", "//as.example", "https:as.example", "https://", "https:///as", "https://:443", "ftp://as.example",
+		"https://user@as.example", "https://@as.example", "https://as.example?", "https://as.example?a=b", "https://as.example#",
+		"https://as.example#a", "https://as.example/", "https://as.example/tenant/", " https://as.example", "https://as.example:port",
+	} {
+		if err := (Options{Issuers: []string{"https://good.example", issuer}}).Validate(); err == nil {
+			t.Errorf("issuer %q accepted", issuer)
+		}
+	}
+	accepted := Options{Issuers: []string{"https://as.example", "https://as.example:8443/tenant", "http://localhost:5000", "http://[::1]:5000"}}
+	if err := accepted.Validate(); err != nil {
+		t.Fatalf("well-formed issuers refused: %v", err)
+	}
+}
+
 func TestOptionsValidate(t *testing.T) {
 	cases := map[string]Options{
 		"negative skew":             {ClockSkew: -time.Second},

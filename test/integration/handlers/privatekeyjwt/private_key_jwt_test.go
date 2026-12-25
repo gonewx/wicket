@@ -128,7 +128,12 @@ type sceneOptions struct {
 	// customAlgorithms, when set, is written as the host's custom discovery
 	// entry under the signing algorithms key.
 	customAlgorithms []string
+	// configure runs after the declarations, before Freeze.
+	configure func(*integration_common.WicketPipeline)
 }
+
+// fixedIssuer is the issuer of a scene that names none itself.
+const fixedIssuer = "https://issuer.example"
 
 func newScene(t *testing.T, o sceneOptions) *scene {
 	t.Helper()
@@ -193,6 +198,9 @@ func newScene(t *testing.T, o sceneOptions) *scene {
 	if o.enable {
 		cfg.EnablePrivateKeyJwt(o.options)
 	}
+	if o.issuerUri == "" && len(o.options.Issuers) == 0 {
+		o.issuerUri = fixedIssuer
+	}
 	if o.issuerUri != "" {
 		godi.GetRequired[*config_options.WicketOptions](s.pipeline.Root).IssuerUri = o.issuerUri
 	}
@@ -200,6 +208,9 @@ func newScene(t *testing.T, o sceneOptions) *scene {
 		godi.GetRequired[*config_options.WicketOptions](s.pipeline.Root).Discovery.CustomEntries = map[string]any{
 			algorithmsKey: o.customAlgorithms,
 		}
+	}
+	if o.configure != nil {
+		o.configure(s.pipeline)
 	}
 	s.pipeline.Initialize()
 	t.Cleanup(s.pipeline.TestServer.Close)
@@ -256,9 +267,20 @@ func (r reply) field(name string) string {
 
 func (s *scene) post(endpoint string, values url.Values) reply {
 	s.t.Helper()
+	return s.postWith(endpoint, values, "", nil)
+}
+
+// postWith posts to endpoint with the given Host, when it is not empty, and
+// additional header fields.
+func (s *scene) postWith(endpoint string, values url.Values, host string, header http.Header) reply {
+	s.t.Helper()
 	request, err := http.NewRequest(http.MethodPost, s.pipeline.TestServer.URL+endpoint, strings.NewReader(values.Encode()))
 	if err != nil {
 		s.t.Fatalf("request: %v", err)
+	}
+	request.Host = host
+	for name, value := range header {
+		request.Header[name] = value
 	}
 	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	response, err := http.DefaultClient.Do(request)

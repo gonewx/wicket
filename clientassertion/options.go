@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -24,6 +26,7 @@ const (
 	maxJwksCacheEntries   = 1024
 	maxAssertionIdBytes   = 256
 	maxLoggedKeyIdBytes   = 64
+	maxLoggedIssuerBytes  = 256
 	minRsaModulusBits     = 2048
 	maxRsaModulusBits     = 8192
 	maxNumericDateSeconds = 253402300799
@@ -53,6 +56,17 @@ func SupportedSigningAlgorithms() []string {
 // Options configures assertion based client authentication. A zero field
 // takes its default, see DefaultOptions.
 type Options struct {
+	// Issuers lists every issuer identifier the server may answer under. An
+	// assertion is accepted only when the issuer of the request it came with is
+	// one of them, and only when its aud is that same issuer. A server with a
+	// single issuer sets WicketOptions.IssuerUri instead and may leave this
+	// empty; with both set, IssuerUri has to be in the list. Each entry is an
+	// http or https URL with a host, without user information, query, fragment
+	// or trailing slash, and is compared byte for byte.
+	//
+	// Without IssuerUri the issuer follows the Host of the request. A host that
+	// builds a Verifier itself has to set Issuers then: nothing checks it.
+	Issuers []string
 	// ClockSkew is the tolerated clock difference when time claims are judged.
 	ClockSkew time.Duration
 	// MaxAssertionLifetime bounds how far in the future exp may lie.
@@ -115,6 +129,7 @@ func (o Options) withDefaults() Options {
 	} else {
 		o.SigningAlgorithms = slices.Clone(o.SigningAlgorithms)
 	}
+	o.Issuers = slices.Clone(o.Issuers)
 	if o.MaxAssertionBytes == 0 {
 		o.MaxAssertionBytes = defaults.MaxAssertionBytes
 	}
@@ -135,8 +150,8 @@ func (o Options) withDefaults() Options {
 
 // Validate rejects options that cannot be served: a negative duration or
 // size, a signing algorithm outside SupportedSigningAlgorithms or listed
-// twice, a clock skew above ten minutes, or an assertion lifetime above one
-// hour.
+// twice, a clock skew above ten minutes, an assertion lifetime above one
+// hour, or a malformed entry of Issuers.
 func (o Options) Validate() error {
 	durations := []struct {
 		name  string
@@ -175,7 +190,25 @@ func (o Options) Validate() error {
 		}
 		seen[algorithm] = struct{}{}
 	}
+	for _, issuer := range o.Issuers {
+		if !validIssuer(issuer) {
+			return fmt.Errorf("Issuers holds %q, which is not an http or https URL with a host and without user information, query, fragment or trailing slash", issuer)
+		}
+	}
 	return nil
+}
+
+// validIssuer reports whether issuer has the form of an issuer identifier
+// (RFC 8414 section 2). Plain http passes for local development.
+func validIssuer(issuer string) bool {
+	if !strings.HasPrefix(issuer, "https://") && !strings.HasPrefix(issuer, "http://") {
+		return false
+	}
+	if strings.ContainsAny(issuer, "?#") || strings.HasSuffix(issuer, "/") {
+		return false
+	}
+	parsed, err := url.Parse(issuer)
+	return err == nil && parsed.Hostname() != "" && parsed.User == nil
 }
 
 // currentOptions reads the options in force for one call. A nil source

@@ -135,7 +135,9 @@ func TestPushAcceptsEveryClientAuthentication(t *testing.T) {
 
 		p.Clients = append(p.Clients, assertion, certificate)
 
-		godi.GetRequired[*config_options.WicketOptions](p.Root).MutualTls.Enabled = true
+		options := godi.GetRequired[*config_options.WicketOptions](p.Root)
+		options.MutualTls.Enabled = true
+		options.IssuerUri = "https://issuer.example"
 		cfg := p.Root.ServerConfig()
 		cfg.SetReplayRegistry(replay.NewMemoryRegistry())
 		cfg.EnablePrivateKeyJwt(clientassertion.Options{})

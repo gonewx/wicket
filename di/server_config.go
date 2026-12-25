@@ -411,6 +411,7 @@ func (c *ServerConfig) Freeze() {
 	validateStoreSeams(c.storeSeams(), c.allowInMemoryFallback, logger)
 	c.warnIncompleteAssembly(logger, keyManagement.config.Enabled)
 	c.warnKeyManagement(keyManagement, logger)
+	c.warnClientAuthentication(logger)
 	c.warnUnscopedTokenClaims(logger)
 	c.warnCheckSessionState(logger)
 	c.warnBackchannelAuthenticationUsers(logger)

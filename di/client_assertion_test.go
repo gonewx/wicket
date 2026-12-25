@@ -140,8 +140,8 @@ func TestPrivateKeyJwtEnabledAfterTheRootIsBuilt(t *testing.T) {
 	root, cfg := newAssertionRoot(t)
 	cfg.SetClients([]*storage_models.Client{registeredAssertionClient()})
 	cfg.SetReplayRegistry(replay.NewMemoryRegistry())
-	cfg.EnablePrivateKeyJwt(clientassertion.Options{SigningAlgorithms: []string{"PS256", "ES256"}})
-	cfg.EnablePrivateKeyJwt(clientassertion.Options{SigningAlgorithms: []string{"ES256", "PS256"}})
+	cfg.EnablePrivateKeyJwt(clientassertion.Options{Issuers: []string{fixedIssuer}, SigningAlgorithms: []string{"PS256", "ES256"}})
+	cfg.EnablePrivateKeyJwt(clientassertion.Options{Issuers: []string{fixedIssuer}, SigningAlgorithms: []string{"ES256", "PS256"}})
 	cfg.Freeze()
 
 	if !cfg.PrivateKeyJwtEnabled() || len(cfg.replayDependentFeatures) != 1 {
@@ -206,7 +206,7 @@ func TestFreezeRequirementsOfPrivateKeyJwt(t *testing.T) {
 	t.Run("registry neither injected nor fallback declared", func(t *testing.T) {
 		cfg := NewServerConfig()
 		cfg.AllowInMemoryFallback()
-		cfg.EnablePrivateKeyJwt(clientassertion.Options{})
+		cfg.EnablePrivateKeyJwt(clientassertion.Options{Issuers: []string{fixedIssuer}})
 		text := panicText(t, cfg.Freeze)
 		if !strings.Contains(text, "replay registry") || !strings.Contains(text, "private_key_jwt") {
 			t.Fatalf("panic text %q", text)
@@ -216,7 +216,7 @@ func TestFreezeRequirementsOfPrivateKeyJwt(t *testing.T) {
 		cfg := NewServerConfig()
 		cfg.AllowInMemoryFallback()
 		cfg.AllowInMemoryReplayRegistryFallback()
-		cfg.EnablePrivateKeyJwt(clientassertion.Options{})
+		cfg.EnablePrivateKeyJwt(clientassertion.Options{Issuers: []string{fixedIssuer}})
 		cfg.Freeze()
 	})
 	t.Run("invalid options", func(t *testing.T) {
@@ -291,7 +291,7 @@ func TestPrivateKeyJwtOptionsDeclaredAfterTheRootReachTheVerifier(t *testing.T) 
 	// 60 seconds and outside a declared skew of 7 seconds.
 	root, cfg := newAssertionRoot(t)
 	cfg.SetReplayRegistry(replay.NewMemoryRegistry())
-	cfg.EnablePrivateKeyJwt(clientassertion.Options{ClockSkew: 7 * time.Second})
+	cfg.EnablePrivateKeyJwt(clientassertion.Options{Issuers: []string{audience}, ClockSkew: 7 * time.Second})
 	cfg.Freeze()
 	if err := verifyWithExpiry(t, root, time.Minute); err != nil {
 		t.Fatalf("valid assertion: %v", err)
@@ -302,7 +302,7 @@ func TestPrivateKeyJwtOptionsDeclaredAfterTheRootReachTheVerifier(t *testing.T) 
 
 	defaults, defaultsCfg := newAssertionRoot(t)
 	defaultsCfg.SetReplayRegistry(replay.NewMemoryRegistry())
-	defaultsCfg.EnablePrivateKeyJwt(clientassertion.Options{})
+	defaultsCfg.EnablePrivateKeyJwt(clientassertion.Options{Issuers: []string{audience}})
 	defaultsCfg.Freeze()
 	if err := verifyWithExpiry(t, defaults, -30*time.Second); err != nil {
 		t.Fatalf("assertion inside the default skew: %v", err)
@@ -329,7 +329,7 @@ func TestReplayRegistryWrapperIsResolvableAndClosedWithTheRoot(t *testing.T) {
 	cfg.AllowInMemoryFallback()
 	adapter := &closingRegistry{Registry: replay.NewMemoryRegistry()}
 	cfg.SetReplayRegistry(adapter)
-	cfg.EnablePrivateKeyJwt(clientassertion.Options{})
+	cfg.EnablePrivateKeyJwt(clientassertion.Options{Issuers: []string{fixedIssuer}})
 	cfg.Freeze()
 
 	registry := godi.GetRequired[replay.Registry](root)
@@ -361,7 +361,7 @@ func TestReplayRegistryWrapperIsResolvableAndClosedWithTheRoot(t *testing.T) {
 func TestReplayRegistryFallbackIsReachableForRemoveExpired(t *testing.T) {
 	root, cfg := newAssertionRoot(t)
 	cfg.AllowInMemoryReplayRegistryFallback()
-	cfg.EnablePrivateKeyJwt(clientassertion.Options{})
+	cfg.EnablePrivateKeyJwt(clientassertion.Options{Issuers: []string{fixedIssuer}})
 	cfg.Freeze()
 
 	registry := godi.GetRequired[replay.Registry](root)
@@ -387,7 +387,7 @@ func TestReplayRegistryWrapperMaterializesOnceUnderConcurrentFirstUse(t *testing
 		seamReads.Add(1)
 		return shared
 	})
-	cfg.EnablePrivateKeyJwt(clientassertion.Options{})
+	cfg.EnablePrivateKeyJwt(clientassertion.Options{Issuers: []string{fixedIssuer}})
 	cfg.Freeze()
 	registry := godi.GetRequired[replay.Registry](root)
 

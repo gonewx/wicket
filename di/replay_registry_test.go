@@ -92,6 +92,7 @@ func replayConfig(features []string, without ...string) *ServerConfig {
 	for _, feature := range features {
 		cfg.enableReplayDependentFeature(feature)
 	}
+	cfg.privateKeyJwtOptions.Issuers = []string{fixedIssuer}
 	return cfg
 }
 
@@ -312,6 +313,7 @@ func TestReplayRegistryFallbackDeclarationUsesMemoryRegistryWithWarning(t *testi
 	t.Run("both fallback declarations and nothing injected", func(t *testing.T) {
 		cfg := NewServerConfig()
 		cfg.enableReplayDependentFeature("private_key_jwt")
+		cfg.privateKeyJwtOptions.Issuers = []string{fixedIssuer}
 		cfg.AllowInMemoryFallback()
 		cfg.AllowInMemoryReplayRegistryFallback()
 		cfg.Freeze()
@@ -749,6 +751,7 @@ func TestReplayDependentFeatureRecord(t *testing.T) {
 	}
 
 	// The failure text lists the names in that order.
+	cfg.privateKeyJwtOptions.Issuers = []string{fixedIssuer}
 	message := replayPanicString(t, replayConfigFrom(cfg).Freeze)
 	if dpop, jwt := strings.Index(message, "dpop"), strings.Index(message, "private_key_jwt"); dpop < 0 || jwt < 0 || dpop > jwt {
 		t.Fatalf("failure text %q does not list dpop before private_key_jwt", message)

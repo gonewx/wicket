@@ -137,6 +137,11 @@ func NewClientRegistrationHost(t testing.TB, options ClientRegistrationHostOptio
 
 	wicketOptions := godi.GetRequired[*config_options.WicketOptions](root)
 	wicketOptions.KeyManagement.Enabled = false
+	// The address is taken before Freeze, which wants a fixed issuer once
+	// private_key_jwt is enabled.
+	testServer := httptest.NewUnstartedServer(http.NotFoundHandler())
+	t.Cleanup(testServer.Close)
+	wicketOptions.IssuerUri = "http://" + testServer.Listener.Addr().String()
 	wicketOptions.UserInteraction.LoginUrl = wicket.UIConstantsDefaultRoutePathsLogin
 	wicketOptions.UserInteraction.LoginReturnUrlParameter = wicket.UIConstantsDefaultRoutePathParamsLogin
 	wicketOptions.UserInteraction.LogoutUrl = wicket.UIConstantsDefaultRoutePathsLogout
@@ -146,8 +151,8 @@ func NewClientRegistrationHost(t testing.TB, options ClientRegistrationHostOptio
 	if err != nil {
 		t.Fatalf("DefaultServer: %v", err)
 	}
-	testServer := httptest.NewServer(hosting.ScopeMiddleware(root)(host.UseWicket()(http.NotFoundHandler())))
-	t.Cleanup(testServer.Close)
+	testServer.Config.Handler = hosting.ScopeMiddleware(root)(host.UseWicket()(http.NotFoundHandler()))
+	testServer.Start()
 
 	return &ClientRegistrationHost{
 		Root:       root,

@@ -15,6 +15,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/lestrrat-go/jwx/v3/jwa"
 	"github.com/lestrrat-go/jwx/v3/jws"
@@ -50,7 +52,8 @@ type assertionHeader struct {
 }
 
 // Verify decides whether assertion authenticates principal towards the
-// authorization server identified by audience. The stages run in a fixed
+// authorization server identified by audience, the issuer of the current
+// request, which has to be one of Options.Issuers when that is set. The stages run in a fixed
 // order and the first failure ends the call: structure, header and
 // algorithm, public key, signature, claims, and last the registration of
 // the assertion identifier.
@@ -63,7 +66,12 @@ func (v *Verifier) Verify(ctx context.Context, principal Principal, audience str
 	options := currentOptions(v.options)
 	header, expiresAt, identifier, err := v.checkStateless(ctx, options, principal, audience, assertion)
 	if err != nil {
-		v.logRejection(principal, header, rejectionReason(err))
+		reason := rejectionReason(err)
+		if reason == reasonIssuerNotListed {
+			v.logRejection(principal, header, reason, slog.String("issuer", loggableIssuer(audience)))
+		} else {
+			v.logRejection(principal, header, reason)
+		}
 		return err
 	}
 
@@ -175,6 +183,10 @@ func checkClaims(payload []byte, id string, audience string, now time.Time, opti
 	if subject, ok := stringClaim(claims["sub"]); !ok || subject != id {
 		return time.Time{}, "", reject(reasonSubject)
 	}
+	// An issuer taken from the request is only as trustworthy as its Host.
+	if len(options.Issuers) > 0 && !slices.Contains(options.Issuers, audience) {
+		return time.Time{}, "", reject(reasonIssuerNotListed)
+	}
 	if !soleAudience(claims["aud"], audience) {
 		return time.Time{}, "", reject(reasonAudience)
 	}
@@ -263,7 +275,7 @@ func timeClaim(raw json.RawMessage) (value time.Time, present bool, ok bool) {
 
 // logRejection records why an assertion was rejected. The assertion, its
 // signature and its identifier are never part of the record.
-func (v *Verifier) logRejection(principal Principal, header *assertionHeader, reason string) {
+func (v *Verifier) logRejection(principal Principal, header *assertionHeader, reason string, details ...any) {
 	if v.logger == nil {
 		return
 	}
@@ -274,7 +286,20 @@ func (v *Verifier) logRejection(principal Principal, header *assertionHeader, re
 			attributes = append(attributes, slog.String("kid", truncate(*header.KeyId, maxLoggedKeyIdBytes)))
 		}
 	}
-	v.logger.Warn("client assertion rejected", attributes...)
+	v.logger.Warn("client assertion rejected", append(attributes, details...)...)
+}
+
+// loggableIssuer prepares the issuer of a request for the log. It may come
+// from the Host of the request, so it is cut to a bounded length, and every
+// character that is not printable, line breaks among them, becomes a question
+// mark: no log handler can take it for the end of a record.
+func loggableIssuer(issuer string) string {
+	return strings.Map(func(c rune) rune {
+		if c == utf8.RuneError || !unicode.IsPrint(c) {
+			return '?'
+		}
+		return c
+	}, truncate(issuer, maxLoggedIssuerBytes))
 }
 
 func truncate(value string, limit int) string {

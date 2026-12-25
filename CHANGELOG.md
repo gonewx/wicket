@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The authorization endpoint honours `id_token_hint`. Expired hints are accepted; signature, issuer and audience are checked.
 - `server.ErrSignInWithoutSubject`, `server.ErrSignInAuthenticationTime` and `responses/models.ErrInteractionUnavailable`.
+- `clientassertion.Options.Issuers` lists the issuers a server may answer under, for servers that serve several host names without `WicketOptions.IssuerUri`.
 
 ### Changed
 
@@ -37,12 +38,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Security**: `suppressed_prompt` sent by a client is ignored.
 - These requests sign a receipt before the user is sent to the login page. When that fails, also because a configured credential store returns nothing, the answer is a 500 and a pushed request stays usable. Return URLs are longer.
 - **Breaking**, **Security**: `TlsClientAuthSubjectDn` is read as an RFC 4514 distinguished name and compared with the subject in the certificate, attribute by attribute and in order. Before, it was compared with Go's rendering of the subject, which drops repeated common names and reorders attributes. A value that cannot be read, is longer than 8192 bytes or has more than 32 attributes in one relative name makes the client invalid; dynamic registration answers it with `invalid_client_metadata`.
+- **Breaking**, **Security**: `Freeze` panics when private_key_jwt is enabled and neither `WicketOptions.IssuerUri` nor `clientassertion.Options.Issuers` is set, and when both are set but the list does not hold the `IssuerUri`. It logs a warning when private_key_jwt cannot be used at the host of `MutualTls.DomainName`.
 
 ### Fixed
 
 - Relying parties are notified when the sign-out started with a cross-site POST, with an invalid `id_token_hint`, or directly on the logout page, and when they signed the user in while the logout page was waiting. This requires that the host calls `GetLogoutContext` before `SignOut` and renders `SignOutIFrameUrl` after it. With the default session implementation the same request may also call it after `SignOut`; a later request may get no iframe.
 - `max_age=0`, very large values of `max_age`, an `auth_time` of type `int` and a missing `idp` no longer send the user to the login page again and again.
 - **Security**: A certificate from a trusted authority could pass as another client's when the two subjects differed only in repeated common names or in the order of their attributes.
+- **Security**: Without a fixed issuer, a request with a forged `Host` header could use a client assertion made for another authorization server.
 
 ### Deprecated
 
@@ -72,6 +75,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 20. Upgrade the instances quickly or keep each browser on one instance meanwhile. A login that starts on an old instance and returns to a new one may be answered with `login_required`; the client has to start again. The new guarantees hold once all instances are upgraded.
 21. If clients register `TlsClientAuthSubjectDn`, check each value before you upgrade. Take the client's own certificate, not one seen on a connection, run `openssl x509 -in client.pem -noout -subject -nameopt RFC2253`, and register the output without `subject=`. Values change when the subject repeats an attribute, or holds its attributes in an order other than C, ST, L, STREET, postalCode, O, OU, CN, serialNumber, or holds other attributes such as UID, DC or emailAddress behind any of these. After the upgrade, look for the warning "client certificate subject does not match the registration" and its `reason`, and for the error "is not an RFC 4514 distinguished name". For `value_needs_hexadecimal_form`, use `-nameopt RFC2253,dump_all,dump_der`.
 22. For such subjects no value works in both the old and the new version. To upgrade instance by instance, first move these clients to a subject alternative name, for example `TlsClientAuthSanDns`. The certificate has to hold the name already, and your authority has to have verified it and to give it to this client only. Otherwise issue a new certificate, or upgrade all instances at once.
+23. If you enable private_key_jwt, set `WicketOptions.IssuerUri` to the `issuer` your discovery document shows today. If the server answers under several host names, list all of their issuers in `clientassertion.Options.Issuers` instead. With `MutualTls.DomainName` you have to set `IssuerUri`; listing the mutual TLS host does not help. If you build `clientassertion.Verifier` yourself, set `Issuers`; nothing checks this for you.
 
 ## [0.22.0] - 2026-12-25
 

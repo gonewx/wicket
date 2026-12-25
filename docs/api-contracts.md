@@ -1229,6 +1229,7 @@ cfg.EnableHighSecurityProfile()
 cfg.EnablePushedAuthorizationRequests(pushedauth.Options{}) // 前置：PAR
 cfg.EnableDPoP(dpop.Options{})                             // 前置：发送方约束（DPoP 或 mTLS）
 cfg.EnablePrivateKeyJwt(clientassertion.Options{})          // 前置：非对称客户端认证（private_key_jwt 或 mTLS）
+godi.GetRequired[*options.WicketOptions](root).IssuerUri = "https://as.example.com" // 前置：固定 issuer
 cfg.Freeze()
 ```
 
@@ -1241,6 +1242,7 @@ cfg.Freeze()
 | PAR 已启用 | `EnablePushedAuthorizationRequests` |
 | 发送方约束 | DPoP 或 mTLS 客户端证书认证至少启用一项 |
 | 非对称客户端认证 | `private_key_jwt` 或 mTLS 客户端证书认证至少启用一项 |
+| 固定 issuer | 启用 `private_key_jwt` 时须设 `WicketOptions.IssuerUri` 或 `clientassertion.Options.Issuers`（未开启档位时同样要求）。此项不在上述汇总消息内：汇总检查通过之后单独 panic，消息以 `private_key_jwt` 开头 |
 | `request_uri` 寿命 | PAR 的 `RequestUriLifetime`（取默认值后）< 600 秒 |
 | 算法集非空 | DPoP、`private_key_jwt` 启用时，配置算法与 {PS256, ES256} 的交集非空 |
 | 静态 client 不冲突 | `SetClients` / `SetClientsProvider` 列表中与档位冲突的 client 逐个列出 client_id 与冲突项 |

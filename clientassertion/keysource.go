@@ -52,6 +52,7 @@ const (
 	reasonIssuer          = "issuer"
 	reasonSubject         = "subject"
 	reasonAudience        = "audience"
+	reasonIssuerNotListed = "issuer_not_listed"
 	reasonExpired         = "expired"
 	reasonLifetime        = "lifetime"
 	reasonNotBefore       = "not_before"

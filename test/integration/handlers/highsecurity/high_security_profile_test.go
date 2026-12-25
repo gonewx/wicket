@@ -231,6 +231,7 @@ func prepare(t *testing.T, o sceneOptions) *scene {
 	cfg.SetReplayRegistry(replay.NewMemoryRegistry())
 	cfg.EnableDPoP(dpop.Options{})
 	cfg.EnablePrivateKeyJwt(clientassertion.Options{})
+	godi.GetRequired[*config_options.WicketOptions](s.pipeline.Root).IssuerUri = "https://issuer.example"
 	// The profile accepts only PS256 and ES256 signing credentials.
 	s.pipeline.DeveloperSigningAlgorithm = jwa.PS256()
 	if o.configure != nil {

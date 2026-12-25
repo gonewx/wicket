@@ -43,7 +43,7 @@ func highSecurityRoot(t *testing.T) (*Root, *ServerConfig) {
 func enableHighSecurityPrerequisites(cfg *ServerConfig) {
 	cfg.EnablePushedAuthorizationRequests(pushedauth.Options{})
 	cfg.EnableDPoP(dpop.Options{})
-	cfg.EnablePrivateKeyJwt(clientassertion.Options{})
+	cfg.EnablePrivateKeyJwt(clientassertion.Options{Issuers: []string{fixedIssuer}})
 }
 
 func compliantProfileClient() *storage_models.Client {

@@ -23,6 +23,8 @@ if err != nil {
 }
 cfg := root.ServerConfig()
 
+// 固定 issuer；options 为 github.com/gonewx/wicket/config/options
+godi.GetRequired[*options.WicketOptions](root).IssuerUri = "https://as.example.com"
 cfg.SetReplayRegistry(registry)                       // 生产装配：注入多副本共享的登记适配器
 cfg.EnablePrivateKeyJwt(clientassertion.Options{})    // 零值字段取默认值
 cfg.Freeze()                                          // 之后才开始服务请求
@@ -30,6 +32,7 @@ cfg.Freeze()                                          // 之后才开始服务�
 
 - `Freeze()` 之后再调用 `EnablePrivateKeyJwt` 会 panic。
 - `Options` 不合法时 `Freeze()` 以 `private_key_jwt options invalid: ` 开头的文本 panic。
+- 没有固定 issuer 时 `Freeze()` panic，见下文“固定 issuer”。
 - 在 `Freeze()` 之前解析 handler 或 `storage.ClientStore` 属于不受支持的用法：它们按解析当时的声明取值，之后的启用声明不会补偿。
 
 ### 登记端口是必需的
@@ -114,10 +117,29 @@ introspection 认证的主体是 API 资源而不是 client。API 资源以其�
 
 **迁移提示**：按旧式写法以 token 端点 URL 作 `aud` 的 client 会被拒绝，须改为 issuer 标识。
 
+### 固定 issuer
+
+服务器的 issuer 必须固定：配置 `WicketOptions.IssuerUri`，或在 `Options.Issuers` 列出全部 issuer。两者都没有时 `Freeze()` 报错，因为 issuer 会随请求的 Host 变化，发给其他服务器的断言就可能在这里通过。
+
+| 部署 | 配置 |
+| --- | --- |
+| 单一 issuer（推荐） | `WicketOptions.IssuerUri` |
+| 反向代理 | 同上。转发的 Host 即使来自受信代理也不能代替固定 issuer；不配 `IssuerUri` 时须列 `Issuers`，列表同样约束转发来的 Host |
+| 同一进程多个主机名，各有 issuer | `IssuerUri` 留空，在 `Issuers` 列全 |
+| 每个 issuer 一个根容器 | 各自配置 `IssuerUri` |
+| 设了 `MutualTls.DomainName` | **必须配置 `IssuerUri`**。把 mTLS 域名列入 `Issuers` 没有用：client 按 discovery 取得的是主 issuer，而 mTLS 域名下请求的 issuer 是另一个，断言仍会被拒。同时启用 mTLS 客户端认证而未配置 `IssuerUri` 时，`Freeze()` 记一条 WARN |
+
+- 使用 `Issuers` 时，`aud` 仍须等于本次请求的 issuer：为列表中另一项签发的断言在当前主机上被拒。
+- 列表模式下 issuer 照抄请求的 Host，`A.example` 与 `a.example:80` 都不等于 `a.example`，会被拒。反向代理应把 Host 统一成 `Issuers` 里的写法。
+- 两者都配置时，去掉尾斜杠的 `IssuerUri` 须在 `Issuers` 内，否则 `Freeze()` panic。
+- `Freeze()` 之后不要再改 `IssuerUri`：检查只做一次。
+- 自行构造 `clientassertion.Verifier` 的宿主不经过 `Freeze()`，须自己填 `Issuers`。
+
 ## `Options` 各项与默认值
 
 | 字段 | 默认值 | 说明 |
 | --- | --- | --- |
+| `Issuers` | 空 | 服务器可能使用的全部 issuer，见“固定 issuer”。每项为带主机的 http 或 https URL，不含用户信息、query、fragment，不以 `/` 结尾；http 仅用于本地开发 |
 | `ClockSkew` | 60s | 时间 claim 的时钟偏差容忍；上限 10min |
 | `MaxAssertionLifetime` | 5min | `exp` 距当前时刻的上限；上限 1h |
 | `SigningAlgorithms` | 全部九种 | 接受的签名算法，须为上表九种的子集且不重复；同时是 discovery 宣告的值 |
@@ -129,7 +151,7 @@ introspection 认证的主体是 API 资源而不是 client。API 资源以其�
 | `HTTPClient` | nil | 只采用它的 `Transport`；见下节 |
 | `AllowInsecureJwksUri` | false | 为真时允许 `http` 的 `jwks_uri`（仅用于开发） |
 
-任何负值、`none` / `HS*` / 未知算法、重复算法、超过上限的 `ClockSkew` 与 `MaxAssertionLifetime` 都会使 `Freeze()` panic。
+任何负值、`none` / `HS*` / 未知算法、重复算法、不合格的 `Issuers` 项、超过上限的 `ClockSkew` 与 `MaxAssertionLifetime` 都会使 `Freeze()` panic。
 
 ## `jwks_uri` 的拉取
 
@@ -150,6 +172,7 @@ introspection 认证的主体是 API 资源而不是 client。API 资源以其�
 ## 日志
 
 - 会记录：client id（或 API 资源名）、`alg`、截断后的 `kid`、失败类别（如 `expired`、`audience`、`signature`、`replay`、`key_not_found`、`registry_unavailable`）、`jwks_uri` 的 scheme 与 host。
+- `aud` 相关的失败类别（WARN `client assertion rejected` 的 `reason`）：`issuer_not_listed` 表示本次请求的 issuer 不在 `Issuers` 内，是宿主或代理的配置问题，日志另以 `issuer` 写出该值（来自请求的 Host，最长 256 字节，不可打印的字符写成 `?`），可据此看出大小写、端口或转发的 Host 是否不同；`audience` 表示断言的 `aud` 不对，要改 client。
 - 不会记录：断言原文及其任何一段、签名、`jti`、登记键、`client_secret`、取回的 JWKS 内容、`Authorization` 头，以及登记适配器返回的错误文本（只记其 Go 类型名）。
 
 ## 自建端点的宿主须知

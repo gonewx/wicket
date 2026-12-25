@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/x509"
 	"errors"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
@@ -186,6 +187,101 @@ func TestVerifyClaimRules(t *testing.T) {
 			mustReject(t, f, err)
 		})
 	}
+}
+
+func TestVerifyAcceptsOnlyAListedIssuer(t *testing.T) {
+	key := keyFor(t, "ES256", "k1")
+	principal := Principal{ID: "client", Jwks: keySet(t, key)}
+	const other = "https://other.example"
+	for _, tc := range []struct {
+		name    string
+		issuers []string
+		request string
+		aud     any
+		reason  string
+	}{
+		{"no list", nil, testAudience, testAudience, ""},
+		{"listed", []string{other, testAudience}, testAudience, testAudience, ""},
+		{"listed, single element array", []string{testAudience}, testAudience, []string{testAudience}, ""},
+		{"not listed", []string{other}, testAudience, testAudience, "issuer_not_listed"},
+		{"not listed, assertion for a listed one", []string{other}, testAudience, other, "issuer_not_listed"},
+		{"assertion for another listed one", []string{other, testAudience}, testAudience, other, "audience"},
+		{"array of all listed ones", []string{other, testAudience}, testAudience, []string{testAudience, other}, "audience"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(Options{Issuers: tc.issuers})
+			claims := f.claims("client")
+			claims["aud"] = tc.aud
+			err := f.verifier.Verify(context.Background(), principal, tc.request, key.sign(t, "ES256", claims))
+			if tc.reason == "" {
+				if err != nil {
+					t.Fatalf("Verify: %v", err)
+				}
+				return
+			}
+			mustReject(t, f, err)
+			if !strings.Contains(f.logs.String(), "reason="+tc.reason+" ") {
+				t.Fatalf("log %q, want the reason %s", f.logs.String(), tc.reason)
+			}
+		})
+	}
+}
+
+func TestUnlistedIssuerIsLogged(t *testing.T) {
+	key := keyFor(t, "ES256", "k1")
+	principal := Principal{ID: "client", Jwks: keySet(t, key)}
+	for _, tc := range []struct{ name, issuer, logged string }{
+		{"plain", "https://A.example:8443", "https://A.example:8443"},
+		{"empty", "", ""},
+		{"longest", "https://" + strings.Repeat("a", 248), "https://" + strings.Repeat("a", 248)},
+		{"too long", "https://" + strings.Repeat("a", 249), "https://" + strings.Repeat("a", 248)},
+		{"cut within a letter", "https://" + strings.Repeat("a", 247) + "\xc3\xa9", "https://" + strings.Repeat("a", 247) + "?"},
+		{"line breaks", "https://a\r\nlevel=ERROR msg=forged\x00\x1b[31m\t", "https://a??level=ERROR msg=forged??[31m?"},
+		{"unusual line breaks", "https://a\xc2\x85b\xe2\x80\xa8c\xe2\x80\xaed", "https://a?b?c?d"},
+		{"not UTF-8", "https://a\xffb", "https://a?b"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(Options{Issuers: []string{testAudience}})
+			var issuers []string
+			f.verifier.logger = slog.New(attributeHandler{key: "issuer", values: &issuers})
+			err := f.verifier.Verify(context.Background(), principal, tc.issuer, key.sign(t, "ES256", f.claims("client")))
+			if err == nil {
+				t.Fatal("assertion accepted")
+			}
+			if len(issuers) != 1 || issuers[0] != tc.logged {
+				t.Fatalf("logged issuers %q, want %q", issuers, tc.logged)
+			}
+		})
+	}
+	t.Run("other reasons", func(t *testing.T) {
+		f := newFixture(Options{Issuers: []string{testAudience}})
+		claims := f.claims("client")
+		claims["aud"] = "https://other.example"
+		mustReject(t, f, f.verifier.Verify(context.Background(), principal, testAudience, key.sign(t, "ES256", claims)))
+		if strings.Contains(f.logs.String(), "issuer=") {
+			t.Fatalf("log %q names an issuer", f.logs.String())
+		}
+	})
+}
+
+// attributeHandler collects the values of one attribute as they are handed to
+// a log handler, before any escaping of its output format.
+type attributeHandler struct {
+	key    string
+	values *[]string
+}
+
+func (attributeHandler) Enabled(context.Context, slog.Level) bool { return true }
+func (h attributeHandler) WithAttrs([]slog.Attr) slog.Handler     { return h }
+func (h attributeHandler) WithGroup(string) slog.Handler          { return h }
+func (h attributeHandler) Handle(_ context.Context, record slog.Record) error {
+	record.Attrs(func(a slog.Attr) bool {
+		if a.Key == h.key {
+			*h.values = append(*h.values, a.Value.String())
+		}
+		return true
+	})
+	return nil
 }
 
 func TestVerifyRejectsEveryAssertionWithoutAnIssuerIdentifier(t *testing.T) {
