@@ -45,6 +45,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking**, **Security**: a parameter in a request object always replaces the one of the same name in the query, also when the latter is empty. When the request object gives the parameter as `null` or as an empty array and the query holds it too, the request is refused with `invalid_request_object`.
 - **Breaking**, **Security**: values of `prompt` the server does not know are ignored one by one. They used to make it ignore the whole list, a `login` next to them included. `none` together with any other value, known or not, is refused with `invalid_request`. Additional spaces between the values no longer matter.
 - **Breaking**, **Security**: `Validation.InvalidRedirectUriPrefixes` also applies to authorization requests, and so to clients configured by the host. `vbscript:` is refused whatever the list holds. Redirect URIs with a fragment are refused.
+- **Breaking**: client registration refuses redirect URIs holding a character that is not allowed in a URI, such as a space, a double quote or an angle bracket. Percent-encode them. It also refuses `http` and `https` redirect URIs without a host, which could not be used in practice.
 
 ### Fixed
 
@@ -91,6 +92,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 27. Check the redirect URIs of your configured clients: remove fragments and schemes listed in `Validation.InvalidRedirectUriPrefixes`, or change that list. This includes prefixes you added yourself: with `http:` in the list, every `http` redirect URI is refused, loopback addresses too. An empty list means the default one; it does not turn the check off.
 28. Native apps with a private-use scheme should use the `query` response mode.
 29. If a client that uses the authorization code grant with PKCE has a redirect URI on a loopback address, any port of that address is now accepted for it. Remove the address when the client is not a native app. Clients with the implicit or hybrid grant are not affected; give a native app a client of its own that uses the authorization code grant only.
+30. Redirect URIs that are already registered with a character that is not allowed in a URI keep working, but the next update of that registration (PUT) is refused until they are corrected. When you change the registered value to its percent-encoded form, change the client at the same time: its authorization requests and its token requests have to send the redirect URI in the same form, because the values are compared as strings.
 
 ## [0.22.0] - 2026-12-25
 

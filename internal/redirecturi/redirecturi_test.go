@@ -46,6 +46,20 @@ func TestIsAbsolute(t *testing.T) {
 	}
 }
 
+func TestHasForbiddenCharacter(t *testing.T) {
+	t.Parallel()
+	const forbidden = "\"<>\\^`{|}"
+	for r := rune(0); r < 0x100; r++ {
+		want := r <= 0x20 || r == 0x7f || strings.ContainsRune(forbidden, r)
+		if got := HasForbiddenCharacter("https://app.example/" + string(r) + "cb"); got != want {
+			t.Errorf("HasForbiddenCharacter with %q = %v, want %v", r, got, want)
+		}
+	}
+	if HasForbiddenCharacter("") {
+		t.Error("the empty string holds a character")
+	}
+}
+
 func TestHasRefusedPrefix(t *testing.T) {
 	t.Parallel()
 

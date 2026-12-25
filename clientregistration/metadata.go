@@ -372,21 +372,24 @@ func checkResponseTypes(request metadataRequest, grantTypes []string) *registrat
 }
 
 // mapRedirectUris maps redirect_uris: every value must be an absolute URI
-// without a fragment that does not start with one of
-// invalidRedirectUriPrefixes (see redirecturi.HasRefusedPrefix), and a client
-// of the authorization code grant must register at least one.
+// without a fragment (see redirecturi.IsAbsolute), hold only characters that
+// can stand in a URI (see redirecturi.HasForbiddenCharacter) and not start
+// with one of invalidRedirectUriPrefixes (see redirecturi.HasRefusedPrefix),
+// and a client of the authorization code grant must register at least one.
 func mapRedirectUris(request metadataRequest, client *models.Client, grantTypes []string, invalidRedirectUriPrefixes []string) *registrationError {
 	values, _, err := request.strings(memberRedirectUris)
 	if err != nil {
 		return &registrationError{code: wicket.ClientRegistrationErrorsInvalidRedirectUri, description: err.description}
 	}
 	for _, value := range values {
-		parsed, parseErr := url.Parse(value)
-		if parseErr != nil || !parsed.IsAbs() {
-			return invalidRedirectUri("redirect URI %q is not an absolute URI", value)
-		}
 		if strings.Contains(value, "#") {
 			return invalidRedirectUri("redirect URI %q contains a fragment", value)
+		}
+		if redirecturi.HasForbiddenCharacter(value) {
+			return invalidRedirectUri("redirect URI %q contains a character that has to be percent-encoded", value)
+		}
+		if !redirecturi.IsAbsolute(value) {
+			return invalidRedirectUri("redirect URI %q is not an absolute URI", value)
 		}
 		if redirecturi.HasRefusedPrefix(value, invalidRedirectUriPrefixes) {
 			return invalidRedirectUri("redirect URI %q uses a refused scheme", value)

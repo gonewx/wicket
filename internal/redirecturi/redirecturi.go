@@ -28,6 +28,16 @@ func IsAbsolute(value string) bool {
 	return parsed.Hostname() != "" || parsed.Scheme != "http" && parsed.Scheme != "https"
 }
 
+// HasForbiddenCharacter reports whether value holds an ASCII character that
+// cannot stand in a URI (RFC 3986 section 2) and has to be percent-encoded: a
+// control character, a space or one of "<>\^{|} and the backtick. Characters
+// outside ASCII are not looked at.
+func HasForbiddenCharacter(value string) bool {
+	return strings.ContainsFunc(value, func(r rune) bool {
+		return r <= 0x20 || r == 0x7f || strings.ContainsRune("\"<>\\^`{|}", r)
+	})
+}
+
 // RefusedPrefixes returns the prefixes a redirect URI must not start with:
 // those of the validation options of the host, or of the default options when
 // there are none or the list has no prefix that is not empty (fail closed:
