@@ -54,6 +54,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking**, **Security**: `RemoteAuthenticationTimeout` takes effect, also for handlers built directly on `RemoteHandler`. A login that comes back after it, 15 minutes by default, fails with `ErrRemoteLoginExpired`. With a value of zero or less no login can be started.
 - **Breaking**, **Security**: the state of external logins is encrypted with a key of that login, which the correlation cookie holds. This needs no configuration and works across instances. Data protection, when enabled, protects the state in addition. A login started by an earlier version is refused.
 - **Security**: the debug logs of external logins no longer contain cookies, and the correlation cookie is always `HttpOnly`.
+- **Breaking**, **Security**: client registration accepts `http` redirect URIs only with the host `127.0.0.1`, `[::1]` or `localhost`, and refuses `http` and `https` redirect URIs with user information. Under the high security profile `localhost` is not accepted either, and the error for an unacceptable `http` redirect URI is `invalid_redirect_uri` instead of `invalid_client_metadata`.
 
 ### Fixed
 
@@ -113,6 +114,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 39. If you built a handler directly on `RemoteHandler`, make sure that its state carries all entries of `Properties.Items`, not only the correlation id. Without the deadline every login is refused. The time limit and the cookie rules then apply without further changes; to encrypt the state, use `NewLoginStateFormat` and `ReadState`, and send your requests with `SendBackchannel`.
 40. Keep `Cookie` and `Set-Cookie` headers out of your logs: the correlation cookie holds a key.
 41. Facebook tokens may be present in logs written by earlier versions. Restrict access to these logs or delete them.
+42. If you enable dynamic client registration, tell client developers that `http` redirect URIs are limited to `127.0.0.1`, `[::1]` and, without the high security profile, `localhost`, and that `http` and `https` redirect URIs must not hold user information. Registered clients keep working, but their next update (PUT) has to send acceptable redirect URIs; otherwise it is refused and the registration stays as it was. When a registered redirect URI changes, the client has to send the new one in its authorization requests and token requests from then on.
 
 ## [0.22.0] - 2026-12-25
 

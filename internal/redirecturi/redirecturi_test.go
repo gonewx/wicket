@@ -46,6 +46,55 @@ func TestIsAbsolute(t *testing.T) {
 	}
 }
 
+func TestHasUserInformation(t *testing.T) {
+	t.Parallel()
+	for value, want := range map[string]bool{
+		"https://user@app.example/cb":          true,
+		"https://user:password@app.example/cb": true,
+		"https://@app.example/cb":              true,
+		"https://:@app.example/cb":             true,
+		"HTTP://user@127.0.0.1/cb":             true,
+		"https://app.example/cb":               false,
+		"https://app.example/@user":            false,
+		"https://app.example?a=b@c":            false,
+		"myapp://user@host/cb":                 false,
+		"com.example.app:/cb":                  false,
+		"":                                     false,
+	} {
+		if got := HasUserInformation(value); got != want {
+			t.Errorf("HasUserInformation(%q) = %v, want %v", value, got, want)
+		}
+	}
+}
+
+func TestIsHttpBeyondLoopback(t *testing.T) {
+	t.Parallel()
+	for value, want := range map[string]struct{ withLocalhost, withoutLocalhost bool }{
+		"http://127.0.0.1/cb":         {false, false},
+		"HTTP://127.0.0.1:8080/cb":    {false, false},
+		"http://[::1]:8080/cb":        {false, false},
+		"http://localhost/cb":         {false, true},
+		"http://LocalHost:8080/cb":    {false, true},
+		"http://localhost./cb":        {true, true},
+		"http://app.localhost/cb":     {true, true},
+		"http://localho%C5%BFt/cb":    {true, true},
+		"http://127.0.0.2/cb":         {true, true},
+		"http://[0:0:0:0:0:0:0:1]/cb": {true, true},
+		"http://app.example/cb":       {true, true},
+		"https://app.example/cb":      {false, false},
+		"https://127.0.0.2/cb":        {false, false},
+		"com.example.app:/cb":         {false, false},
+		"myapp://app.example/cb":      {false, false},
+	} {
+		if got := IsHttpBeyondLoopback(value, true); got != want.withLocalhost {
+			t.Errorf("IsHttpBeyondLoopback(%q, true) = %v, want %v", value, got, want.withLocalhost)
+		}
+		if got := IsHttpBeyondLoopback(value, false); got != want.withoutLocalhost {
+			t.Errorf("IsHttpBeyondLoopback(%q, false) = %v, want %v", value, got, want.withoutLocalhost)
+		}
+	}
+}
+
 func TestHasForbiddenCharacter(t *testing.T) {
 	t.Parallel()
 	const forbidden = "\"<>\\^`{|}"

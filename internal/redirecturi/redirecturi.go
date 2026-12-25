@@ -28,6 +28,32 @@ func IsAbsolute(value string) bool {
 	return parsed.Hostname() != "" || parsed.Scheme != "http" && parsed.Scheme != "https"
 }
 
+// HasUserInformation reports whether value is an http or https URI whose
+// authority holds user information, also when that is empty (RFC 9110 section
+// 4.2.4). It is false for a value that cannot be parsed.
+func HasUserInformation(value string) bool {
+	parsed, err := url.Parse(value)
+	return err == nil && (parsed.Scheme == "http" || parsed.Scheme == "https") && parsed.User != nil
+}
+
+// IsHttpBeyondLoopback reports whether value is an http URI with a host other
+// than 127.0.0.1, [::1] and, with allowLocalhost, localhost in any case. An
+// address has to be written in this form, as in RFC 8252 section 7.3. It is
+// false for a value that cannot be parsed.
+func IsHttpBeyondLoopback(value string, allowLocalhost bool) bool {
+	parsed, err := url.Parse(value)
+	if err != nil || parsed.Scheme != "http" {
+		return false
+	}
+	switch host := parsed.Hostname(); host {
+	case "127.0.0.1", "::1":
+		return false
+	default:
+		// Not EqualFold, which also matches letters outside ASCII.
+		return !allowLocalhost || strings.ToLower(host) != "localhost"
+	}
+}
+
 // HasForbiddenCharacter reports whether value holds an ASCII character that
 // cannot stand in a URI (RFC 3986 section 2) and has to be percent-encoded: a
 // control character, a space or one of "<>\^{|} and the backtick. Characters

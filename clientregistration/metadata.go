@@ -171,10 +171,11 @@ var supportedGrantTypes = []string{
 // A registered client always requires the consent of the user. A public
 // client gets the origins of its http and https redirection URIs as allowed
 // cross-origin origins only when the options turn PublicClientCors on.
-// A redirection URI that starts with one of invalidRedirectUriPrefixes is
-// refused with invalid_redirect_uri; a client_uri, logo_uri or
-// backchannel_logout_uri that does with invalid_client_metadata, whatever
-// RefusePrivateNetworkUris and the security profile say.
+// highSecurityProfile applies the limits of the profile. A redirection URI
+// that starts with one of invalidRedirectUriPrefixes is refused with
+// invalid_redirect_uri; a client_uri, logo_uri or backchannel_logout_uri that
+// does with invalid_client_metadata, whatever RefusePrivateNetworkUris and the
+// security profile say.
 func clientFromMetadata(request metadataRequest, options Options, highSecurityProfile bool, invalidRedirectUriPrefixes []string) (*registeredClient, *registrationError) {
 	if request.has(memberSoftwareStatement) {
 		return nil, &registrationError{
@@ -204,7 +205,7 @@ func clientFromMetadata(request metadataRequest, options Options, highSecurityPr
 	if err := checkResponseTypes(request, grantTypes); err != nil {
 		return nil, err
 	}
-	if err := mapRedirectUris(request, client, grantTypes, invalidRedirectUriPrefixes); err != nil {
+	if err := mapRedirectUris(request, client, grantTypes, highSecurityProfile, invalidRedirectUriPrefixes); err != nil {
 		return nil, err
 	}
 	if err := mapScope(request, client, options); err != nil {
@@ -374,9 +375,16 @@ func checkResponseTypes(request metadataRequest, grantTypes []string) *registrat
 // mapRedirectUris maps redirect_uris: every value must be an absolute URI
 // without a fragment (see redirecturi.IsAbsolute), hold only characters that
 // can stand in a URI (see redirecturi.HasForbiddenCharacter) and not start
-// with one of invalidRedirectUriPrefixes (see redirecturi.HasRefusedPrefix),
-// and a client of the authorization code grant must register at least one.
-func mapRedirectUris(request metadataRequest, client *models.Client, grantTypes []string, invalidRedirectUriPrefixes []string) *registrationError {
+// with one of invalidRedirectUriPrefixes (see redirecturi.HasRefusedPrefix).
+// An http or https URI must not hold user information, and an http URI needs a
+// loopback host (RFC 9700 section 2.6), which is localhost only without the
+// high security profile. A client of the authorization code grant must
+// register at least one.
+func mapRedirectUris(request metadataRequest, client *models.Client, grantTypes []string, highSecurityProfile bool, invalidRedirectUriPrefixes []string) *registrationError {
+	httpHosts := "127.0.0.1, [::1] or localhost"
+	if highSecurityProfile {
+		httpHosts = "127.0.0.1 or [::1]"
+	}
 	values, _, err := request.strings(memberRedirectUris)
 	if err != nil {
 		return &registrationError{code: wicket.ClientRegistrationErrorsInvalidRedirectUri, description: err.description}
@@ -393,6 +401,12 @@ func mapRedirectUris(request metadataRequest, client *models.Client, grantTypes 
 		}
 		if redirecturi.HasRefusedPrefix(value, invalidRedirectUriPrefixes) {
 			return invalidRedirectUri("redirect URI %q uses a refused scheme", value)
+		}
+		if redirecturi.HasUserInformation(value) {
+			return invalidRedirectUri("redirect URI %q contains user information", value)
+		}
+		if redirecturi.IsHttpBeyondLoopback(value, !highSecurityProfile) {
+			return invalidRedirectUri("redirect URI %q uses http with a host other than %s", value, httpHosts)
 		}
 	}
 	if len(values) == 0 && slices.Contains(grantTypes, wicket.GrantTypeAuthorizationCode) {

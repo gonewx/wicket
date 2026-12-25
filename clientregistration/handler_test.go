@@ -747,7 +747,6 @@ func TestRegistrationUnderTheHighSecurityProfile(t *testing.T) {
 	conflicting := map[string]string{
 		"secret client":  `{"token_endpoint_auth_method":"client_secret_basic","dpop_bound_access_tokens":true,"redirect_uris":["https://app.example/cb"]}`,
 		"no sender lock": `{"token_endpoint_auth_method":"private_key_jwt","jwks":{"keys":[]},"redirect_uris":["https://app.example/cb"]}`,
-		"http redirect":  `{"token_endpoint_auth_method":"private_key_jwt","jwks":{"keys":[]},"dpop_bound_access_tokens":true,"redirect_uris":["http://app.example/cb"]}`,
 	}
 	for name, body := range conflicting {
 		t.Run("conflict refused by the shared validator: "+name, func(t *testing.T) {
