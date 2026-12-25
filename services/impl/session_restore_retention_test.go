@@ -574,7 +574,8 @@ func TestUserSessionRenewalKeepsAClientAddedConcurrently(t *testing.T) {
 }
 
 // A record removed after the core read it and before the renewal is not
-// recreated: the session is continued with the clients read, as before.
+// recreated: a sign-in starts a new session without the clients read, and a
+// restored session is dropped as one whose record is missing.
 func TestUserSessionRenewalOfARecordRemovedConcurrently(t *testing.T) {
 	t.Parallel()
 	for _, path := range renewalPaths {
@@ -585,17 +586,25 @@ func TestUserSessionRenewalOfARecordRemovedConcurrently(t *testing.T) {
 				require.NoError(t, f.memory.DeleteSession(ctx, sessionID))
 			}}
 
-			require.Equal(t, formerSessionId, f.continueOwnSession(t, path), "the session id is kept")
+			held := f.continueOwnSession(t, path)
 
 			clients, err := f.session.GetClientList()
 			require.NoError(t, err)
-			require.Equal(t, []string{"client-a"}, clients, "the clients read are taken over")
+			require.Empty(t, clients, "the clients read are dropped")
 			_, err = f.memory.GetSession(context.Background(), formerSessionId)
 			require.ErrorIs(t, err, sessionpkg.ErrSessionNotFound, "the renewal creates no record")
-			cookie := f.writtenSessionCookie()
-			require.NotNil(t, cookie, "the session cookie is written again")
-			require.Equal(t, formerSessionId, f.cookieSessionId(t, cookie))
-			require.NotContains(t, f.logs.String(), "level=WARN")
+			if strings.HasPrefix(path, "sign-in") {
+				require.NotEmpty(t, held)
+				require.NotEqual(t, formerSessionId, held, "the sign-in starts a new session")
+				cookie := f.writtenSessionCookie()
+				require.NotNil(t, cookie, "the session cookie is written")
+				require.Equal(t, held, f.cookieSessionId(t, cookie))
+			} else {
+				require.Empty(t, held, "the session is not adopted")
+				require.True(t, f.sessionCookieCleared())
+			}
+			require.Equal(t, 1, strings.Count(f.logs.String(), "level=WARN"), f.logs.String())
+			require.NotContains(t, f.logs.String(), formerSessionId)
 			require.Empty(t, f.stores.calls)
 		})
 	}

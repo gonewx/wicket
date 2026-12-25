@@ -171,7 +171,7 @@ func TestUserSessionDoesNotRestoreAfterCreateOrRemove(t *testing.T) {
 		require.NoError(t, err)
 
 		require.Equal(t, created, f.session.GetSessionId())
-		require.Zero(t, f.store.reads)
+		require.Equal(t, 1, f.store.reads, "only the sign-in reads the former session")
 	})
 
 	t.Run("after the session was removed", func(t *testing.T) {

@@ -230,10 +230,12 @@ func sessionSubjectChanged(record *sessionpkg.Record, newSubject string) bool {
 }
 
 // sessionContinues reports whether signing in newSubject continues the session
-// of record instead of starting a new one: the record names a subject and it
-// is newSubject. Whether the record has expired does not matter: the sign-in
-// renews it, so the grants bound to the session stay with it and are still
-// revoked when another subject later signs in on it.
+// of record instead of starting a new one, as far as the subject goes: the
+// record names a subject and it is newSubject. The caller judges the expiry
+// of the record: while the revocation is on an expired session is continued
+// too, so that the grants bound to it stay with it and are still revoked when
+// another subject later signs in on it; while it is off an expired session is
+// not continued, see CreateSessionId.
 func sessionContinues(record *sessionpkg.Record, newSubject string) bool {
 	return record != nil && record.SubjectID != "" && record.SubjectID == newSubject
 }

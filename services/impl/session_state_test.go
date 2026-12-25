@@ -424,8 +424,9 @@ func TestUserSessionEnabledEnsureLoadsFromCookie(t *testing.T) {
 }
 
 // TestUserSessionEnabledEnsureClearsStaleCookie verifies graceful degradation:
-// a cookie referencing a missing session clears the cookie and leaves internal
-// state empty without erroring.
+// for an authenticated request, a cookie referencing a missing session is
+// cleared and internal state stays empty without erroring. An anonymous
+// request keeps the cookie without reading the store.
 func TestUserSessionEnabledEnsureClearsStaleCookie(t *testing.T) {
 	t.Parallel()
 
@@ -438,6 +439,7 @@ func TestUserSessionEnabledEnsureClearsStaleCookie(t *testing.T) {
 	acc := &recordingAccessor{req: req, rw: rec}
 
 	us := newSessionUserSession(t, true, store, acc, clock)
+	us.user = principalWithSubject("alice")
 
 	if err := us.EnsureSessionIdCookie(context.Background()); err != nil {
 		t.Fatalf("EnsureSessionIdCookie: %v", err)
@@ -455,6 +457,25 @@ func TestUserSessionEnabledEnsureClearsStaleCookie(t *testing.T) {
 	if !cleared {
 		t.Fatal("expected stale session cookie to be cleared")
 	}
+
+	t.Run("an anonymous request", func(t *testing.T) {
+		counting := &countingSessionStore{Store: store}
+		rec := httptest.NewRecorder()
+		us := newSessionUserSession(t, true, counting, &recordingAccessor{req: req, rw: rec}, clock)
+
+		if err := us.EnsureSessionIdCookie(context.Background()); err != nil {
+			t.Fatalf("EnsureSessionIdCookie: %v", err)
+		}
+		if us.GetSessionId() != "" {
+			t.Fatalf("GetSessionId = %q, want empty for an anonymous request", us.GetSessionId())
+		}
+		if n := countSessionCookies(rec); n != 0 {
+			t.Fatalf("session cookies written = %d, want the cookie kept", n)
+		}
+		if counting.reads != 0 {
+			t.Fatalf("store reads = %d, want 0", counting.reads)
+		}
+	})
 }
 
 // TestUserSessionEnabledAddClientPersists verifies AddClientId writes through to

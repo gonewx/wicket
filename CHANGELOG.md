@@ -7,6 +7,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking** for hosts with server-side sessions enabled: a user who signs in again in the same browser continues the unexpired session instead of getting a new one. The `sid` stays the same, and the sign-in calls `session.Store.GetSession` and `RenewSession` instead of `CreateSession`. `SignIn` fails when `RenewSession` returns an error other than `session.ErrSessionNotFound`. `auth_time`, `amr`, `acr` and `idp` still come from the new sign-in. This was the case only with `SetRevokeGrantsOnSessionSubjectChange`, where an expired session is continued as well, as before.
+- **Breaking**: `UserSession.EnsureSessionIdCookie` judges the session as every other use of it does. It keeps the session cookie of a request without an authenticated user. With `SetRevokeGrantsOnSessionSubjectChange` it revokes the grants of the session when the authenticated user is another one. It logs a warning when the session is missing or expired and when the store cannot be read. The errors it returns are the same.
+- A sign-in after `SignOut` or `RemoveSessionIdCookie` in the same request always starts a new session, also with `SetRevokeGrantsOnSessionSubjectChange`.
+- A session whose record is deleted while it is being renewed is no longer continued: a sign-in starts a new session and logs a warning, and any other request has no session. Its grants are then not revoked when another user signs in later.
+- A failure to read the session store no longer leaves the rest of the request without a session: the next use of the session reads the store again. Each failed read logs a warning.
+
+### Fixed
+
+- Logout notifies the relying parties of every sign-in in the browser session. After a user had signed in again, for example because of `prompt=login`, the relying parties of the earlier sign-in received neither a back-channel nor a front-channel notification.
+- **Security**: in a host that calls `EnsureSessionIdCookie`, a cross-site request no longer clears the session cookie, which kept the relying parties from being notified at logout.
+- **Security**: with `SetRevokeGrantsOnSessionSubjectChange`, `EnsureSessionIdCookie` no longer clears the cookie of another user's session without revoking the grants of that session.
+- `EnsureSessionIdCookie` no longer restores a session that was ended earlier in the same request.
+- A client that `AddClientId` recorded while the session store could not be read is written to the session once a later call in the same request restores it, so its relying party is notified at logout. It used to be lost. A failure to write it logs a warning and does not fail the request.
+- `GetClientList` no longer returns the clients of the previous user after another user has signed in in the same request.
+
+### Upgrading
+
+Hosts without server-side sessions have nothing to do. No data migration is needed.
+
+1. Check the session store before the upgrade: without `SetRevokeGrantsOnSessionSubjectChange`, `RenewSession` was never called so far, and a faulty one now fails the sign-in of returning users. Run `sessiontest` 7.0.0 against the store you inject, including your own decorators. `RenewSession` has to
+   - be implemented and really write: not a stub, and not over a read-only connection or an account without the right to update;
+   - change only `Renewed` and `Expires`, in one atomic operation, and keep the other fields, `ClientIDs` among them;
+   - return the complete renewed record, including `ClientIDs`;
+   - return `session.ErrSessionNotFound`, wrapped or not, when there is no record, and create none; any other "not found" error counts as a failed renewal;
+   - extend the time to live as well, in a store that reclaims records by it.
+2. When `SignIn` returns an error, the authentication cookie may already be written. Ask the user to try again; do not report a wrong password.
+3. If you count sign-ins by `sid`, for example in an audit log, use something else: one `sid` may now cover several sign-ins.
+4. If you relied on a new sign-in to replace a session after a password change or a suspected theft, delete the session record explicitly and invalidate the old authentication ticket.
+5. If your logout clears the cookies itself, call `SignOut` with the default sign-out scheme instead, or `RemoveSessionIdCookie`. A session cookie left behind makes the next sign-in of the same user continue the session that was logged out.
+6. If you call `EnsureSessionIdCookie`, check the changes listed above.
+
 ## [0.20.0] - 2026-12-24
 
 ### Added

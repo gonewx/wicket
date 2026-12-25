@@ -44,10 +44,16 @@ type UserSession struct {
 	// names while the revocation is on, see writeSessionCookie; <= 0 means
 	// lifetime.
 	retention time.Duration
-	// restoreDone records that this request-scoped instance already tried to
-	// restore its session from the session cookie, or no longer may (after a
-	// session was created or removed in this request).
+	// restoreDone records that this request-scoped instance already judged
+	// the session its session cookie names, see restoreFrom, or no longer may
+	// (after a session was created or removed in this request).
 	restoreDone bool
+	// restoreErr is the failure to renew the expired session judged in this
+	// request, which EnsureSessionIdCookie returns again on a later call.
+	restoreErr error
+	// removed records that this instance ended the session of its request:
+	// a later sign-in in the request does not continue it.
+	removed bool
 	// signedInSubject is the subject whose session CreateSessionId created
 	// or continued in this request; a later sign-in of the same subject in
 	// the same request reuses that session, see CreateSessionId.
@@ -235,87 +241,26 @@ func (s *UserSession) unprotectSessionCookie(value string) string {
 	return string(sessionID)
 }
 
-// EnsureSessionIdCookie loads the session from the request cookie into internal
-// state when server-side sessions are enabled. If the cookie references a
-// session that is missing, or, while the revocation is off, expired, the
-// cookie is cleared and internal state stays empty (graceful degradation, not
-// an error). Any other failure to read the session store is returned; its
-// text names only the type of the store's error (see storeerr.Wrap).
-// While the revocation is off, the session is adopted only when the record
-// has not expired and the request's authenticated subject is the record's
-// subject; otherwise the cookie is cleared too, also for a request without an
-// authenticated user.
+// EnsureSessionIdCookie recovers the session named by the session cookie of
+// the request, as every other method that needs the session does on its own.
+// It lets a host trigger the recovery early and learn about a failing session
+// store: a failure to read the store, and a failure to renew an expired
+// session, are returned. The text of the error names only the type of the
+// store's error (see storeerr.Wrap). In every other case it returns nil,
+// whether or not the request has a session. See restoreFrom for how the
+// session is judged, when the cookie is cleared and when the grants of the
+// session are revoked.
 //
-// While the revocation is on (SetSessionGrantRevoker), a request without an
-// authenticated user is handled as restore handles it: the store is not read,
-// the cookie is kept and nil is returned (a cookie that cannot be unprotected
-// is still cleared). An expired record of an authenticated request is handled
-// as restore handles it too, see retainExpiredSession: for the record's own
-// subject within the expired session retention the record is renewed, the
-// cookie is written again and the session is adopted with its recorded
-// clients; a failure to renew it adopts nothing, keeps the cookie, is logged
-// and returned as an error whose text names only the type of the store's
-// error. For the own subject past the retention the session is not adopted,
-// the cookie is kept and a warning is logged; for another subject the
-// session's grants are revoked before the cookie is cleared and a warning is
-// logged. No log names the session id.
+// It does nothing while server-side sessions are off or before the accessor
+// holds a request.
 func (s *UserSession) EnsureSessionIdCookie(ctx context.Context) error {
-	if !s.enabled || s.store == nil {
-		return nil
-	}
-	if s.session != "" {
-		return nil
-	}
-
-	sessionID := s.readSessionCookie()
-	if sessionID == "" {
-		return nil
-	}
-	if s.revoker != nil && extensions.GetSubjectIdFromPrincipal(s.GetUser()) == "" {
-		return nil
-	}
-
-	rec, err := s.store.GetSession(ctx, sessionID)
-	if err != nil {
-		if errors.Is(err, sessionpkg.ErrSessionNotFound) {
-			s.clearSessionCookie()
-			return nil
-		}
-		return storeerr.Wrap("load session", err)
-	}
-	if rec == nil {
-		s.clearSessionCookie()
-		return nil
-	}
-	if s.revoker != nil && s.clock != nil && rec.IsExpired(s.clock.Now()) {
-		if subjectId := extensions.GetSubjectIdFromPrincipal(s.GetUser()); subjectId != "" {
-			s.restoreDone = true
-			return s.retainExpiredSession(ctx, sessionID, rec, subjectId)
-		}
-	}
-	if !s.restoredSessionAdoptable(rec) {
-		s.clearSessionCookie()
-		return nil
-	}
-
-	s.session = rec.SessionID
-	s.clients = append([]string(nil), rec.ClientIDs...)
-	return nil
+	return s.restoreFrom(ctx)
 }
 
-// restoredSessionAdoptable reports whether the session of rec, named by the
-// session cookie, may become this request's session: the record has not
-// expired and the request's authenticated subject is its subject. An expired
-// record is never adoptable; while the revocation is on, the callers first
-// hand it to retainExpiredSession.
-func (s *UserSession) restoredSessionAdoptable(rec *sessionpkg.Record) bool {
-	if s.clock != nil && rec.IsExpired(s.clock.Now()) {
-		return false
-	}
-	subjectId := extensions.GetSubjectIdFromPrincipal(s.GetUser())
-	return subjectId != "" && subjectId == rec.SubjectID
-}
-
+// RemoveSessionIdCookie ends the session of the request: the session cookie
+// is cleared while server-side sessions are enabled, and for the rest of the
+// request this instance neither restores the session nor continues it when a
+// user signs in. The session record is kept.
 func (s *UserSession) RemoveSessionIdCookie() error {
 	if s.enabled {
 		s.clearSessionCookie()
@@ -324,96 +269,133 @@ func (s *UserSession) RemoveSessionIdCookie() error {
 	s.clients = nil
 	s.signedInSubject = ""
 	s.restoreDone = true
+	s.restoreErr = nil
+	s.removed = true
 	return nil
 }
 
-// restore lazily recovers the session referenced by the session cookie of the
-// current request, at most once per instance. The recovered session is adopted
-// only when the request carries an authenticated user whose subject is the
-// session's subject.
-//
-// A request without an authenticated user is treated as having no session
-// without reading the store, and a cookie that names a session is kept (a
-// cookie that cannot be unprotected is still cleared by readSessionCookie, as
-// before): a cross-site request, which does not carry the host's
-// authentication cookie, must not be able to clear the session cookie of the
-// browser. An authenticated request is treated as having no session, and the
-// cookie is cleared, when its subject is not the session's subject or the
-// session record is missing or expired; a missing or expired record is logged
-// as a warning, without the session id, since signing out will not notify any
-// relying party. A store failure is logged and the request is treated as
-// having no session too, but the cookie is kept for a later request; the
-// request does not fail.
-//
-// While the revocation is on (SetSessionGrantRevoker), an expired record is
-// compared with the request's subject before the cookie is touched, see
-// retainExpiredSession: for the record's own subject within the expired
-// session retention the record is renewed, the cookie is written again and
-// the session is adopted with its recorded clients, so that authorization
-// binds new grants to it and signing out notifies its relying parties; a
-// failure to renew it adopts nothing, keeps the cookie and is logged, and the
-// request does not fail. For the own subject past the retention the session
-// is not adopted, the warning is logged and the cookie is kept; for another
-// subject the session's grants are revoked, the warning is logged and the
-// cookie is cleared.
+// restore lazily recovers the session of the current request, see
+// restoreFrom. A failure is logged there and the request goes on without a
+// session.
 func (s *UserSession) restore() {
-	if s.session != "" || s.restoreDone {
-		return
-	}
-	s.restoreDone = true
-	if !s.enabled || s.store == nil || s.accessor == nil {
+	if s.accessor == nil {
 		return
 	}
 	request := s.accessor.Request()
 	if request == nil {
 		return
 	}
+	_ = s.restoreFrom(request.Context())
+}
+
+// restoreFrom recovers the session referenced by the session cookie of the
+// current request, reading the store with ctx. The recovered session is
+// adopted only when the request carries an authenticated user whose subject
+// is the session's subject.
+//
+// A request without an authenticated user is treated as having no session
+// without reading the store, and a cookie that names a session is kept (a
+// cookie that cannot be unprotected is still cleared by readSessionCookie): a
+// cross-site request, which does not carry the host's authentication cookie,
+// must not be able to clear the session cookie of the browser. An
+// authenticated request is treated as having no session, and the cookie is
+// cleared, when its subject is not the session's subject or the session
+// record is missing or expired; a missing or expired record is logged as a
+// warning, without the session id, since signing out will not notify any
+// relying party. When the subject is not the session's subject and the
+// revocation is on (SetSessionGrantRevoker), the grants of the session are
+// revoked before the cookie is cleared. A failure to read the store is logged
+// and returned, and the cookie is kept.
+//
+// While the revocation is on, an expired record is compared with the
+// request's subject before the cookie is touched, see retainExpiredSession:
+// for the record's own subject within the expired session retention the
+// record is renewed, the cookie is written again and the session is adopted
+// with its recorded clients, so that authorization binds new grants to it and
+// signing out notifies its relying parties; a failure to renew it adopts
+// nothing, keeps the cookie, is logged and returned. For the own subject past
+// the retention the session is not adopted, the warning is logged and the
+// cookie is kept; for another subject the session's grants are revoked, the
+// warning is logged and the cookie is cleared.
+//
+// An instance judges the session once. A failure to read the store and a
+// request without an authenticated user or without a request at all are no
+// judgement: the next call tries again. Once the session is adopted, the
+// clients AddClientId recorded before in the request are written to it, see
+// recordClients, so that they are notified at logout like those recorded
+// later. A failure to renew is a judgement, and is returned again.
+func (s *UserSession) restoreFrom(ctx context.Context) error {
+	if s.session != "" || s.restoreDone {
+		return s.restoreErr
+	}
+	if !s.enabled || s.store == nil || s.accessor == nil || s.accessor.Request() == nil {
+		return nil
+	}
 	sessionID := s.readSessionCookie()
 	if sessionID == "" {
-		return
+		s.restoreDone = true
+		return nil
 	}
 
 	subjectId := extensions.GetSubjectIdFromPrincipal(s.GetUser())
 	if subjectId == "" {
-		return
+		return nil
 	}
 
-	rec, err := s.store.GetSession(request.Context(), sessionID)
-	if err != nil {
-		if errors.Is(err, sessionpkg.ErrSessionNotFound) {
-			s.dropLostSession("not_found")
-			return
-		}
+	rec, err := s.store.GetSession(ctx, sessionID)
+	if err != nil && !errors.Is(err, sessionpkg.ErrSessionNotFound) {
 		if s.logger != nil {
 			// The error type only: the store's error text may repeat the
 			// session id it was given.
 			s.logger.Warn("restore session: cannot load session", storeerr.Attr(err))
 		}
-		return
+		return storeerr.Wrap("load session", err)
 	}
-	if rec == nil {
+
+	s.restoreDone = true
+	unrecorded := s.clients
+	if err != nil || rec == nil {
 		s.dropLostSession("not_found")
-		return
+		return nil
 	}
 	if s.clock != nil && rec.IsExpired(s.clock.Now()) {
 		if s.revoker != nil {
-			// A renewal failure is logged by retainExpiredSession; the
-			// request goes on without a session.
-			_ = s.retainExpiredSession(request.Context(), sessionID, rec, subjectId)
-			return
+			s.restoreErr = s.retainExpiredSession(ctx, sessionID, rec, subjectId)
+			s.recordClients(ctx, unrecorded)
+			return s.restoreErr
 		}
 		s.dropLostSession("expired")
-		return
+		return nil
 	}
 
 	if subjectId != rec.SubjectID {
-		s.revokeOnSubjectChange(request.Context(), sessionID, rec, subjectId)
+		s.revokeOnSubjectChange(ctx, sessionID, rec, subjectId)
 		s.clearSessionCookie()
-		return
+		return nil
 	}
 
 	s.session = rec.SessionID
 	s.clients = append([]string(nil), rec.ClientIDs...)
+	s.recordClients(ctx, unrecorded)
+	return nil
+}
+
+// recordClients adds clients, which AddClientId kept in memory only because
+// the session could not be restored yet, to the session just restored. It
+// does nothing when no session was adopted: the session the cookie names may
+// be another user's. A failure to write a client is logged by AddClientId and
+// does not fail the restore: the session keeps its recorded clients, and the
+// client stays in the client list of this instance, but signing out does not
+// notify it.
+func (s *UserSession) recordClients(ctx context.Context, clients []string) {
+	if s.session == "" {
+		return
+	}
+	for _, clientId := range clients {
+		if !utils.Contains(s.clients, clientId) {
+			_ = s.AddClientId(ctx, clientId)
+		}
+	}
 }
 
 // dropLostSession clears the session cookie of an authenticated request whose
@@ -444,10 +426,12 @@ func (s *UserSession) warnLostSession(reason string) {
 // cookie is written again and the session is adopted with its recorded
 // clients, so the session slides with authenticated use. When the renewal
 // fails nothing is adopted, the cookie is kept, a warning naming only the
-// error type is logged and the wrapped error is returned. For the own subject
-// past the retention, which only a replayed cookie reaches, the session is
-// not adopted and the cookie is kept. For another subject the session's
-// grants are revoked first and the cookie is cleared after.
+// error type is logged and the wrapped error is returned. When the record has
+// disappeared since it was read, the session is dropped as one whose record
+// is missing. For the own subject past the retention, which only a replayed
+// cookie reaches, the session is not adopted and the cookie is kept. For
+// another subject the session's grants are revoked first and the cookie is
+// cleared after.
 func (s *UserSession) retainExpiredSession(ctx context.Context, sessionID string, rec *sessionpkg.Record, subjectId string) error {
 	if !sessionContinues(rec, subjectId) {
 		s.revokeOnSubjectChange(ctx, sessionID, rec, subjectId)
@@ -463,6 +447,10 @@ func (s *UserSession) retainExpiredSession(ctx context.Context, sessionID string
 	// <type of the store's error>" (storeerr.Wrap): the store's error text
 	// may repeat the session id it was given.
 	if err := s.continueSession(ctx, true, sessionID, rec, now); err != nil {
+		if errors.Is(err, sessionpkg.ErrSessionNotFound) {
+			s.dropLostSession("not_found")
+			return nil
+		}
 		if s.logger != nil {
 			s.logger.Warn("restore session: cannot renew the expired session", storeerr.Attr(err))
 		}
@@ -479,11 +467,11 @@ func (s *UserSession) retainExpiredSession(ctx context.Context, sessionID string
 // off, and the protector is then ignored.
 //
 // With a revoker set, the same subject signing in again continues the
-// session instead of starting a new one (see CreateSessionId), the session
+// session even when its record has expired (see CreateSessionId), the session
 // cookie outlives the session record by ExpiredSessionRetention (see
 // writeSessionCookie), a restored session whose record expired keeps the
-// cookie for its own subject and is revoked for another one (see restore and
-// EnsureSessionIdCookie), an authenticated request of the session's own
+// cookie for its own subject and is revoked for another one (see
+// restoreFrom), an authenticated request of the session's own
 // subject whose record expired within that retention renews and adopts the
 // session (see retainExpiredSession), and the
 // session cookie no longer carries the session id, which relying parties
@@ -519,20 +507,21 @@ func (s *UserSession) revokeOnSubjectChange(ctx context.Context, sessionID strin
 	_ = s.revoker.Revoke(ctx, sessionID, rec.SubjectID)
 }
 
-// revokeBeforeSignIn applies revokeOnSubjectChange to the session the
-// request's session cookie names, before principal signs in. An expired
-// record still counts: its grants may outlive it, and the session store
-// returns expired records as stored. A missing record or a store failure
-// revokes nothing; the failure is logged.
+// loadFormerSession reads the session the request's session cookie names,
+// before principal signs in, and applies revokeOnSubjectChange to it. An
+// expired record still counts: its grants may outlive it, and the session
+// store returns expired records as stored. A missing record or a store
+// failure revokes nothing; the failure is logged, since the relying parties
+// of a session that is not continued are not notified at logout.
 //
 // It returns the session id the cookie names and the record read for it, so
 // that the caller can decide on the same read whether the sign-in continues
-// that session, which it does for the same subject whether or not the record
-// has expired. The record is nil when nothing was read: the revocation is
-// off, server-side sessions are off, the request carries no session cookie,
-// the record is missing or the read failed.
-func (s *UserSession) revokeBeforeSignIn(ctx context.Context, principal *claims.ClaimsPrincipal) (string, *sessionpkg.Record) {
-	if s.revoker == nil || !s.enabled || s.store == nil {
+// that session. The record is nil when nothing was read: server-side sessions
+// are off, the request carries no session cookie, the record is missing, the
+// read failed, or this request already ended the session and the revocation
+// is off, so that the record would serve no purpose.
+func (s *UserSession) loadFormerSession(ctx context.Context, principal *claims.ClaimsPrincipal) (string, *sessionpkg.Record) {
+	if !s.enabled || s.store == nil || (s.removed && s.revoker == nil) {
 		return "", nil
 	}
 	sessionID := s.readSessionCookie()
@@ -544,7 +533,7 @@ func (s *UserSession) revokeBeforeSignIn(ctx context.Context, principal *claims.
 		if !errors.Is(err, sessionpkg.ErrSessionNotFound) && s.logger != nil {
 			// The error type only: the store's error text may repeat the
 			// session id it was given.
-			s.logger.Warn("create session: cannot load the former session", storeerr.Attr(err))
+			s.logger.Warn("create session: cannot load the former session; signing out may not notify the relying parties of earlier sign-ins", storeerr.Attr(err))
 		}
 		return "", nil
 	}
@@ -554,18 +543,25 @@ func (s *UserSession) revokeBeforeSignIn(ctx context.Context, principal *claims.
 
 // CreateSessionId establishes the session of principal signing in.
 //
-// While the grants of a browser session are revoked when another subject
-// signs in on it (SetSessionGrantRevoker) and server-side sessions are
-// enabled, a sign-in continues the session the session cookie names when its
-// record exists and belongs to the subject signing in, expired or not: the
-// session id is kept, the record is renewed (Renewed and Expires move forward
-// by one session lifetime, nothing else changes), the cookie is written again
-// for the same session id and the clients recorded for the session become this
-// instance's clients, so that a later logout notifies them too. A failure to
-// renew the record fails the sign-in. A session store failure is returned
-// with a text naming only the type of the store's error (see
-// storeerr.Wrap). In every other case, and whenever the
-// revocation or server-side sessions are off, a new session id is created.
+// While server-side sessions are enabled, a sign-in continues the session the
+// session cookie names when its record belongs to the subject signing in and
+// has not expired: the session id is kept, the record is renewed (Renewed and
+// Expires move forward by one session lifetime, nothing else changes), the
+// cookie is written again for the same session id and the clients recorded
+// for the session become this instance's clients, so that a later logout
+// notifies them too. While the grants of a browser session are revoked when
+// another subject signs in on it (SetSessionGrantRevoker), an expired record
+// is continued too. A session this request ended (RemoveSessionIdCookie) is
+// never continued. A failure to renew the record fails the sign-in: starting
+// a new session instead would silently lose the logout notification of the
+// relying parties signed in so far. When the record has disappeared since it
+// was read, or the former session cannot be read, a new session is created
+// and a warning is logged. A session store failure is returned with a text
+// naming only the type of the store's error (see storeerr.Wrap).
+//
+// In every other case, and whenever server-side sessions are off, a new
+// session id is created. While server-side sessions are enabled the new
+// session starts without clients, whatever session the request held before.
 // The record expires one session lifetime after the sign-in, while the cookie
 // written for it lives for one session lifetime, or, while the revocation is
 // on, for the retention longer (see writeSessionCookie): the browser keeps
@@ -590,18 +586,34 @@ func (s *UserSession) CreateSessionId(ctx context.Context, principal *claims.Cla
 	s.signedInSubject = ""
 
 	s.restoreDone = true
-	formerID, former := s.revokeBeforeSignIn(ctx, principal)
+	s.restoreErr = nil
+	formerID, former := s.loadFormerSession(ctx, principal)
 	s.user = principal
 
-	if former != nil && s.clock != nil {
+	if s.clock != nil && !s.removed && sessionContinues(former, subjectID) {
 		now := s.clock.Now()
-		if sessionContinues(former, subjectID) {
-			id, err := s.renewSession(ctx, formerID, former, now)
+		if s.revoker != nil || !former.IsExpired(now) {
+			err := s.continueSession(ctx, false, formerID, former, now)
 			if err == nil {
 				s.signedInSubject = subjectID
+				return s.session, nil
 			}
-			return id, err
+			if !errors.Is(err, sessionpkg.ErrSessionNotFound) {
+				s.session = ""
+				s.user = nil
+				s.clients = nil
+				return "", err
+			}
+			if s.logger != nil {
+				s.logger.Warn("create session: the former session no longer exists; signing out may not notify the relying parties of earlier sign-ins")
+			}
 		}
+	}
+
+	if s.enabled {
+		// The clients of the session this request held before belong to that
+		// session, also when the new one cannot be recorded.
+		s.clients = nil
 	}
 
 	sessionId, err := utils.CreateUniqueId(32, utils.Hex)
@@ -637,45 +649,30 @@ func (s *UserSession) CreateSessionId(ctx context.Context, principal *claims.Cla
 	return s.session, nil
 }
 
-// renewSession continues the session sessionID, whose record rec was read for
-// this sign-in, see CreateSessionId. A failure leaves no session and no user.
-func (s *UserSession) renewSession(ctx context.Context, sessionID string, rec *sessionpkg.Record, now time.Time) (string, error) {
-	if err := s.continueSession(ctx, false, sessionID, rec, now); err != nil {
-		s.session = ""
-		s.user = nil
-		s.clients = nil
-		return "", err
-	}
-	return s.session, nil
-}
-
 // continueSession renews the record rec of the session sessionID at now
 // through session.Store.RenewSession (Renewed and Expires move forward by one
 // session lifetime, nothing else changes), then adopts the session with the
 // clients of the renewed record and writes the session cookie again. The
 // renewal is atomic in the store and returns the record as stored, so a client
 // id appended concurrently by AddClientID after rec was read is kept and
-// adopted. When the record has disappeared since it was read (the store
-// reports ErrSessionNotFound) the session is adopted as before, with the
-// clients of rec, and no record is created; the next request restoring the
-// session clears the cookie. Any other failure to renew changes nothing and is
-// returned through storeerr.Wrap: its text names the operation ("restore
-// session: renew expired session" when expired, for session restore, and
-// "create session: renew session" otherwise, for sign-in) and only the type
-// of the store's error, which may repeat the session id.
+// adopted. A failure to renew, also because the record has disappeared since
+// it was read (the store reports ErrSessionNotFound, which errors.Is finds in
+// the returned error), changes nothing and is returned through storeerr.Wrap:
+// its text names the operation ("restore session: renew expired session" when
+// expired, for session restore, and "create session: renew session"
+// otherwise, for sign-in) and only the type of the store's error, which may
+// repeat the session id.
 func (s *UserSession) continueSession(ctx context.Context, expired bool, sessionID string, rec *sessionpkg.Record, now time.Time) error {
-	clients := rec.ClientIDs
 	renewed, err := s.store.RenewSession(ctx, sessionID, now, now.Add(s.lifetime))
-	switch {
-	case err == nil:
-		if renewed != nil {
-			clients = renewed.ClientIDs
+	if err != nil {
+		if expired {
+			return storeerr.Wrap("restore session: renew expired session", err)
 		}
-	case errors.Is(err, sessionpkg.ErrSessionNotFound):
-	case expired:
-		return storeerr.Wrap("restore session: renew expired session", err)
-	default:
 		return storeerr.Wrap("create session: renew session", err)
+	}
+	clients := rec.ClientIDs
+	if renewed != nil {
+		clients = renewed.ClientIDs
 	}
 	s.session = sessionID
 	s.clients = append([]string(nil), clients...)
@@ -736,7 +733,9 @@ func (s *UserSession) GetUser() *claims.ClaimsPrincipal {
 // or one CreateSessionId just created or renewed. The store does not judge
 // expiry. A renewal (session.Store.RenewSession) changes only the record's
 // times, so a client id recorded here concurrently with a renewal of the same
-// session is not lost.
+// session is not lost. While the session store cannot be read, clientId is
+// kept in memory only and is written once a later call in the request
+// restores the session, see recordClients.
 func (s *UserSession) AddClientId(ctx context.Context, clientId string) error {
 	s.restore()
 	if !utils.Contains(s.clients, clientId) {

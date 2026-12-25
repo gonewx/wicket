@@ -316,7 +316,7 @@ for {
 
 只列出宿主实际注入的 store；启用 PAR、DPoP 或 `private_key_jwt` 时，PAR 存储与重放登记（`replay.Registry`）同样按此回收。
 
-会话 store 的过期记录只由 `DeleteExpired` 回收：核心的 `Coordinator.ValidateSession`（带 `sid` 的 access token 经 userinfo 或内省校验时调用）判定过期后只返回无效、不删除记录，会话恢复同样不删除。因此不调用 `DeleteExpired` 的宿主，会话存储会持续增长。开启「会话主体变化时撤销原会话授权」（`SetRevokeGrantsOnSessionSubjectChange`）时，会话 cookie 比记录多活一个保留期，同一主体重登沿用、换人登录撤销都依赖保留期内记录仍在，所以 `cutoff` 应不晚于 `now − 保留期`（见 [API 契约 · 同一主体重新登录沿用会话](./api-contracts.md#同一主体重新登录沿用会话)）。
+会话 store 的过期记录只由 `DeleteExpired` 回收：核心的 `Coordinator.ValidateSession`（带 `sid` 的 access token 经 userinfo 或内省校验时调用）判定过期后只返回无效、不删除记录，会话恢复同样不删除。因此不调用 `DeleteExpired` 的宿主，会话存储会持续增长。未开启 `SetRevokeGrantsOnSessionSubjectChange` 时，同一主体在未过期的会话上重新登录也会经 `session.Store.RenewSession` 沿用原会话，该方法返回 `ErrSessionNotFound` 以外的错误时登录失败，所以每个会话存储（含自写的装饰器）都须真正实现它。开启「会话主体变化时撤销原会话授权」（`SetRevokeGrantsOnSessionSubjectChange`）时，会话 cookie 比记录多活一个保留期，同一主体重登沿用、换人登录撤销都依赖保留期内记录仍在，所以 `cutoff` 应不晚于 `now − 保留期`（见 [API 契约 · 同一主体重新登录沿用会话](./api-contracts.md#同一主体重新登录沿用会话)）。
 
 清理只回收空间，**不承担正确性**——过期判定始终在 wicket 核心侧完成（AD-3 要素 6）。
 

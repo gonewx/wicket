@@ -25,11 +25,12 @@ const sessionCookieDataProtectionSeamName = "session cookie data protection"
 // revocation is logged without failing the sign-in. It requires server-side
 // sessions; without them it does nothing at request time. Refresh tokens
 // record their session only while this is declared, so a refresh token
-// issued before is not revoked. While declared, the same user signing in
-// again continues the session the session cookie names, when its record
-// exists and has not expired, instead of starting a new one: the session id
-// is kept and the record is renewed through the session store, and a failed
-// renewal fails the sign-in. While declared, the session cookie carries the
+// issued before is not revoked. The same user signing in again continues the
+// unexpired session the session cookie names whether or not this is declared:
+// the session id is kept and the record is renewed through the session store,
+// and a failed renewal fails the sign-in. While declared, an expired session
+// whose record still exists is continued too, instead of a new one being
+// started. While declared, the session cookie carries the
 // session id protected with the provider injected through
 // SetSessionCookieDataProtectionProvider, which Freeze then requires whether
 // or not server-side sessions are enabled. Off by default. It must be called

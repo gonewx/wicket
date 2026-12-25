@@ -462,46 +462,56 @@ func TestUserSessionSignInRevokesTheFormerSubjectsGrants(t *testing.T) {
 	}
 }
 
-func TestUserSessionSignInWithoutRevocationDoesNotReadTheFormerSession(t *testing.T) {
+func TestUserSessionSignInByAnotherSubjectWithoutRevocationRevokesNothing(t *testing.T) {
 	t.Parallel()
-	for name, setup := range map[string]revocationSetup{
-		"revocation is off":            {noRevoker: true},
-		"server-side sessions are off": {sessionsDisabled: true},
+	for name, tc := range map[string]struct {
+		setup revocationSetup
+		reads int
+	}{
+		"revocation is off":            {setup: revocationSetup{noRevoker: true}, reads: 1},
+		"server-side sessions are off": {setup: revocationSetup{sessionsDisabled: true}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			f := newRevocationFixture(t, setup)
+			f := newRevocationFixture(t, tc.setup)
 
 			created, err := f.session.CreateSessionId(context.Background(), principalWithSubject("bob"), nil)
 			require.NoError(t, err)
 			require.NotEmpty(t, created)
+			require.NotEqual(t, formerSessionId, created)
 
-			require.Zero(t, f.sessions.reads)
+			require.Equal(t, tc.reads, f.sessions.reads)
 			require.Empty(t, f.stores.calls)
+			record, err := f.memory.GetSession(context.Background(), formerSessionId)
+			require.NoError(t, err)
+			require.Equal(t, f.clock.now.Add(time.Hour), record.Expires, "the former session is not renewed")
 		})
 	}
 }
 
 func TestUserSessionSignInSurvivesASessionStoreFailure(t *testing.T) {
 	t.Parallel()
-	for _, subject := range []string{"bob", "alice"} {
-		t.Run(subject, func(t *testing.T) {
-			t.Parallel()
-			f := newRevocationFixture(t, revocationSetup{readErr: errors.New("session store unavailable for " + formerSessionId)})
+	for mode, noRevoker := range revocationModes {
+		for _, subject := range []string{"bob", "alice"} {
+			t.Run(mode+"/"+subject, func(t *testing.T) {
+				t.Parallel()
+				f := newRevocationFixture(t, revocationSetup{noRevoker: noRevoker, readErr: errors.New("session store unavailable for " + formerSessionId)})
 
-			created, err := f.session.CreateSessionId(context.Background(), principalWithSubject(subject), nil)
-			require.NoError(t, err)
-			require.NotEmpty(t, created)
-			require.NotEqual(t, formerSessionId, created)
+				created, err := f.session.CreateSessionId(context.Background(), principalWithSubject(subject), nil)
+				require.NoError(t, err)
+				require.NotEmpty(t, created)
+				require.NotEqual(t, formerSessionId, created)
 
-			require.Empty(t, f.stores.calls)
-			require.Contains(t, f.logs.String(), "level=WARN")
-			require.Contains(t, f.logs.String(), "cannot load the former session")
-			require.NotContains(t, f.logs.String(), formerSessionId)
-			record, err := f.memory.GetSession(context.Background(), formerSessionId)
-			require.NoError(t, err)
-			require.Equal(t, f.clock.now.Add(time.Hour), record.Expires, "the former session is not renewed")
-		})
+				require.Empty(t, f.stores.calls)
+				require.Contains(t, f.logs.String(), "level=WARN")
+				require.Contains(t, f.logs.String(), "create session: cannot load the former session")
+				require.Contains(t, f.logs.String(), "may not notify the relying parties")
+				require.NotContains(t, f.logs.String(), formerSessionId)
+				record, err := f.memory.GetSession(context.Background(), formerSessionId)
+				require.NoError(t, err)
+				require.Equal(t, f.clock.now.Add(time.Hour), record.Expires, "the former session is not renewed")
+			})
+		}
 	}
 }
 
@@ -745,28 +755,38 @@ func TestUserSessionSameSubjectSignInTwiceInARequestContinuesTheSessionOnce(t *t
 	require.Empty(t, f.stores.calls)
 }
 
-func TestUserSessionSignInWithoutRevocationNeverContinuesTheSession(t *testing.T) {
+func TestUserSessionSignInWithoutRevocationContinuesOnlyServerSideSessions(t *testing.T) {
 	t.Parallel()
-	for name, setup := range map[string]revocationSetup{
-		"revocation is off":            {noRevoker: true},
-		"server-side sessions are off": {sessionsDisabled: true},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			f := newRevocationFixture(t, setup)
+	t.Run("revocation is off", func(t *testing.T) {
+		t.Parallel()
+		f := newRevocationFixture(t, revocationSetup{noRevoker: true})
 
-			created, err := f.session.CreateSessionId(context.Background(), principalWithSubject("alice"), nil)
-			require.NoError(t, err)
-			require.NotEmpty(t, created)
-			require.NotEqual(t, formerSessionId, created)
+		created, err := f.session.CreateSessionId(context.Background(), principalWithSubject("alice"), nil)
+		require.NoError(t, err)
+		require.Equal(t, formerSessionId, created, "the sign-in continues the former session")
 
-			require.Zero(t, f.sessions.reads)
-			require.Empty(t, f.stores.calls)
-			record, err := f.memory.GetSession(context.Background(), formerSessionId)
-			require.NoError(t, err)
-			require.Equal(t, f.clock.now.Add(time.Hour), record.Expires, "the former session is not renewed")
-		})
-	}
+		require.Equal(t, 1, f.sessions.reads)
+		require.Empty(t, f.stores.calls)
+		record, err := f.memory.GetSession(context.Background(), formerSessionId)
+		require.NoError(t, err)
+		require.Equal(t, f.clock.now.Add(24*time.Hour), record.Expires, "the former session is renewed")
+		require.Equal(t, []string{"client-a"}, record.ClientIDs)
+	})
+	t.Run("server-side sessions are off", func(t *testing.T) {
+		t.Parallel()
+		f := newRevocationFixture(t, revocationSetup{sessionsDisabled: true})
+
+		created, err := f.session.CreateSessionId(context.Background(), principalWithSubject("alice"), nil)
+		require.NoError(t, err)
+		require.NotEmpty(t, created)
+		require.NotEqual(t, formerSessionId, created)
+
+		require.Zero(t, f.sessions.reads)
+		require.Empty(t, f.stores.calls)
+		record, err := f.memory.GetSession(context.Background(), formerSessionId)
+		require.NoError(t, err)
+		require.Equal(t, f.clock.now.Add(time.Hour), record.Expires, "the former session is not renewed")
+	})
 }
 
 // failingRenewSessionStore fails to renew session records.
@@ -994,22 +1014,23 @@ func TestUserSessionEnsureAdoptsOnlyTheOwnUnexpiredSession(t *testing.T) {
 		}
 	}
 	// An expired session of an authenticated request while the revocation
-	// is on is covered by session_restore_retention_test.go. While the
-	// revocation is on, a request without an authenticated user keeps the
-	// cookie without reading the store, as restore does.
+	// is on is covered by session_restore_retention_test.go. A request
+	// without an authenticated user keeps the cookie without reading the
+	// store, as restore does.
 	cases := map[string]struct {
 		setup   revocationSetup
 		subject string
 		adopted bool
 		kept    bool
+		revoked bool
 	}{
 		"the session's own subject":          {subject: "alice", adopted: true},
-		"another subject":                    {subject: "bob"},
+		"another subject":                    {subject: "bob", revoked: true},
 		"no authenticated user":              {kept: true},
 		"an expired session, no user":        {setup: revocationSetup{record: expired()}, kept: true},
 		"revocation off, the own subject":    {setup: revocationSetup{noRevoker: true}, subject: "alice", adopted: true},
 		"revocation off, another subject":    {setup: revocationSetup{noRevoker: true}, subject: "bob"},
-		"revocation off, no user":            {setup: revocationSetup{noRevoker: true}},
+		"revocation off, no user":            {setup: revocationSetup{noRevoker: true}, kept: true},
 		"revocation off, an expired session": {setup: revocationSetup{noRevoker: true, record: expired()}, subject: "alice"},
 	}
 	for name, tc := range cases {
@@ -1022,7 +1043,11 @@ func TestUserSessionEnsureAdoptsOnlyTheOwnUnexpiredSession(t *testing.T) {
 
 			require.NoError(t, f.session.EnsureSessionIdCookie(context.Background()))
 
-			require.Empty(t, f.stores.calls, "ensuring the session cookie revokes nothing")
+			if tc.revoked {
+				require.Equal(t, allRemovals(formerSessionId), f.stores.calls, "the grants of the other subject's session are revoked")
+			} else {
+				require.Empty(t, f.stores.calls, "ensuring the session cookie revokes nothing")
+			}
 			switch {
 			case tc.adopted:
 				require.Equal(t, formerSessionId, f.session.session)

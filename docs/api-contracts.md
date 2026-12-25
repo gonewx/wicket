@@ -583,31 +583,62 @@ cfg.Freeze()
 
 **开启开关后，此前签发的明文会话 cookie 全部失效**（视同无 cookie，下一请求清除），用户的认证 ticket 不受影响，下一次登录生成新会话。轮换 provider 密钥时，旧密钥保护的会话 cookie 同样失效，宿主若要平滑轮换，需由 provider 自身支持旧密钥解保护。
 
-`EnsureSessionIdCookie` 与会话恢复判定一致：记录未过期且请求的已认证主体等于记录主体才采用该会话。记录未过期而主体不同、记录不存在时清除 cookie（它本身不撤销）。开关关闭时，请求没有已认证用户同样清除 cookie，记录已过期也清除 cookie（与此前一致）。开关开启时：请求没有已认证用户则与会话恢复相同，不读会话存储、保留 cookie、返回 nil（无法解保护的 cookie 照旧清除）；记录已过期且请求有已认证用户时也与会话恢复相同（见下文「过期会话的恢复」），区别只在续期失败时以包装错误返回（不含会话标识）。读取会话存储失败（`ErrSessionNotFound` 以外）时返回 `load session: <存储错误的 Go 类型>`，只含存储错误类型、不含其原文，可经 `errors.Is`/`errors.As` 解包取回存储错误（DW-606）。
+`EnsureSessionIdCookie` 与会话恢复共用一个实现，对同一请求判定完全一致，不论开关是否开启；唯一差别是它把存储失败作为错误返回，会话恢复只记日志。宿主可用它提前触发恢复并得知存储故障。判定规则：
+
+| 请求的状态 | 会话 | 会话 cookie | 其他 |
+|---|---|---|---|
+| 没有已认证用户（例如不带认证 cookie 的跨站请求） | 视同无会话 | 保留 | 不读会话存储，不记日志 |
+| 记录未过期，主体相同 | 采用，client 列表取自记录 | 保留 | |
+| 记录未过期，主体不同 | 不采用 | 清除 | 开关开启时先撤销原会话的授权 |
+| 记录不存在 | 不采用 | 清除 | 记一条 Warn（`reason=not_found`） |
+| 记录已过期，开关关闭 | 不采用 | 清除 | 记一条 Warn（`reason=expired`） |
+| 记录已过期，开关开启 | 见下文「过期会话的恢复」 | | |
+| 读取会话存储失败 | 视同无会话 | 保留 | 记一条 Warn，只含错误类型 |
+
+无法解保护的 cookie 一律清除。读取失败时 `EnsureSessionIdCookie` 返回 `load session: <存储错误的 Go 类型>`，过期会话续期失败时返回 `restore session: renew expired session: <存储错误的 Go 类型>`；两者都不含存储错误原文与会话标识，可经 `errors.Is`/`errors.As` 解包取回存储错误（DW-606）。
+
+同一个 `UserSession` 实例得出结论后，恢复不再读会话存储；之后的登录仍会读一次原会话。读取失败、请求还没有已认证用户、accessor 上还没有请求都不算结论，之后再用到会话时重新判定，成功即恢复。恢复成功前经 `AddClientId` 登记的 client 只在内存里，采用会话后逐个补写进会话记录；补写失败只记一条 Warn，请求不失败，记录里已有的 client 不受影响，但该 client 的 RP 收不到登出通知。没有采用会话（例如会话属于另一用户）时不写。登记之后同一请求没有再恢复会话的，该 client 不会写入。续期失败算结论，同一请求内不重试，再次调用 `EnsureSessionIdCookie` 返回同一错误。`RemoveSessionIdCookie` 之后，本实例不再恢复刚结束的会话。`UseWicket` 为后续处理另开请求子作用域，因此它之前的宿主中间件用的是另一个实例，两边各自判定、各记日志。
 
 ### 何时判定为主体变化
 
 请求带着会话 cookie，会话存储中该记录存在（已过期的记录也算：会话存储的读方法须照常返回过期记录、过期由核心判定，见 `sessiontest` MUST `ExpiredRecordStillReadable`、`ExpiredRecordStillListedBySubject`，内置内存会话存储即如此；若所用存储读时回收过期记录，过期会话视同不存在，不撤销也不沿用），记录的主体非空，而新主体非空且与之不同。判定发生在两处，用同一判定：
 
 - 登录：`UserSession.CreateSessionId` 在生成并写入新会话（或沿用原会话，见下文）之前，以新登录的主体判定 cookie 指向的原会话。撤销不依赖新会话创建成功。
-- 恢复：请求的已认证主体与会话 cookie 的记录主体不符时，先判定、撤销，再照旧清除会话 cookie。原会话已过期时同样先比主体（见下文「过期会话的恢复」）；匿名请求不读会话存储、不撤销、保留 cookie。
+- 恢复（含 `EnsureSessionIdCookie`）：请求的已认证主体与会话 cookie 的记录主体不符时，先判定、撤销，再照旧清除会话 cookie。原会话已过期时同样先比主体（见下文「过期会话的恢复」）；匿名请求不读会话存储、不撤销、保留 cookie。
 
 同一主体重新登录、首次登录（无会话 cookie）、原记录不存在，都不撤销任何东西。同一请求内对同一原会话至多撤销一次。
 
 ### 同一主体重新登录沿用会话
 
-开关开启且 server-side sessions 开启时，`UserSession.CreateSessionId` 用撤销判定读出的同一条原记录（每次登录只读一次会话存储）判定是否沿用：会话 cookie 指向的记录存在（过期与否不论），且记录主体非空并等于本次登录的主体，即沿用原会话标识，不生成新会话：
+server-side sessions 开启时，同一主体在同一浏览器重新登录沿用原会话，**不依赖本节的开关**：重新认证（例如 `prompt=login`、`max_age`）之后，此前登录的 RP 仍在同一会话里，登出时照常收到通知。`UserSession.CreateSessionId` 读出会话 cookie 指向的记录（每次登录只读一次会话存储），记录存在、主体非空且等于本次登录的主体时沿用原会话标识，不生成新会话。记录已过期时，开关开启仍沿用，开关关闭则新建会话。沿用时：
 
-- 返回的会话标识（进入 id_token 与 logout token 的 `sid`）不变；cookie 重新写出（同一会话标识的受保护句柄，字节是否相同取决于宿主 provider），以刷新 `Max-Age`。会话标识不随重登轮换。
-- 经 `session.Store.RenewSession` 原子续期原记录（已过期的记录同样续期）：`Renewed` 置为当前时刻，`Expires` 置为当前时刻加一个会话寿命（`ServerSideSessions.SessionLifetime`）；其他字段保持存储中的当前值（不以读出时的副本整条写回），不删除、不撤销任何东西。
+- 返回的会话标识（进入 id_token 与 logout token 的 `sid`）不变；cookie 重新写出（同一会话标识；开关开启时为其受保护句柄，字节是否相同取决于宿主 provider），以刷新 `Max-Age`。会话标识不随重登轮换。
+- 经 `session.Store.RenewSession` 原子续期原记录（沿用已过期的记录时同样续期）：`Renewed` 置为当前时刻，`Expires` 置为当前时刻加一个会话寿命（`ServerSideSessions.SessionLifetime`）；其他字段保持存储中的当前值（不以读出时的副本整条写回），不删除、不撤销任何东西。
 - 续期后记录的 `ClientIDs`（含读出之后、续期之前经 `AddClientID` 并发加入的 client）成为本次请求的 client 列表，登出通知（front-channel 与 back-channel）覆盖首次登录及此后加入该会话的全部 client。
-- 续期失败（`RenewSession` 返回 `ErrSessionNotFound` 以外的错误）时 `CreateSessionId` 返回错误，登录失败（不退回生成新标识）；错误文本为 `create session: renew session: <存储错误的 Go 类型>`，只含存储错误类型、不含其原文（原文可能复述会话标识），可经 `errors.Is`/`errors.As` 解包取回存储错误。新建会话时 `CreateSession` 失败同样只返回 `create session: <存储错误的 Go 类型>`，同样可解包（DW-606）。
+- 续期失败（`RenewSession` 返回 `ErrSessionNotFound` 以外的错误）时 `CreateSessionId` 返回错误，登录失败，不写会话 cookie，也不退回新建会话：那样会使此前登录的 RP 都收不到登出通知。此时宿主的认证 cookie 可能已经写入，应提示用户重试，不要当作密码错误；未过期的原会话在下一请求照常恢复。错误文本为 `create session: renew session: <存储错误的 Go 类型>`，只含存储错误类型、不含其原文（原文可能复述会话标识），可经 `errors.Is`/`errors.As` 解包取回存储错误。新建会话时 `CreateSession` 失败同样只返回 `create session: <存储错误的 Go 类型>`，同样可解包（DW-606）。
+- 认证信息不属于会话：`auth_time`、`amr`、`acr`、`idp` 取自宿主本次写入的认证 ticket，重新登录后签发的令牌用新值。记录的 `Created` 仍是首次登录的时刻，宿主可据此限制会话总时长。
 
-因此 A 登录、A 重新登录（例如 `prompt=login`、`max_age` 或强制重新认证）、B 再在同一浏览器登录时，A 此前各次登录取得的授权都随该会话撤销。记录不存在、主体为空或主体不同，以及读取原记录失败（非 `ErrSessionNotFound` 时只记 Warn，只含错误类型）时，照常生成新会话标识。
+开关开启时，A 登录、A 重新登录、B 再在同一浏览器登录，A 此前各次登录取得的授权都随该会话撤销。
 
-沿用只为撤销服务：开关关闭时每次登录照旧生成新会话标识，登录不读会话存储；server-side sessions 关闭时没有会话 cookie 与记录可读，行为不变。
+以下情形生成新会话标识，新会话的 client 列表从空开始：
 
-**过期会话的 cookie 与记录在保留期内留存。** 沿用与撤销都要求浏览器在记录过期后仍带着指向原会话的 cookie，且记录仍在存储中。开关开启时：
+- 没有会话 cookie、记录不存在、记录主体为空或主体不同。
+- 读取原记录失败（`ErrSessionNotFound` 以外的错误）：登录照常继续，记一条 Warn，只含错误类型。此前登录的 RP 可能收不到登出通知。
+- 原记录在读出后、续期前被删除：不重建记录，已读到的 client 列表丢弃，记一条 Warn。开关开启时，绑定原会话标识的授权不再随之后的换人登录撤销。
+- 本请求已在同一 `UserSession` 实例上结束会话（`SignOut` 缺省登出方案或 `RemoveSessionIdCookie`），即使请求仍带着原 cookie。要强制更换会话标识的宿主可先 `SignOut` 再 `SignIn`；原会话的 RP 不在新会话里，须先走完登出通知。
+
+server-side sessions 关闭时没有会话 cookie 与记录可读，每次调用都生成新标识。
+
+**对宿主的要求与限制**（不论开关）：
+
+- **登出须按缺省登出方案调用 `SignOut`**（或调用 `RemoveSessionIdCookie`），使会话 cookie 一并清除。登出不删除会话记录；只清认证 cookie 的宿主，同一用户下次登录会沿用已登出的会话，RP 会再次得到同一个 `sid`，把已登出的 `sid` 记入拒绝表的 RP 会拒绝这次登录。登出尚未投递完通知时，若有仍带原 cookie 的登录并发完成，刚完成的登录也可能随之被 RP 登出。
+- **换人登录不通知前一用户的 RP**：前一用户在各 RP 的会话仍然有效，同一浏览器的后来者可能直接用到它们；开关开启也只撤销 OP 侧的授权。宿主应在换人前先走 end-session。
+- **各 idp 映射出的 `sub` 不得在 OP 内重复**：沿用只比较 `sub`，不核对 idp；换一种登录方式而 `sub` 相同即视为同一用户。
+- **重新登录不会结束旧会话，反而会续期**：改密或疑似被盗之后要结束旧会话的宿主，应显式删除会话记录，并让旧的认证 ticket 失效。
+- 开关关闭时会话 cookie 是会话标识明文，重新登录也不会替换浏览器里已有的、属于同一用户另一处的会话 cookie：两处会话会合并，一处登出会通知两处的 RP，有效期互相延长。cookie 不是认证凭据，合并不会给出身份、令牌或会话内容。开关开启时 cookie 是受保护句柄，不能由 `sid` 构造。
+- 两个标签页都没有会话 cookie 而同时首次登录时，仍各建一个会话，后写入的 cookie 生效，另一个会话的 RP 收不到通知。
+
+**过期会话的 cookie 与记录在保留期内留存。** 沿用过期会话与撤销都要求浏览器在记录过期后仍带着指向原会话的 cookie，且记录仍在存储中。开关开启时：
 
 - 会话 cookie 仍只在登录时写出（`CreateSessionId` 新建或续期），`Max-Age` 为 `SessionLifetime + ExpiredSessionRetention` 秒（保留期 `<= 0` 时取 `SessionLifetime`，即默认为两倍会话寿命）；记录的 `Expires` 仍为登录时刻加一个会话寿命。
 - **过期会话的恢复**：已认证请求恢复会话（`restore`，以及 `EnsureSessionIdCookie`）时遇到过期记录，先比主体，再决定 cookie。都不删除记录。
@@ -628,7 +659,7 @@ cfg.Freeze()
   - 宿主调用 `DeleteExpired` 的 `cutoff` 早于保留期，即晚于 `now − ExpiredSessionRetention`：记录在 cookie 失效前被回收。`cutoff` 应不晚于 `now − ExpiredSessionRetention`。
   - 保留期短于 refresh token 寿命（包括寿命不限的 client）：cookie 过了 `SessionLifetime + ExpiredSessionRetention` 被浏览器丢弃后，原会话签发的 refresh token 仍可兑换，换人登录不再撤销它们。会话记录过期前一刻签发的 refresh token 比 cookie（于登录时刻 + `SessionLifetime` + 保留期失效）多活约「refresh token 寿命 − 保留期」，因此宿主若要覆盖，应把保留期设为不短于 refresh token 的绝对寿命（`AbsoluteRefreshTokenLifetime`）；滑动续期（sliding）的 refresh token 每次兑换都推后到期，无法完全覆盖。默认配置不满足这一条：默认保留期等于 `SessionLifetime`（14 天），而默认 `AbsoluteRefreshTokenLifetime` 为 30 天，开关开启而其余保持默认时，会话后期签发的 refresh token 会比 cookie 活得久；要完全覆盖，宿主须把 `ExpiredSessionRetention` 设为不短于自身 refresh token 的绝对寿命。
 - 核心判定过期以注入的时钟为前提：DI 装配总是注入 `SystemClock`；直接构造 `UserSession` 而不给时钟的宿主，会话恢复与 `EnsureSessionIdCookie` 不判过期，可能采用过期记录。`session.Store.AddClientID` 不判过期（由调用方先判），判定与写入之间刚过期的记录仍可能被追加一个 client（已删除的记录不会复活）。
-- 原记录在读出后、续期前被并发删除时，`RenewSession` 返回 `ErrSessionNotFound` 且不新建记录；核心照旧沿用会话标识（client 列表取读出时的 `ClientIDs`）、写出 cookie，不报错，沿用的标识没有记录；下一请求恢复会话时清除 cookie。
+- 原记录在读出后、续期前被并发删除时，`RenewSession` 返回 `ErrSessionNotFound` 且不新建记录，核心不再沿用该会话标识：登录改为新建会话（见上文），会话恢复按记录不存在处理（清除 cookie，记一条 `reason=not_found` 的 Warn，`EnsureSessionIdCookie` 返回 nil）。
 
 ### 撤销什么
 
@@ -1512,8 +1543,8 @@ err = interaction.Deny(ctx, userCode)
 **启用条件**：`ServerSideSessions.Enabled=true` 且 `Endpoints.EnableCheckSessionEndpoint=true`（后者默认开启）。只有这时 wicket 才跨请求记住会话与其登录过的客户端，ID Token 才带 `sid`。条件不满足时 discovery 不宣告，服务也不发送任何通知。
 
 **宿主要求**：
-- 登录时以缺省登录方案（`scheme` 等于 `GetDefaultSignInScheme()`，或 `scheme` 为空且 `GetDefaultSignInScheme()` 可解析到方案）调用 `auth.Service.SignIn`：内层 `SignIn` 成功后，wicket 自动经 `services.UserSession.CreateSessionId` 建立会话并写会话 cookie；建立失败时 `SignIn` 返回 `sign-in: create session: …` 包装的错误（认证 cookie 此时已写入响应，如何呈现失败由宿主决定）；会话存储失败时其文本只含存储错误的 Go 类型（如以 `errors.New` 构造的存储错误为 `sign-in: create session: create session: *errors.errorString`），不含存储错误原文，可经 `errors.Is`/`errors.As` 解包（DW-606）。对其他方案（如外部登录的临时方案）的 `SignIn` 不建立会话；`scheme` 为空且 `GetDefaultSignInScheme()` 为 nil 时也不建立：标准内层服务在未配置缺省方案、配置名仅由动态 provider 提供或动态查询失败时返回 nil 但未登录；配置名确定未注册时则返回错误（DW-547），该错误原样返回；未开启 server-side sessions 时也不建立。宿主仍可自行调用 `CreateSessionId`：同一请求内对同一 subject 重复调用返回同一会话 id，不再读写会话存储、不再写 cookie，因此只有一份会话（换成另一 subject 则新建会话；`RemoveSessionIdCookie` 后再调用也新建）。之后的请求中，wicket 按会话 cookie 从会话存储恢复会话，但只在当前请求的已认证主体（缺省认证方案）与会话记录的 subject 相同时才采用；否则按无会话处理并清除会话 cookie。
-- 对缺省登出方案（`scheme` 为空或等于 `GetDefaultSignOutScheme()`）调用 `SignOut` 会同时清除会话 cookie；对其他方案（如外部登录的临时方案）的 `SignOut` 不影响会话。
+- 登录时以缺省登录方案（`scheme` 等于 `GetDefaultSignInScheme()`，或 `scheme` 为空且 `GetDefaultSignInScheme()` 可解析到方案）调用 `auth.Service.SignIn`：内层 `SignIn` 成功后，wicket 自动经 `services.UserSession.CreateSessionId` 建立会话并写会话 cookie；建立失败时 `SignIn` 返回 `sign-in: create session: …` 包装的错误（认证 cookie 此时已写入响应，如何呈现失败由宿主决定）；会话存储失败时其文本只含存储错误的 Go 类型（如以 `errors.New` 构造的存储错误为 `sign-in: create session: create session: *errors.errorString`），不含存储错误原文，可经 `errors.Is`/`errors.As` 解包（DW-606）。对其他方案（如外部登录的临时方案）的 `SignIn` 不建立会话；`scheme` 为空且 `GetDefaultSignInScheme()` 为 nil 时也不建立：标准内层服务在未配置缺省方案、配置名仅由动态 provider 提供或动态查询失败时返回 nil 但未登录；配置名确定未注册时则返回错误（DW-547），该错误原样返回；未开启 server-side sessions 时也不建立。宿主仍可自行调用 `CreateSessionId`：同一请求内对同一 subject 重复调用返回同一会话 id，不再读写会话存储、不再写 cookie，因此只有一份会话（换成另一 subject 则新建会话；`RemoveSessionIdCookie` 后再调用也新建）。同一 subject 在同一浏览器重新登录沿用未过期的原会话，`sid` 不变，此前登录的 RP 登出时照常收到通知；续期会话记录失败时登录返回错误（见「[同一主体重新登录沿用会话](#同一主体重新登录沿用会话)」）。之后的请求中，wicket 按会话 cookie 从会话存储恢复会话，但只在当前请求的已认证主体（缺省认证方案）与会话记录的 subject 相同时才采用；没有已认证主体的请求按无会话处理并保留会话 cookie，主体不同或记录缺失、过期时按无会话处理并清除会话 cookie（撤销开关开启时过期会话的处理见「[同一主体重新登录沿用会话](#同一主体重新登录沿用会话)」）。
+- 对缺省登出方案（`scheme` 为空或等于 `GetDefaultSignOutScheme()`）调用 `SignOut` 会同时清除会话 cookie；对其他方案（如外部登录的临时方案）的 `SignOut` 不影响会话。登出须经这条路径（或自行调用 `RemoveSessionIdCookie`）：只清认证 cookie 而留下会话 cookie 的宿主，同一用户下次登录会沿用已登出的会话，RP 再次得到同一个 `sid`。
 - 宿主登出页经 `InteractionService.GetLogoutContext` 取得 `SignOutIFrameUrl` 并渲染为 iframe。
 - 经 `ServerConfig.SetBackChannelLogoutHttpClient` 注入的 HTTP client 不必自设超时：每次投递以 5 秒为上界（client 自身超时更短时以其为准），响应体总会被有界排空并关闭。未注入时使用缺省 client：5 秒超时，不跟随重定向（避免 logout token 被转发到预注册地址之外）。注入的 client 同样不跟随重定向：wicket 在构造时浅拷贝该 client（保留 Transport、Timeout、Jar 等字段），并把拷贝的 `CheckRedirect` 设为返回 `http.ErrUseLastResponse`，因此 3xx（含 307 / 308）一律按投递失败处理，表单（含 logout token）不会被重发到预注册地址之外；宿主自设的 `CheckRedirect` 被忽略（不再调用），宿主的 client 对象本身不被修改。
 

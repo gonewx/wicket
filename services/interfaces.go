@@ -67,6 +67,14 @@ type CorsPolicyService interface {
 // UserSession tracks the current user session.
 // input: principal/properties/client id -> behavior: create/read session state -> output: session data or error.
 type UserSession interface {
+	// EnsureSessionIdCookie recovers the session the request's session cookie
+	// names, as the other methods do on their own when they need it, and
+	// returns the failure of the session store that kept it from doing so. A
+	// host calls it to trigger the recovery early or to learn about that
+	// failure. The cookie of a request without an authenticated user is kept.
+	// When the authenticated user is not the user of the session, the cookie
+	// is cleared, and the grants issued within the session are revoked if the
+	// host declared that they are once another user signs in on it.
 	EnsureSessionIdCookie(ctx context.Context) error
 	RemoveSessionIdCookie() error
 	CreateSessionId(ctx context.Context, principal *claims.ClaimsPrincipal, properties *auth.Properties) (string, error)
