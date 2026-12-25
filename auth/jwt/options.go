@@ -16,14 +16,19 @@ import (
 type Options struct {
 	*core.SchemeOptions
 
-	// Gets or sets if HTTPS is required for the metadata address or authority.
-	// The default is true. This should be disabled only in development environments.
+	// Deprecated: RequireHttpsMetadata has no effect, because the handler
+	// retrieves no metadata. Setting it logs a warning.
 	RequireHttpsMetadata bool
 
-	// Gets or sets the discovery endpoint for obtaining metadata
+	// Deprecated: MetadataAddress has no effect, because the handler retrieves
+	// no metadata. Set TokenValidationParameters.Keys and ValidIssuer instead.
+	// Setting it logs a warning.
 	MetadataAddress string
 
-	// Gets or sets the Authority to use when making OpenIdConnect calls.
+	// Deprecated: Authority has no effect: neither keys nor the valid issuer
+	// are derived from it. Set TokenValidationParameters.Keys and ValidIssuer
+	// instead; without ValidIssuer the issuer of a token is not checked.
+	// Setting it logs a warning.
 	Authority string
 
 	// Gets or sets a single valid audience value for any received OpenIdConnect token.
@@ -40,6 +45,9 @@ type Options struct {
 	// // This cannot be set at the same time as BackchannelCertificateValidator unless the value
 	// // is a WebRequestHandler.
 	// BackchannelHttpHandler HttpMessageHandler?
+	//
+	// Deprecated: BackchannelHttpHandler has no effect, because the handler
+	// retrieves no metadata. Setting it logs a warning.
 	BackchannelHttpHandler http.RoundTripper
 
 	// // The Backchannel used to retrieve metadata.
@@ -56,15 +64,20 @@ type Options struct {
 	// If not provided, then one will be created using the MetadataAddress and Backchannel properties.
 	// ConfigurationManager IConfigurationManager<OpenIdConnectConfiguration>?
 
-	// Gets or sets if a metadata refresh should be attempted after a SecurityTokenSignatureKeyNotFoundException. This allows for automatic
-	// recovery in the event of a signature key rollover. This is enabled by default.
+	// Deprecated: RefreshOnIssuerKeyNotFound has no effect, because the handler
+	// retrieves no keys. The host replaces TokenValidationParameters.Keys when
+	// the issuer rolls its keys over. Setting it logs a warning.
 	RefreshOnIssuerKeyNotFound bool
 
 	// Gets the ordered list of <see cref="ISecurityTokenValidator"/> used to validate access tokens.
 	SecurityTokenValidators []SecurityTokenValidator
 
-	// Gets or sets the parameters used to validate identity tokens.
-	// TokenValidationParameters *TokenValidationParameters
+	// ValidateOptions are further checks a token has to pass, applied in
+	// addition to TokenValidationParameters: a token has to satisfy both. A
+	// clock, a skew or a truncation given here replaces the value of
+	// TokenValidationParameters, and is itself replaced by one given in
+	// TokenValidationParameters.ValidateOptions. WithResetValidators(true) is
+	// ignored with a warning; set ValidateLifetime instead.
 	ValidateOptions []jwt.ValidateOption
 
 	// Gets or sets the parameters used to validate identity tokens.
@@ -106,10 +119,12 @@ type Options struct {
 	//     set => _defaultHandler.MapInboundClaims = value;
 	// }
 
-	// 1 day is the default time interval that afterwards, <see cref="ConfigurationManager" /> will obtain new configuration.
+	// Deprecated: AutomaticRefreshInterval has no effect, because the handler
+	// retrieves no metadata. Setting it logs a warning.
 	AutomaticRefreshInterval time.Duration
 
-	// The minimum time between <see cref="ConfigurationManager" /> retrievals, in the event that a retrieval failed, or that a refresh was explicitly requested. 30 seconds is the default.
+	// Deprecated: RefreshInterval has no effect, because the handler retrieves
+	// no metadata. Setting it logs a warning.
 	RefreshInterval time.Duration
 
 	// CertificateBindingSource, when set, makes the handler fail a token bound

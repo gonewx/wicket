@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking**: a profile service, resource owner validator, CIBA user validator or authorization parameters store supplied by the host is no longer closed at the end of a request. It belongs to the host, and `Root.Close` does not close it either. This includes instances a provider function creates on every call: nothing closes them any more. An instance with a `Close` or `CloseAsync` method is returned by `ServerConfig` and the container behind a type with the methods of its interface only. Authentication handlers are still closed with the request they were made for.
 - The JWT bearer handler logs a warning when `Authority`, `MetadataAddress`, `RequireHttpsMetadata`, `BackchannelHttpHandler`, `RefreshOnIssuerKeyNotFound`, `RefreshInterval` or `AutomaticRefreshInterval` is set, and a second one when `Authority` or `MetadataAddress` is set together with keys but without `ValidIssuer`, because the issuer of a token is then not checked.
 
+### Deprecated
+
+- `Authority`, `MetadataAddress`, `RequireHttpsMetadata`, `BackchannelHttpHandler`, `RefreshOnIssuerKeyNotFound`, `RefreshInterval` and `AutomaticRefreshInterval` of `auth/jwt.Options`. They have never had an effect.
+
 ### Upgrading
 
 1. If you set `auth/jwt.Options.ValidateOptions`, check each entry. Tokens failing them are now refused. `jwt.WithAcceptableSkew` and `jwt.WithClock` replace the values of `TokenValidationParameters` and may accept tokens refused before. `jwt.WithResetValidators(true)` is ignored; set `ValidateLifetime` instead. With `ValidateLifetime` false and no other check configured every token used to be refused; tokens satisfying `ValidateOptions` are now accepted, expired ones included. When `ValidateOptions` is set, the `Options` an event receives are a copy made for the request: a change an event makes there no longer lasts to the next request, and an event that replaces `TokenValidationParameters` as a whole has to carry the checks over into the new `TokenValidationParameters.ValidateOptions`.
