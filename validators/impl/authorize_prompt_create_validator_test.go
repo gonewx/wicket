@@ -91,16 +91,41 @@ func TestAuthorizePromptCreateValidator(t *testing.T) {
 		},
 		"create with an unknown value": {
 			prompt: "create foo", accountCreation: true,
+			wantOriginal: []string{"create"}, wantPrompts: []string{"create"},
 		},
 		"create with an unknown value not offered": {
-			prompt: "create foo",
+			prompt:  "create foo",
+			wantErr: wicket.AuthorizeErrorsInvalidRequest, wantDescription: "prompt value create is not supported",
 		},
 		"without create": {
 			prompt: "login consent", suppressed: "login",
 			wantOriginal: []string{"login", "consent"}, wantSuppressed: []string{"login"}, wantPrompts: []string{"consent"},
 		},
 		"unknown value without create": {
-			prompt: "login foo",
+			prompt:       "login foo",
+			wantOriginal: []string{"login"}, wantPrompts: []string{"login"},
+		},
+		"unknown values only": {
+			prompt: "foo Login",
+		},
+		"more than one space": {
+			prompt:       "  login   consent ",
+			wantOriginal: []string{"login", "consent"}, wantPrompts: []string{"login", "consent"},
+		},
+		"spaces only": {
+			prompt: "  ",
+		},
+		"none with an unknown value": {
+			prompt:  "none foo",
+			wantErr: wicket.AuthorizeErrorsInvalidRequest, wantDescription: "Invalid prompt",
+		},
+		"none with a value in another case": {
+			prompt:  "Login none",
+			wantErr: wicket.AuthorizeErrorsInvalidRequest, wantDescription: "Invalid prompt",
+		},
+		"returning with an unknown value": {
+			prompt: "login foo consent", suppressed: "login",
+			wantOriginal: []string{"login", "consent"}, wantSuppressed: []string{"login"}, wantPrompts: []string{"consent"},
 		},
 		"returning from account creation": {
 			prompt: "create consent", suppressed: "create", accountCreation: true,

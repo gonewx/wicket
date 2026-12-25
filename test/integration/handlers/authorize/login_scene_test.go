@@ -370,6 +370,8 @@ type sceneOptions struct {
 	tickets *ticketStore
 	// noKeySource leaves the server without any source of credentials.
 	noKeySource bool
+	// noAccountCreation leaves the server without an account creation page.
+	noAccountCreation bool
 }
 
 type loginScene struct {
@@ -436,7 +438,9 @@ func newLoginScene(t *testing.T, o sceneOptions) *loginScene {
 		o.client(client)
 	}
 	cfg.SetClients([]*storage_models.Client{client, s.newClient(sceneOtherClient)})
-	cfg.SetAccountCreationUrl(sceneRegisterPath)
+	if !o.noAccountCreation {
+		cfg.SetAccountCreationUrl(sceneRegisterPath)
+	}
 	cfg.SetPushedAuthorizationRequestStore(s.pushed)
 	cfg.SetPushedAuthorizationDataProtectionProvider(integration_common.NewPushedAuthorizationProtection())
 	if s.form == formStored {

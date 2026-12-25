@@ -22,19 +22,22 @@ import (
 const promptCreateNotSupported = "prompt value create is not supported"
 
 // AuthorizePromptCreateValidator decorates an authorize request validator so
-// that the create prompt value is understood. The wrapped validator ignores a
-// prompt list that holds a value it does not know; the decorator settles the
-// prompt and suppressed_prompt lists whose only such value is create:
+// that the create prompt value is understood and values the server does not
+// know are ignored one by one. The wrapped validator ignores a whole prompt
+// list that holds a value it does not know, or more than one space between
+// two values; the decorator settles such a list:
 //
 //   - while account creation is not offered, a create prompt is refused with
 //     invalid_request;
-//   - none together with any other value is refused with invalid_request;
-//   - otherwise the list is recorded and the effective prompt modes are
-//     recomputed.
+//   - none together with any other value, known or not, is refused with
+//     invalid_request;
+//   - otherwise the known values are recorded and the effective prompt modes
+//     are recomputed.
 //
-// Lists holding another unknown value, and requests without create, are left
-// as the wrapped validator settled them. An error result of the wrapped
-// validator is returned unchanged.
+// Other lists are left as the wrapped validator settled them. So is a
+// suppressed_prompt list with an unknown value other than create: the server
+// writes that parameter itself. An error result of the wrapped validator is
+// returned unchanged.
 //
 // A request that has a parameter only outside its request object, while the
 // request object gives it as null or as an empty array, is refused with
@@ -83,15 +86,17 @@ func (v *AuthorizePromptCreateValidator) Validate(ctx context.Context, values ur
 	}
 
 	changed := false
-	if prompts, ok := createPromptList(parameters.Get(wicket.AuthorizeRequestPrompt)); ok {
-		if !v.accountCreation {
+	if received, known, ok := unsettledPromptList(parameters.Get(wicket.AuthorizeRequestPrompt)); ok {
+		if !v.accountCreation && slices.Contains(known, wicket.PromptModesCreate) {
 			return validators_models.NewAuthorizeRequestValidationResultWithErr(request, wicket.AuthorizeErrorsInvalidRequest, promptCreateNotSupported)
 		}
-		if invalidNoneCombination(prompts) {
+		if invalidNoneCombination(received) {
 			return validators_models.NewAuthorizeRequestValidationResultWithErr(request, wicket.AuthorizeErrorsInvalidRequest, "Invalid prompt")
 		}
-		request.OriginalPromptModes = prompts
-		changed = true
+		if !slices.Equal(request.OriginalPromptModes, known) {
+			request.OriginalPromptModes = known
+			changed = true
+		}
 	}
 	if prompts, ok := createPromptList(parameters.Get(wicket.SuppressedPrompt)); ok {
 		if invalidNoneCombination(prompts) {
@@ -115,6 +120,29 @@ func validatedParameters(request *validators_models.ValidatedAuthorizeRequest) u
 		return request.PushedParameters
 	}
 	return request.Raw
+}
+
+// unsettledPromptList splits a space separated prompt list the wrapped
+// validator ignored into the values received and, of these, the ones the
+// server knows. ok is false for a list without values and for one the wrapped
+// validator settled itself.
+func unsettledPromptList(raw string) (received, known []string, ok bool) {
+	for _, prompt := range strings.Split(raw, " ") {
+		if prompt == "" {
+			ok = true
+			continue
+		}
+		received = append(received, prompt)
+		if slices.Contains(wicket.SupportedPromptModes, prompt) {
+			known = append(known, prompt)
+			continue
+		}
+		ok = true
+		if prompt == wicket.PromptModesCreate {
+			known = append(known, prompt)
+		}
+	}
+	return received, known, ok && len(received) > 0
 }
 
 // createPromptList splits a space separated prompt list and reports whether

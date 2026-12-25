@@ -416,7 +416,8 @@ cfg.Freeze()
 - **宿主页职责**：创建账户并让用户登录（签发登录会话），然后跳回 returnUrl。须原样带回 returnUrl。回到 callback 时不再进入账户创建页，注册花了多久都一样；取消仍得 `access_denied`。
 - **组合**：跳转前，`prompt` 中的 `create`、`login`、`select_account` 并入 `suppressed_prompt` 随 returnUrl 往返。单独的 `create` 回来后不要求登录证据。`create login` 回来时，会话须是新登录的，否则 `login_required`；`create select_account` 回来时只需有效的登录回执，否则 `account_selection_required`。登录回执超过 30 分钟时，两者送**登录页**，不送账户创建页，见「[重新登录](#重新登录)」。`consent` 不属认证，`create consent` 回来后照常进入同意页。已配置时，`none` 与 `create`（或任何其他值）同时出现返回 `invalid_request`（`Invalid prompt`）；未配置时含 `create` 的列表先按下条拒绝。
 - **未配置**：`prompt` 含 `create` 时返回 `invalid_request`，`error_description` 为 `prompt value create is not supported`，经既有 authorize 错误分发（错误页，错误消息中带回 client 的重定向地址；PAR 端点为 400）。**行为变化**：此前未知的 `create` 使整条 `prompt` 被静默忽略。
-- 含其他未知值的列表（如 `create foo`）仍按以往整条忽略；不含 `create` 的请求行为不变。
+- **不认识的值**逐个忽略，认识的值照常生效，不限于含 `create` 的请求：`create foo` 等于 `create`（未配置时同样被拒绝），`login foo` 等于 `login`，全部不认识时等于没有 `prompt`。`none` 与任何其他值同时出现，包括不认识的值，返回 `invalid_request`（`Invalid prompt`）。取值区分大小写，`Login` 是不认识的值；多余的空格不算值。
+- 宿主的自定义授权请求校验器（`CustomAuthorizeRequestValidator`）在这一步之前运行：列表含 `create`、不认识的值或多余的空格时，它看到的 `OriginalPromptModes` 为空，需要时应读原始参数。
 - PAR：推送的 `prompt=create` 同样生效；未配置时推送端点直接返回 400 `invalid_request`。
 
 ### Discovery

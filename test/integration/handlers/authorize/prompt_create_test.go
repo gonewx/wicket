@@ -141,6 +141,7 @@ func TestPromptCreateRoundTrip(t *testing.T) {
 		"with login":             {prompt: "create login"},
 		"with account selection": {prompt: "select_account create"},
 		"with consent":           {prompt: "create consent", wantConsent: true},
+		"with an unknown value":  {prompt: "create foo", signedIn: true},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -183,6 +184,10 @@ func TestPromptCreateRefused(t *testing.T) {
 		},
 		"not configured with consent": {
 			prompt:          "consent create",
+			wantDescription: "prompt value create is not supported",
+		},
+		"not configured with an unknown value": {
+			prompt:          "create foo",
 			wantDescription: "prompt value create is not supported",
 		},
 		"none with create": {
@@ -231,8 +236,8 @@ func TestPromptCreateLeavesOtherPromptsUnchanged(t *testing.T) {
 		signedIn  bool
 		wantLogin bool
 	}{
-		"unknown value is ignored for anonymous":   {prompt: "create foo", wantLogin: true},
-		"unknown value is ignored when signed in":  {prompt: "create foo", signedIn: true},
+		"unknown value is ignored for anonymous":   {prompt: "foo", wantLogin: true},
+		"unknown value is ignored when signed in":  {prompt: "foo", signedIn: true},
 		"login prompt shows the login page":        {prompt: "login", signedIn: true, wantLogin: true},
 		"consent prompt alone needs a signed user": {prompt: "consent", wantLogin: true},
 	}

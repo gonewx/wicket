@@ -42,6 +42,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking**, **Security**: Under the high security profile, the `aud` of a client assertion has to be a string. An array is refused, also when it holds only the issuer (FAPI 2.0 Security Profile, section 5.3.2.1).
 - **Breaking**: The high security profile keeps the clock skew for client assertions, DPoP proofs and request objects between 10 and 60 seconds. `Freeze` logs a warning when it changes a value you set.
 - **Breaking**, **Security**: a parameter in a request object always replaces the one of the same name in the query, also when the latter is empty. When the request object gives the parameter as `null` or as an empty array and the query holds it too, the request is refused with `invalid_request_object`.
+- **Breaking**, **Security**: values of `prompt` the server does not know are ignored one by one. They used to make it ignore the whole list, a `login` next to them included. `none` together with any other value, known or not, is refused with `invalid_request`. Additional spaces between the values no longer matter.
 
 ### Fixed
 
@@ -83,6 +84,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 23. If you enable private_key_jwt, set `WicketOptions.IssuerUri` to the `issuer` your discovery document shows today. If the server answers under several host names, list all of their issuers in `clientassertion.Options.Issuers` instead. With `MutualTls.DomainName` you have to set `IssuerUri`; listing the mutual TLS host does not help. If you build `clientassertion.Verifier` yourself, set `Issuers`; nothing checks this for you.
 24. If you enable the high security profile, find the clients that send `aud` in client assertions as an array: ask their developers, or run an upgraded test instance against them and look for the warning "client assertion rejected" with the reason `audience_array` and the `client_id`. Some JWT libraries write an array even for a single value. These clients have to send the issuer as a string, which the old version accepts too, so change them before you upgrade.
 25. If you enable the high security profile and set a clock skew above 60 seconds, clients whose clock runs further ahead are now refused. Correct their clocks, and look for the warning "the high security profile changed a clock skew" at startup.
+26. Look for clients that send `prompt` with values of another vendor. The known values next to them now take effect.
 
 ## [0.22.0] - 2026-12-25
 
