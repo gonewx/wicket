@@ -65,7 +65,7 @@ func signJWTE2EToken(t *testing.T, key jwk.Key, mutate func(jwxjwt.Token)) strin
 	require.NoError(t, tok.Set(jwxjwt.IssuerKey, jwtE2EIssuer))
 	require.NoError(t, tok.Set(jwxjwt.AudienceKey, jwtE2EAudience))
 	require.NoError(t, tok.Set(jwxjwt.ExpirationKey, time.Now().Add(30*time.Minute)))
-	require.NoError(t, tok.Set(claims.NameIdentifier, jwtE2ESubject))
+	require.NoError(t, tok.Set(jwxjwt.SubjectKey, jwtE2ESubject))
 	if mutate != nil {
 		mutate(tok)
 	}

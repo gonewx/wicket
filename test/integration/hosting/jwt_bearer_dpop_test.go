@@ -165,7 +165,7 @@ func (f *dpopFlow) token(t *testing.T, bound bool) string {
 	require.NoError(t, tok.Set(jwxjwt.IssuerKey, jwtE2EIssuer))
 	require.NoError(t, tok.Set(jwxjwt.AudienceKey, jwtE2EAudience))
 	require.NoError(t, tok.Set(jwxjwt.ExpirationKey, dpopFlowNow.Add(30*time.Minute)))
-	require.NoError(t, tok.Set(claims.NameIdentifier, jwtE2ESubject))
+	require.NoError(t, tok.Set(jwxjwt.SubjectKey, jwtE2ESubject))
 	if bound {
 		require.NoError(t, tok.Set("cnf", map[string]any{"jkt": f.proofKey.thumbprint}))
 	}

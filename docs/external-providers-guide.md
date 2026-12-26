@@ -310,6 +310,8 @@ opts.SetAppSecret("your-facebook-app-secret")
 
 只在 `ValidateOptions` 里用 `WithAudience` 检查受众，不算设了受众。请把受众写到 `Audience`；做不到时，把签发者使用的全部类型列入 `ValidTypes`，此时 ID token 也可能被接受。因此拒绝令牌时，处理器会记一条警告，说明原因与改法；每份 `Options` 一次，同一方案最多 16 份。自定义 `SecurityTokenValidator` 须自行检查类型。
 
+**用户标识**：principal 的 `claims.NameIdentifier` 只来自令牌的 `sub`；同名的私有声明会被丢弃，没有 `sub` 时也不例外。
+
 ### 集成示例
 
 ```go

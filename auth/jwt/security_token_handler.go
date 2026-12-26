@@ -133,14 +133,15 @@ func (h *SecurityTokenHandler) validateClaims(
 }
 
 // principalFromToken projects the token's claims onto a ClaimsPrincipal whose
-// single identity is authenticated as the JWT bearer scheme.
+// single identity is authenticated as the JWT bearer scheme. NameIdentifier
+// comes from sub alone; a private claim of that name is left out.
 func principalFromToken(token jwxjwt.Token) *claims.ClaimsPrincipal {
 	identity := claims.NewClaimsIdentity(
 		claims.WithAuthenticationType(AuthenticationScheme),
 	)
 	for _, name := range token.Keys() {
 		switch name {
-		case "iss", "sub", "aud", "exp", "nbf", "iat", "jti":
+		case "iss", "sub", "aud", "exp", "nbf", "iat", "jti", claims.NameIdentifier:
 			continue
 		}
 		var value any

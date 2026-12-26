@@ -325,7 +325,7 @@ func (s *dpopScene) tokenWith(t *testing.T, key jwk.Key, cnf any, expires time.T
 	require.NoError(t, tok.Set(jwxjwt.IssuerKey, testIssuer))
 	require.NoError(t, tok.Set(jwxjwt.AudienceKey, testAudience))
 	require.NoError(t, tok.Set(jwxjwt.ExpirationKey, expires))
-	require.NoError(t, tok.Set(claims.NameIdentifier, testSubject))
+	require.NoError(t, tok.Set(jwxjwt.SubjectKey, testSubject))
 	if cnf != nil {
 		require.NoError(t, tok.Set("cnf", cnf))
 	}

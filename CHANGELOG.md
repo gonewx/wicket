@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Breaking**, **Security**: the JWT bearer handler checks the `typ` header. It accepts `at+jwt`, and `JWT` or no type only when an audience is configured. Introspection responses, logout tokens and DPoP proofs are refused, as are identity tokens when no audience is configured. Introspection responses used to be accepted as access tokens unless `RequireExpirationTime` was set.
 - The JWT bearer handler logs a warning, once per options, when it refuses a token because no audience is configured. The warning says what to set.
+- **Breaking**, **Security**: the `claims.NameIdentifier` claim of a principal comes only from `sub`. A private claim of that name used to take precedence.
 
 ### Fixed
 
@@ -26,6 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 1. Set `Audience` (or `TokenValidationParameters.ValidAudience`) on the JWT bearer options. Without it, tokens whose `typ` is `JWT` or missing are now refused with 401. This includes hosts that check the audience only with `WithAudience` in `ValidateOptions`: the handler cannot see that check, so move the value to `Audience`. If you cannot set an audience, list every type your issuer writes in `TokenValidationParameters.ValidTypes`, such as `[]string{"at+jwt", "JWT"}`; an empty string stands for a missing type. The list replaces the default, so `at+jwt` is refused unless it is listed. Identity tokens may then be accepted too, so keep the check with `WithAudience`. A warning in the log that starts with "a JWT bearer token was refused" names this cause.
 2. If you changed `AccessTokenJwtType` to a value of your own, set `ValidTypes` of your resource servers to it. The list replaces the default, so include `at+jwt` while such tokens are still in use.
+3. If your tokens have no `sub` but a private claim named like `claims.NameIdentifier`, have the issuer write `sub`, or add the claim in `OnTokenValidated`.
 
 ## [0.26.0] - 2026-12-26
 

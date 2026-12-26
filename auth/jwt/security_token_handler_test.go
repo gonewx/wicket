@@ -409,6 +409,48 @@ func TestPrincipalClaimProjection(t *testing.T) {
 	require.Equal(t, "read write", principal.FindFirst("custom_scope").Value)
 }
 
+// The subject identifier of a principal comes from sub alone, whatever private
+// claim shares its name.
+func TestSubjectIdentifierComesFromSub(t *testing.T) {
+	t.Parallel()
+
+	key := fixedKey(t)
+	for name, tc := range map[string]struct {
+		subject any
+		private any
+		want    []any
+	}{
+		"sub and a private claim":            {"user-1", "intruder", []any{"user-1"}},
+		"private claim that is a list":       {"user-1", []any{"intruder"}, []any{"user-1"}},
+		"sub alone":                          {"user-1", nil, []any{"user-1"}},
+		"private claim without sub":          {nil, "intruder", nil},
+		"private claim next to an empty sub": {"", "intruder", nil},
+		"neither":                            {nil, nil, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			token := issueToken(t, key, func(tok jwxjwt.Token) {
+				require.NoError(t, tok.Remove(jwxjwt.SubjectKey))
+				if tc.subject != nil {
+					require.NoError(t, tok.Set(jwxjwt.SubjectKey, tc.subject))
+				}
+				if tc.private != nil {
+					require.NoError(t, tok.Set(claims.NameIdentifier, tc.private))
+				}
+				require.NoError(t, tok.Set("tenant", "a"))
+			})
+			principal, _, err := authjwt.NewSecurityTokenHandler().ValidateToken(token, baseParams(t, key))
+			require.NoError(t, err)
+			var got []any
+			for _, claim := range principal.FindAll(claims.NameIdentifier) {
+				got = append(got, claim.Value)
+			}
+			require.Equal(t, tc.want, got)
+			require.Equal(t, "a", principal.FindFirst("tenant").Value, "other private claims are kept")
+		})
+	}
+}
+
 // TestSecurityTokenTemporalBounds verifies that the returned SecurityToken
 // exposes the correct ValidTo/ValidFrom from the token's exp/nbf claims.
 func TestSecurityTokenTemporalBounds(t *testing.T) {

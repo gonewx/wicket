@@ -74,7 +74,7 @@ func signToken(t *testing.T, key jwk.Key, mutate func(jwxjwt.Token)) string {
 	require.NoError(t, tok.Set(jwxjwt.IssuerKey, testIssuer))
 	require.NoError(t, tok.Set(jwxjwt.AudienceKey, testAudience))
 	require.NoError(t, tok.Set(jwxjwt.ExpirationKey, time.Now().Add(30*time.Minute)))
-	require.NoError(t, tok.Set(claims.NameIdentifier, testSubject))
+	require.NoError(t, tok.Set(jwxjwt.SubjectKey, testSubject))
 	if mutate != nil {
 		mutate(tok)
 	}
