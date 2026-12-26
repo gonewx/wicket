@@ -2,7 +2,8 @@
 // Licensed under the Apache License, Version 2.0.
 
 // Package netguard refuses outbound connections to addresses inside private,
-// loopback, link-local and other non-public networks. It is what keeps an
+// loopback, link-local and other non-public networks, and to a public address
+// that serves a cloud platform internally. It is what keeps an
 // address a third party registered, such as a JWK Set or back-channel logout
 // URI, from making the server reach into its own network (server-side
 // request forgery).
@@ -46,6 +47,10 @@ var refusedPrefixes = []netip.Prefix{
 	netip.MustParsePrefix("198.18.0.0/15"),
 	// Reserved, RFC 1112, with the limited broadcast address.
 	netip.MustParsePrefix("240.0.0.0/4"),
+	// Platform services of Microsoft Azure (agent, DNS, DHCP and health
+	// probes), a public address virtual machines there can reach.
+	// https://learn.microsoft.com/azure/virtual-network/what-is-ip-address-168-63-129-16
+	netip.MustParsePrefix("168.63.129.16/32"),
 	// Deprecated site-local, RFC 3879.
 	netip.MustParsePrefix("fec0::/10"),
 	// Local-use IPv4/IPv6 translation, RFC 8215.
@@ -66,12 +71,14 @@ var nat64Prefix = netip.MustParsePrefix("64:ff9b::/96")
 // not reach: loopback, private (RFC 1918 and fc00::/7), link-local unicast
 // and multicast (169.254.169.254 among them), unspecified, 0.0.0.0/8,
 // 100.64.0.0/10, 192.0.0.0/24, 198.18.0.0/15, 240.0.0.0/4 (with
-// 255.255.255.255), multicast, fec0::/10, and the IPv6 forms that embed or
-// translate to an IPv4 address: ::/96 (IPv4-compatible), 2002::/16 (6to4),
-// 2001::/32 (Teredo) and 64:ff9b:1::/48 are refused whole. An IPv4-mapped
-// IPv6 address, and an address in the NAT64 prefix 64:ff9b::/96, is judged
-// by the IPv4 address it carries. The zone of an IPv6 address makes no
-// difference. An invalid addr is refused.
+// 255.255.255.255), multicast, fec0::/10, the single public address
+// 168.63.129.16, at which Microsoft Azure offers platform services to its
+// virtual machines, and the IPv6 forms that embed or translate to an IPv4
+// address: ::/96 (IPv4-compatible), 2002::/16 (6to4), 2001::/32 (Teredo) and
+// 64:ff9b:1::/48 are refused whole. An IPv4-mapped IPv6 address, and an
+// address in the NAT64 prefix 64:ff9b::/96, is judged by the IPv4 address it
+// carries. The zone of an IPv6 address makes no difference. An invalid addr is
+// refused.
 func IsRefusedAddr(addr netip.Addr) bool {
 	if !addr.IsValid() {
 		return true

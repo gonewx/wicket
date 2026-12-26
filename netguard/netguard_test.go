@@ -45,6 +45,8 @@ func TestIsRefusedAddr(t *testing.T) {
 		"169.254.0.0", "169.254.169.254", "169.254.255.255", "fe80::", "febf:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
 		// Link-local and other multicast.
 		"224.0.0.0", "224.0.0.255", "239.255.255.255", "ff02::1", "ff01::1", "ff0e::1", "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+		// A platform service at a public address, alone and embedded.
+		"168.63.129.16", "::ffff:168.63.129.16", "64:ff9b::a83f:8110",
 		// Unspecified and this network.
 		"0.0.0.0", "0.255.255.255", "::",
 		// Shared address space.
@@ -67,6 +69,7 @@ func TestIsRefusedAddr(t *testing.T) {
 		"1.0.0.0", "9.255.255.255", "11.0.0.0",
 		"126.255.255.255", "128.0.0.0",
 		"172.15.255.255", "172.32.0.0",
+		"168.63.129.15", "168.63.129.17", "::ffff:168.63.129.15", "::ffff:168.63.129.17", "64:ff9b::a83f:810f", "64:ff9b::a83f:8111",
 		"192.167.255.255", "192.169.0.0",
 		"169.253.255.255", "169.255.0.0",
 		"100.63.255.255", "100.128.0.0",
@@ -129,12 +132,12 @@ func TestControlIgnoresTheZone(t *testing.T) {
 func TestIsRefusedHostLiteral(t *testing.T) {
 	refused := []string{
 		"", ".", "127.0.0.1", "127.0.0.1.", "10.1.2.3", "[::1]", "::1", "[fe80::1%en0]", "fe80::1%en0",
-		"169.254.169.254", "[::ffff:10.0.0.1]", "0.0.0.0",
+		"169.254.169.254", "[::ffff:10.0.0.1]", "0.0.0.0", "168.63.129.16", "[::ffff:a83f:8110]", "[64:ff9b::168.63.129.16]",
 		"2130706433", "0x7f.1", "0x7F000001", "0x", "127.1", "010.0.0.1", "1.2.3", "app.example.123", "app.0x1f",
 		"93.184.216.034",
 	}
 	allowed := []string{
-		"app.example", "app.example.", "localhost", "internal", "93.184.216.34", "[2001:db8::1]",
+		"app.example", "app.example.", "localhost", "internal", "93.184.216.34", "168.63.129.15", "168.63.129.17", "[2001:db8::1]",
 		"0xapp.example", "app.0xg", "app.123x", "1x.example",
 	}
 	for _, host := range refused {
@@ -150,13 +153,13 @@ func TestIsRefusedHostLiteral(t *testing.T) {
 }
 
 func TestControl(t *testing.T) {
-	for _, address := range []string{"127.0.0.1:443", "[::1]:443", "[::ffff:10.0.0.1]:443", "169.254.169.254:80", "localhost:443", "garbage"} {
+	for _, address := range []string{"127.0.0.1:443", "[::1]:443", "[::ffff:10.0.0.1]:443", "169.254.169.254:80", "168.63.129.16:80", "[::ffff:168.63.129.16]:80", "localhost:443", "garbage"} {
 		err := Control("tcp", address, nil)
 		if !errors.Is(err, ErrRefusedAddress) {
 			t.Errorf("Control(%s) = %v, want ErrRefusedAddress", address, err)
 		}
 	}
-	for _, address := range []string{"93.184.216.34:443", "[2001:db8::1]:443"} {
+	for _, address := range []string{"93.184.216.34:443", "168.63.129.15:80", "168.63.129.17:80", "[2001:db8::1]:443"} {
 		if err := Control("tcp", address, nil); err != nil {
 			t.Errorf("Control(%s) = %v, want nil", address, err)
 		}

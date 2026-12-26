@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Security**: `netguard` refuses 168.63.129.16, the public address at which Microsoft Azure offers platform services to its virtual machines, also when it is written as an IPv4-mapped or NAT64 IPv6 address. This covers every outbound request that is restricted to public addresses. The neighbouring addresses are not affected.
+
 ## [0.24.0] - 2026-12-25
 
 ### Added
