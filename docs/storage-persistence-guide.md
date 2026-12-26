@@ -566,7 +566,7 @@ PAR 存储的契约套件入口为 `storagetest.RunPushedAuthorizationRequestSto
 
 **迁移前先确认三件事。**
 
-1. **没有旧版实例在运行。**
+1. **没有实例还在写原文**：旧版与设为 `HandleStorageRaw` 的实例都已下线。
 2. **每条记录的改键是一个原子操作**，如下面的单条 `UPDATE`。先删后插、先插后删，或读出后再写入都不行：句柄会短暂不可用，此时的撤销会漏，同一个授权码可能兑换两次。介质做不到时，停止全部请求再迁移。
 3. **按用户、会话、client 撤销时，适配器用单条语句直接按这些字段删除**，如 `DELETE FROM refresh_tokens WHERE subject_id = $1`。先选出键或行再删的写法（包括带 `LIMIT` 或 `FOR UPDATE` 的子查询、按 `ctid` 分批、逐条按句柄删）会漏掉正在迁移的记录：撤销不报错，token 却仍有效。适配器做不到或不清楚时，迁移期间暂停这类撤销，或迁移结束后重做一次。
 
@@ -586,16 +586,20 @@ WHERE handle NOT LIKE 'wicketh1\_%';
 - 大表分批：在 `WHERE` 中再加主键范围，或用带 `LIMIT` 的子查询选出一批，每批单独提交，直到影响 0 行。
 - 其他数据库用程序计算（`storage.HandleKey`），但每条改键必须是单个原子操作。
 
-**键全部改完之后，才改已消费记录的 `RotatedTo`**：没有实例还在写原文，且下面的统计中 `keys` 为 0。散列形式的链接找不到仍以原文为键的后继，顺序反了，这段时间内的重用检测会漏。只改键、不改链接时，`HandleStorageHashed` 与 `HandleStorageRaw` 都仍能沿链撤销，所以这一步可以推迟到改为只认散列之前。记录存在 `jsonb` 列里时：
+**键全部改完之后，才改已消费记录的 `RotatedTo`**：散列形式的链接找不到仍以原文为键的后继。此时重放旧 token，后继不会被撤销，而旧记录的链接随即清掉，事后补迁键也找不回后继：这次漏检是永久的，后继一直可用到到期或另行撤销。下面的语句因此跳过后继仍在原文键下的行。只改键、不改链接时，`HandleStorageHashed` 与 `HandleStorageRaw` 都仍能沿链撤销，所以这一步可以推迟到改为只认散列之前。记录存在 `jsonb` 列里时：
 
 ```sql
-UPDATE refresh_tokens
+UPDATE refresh_tokens r
 SET data = jsonb_set(data, '{RotatedTo}', to_jsonb('wicketh1_' || translate(rtrim(encode(sha256(convert_to(
     'wicket.handle.v1:refresh_token:' || (data->>'RotatedTo'), 'UTF8')), 'base64'), '='), '+/', '-_')))
-WHERE data->>'RotatedTo' <> '' AND data->>'RotatedTo' NOT LIKE 'wicketh1\_%';
+WHERE data->>'RotatedTo' <> '' AND data->>'RotatedTo' NOT LIKE 'wicketh1\_%'
+  AND NOT EXISTS (SELECT 1 FROM refresh_tokens s WHERE s.handle = r.data->>'RotatedTo');
 ```
 
-序列化数据是不透明的字节或已加密时，SQL 改不了，须写程序：读出、改链接、以版本号为条件写回，冲突则重读。
+- 可重复执行。有行被跳过时，迁完键后重跑一遍即可补上。影响 0 行不等于没有剩余，剩下的可能都被跳过了，要看下面的统计。
+- 后继已删除的链接照常改写。不要把条件写成「后继的散列键已存在才改」，否则这种链接永远改不了，统计也不会归零。
+
+序列化数据是不透明的字节或已加密时，SQL 改不了，须写程序：读出；按链接中的原文键查后继，查得到就跳过，等它的键迁完再处理；查不到才改链接，以版本号为条件写回，冲突则重读。
 
 统计剩余的原文：
 
@@ -605,6 +609,8 @@ SELECT count(*) FILTER (WHERE handle NOT LIKE 'wicketh1\_%') AS keys,
 FROM refresh_tokens
 WHERE expires_at IS NULL OR expires_at > now();
 ```
+
+`keys` 与 `links` 都为 0，才是没有剩余。`keys` 不为 0 时先重跑改键的语句；`keys` 为 0 而 `links` 不为 0 时，重跑改链接的语句。
 
 升级前的备份仍含原文，应按其中 token 的最长寿命保管或销毁。
 
