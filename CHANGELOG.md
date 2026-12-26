@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking**, **Security**: the signing algorithm of a token has to fit the type of the key and the `alg` of the key, if it has one. Symmetric keys verify only the HS256, HS384 or HS512 named by their `alg`, and public keys never verify these. Hosts that use HS256 keep their key configuration. ES256K, which needs a build tag of jwx, is no longer supported.
 - The JWT bearer handler logs a warning, once per options, when it refuses a token because no audience is configured. The warning says what to set.
 - **Breaking**, **Security**: the `claims.NameIdentifier` claim of a principal comes only from `sub`. A private claim of that name used to take precedence.
+- **Breaking**, **Security**: `phoneverify` no longer follows redirects. The request URL carries the token of the user and the signature, and a followed redirect passed both to the new host and accepted the phone number it returned. A redirect now fails with `ErrMalformedResponse`.
 
 ### Fixed
 
@@ -25,12 +26,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The warning about a redeemed refresh token presented again no longer says that none was revoked when no valid one is left or a later one was not found; in the latter case it says that this attempt revoked none. An earlier attempt may have revoked it although the store reported an error.
 - The JWT bearer handler accepts tokens without a `kid` and asymmetric keys without an `alg`, unless their `key_ops` lack `verify`. A symmetric key still needs an `alg`. At most 10 keys that fit the token are tried; with more, the token is refused.
 - The JWT bearer example in the external providers guide used options without keys, so every token was refused.
+- `phoneverify` reads at most 1 MiB of a response.
 
 ### Upgrading
 
 1. Set `Audience` (or `TokenValidationParameters.ValidAudience`) on the JWT bearer options. Without it, tokens whose `typ` is `JWT` or missing are now refused with 401. This includes hosts that check the audience only with `WithAudience` in `ValidateOptions`: the handler cannot see that check, so move the value to `Audience`. If you cannot set an audience, list every type your issuer writes in `TokenValidationParameters.ValidTypes`, such as `[]string{"at+jwt", "JWT"}`; an empty string stands for a missing type. The list replaces the default, so `at+jwt` is refused unless it is listed. Identity tokens may then be accepted too, so keep the check with `WithAudience`. A warning in the log that starts with "a JWT bearer token was refused" names this cause.
 2. If you changed `AccessTokenJwtType` to a value of your own, set `ValidTypes` of your resource servers to it. The list replaces the default, so include `at+jwt` while such tokens are still in use.
 3. If your tokens have no `sub` but a private claim named like `claims.NameIdentifier`, have the issuer write `sub`, or add the claim in `OnTokenValidated`.
+4. If `phoneverify.PhoneAuthConfig.Endpoint` names a gateway that redirects, set it to the final address.
 
 ## [0.26.0] - 2026-12-26
 

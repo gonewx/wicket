@@ -933,8 +933,10 @@ type VerifiedPhone struct {
 |------|------|
 | `ErrInvalidCredential` | `isv.TOKEN_INVALID`、`isv.TOKEN_UNAUTHORIZED_USED`、`InvalidBizToken.Expired`、`InvalidBizToken.Check`、`GET_MOBILE_FAILED`，**以及任何无法识别的非 `OK` 返回码**（未识别码若随失败 HTTP 状态到达，先按状态兜底：5xx / 429 / 408 判 `ErrRetryable`，其余仍归本类） |
 | `ErrRetryable` | `isp.QPS_LIMIT`、`isv.BUSINESS_LIMIT_CONTROL`、`isp.SYSTEM_ERROR`、`isp.UNKNOWN`、HTTP 5xx / 429 / 408、传输失败、SDK 超时 |
-| `ErrMalformedResponse` | 响应体无法解码；返回码为 `OK` 但缺手机号 |
+| `ErrMalformedResponse` | 响应体无法解码；返回码为 `OK` 但缺手机号；重定向（一律不跟随）；响应体超过 1 MiB（状态为 5xx / 429 / 408 时归 `ErrRetryable`） |
 | `ErrUnavailable` | 未配置 `AppKey` / `AccessKeyID` / `AccessKeySecret`；`Endpoint` 形态非法；请求无法构造；**以及本方配置类厂商码**：`isv.RAM_PERMISSION_DENY`、`isv.FORBIDDEN_ACTION`、`isv.PRODUCT_UNSUBSCRIBE`、`isv.VERIFY_SCHEME_NOT_EXIST`、`SignatureDoesNotMatch`、`IncompleteSignature` |
+
+若你替换了 `http.DefaultTransport`，而它自己在内部跟随重定向，本包无法察觉，请不要这样配置。
 
 **配置类厂商码为何归 `ErrUnavailable` 而非 `ErrInvalidCredential`**：这些码说的是「本方凭据、权限或开通状态有问题」，与「用户的 token 无效」是两回事。归入前者会让消费方对着一个完全正常的用户返回 401，把一次运维故障藏在用户身上；归入 `ErrUnavailable` 仍然 fail-closed（无人被放行），但指对了原因。微信能力对同类码的处理是新增 `ErrMisconfigured` 并**同时满足** `ErrInvalidCredential`（兼容既有判定）；本能力则直接归 `ErrUnavailable`，两者都 fail-closed 且都能让消费方单独识别配置故障，口径差异源于各自的兼容历史。
 

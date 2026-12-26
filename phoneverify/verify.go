@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"sync"
@@ -34,8 +35,13 @@ func warmEndpointData() {
 	endpointDataOnce.Do(func() { dypnsapi.GetEndpointMap() })
 }
 
+// maxResponseBytes bounds how much of a response is read. The client library
+// reads a body to its end, and its size is not this package's to choose.
+const maxResponseBytes = 1 << 20
+
 // contextTransport carries a call's context into a request the client library
-// builds on its own.
+// builds on its own, and refuses the responses that library must not act on:
+// redirects and bodies larger than maxResponseBytes.
 //
 // The operation invoked here takes no context of its own, so a caller's
 // cancellation would otherwise reach nothing and an abandoned exchange would
@@ -47,13 +53,62 @@ func warmEndpointData() {
 // and leaves any other implementation alone. The connect timeout is therefore
 // not applied through the dialer; the context and the client-level timeout
 // bound the exchange instead.
+//
+// One value serves a single call to Verify.
 type contextTransport struct {
 	ctx  context.Context
 	base http.RoundTripper
+
+	// refused is why the response was refused, nil if it was not. The client
+	// library does not promise to hand an error of its transport on unchanged,
+	// so the reason is read here once the exchange has returned.
+	refused error
 }
 
 func (t *contextTransport) RoundTrip(r *http.Request) (*http.Response, error) {
-	return t.base.RoundTrip(r.WithContext(t.ctx))
+	resp, err := t.base.RoundTrip(r.WithContext(t.ctx))
+	if err != nil {
+		return nil, err
+	}
+
+	// The request URL carries the token and the signature, and a followed
+	// redirect repeats it in the Referer header to the new host, whose answer
+	// would then be taken for the provider's.
+	if resp.StatusCode >= 300 && resp.StatusCode <= 399 {
+		_ = resp.Body.Close()
+		t.refused = fmt.Errorf("%w: provider returned status %d", ErrMalformedResponse, resp.StatusCode)
+		return nil, t.refused
+	}
+
+	// The response belongs to the transport of the host: change a copy.
+	bounded := *resp
+	bounded.Body = &boundedBody{
+		ReadCloser: http.MaxBytesReader(nil, resp.Body, maxResponseBytes),
+		exceeded: func() {
+			category := ErrMalformedResponse
+			if errors.Is(classifyHTTPStatus(resp.StatusCode), ErrRetryable) {
+				category = ErrRetryable
+			}
+			t.refused = fmt.Errorf("%w: response with status %d is larger than %d bytes",
+				category, resp.StatusCode, maxResponseBytes)
+		},
+	}
+	return &bounded, nil
+}
+
+// boundedBody calls exceeded when its reader reports a body over the limit.
+type boundedBody struct {
+	io.ReadCloser
+	exceeded func()
+}
+
+func (b *boundedBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) {
+		b.exceeded()
+	}
+	return n, err
 }
 
 // Verify exchanges an authentication token for the phone number behind it.
@@ -88,7 +143,8 @@ func (v *verifier) Verify(ctx context.Context, token string) (*VerifiedPhone, er
 	}
 	defer client.Shutdown()
 
-	client.SetTransport(&contextTransport{ctx: ctx, base: http.DefaultTransport})
+	transport := &contextTransport{ctx: ctx, base: http.DefaultTransport}
+	client.SetTransport(transport)
 
 	// The client library names tracing spans after the full request URI —
 	// token and signature included — whenever a global tracer is registered
@@ -108,6 +164,9 @@ func (v *verifier) Verify(ctx context.Context, token string) (*VerifiedPhone, er
 	req.SetConnectTimeout(v.timeout)
 
 	resp, err := v.exchange(client, req)
+	if transport.refused != nil {
+		return nil, transport.refused
+	}
 	if err != nil {
 		if errors.Is(err, ErrMalformedResponse) {
 			// Produced by the recover guard in exchange; already classified.
