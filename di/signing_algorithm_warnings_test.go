@@ -6,11 +6,13 @@ package di
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/gonewx/wicket/keymgmt"
 	"github.com/gonewx/wicket/storage"
 	storage_models "github.com/gonewx/wicket/storage/models"
 	"github.com/gonewx/wicket/tokens"
@@ -107,17 +109,19 @@ func TestFreezeSaysThatTheSigningCredentialsAreUnknown(t *testing.T) {
 	for name, tc := range map[string]struct {
 		err       error
 		errorType string
+		listed    []string
 	}{
-		"the store fails":        {errors.New("dial db: password=hunter2"), "errorType=*errors.errorString"},
-		"the store gives up":     {context.DeadlineExceeded, "errorType=context.deadlineExceededError"},
-		"the store answers both": {errors.Join(errors.New("password=hunter2"), context.Canceled), "errorType="},
+		"the store fails":        {errors.New("dial db: password=hunter2"), "errorType=*errors.errorString", []string{"ES384"}},
+		"the store gives up":     {context.DeadlineExceeded, "errorType=context.deadlineExceededError", []string{"ES384"}},
+		"the store answers both": {errors.Join(errors.New("password=hunter2"), context.Canceled), "errorType=", []string{"ES384"}},
+		"nothing has a list":     {errors.New("dial db: password=hunter2"), "errorType=*errors.errorString", nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			_, cfg, out := newDataProtectionRoot(t)
 			failing := signingStoreFunc(func(context.Context) (*tokens.SigningCredentials, error) { return signingCredentialOf("RS256"), tc.err })
 			cfg.SetSigningCredentialStores([]storage.SigningCredentialStore{failing, failing})
-			cfg.SetClients([]*storage_models.Client{clientListing("listing", "ES384"), clientListing("another", "ES384")})
+			cfg.SetClients([]*storage_models.Client{clientListing("listing", tc.listed...), clientListing("another", tc.listed...)})
 			cfg.Freeze()
 
 			if lines := linesWith(out.String(), "level=WARN", unknownCredentialsText); len(lines) != 1 || !strings.Contains(lines[0], tc.errorType) {
@@ -149,6 +153,60 @@ func TestFreezeNamesApiResourcesNoCredentialOfTheHostServes(t *testing.T) {
 		!strings.Contains(warnings[0], "apiResource=unmet required=[ES384] available=[RS256]") ||
 		!strings.Contains(warnings[1], "apiResource=\"unmet too\" required=[PS256] available=[RS256]") {
 		t.Errorf("warnings %v, want one for each unmet API resource", warnings)
+	}
+}
+
+func TestFreezeNamesAChangedDefaultCredential(t *testing.T) {
+	t.Parallel()
+
+	const (
+		changedText = "msg=\"the signing credential of the first store signs by default; up to v0.23.0 it was the one with the smallest key id. Make sure its public key is published\""
+		severalText = "defaultAlgorithm="
+	)
+	of := func(algorithm, kid string) *tokens.SigningCredentials {
+		return &tokens.SigningCredentials{Algorithm: algorithm, Kid: kid}
+	}
+	for name, tc := range map[string]struct {
+		credentials []*tokens.SigningCredentials
+		highSecure  bool
+		// changed holds the attributes of the warning; empty means none.
+		changed string
+		// several is the default algorithm the notice names; empty means none.
+		several string
+	}{
+		"one credential":          {credentials: []*tokens.SigningCredentials{of("RS256", "b")}},
+		"the order agrees":        {credentials: []*tokens.SigningCredentials{of("RS256", "a"), of("RS256", "b")}},
+		"another key id":          {credentials: []*tokens.SigningCredentials{of("RS256", "b"), of("RS256", "c"), of("RS256", "a")}, changed: "kid=b algorithm=RS256 formerKid=a formerAlgorithm=RS256"},
+		"another algorithm":       {credentials: []*tokens.SigningCredentials{of("RS256", "b"), of("ES256", "a")}, changed: "kid=b algorithm=RS256 formerKid=a formerAlgorithm=ES256", several: "RS256"},
+		"no key id":               {credentials: []*tokens.SigningCredentials{of("RS256", "b"), of("RS256", "")}, changed: "kid=b algorithm=RS256 formerKid=\"\" formerAlgorithm=RS256"},
+		"several, order agrees":   {credentials: []*tokens.SigningCredentials{of("ES256", "a"), of("RS256", "b")}, several: "ES256"},
+		"profile leaves one over": {credentials: []*tokens.SigningCredentials{of("PS256", "b"), of("RS256", "a")}, highSecure: true},
+		"no credential at all":    {credentials: []*tokens.SigningCredentials{nil, nil}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			_, cfg, out := newDataProtectionRoot(t)
+			credentials := signingStoresOf(tc.credentials...)
+			logger, buffer := bufferLogger(slog.LevelDebug)
+			if tc.highSecure {
+				// Freeze has more to ask of a server with the profile.
+				cfg.EnableHighSecurityProfile()
+				cfg.SetSigningCredentialStores(credentials)
+				cfg.warnSigningAlgorithms(logger, keymgmt.Config{})
+				out = buffer
+			} else {
+				cfg.SetSigningCredentialStores(credentials)
+				cfg.Freeze()
+			}
+			changed := linesWith(out.String(), "level=WARN", changedText)
+			if tc.changed == "" && len(changed) != 0 || tc.changed != "" && (len(changed) != 1 || !strings.Contains(changed[0], tc.changed)) {
+				t.Errorf("warnings %v, want one with %q", changed, tc.changed)
+			}
+			several := linesWith(out.String(), "level=INFO", severalText)
+			if tc.several == "" && len(several) != 0 || tc.several != "" && (len(several) != 1 || !strings.Contains(several[0], severalText+tc.several+" ")) {
+				t.Errorf("notices %v, want one about %q", several, tc.several)
+			}
+		})
 	}
 }
 

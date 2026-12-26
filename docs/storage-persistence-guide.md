@@ -88,7 +88,7 @@ cfg.SetDistributedCache(cache)                        // 设备码轮询节流�
 
 **存储故障期间**，签名与公钥集合都沿用上一份快照，期限为 `ActivationLeadTime`（至少按 `CacheTTL` 加 `ClockSkew` 计）减去 `ClockSkew`，最多 24 小时，默认配置下为 23 小时 55 分；到期后两者都返回错误。已过 `NotAfter` 的密钥在这期间也不会用来签名。读取失败后按 1、2、4……最多 30 秒的间隔重试。
 
-**宿主自己写入新的 `active` 记录时**，只要旧密钥仍可用，新密钥要等到 `CreatedAt` 加 `ActivationLeadTime`（默认 24 小时，至少为 `CacheTTL` 加 `ClockSkew`）之后才用来签名，这样依赖方能先取得它的公钥。`Priority` 更高、`NotBefore` 已过都不会提前。要立即切换，须同时撤下全部旧的可用记录，管理器在下次刷新时改用新密钥：
+**宿主自己写入新的 `active` 记录时**，只要旧密钥仍可用，新密钥要等到 `CreatedAt` 加 `ActivationLeadTime`（默认 24 小时，至少为 `CacheTTL` 加 `ClockSkew`）之后才用来签名，这样依赖方能先取得它的公钥。`Priority` 更高、`NotBefore` 已过都不会提前。写入 `DefaultAlgorithm` 以外的算法时，它只服务于列出该算法的请求，不会成为默认，除非 `Priority` 更高；前提是默认算法的密钥已经建出，首次启用时的先后见[运行中的行为](./api-contracts.md#运行中的行为)。要立即切换，须同时撤下全部旧的可用记录，管理器在下次刷新时改用新密钥：
 
 - 普通换钥：把旧记录改为 `retained`，公钥继续发布到 `RetainUntil`，已签发的令牌仍能验证。
 - **因密钥泄露换钥：必须把旧记录改为 `retired`**，未启用的 `candidate` 若也泄露，一并处理。只写入新记录时，泄露的密钥还会继续签名；改为 `retained` 时不再签名，但公钥仍在 JWKS 中，伪造的令牌仍能通过验证。随后重启全部实例，丢弃内存中的旧快照。依赖方自己缓存的 JWKS 过期之前，仍可能信任旧公钥。完整步骤见[撤下泄露的密钥](./api-contracts.md#撤下泄露的密钥)。

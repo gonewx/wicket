@@ -451,6 +451,9 @@ func (c *ServerConfig) SetSigningCredentialStoresProvider(provider func() []stor
 	c.signingCredentialStoresProvider = provider
 }
 
+// SetSigningCredentialStores injects the signing credentials of the host. The
+// first credential signs whatever no algorithm list applies to; the others
+// serve clients and API resources whose lists the first one does not satisfy.
 func (c *ServerConfig) SetSigningCredentialStores(stores []storage.SigningCredentialStore) {
 	c.mustBeMutable("SetSigningCredentialStores")
 	c.SetSigningCredentialStoresProvider(func() []storage.SigningCredentialStore { return stores })

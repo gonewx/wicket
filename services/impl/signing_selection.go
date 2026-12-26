@@ -9,8 +9,6 @@ import (
 	"log/slog"
 	"reflect"
 	"slices"
-	"sort"
-	"time"
 
 	"github.com/gonewx/wicket/internal/signing"
 	"github.com/gonewx/wicket/internal/storeerr"
@@ -84,62 +82,45 @@ func (s *KeyMaterialService) RestrictSigningAlgorithms(permitted func(algorithm 
 	s.permitted = permitted
 }
 
-// signingChoice is a signing credential paired with the metadata needed to apply
-// the single selection rule. Host credentials carry zero metadata and are
-// treated as unconstrained, ties broken by public id.
-type signingChoice struct {
-	credential *tokens.SigningCredentials
-	priority   int
-	notBefore  time.Time
-	notAfter   time.Time
-	createdAt  time.Time
-}
-
 func (s *KeyMaterialService) autoEnabled() bool {
 	return s.manager != nil && s.manager.Enabled()
 }
 
-// signingChoices returns the signing credentials of permitted algorithms from
-// the active source. Everything that signs, or announces what is signed with,
-// gets its credentials here.
-func (s *KeyMaterialService) signingChoices(ctx context.Context) ([]signingChoice, error) {
-	choices, err := s.sourceChoices(ctx)
+// signingCredentials returns the signing credentials of permitted algorithms
+// from the active source, the default one first. Everything that signs, or
+// announces what is signed with, gets its credentials here.
+func (s *KeyMaterialService) signingCredentials(ctx context.Context) ([]*tokens.SigningCredentials, error) {
+	credentials, err := s.sourceCredentials(ctx)
 	if err != nil || s.permitted == nil {
-		return choices, err
+		return credentials, err
 	}
-	return slices.DeleteFunc(choices, func(c signingChoice) bool {
-		return c.credential != nil && !s.permitted(c.credential.Algorithm)
-	}), nil
+	return slices.DeleteFunc(credentials, func(c *tokens.SigningCredentials) bool { return !s.permitted(c.Algorithm) }), nil
 }
 
-// sourceChoices returns the signing credentials of the active source: the auto
-// manager when enabled, otherwise host signing stores.
-func (s *KeyMaterialService) sourceChoices(ctx context.Context) ([]signingChoice, error) {
+// sourceCredentials returns the signing credentials of the active source: the
+// auto manager when enabled, which returns them best first, otherwise the host
+// signing stores in the order they were given.
+func (s *KeyMaterialService) sourceCredentials(ctx context.Context) ([]*tokens.SigningCredentials, error) {
+	var out []*tokens.SigningCredentials
 	if s.autoEnabled() {
 		candidates, err := s.manager.SigningCandidates(ctx)
 		if err != nil {
 			return nil, err
 		}
-		out := make([]signingChoice, 0, len(candidates))
 		for _, c := range candidates {
-			out = append(out, signingChoice{
-				credential: c.Credential,
-				priority:   c.Priority,
-				notBefore:  c.NotBefore,
-				notAfter:   c.NotAfter,
-				createdAt:  c.CreatedAt,
-			})
+			if c.Credential != nil {
+				out = append(out, c.Credential)
+			}
 		}
 		return out, nil
 	}
-	out := make([]signingChoice, 0, len(s.signingStores))
 	for _, store := range s.signingStores {
 		credential, err := store.GetSigningCredentials(ctx)
 		if err != nil {
 			return nil, storeerr.Wrap("read signing credentials", err)
 		}
 		if credential != nil {
-			out = append(out, signingChoice{credential: credential})
+			out = append(out, credential)
 		}
 	}
 	return out, nil
@@ -153,12 +134,11 @@ func (s *KeyMaterialService) GetSigningCredentials(ctx context.Context, allowed 
 	return signing.Select(ctx, s.source, allowed, func() (*tokens.SigningCredentials, error) { return s.selectSigningCredentials(ctx, allowed) })
 }
 
-// selectSigningCredentials selects one signing credential by intersecting the
-// requested algorithms with the configured allowed set and applying the single
-// selection rule (priority, then newer NotBefore, then newer CreatedAt, then
-// public id ascending).
+// selectSigningCredentials intersects the requested algorithms with the
+// configured allowed set and returns the first credential of the source that
+// remains.
 func (s *KeyMaterialService) selectSigningCredentials(ctx context.Context, allowed []string) (*tokens.SigningCredentials, error) {
-	choices, err := s.signingChoices(ctx)
+	credentials, err := s.signingCredentials(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -172,38 +152,25 @@ func (s *KeyMaterialService) selectSigningCredentials(ctx context.Context, allow
 		return nil, fmt.Errorf("no signing credential: requested algorithms %q do not overlap the allowed algorithm set", allowed)
 	}
 
-	filtered := make([]signingChoice, 0, len(choices))
-	for _, c := range choices {
-		if c.credential == nil {
-			continue
+	for _, credential := range credentials {
+		if unrestricted || allowSet[credential.Algorithm] {
+			return credential, nil
 		}
-		if !unrestricted && !allowSet[c.credential.Algorithm] {
-			continue
-		}
-		filtered = append(filtered, c)
 	}
-	if len(filtered) == 0 {
-		return nil, fmt.Errorf("no signing credential available for the requested algorithms %q", allowed)
-	}
-
-	sort.SliceStable(filtered, func(i, j int) bool { return lessPreferredChoice(filtered[i], filtered[j]) })
-	return filtered[0].credential, nil
+	return nil, fmt.Errorf("no signing credential available for the requested algorithms %q", allowed)
 }
 
 // GetAllSigningCredentials returns every currently signable credential from the
 // active source.
 func (s *KeyMaterialService) GetAllSigningCredentials(ctx context.Context) ([]*tokens.SigningCredentials, error) {
-	choices, err := s.signingChoices(ctx)
+	credentials, err := s.signingCredentials(ctx)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]*tokens.SigningCredentials, 0, len(choices))
-	for _, c := range choices {
-		if c.credential != nil {
-			out = append(out, c.credential)
-		}
+	if credentials == nil {
+		credentials = []*tokens.SigningCredentials{}
 	}
-	return out, nil
+	return credentials, nil
 }
 
 // GetValidationKeys aggregates auto-managed validation keys and host validation
@@ -310,19 +277,4 @@ func toSet(values []string) map[string]bool {
 		}
 	}
 	return set
-}
-
-// lessPreferredChoice orders signing credentials best-first by the single
-// selection rule.
-func lessPreferredChoice(a, b signingChoice) bool {
-	if a.priority != b.priority {
-		return a.priority > b.priority
-	}
-	if !a.notBefore.Equal(b.notBefore) {
-		return a.notBefore.After(b.notBefore)
-	}
-	if !a.createdAt.Equal(b.createdAt) {
-		return a.createdAt.After(b.createdAt)
-	}
-	return a.credential.Kid < b.credential.Kid
 }

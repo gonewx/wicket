@@ -7,6 +7,7 @@ import (
 	"context"
 	"log/slog"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/gonewx/wicket/internal/storeerr"
@@ -30,21 +31,25 @@ type algorithmRequirement struct {
 // warnSigningAlgorithms names every declared client and API resource whose
 // algorithm list no signing credential satisfies. It is a warning only: a
 // credential may still be added while the server runs. The stores of the host
-// are read when there is a list to compare; when one of them fails or is late
-// only that is said, as the missing credential may be the one that matters.
+// are read when there is a list to compare, or more than one store whose order
+// matters; when one of them fails or is late only that is said, as the missing
+// credential may be the one that matters.
 func (c *ServerConfig) warnSigningAlgorithms(logger *slog.Logger, keyManagement keymgmt.Config) {
 	required := c.signingAlgorithmRequirements()
-	if len(required) == 0 {
-		return
-	}
 	available := []string{keyManagement.DefaultAlgorithm}
 	if !keyManagement.Enabled {
-		credentials, err := hostSigningCredentials(c.SigningCredentialStores(), signingCredentialReadLimit)
-		if err != nil {
-			logger.Warn("the signing credentials could not be read, so the algorithm lists were not checked", storeerr.Attr(err))
+		stores := c.SigningCredentialStores()
+		if len(required) == 0 && len(stores) < 2 {
 			return
 		}
-		available = c.signingAlgorithmsOf(credentials)
+		credentials, err := hostSigningCredentials(stores, signingCredentialReadLimit)
+		if err != nil {
+			logger.Warn("the signing credentials could not be read, so neither the algorithm lists nor the default credential were checked", storeerr.Attr(err))
+			return
+		}
+		credentials = c.permittedSigningCredentials(credentials)
+		available = signingAlgorithmsOf(credentials)
+		warnDefaultSigningCredential(logger, credentials, available)
 	}
 	for _, requirement := range required {
 		if !slices.ContainsFunc(requirement.listed, func(algorithm string) bool { return slices.Contains(available, algorithm) }) {
@@ -79,13 +84,44 @@ func (c *ServerConfig) signingAlgorithmRequirements() []algorithmRequirement {
 	return required
 }
 
-// signingAlgorithmsOf returns the algorithms the server may sign with using
-// credentials, in their order and each once.
-func (c *ServerConfig) signingAlgorithmsOf(credentials []*tokens.SigningCredentials) []string {
+// warnDefaultSigningCredential tells which of several credentials signs by
+// default. Up to v0.23.0 it was the one with the smallest key id, so the order
+// of the stores had no meaning and may not be what the host wants. The warning
+// is there for the transition and goes with the next major version.
+func warnDefaultSigningCredential(logger *slog.Logger, credentials []*tokens.SigningCredentials, algorithms []string) {
+	if len(credentials) == 0 {
+		return
+	}
+	first := credentials[0]
+	former := slices.MinFunc(credentials, func(a, b *tokens.SigningCredentials) int { return strings.Compare(a.Kid, b.Kid) })
+	if former.Kid != first.Kid {
+		logger.Warn("the signing credential of the first store signs by default; up to v0.23.0 it was the one with the smallest key id. Make sure its public key is published",
+			slog.String("kid", first.Kid), slog.String("algorithm", first.Algorithm),
+			slog.String("formerKid", former.Kid), slog.String("formerAlgorithm", former.Algorithm))
+	}
+	if len(algorithms) > 1 {
+		logger.Info("the signing credentials have several algorithms; tokens no algorithm list applies to are signed with the default one",
+			slog.String("defaultAlgorithm", first.Algorithm), slog.Any("available", algorithms))
+	}
+}
+
+// permittedSigningCredentials leaves out what the high security profile does
+// not sign with.
+func (c *ServerConfig) permittedSigningCredentials(credentials []*tokens.SigningCredentials) []*tokens.SigningCredentials {
+	if !c.HighSecurityProfileEnabled() {
+		return credentials
+	}
+	return slices.DeleteFunc(credentials, func(credential *tokens.SigningCredentials) bool {
+		return !slices.Contains(highSecurityProfileSigningAlgorithms, credential.Algorithm)
+	})
+}
+
+// signingAlgorithmsOf returns the algorithms of credentials, in their order and
+// each once.
+func signingAlgorithmsOf(credentials []*tokens.SigningCredentials) []string {
 	algorithms := []string{}
 	for _, credential := range credentials {
-		permitted := !c.HighSecurityProfileEnabled() || slices.Contains(highSecurityProfileSigningAlgorithms, credential.Algorithm)
-		if permitted && !slices.Contains(algorithms, credential.Algorithm) {
+		if !slices.Contains(algorithms, credential.Algorithm) {
 			algorithms = append(algorithms, credential.Algorithm)
 		}
 	}

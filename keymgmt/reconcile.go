@@ -73,9 +73,10 @@ type notice struct {
 
 // The topics of notices.
 const (
-	noticeNoKey    = "no signing key"
-	noticeHeldBack = "creation held back"
-	noticeFailed   = "creation failed"
+	noticeNoKey      = "no signing key"
+	noticeHeldBack   = "creation held back"
+	noticeFailed     = "creation failed"
+	noticeSubstitute = "another algorithm signs"
 )
 
 // noteworthy reports whether to log a lasting condition: at once when it is new
@@ -327,6 +328,31 @@ func (p *pass) usableKeys() (actives, candidates []*Record) {
 	return actives, candidates
 }
 
+func (p *pass) ofDefaultAlgorithm(r *Record) bool {
+	return r.Algorithm == p.m.cfg.DefaultAlgorithm
+}
+
+// rotated returns the usable records that decide whether a new key is due:
+// those of the default algorithm, as new keys are of that one. While there is
+// none, such as after a change of DefaultAlgorithm, all of them count.
+func (p *pass) rotated(actives, candidates []*Record) ([]*Record, []*Record) {
+	if !slices.ContainsFunc(actives, p.ofDefaultAlgorithm) && !slices.ContainsFunc(candidates, p.ofDefaultAlgorithm) {
+		return actives, candidates
+	}
+	return ofAlgorithm(actives, p.m.cfg.DefaultAlgorithm), ofAlgorithm(candidates, p.m.cfg.DefaultAlgorithm)
+}
+
+func ofAlgorithm(records []*Record, algorithm string) []*Record {
+	return slices.DeleteFunc(slices.Clone(records), func(r *Record) bool { return r.Algorithm != algorithm })
+}
+
+// superseded reports whether a key of the algorithm of r that was created no
+// earlier is among actives, which are sorted by creation.
+func superseded(r *Record, actives []*Record) bool {
+	same := ofAlgorithm(actives, r.Algorithm)
+	return len(same) > 0 && !earlier(same[len(same)-1], r)
+}
+
 // ripe reports whether a key has been published long enough to sign.
 func (p *pass) ripe(r *Record) bool {
 	return !p.now.Before(r.NotBefore) && !p.now.Before(r.CreatedAt.Add(p.m.effectiveLead()))
@@ -356,25 +382,26 @@ func (p *pass) step() bool {
 		return p.m.cfg.AutoCreate && p.create(nil)
 	}
 
-	// A ripe candidate replaces older keys.
-	newest := actives[len(actives)-1]
-	for i := len(candidates) - 1; i >= 0 && earlier(newest, candidates[i]); i-- {
-		if p.ripe(candidates[i]) {
-			return p.activate(candidates[i])
+	// A ripe candidate replaces older keys of its algorithm.
+	for _, c := range slices.Backward(candidates) {
+		if p.ripe(c) && !superseded(c, actives) {
+			return p.activate(c)
 		}
 	}
 
 	// The last usable key nears its end: create its successor, unless one is
-	// waiting already. Only candidates this instance can use count, so those of
+	// waiting already. A key of another algorithm is no successor, see rotated.
+	// Only candidates this instance can use count, so those of
 	// others do not hold back its own. A waiting candidate counts even when it
 	// is close to its end itself: a new key would not outrank it, and would be
 	// dropped below and created again by every refresh.
-	if last := p.lastToExpire(actives, candidates); len(candidates) == 0 && p.rotationDue(last) && p.create(last) {
+	rotatedActives, waiting := p.rotated(actives, candidates)
+	if last := p.lastToExpire(rotatedActives, waiting); len(waiting) == 0 && p.rotationDue(last) && p.create(last) {
 		return true
 	}
 
 	// Another instance was faster: drop the key this refresh created.
-	for i, c := range candidates {
+	for i, c := range ofAlgorithm(candidates, p.m.cfg.DefaultAlgorithm) {
 		if c.Handle == p.created && (i > 0 || p.bootstrap) {
 			next := copyRecord(c)
 			next.Phase = PhaseRetired
@@ -647,7 +674,11 @@ func (p *pass) newRecord(predecessor *Record) (*Record, error) {
 		record.NotBefore = p.now.Add(-p.m.cfg.ClockSkew)
 		record.NotAfter = p.now.Add(p.m.cfg.RotationInterval)
 	} else {
-		record.Priority = predecessor.Priority
+		// The priority of a key of another algorithm is what the host gave
+		// that algorithm, not the default one.
+		if predecessor.Algorithm == alg {
+			record.Priority = predecessor.Priority
+		}
 		record.NotBefore = p.now.Add(p.m.effectiveLead())
 		record.NotAfter = record.NotBefore.Add(p.m.cfg.RotationInterval)
 	}
@@ -674,7 +705,9 @@ func (p *pass) buildSnapshot() *snapshot {
 		freshUntil: p.now.Add(m.cfg.CacheTTL),
 		staleUntil: p.now.Add(m.staleLimit()),
 	}
-	for _, r := range p.signingRecords(actives, candidates) {
+	signing := p.signingRecords(actives, candidates)
+	p.reportSubstitute(signing)
+	for _, r := range signing {
 		snap.signing = append(snap.signing, SigningCandidate{
 			Credential: p.credential(r),
 			Priority:   r.Priority,
@@ -698,7 +731,8 @@ func (p *pass) buildSnapshot() *snapshot {
 			snap.signingErr = fmt.Errorf("%w: automatic creation disabled and no active key", ErrNoSigningKey)
 		}
 	}
-	if last := p.lastToExpire(actives, candidates); !m.cfg.AutoCreate && len(candidates) == 0 && p.rotationDue(last) {
+	rotatedActives, waiting := p.rotated(actives, candidates)
+	if last := p.lastToExpire(rotatedActives, waiting); !m.cfg.AutoCreate && len(waiting) == 0 && p.rotationDue(last) {
 		m.log(slog.LevelWarn, "the active signing key is about to expire and has no successor",
 			append(keyAttrs(last), "notAfter", last.NotAfter)...)
 	}
@@ -713,6 +747,20 @@ func (p *pass) buildSnapshot() *snapshot {
 		m.work.keys[r.PublicID] = p.credential(r)
 	}
 	return snap
+}
+
+// reportSubstitute logs every hour while keys can sign, but none of the default
+// algorithm. The manager makes no key of it before the last of the others nears
+// its end, and none at all when that key does not expire.
+func (p *pass) reportSubstitute(signing []*Record) {
+	if len(signing) == 0 || slices.ContainsFunc(signing, p.ofDefaultAlgorithm) {
+		delete(p.m.work.notices, noticeSubstitute)
+		return
+	}
+	if p.m.work.noteworthy(noticeSubstitute, signing[0].PublicID, p.now) {
+		p.m.log(slog.LevelWarn, "no key of the default algorithm can sign; clients without an algorithm list get another one until the next rotation",
+			append(keyAttrs(signing[0]), "defaultAlgorithm", p.m.cfg.DefaultAlgorithm)...)
+	}
 }
 
 // signingRecords picks the records to sign with, best first: the ripe active
@@ -730,9 +778,9 @@ func (p *pass) signingRecords(actives, candidates []*Record) []*Record {
 	if len(ripe) > 0 {
 		slices.SortStableFunc(ripe, func(a, b *Record) int {
 			switch {
-			case lessPreferred(a, b):
+			case p.lessPreferred(a, b):
 				return -1
-			case lessPreferred(b, a):
+			case p.lessPreferred(b, a):
 				return 1
 			}
 			return 0
@@ -848,7 +896,7 @@ func (p *pass) overdue(r *Record, actives []*Record) (*Record, string) {
 			return next, "candidate key expired unused"
 		}
 		// A candidate this instance cannot use may be the next key of others.
-		outdated := !p.now.Before(r.CreatedAt.Add(2*p.m.effectiveLead())) && len(actives) > 0 && earlier(r, actives[len(actives)-1])
+		outdated := !p.now.Before(r.CreatedAt.Add(2*p.m.effectiveLead())) && superseded(r, actives)
 		if !outdated || !p.usable(r) {
 			return nil, ""
 		}
@@ -858,10 +906,14 @@ func (p *pass) overdue(r *Record, actives []*Record) (*Record, string) {
 	return nil, ""
 }
 
-// lessPreferred orders records best-first by the single selection rule.
-func lessPreferred(a, b *Record) bool {
+// lessPreferred orders records best-first by the single selection rule: only a
+// higher priority puts another algorithm before the default one.
+func (p *pass) lessPreferred(a, b *Record) bool {
 	if a.Priority != b.Priority {
 		return a.Priority > b.Priority
+	}
+	if x, y := p.ofDefaultAlgorithm(a), p.ofDefaultAlgorithm(b); x != y {
+		return x
 	}
 	if !a.NotBefore.Equal(b.NotBefore) {
 		return a.NotBefore.After(b.NotBefore)

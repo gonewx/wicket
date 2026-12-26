@@ -145,13 +145,13 @@ func TestKeyMaterialServiceHostSelection(t *testing.T) {
 		nil, nil, nil,
 	)
 
-	// Empty request: no config limit in host mode, tiebreak by public id ascending.
+	// Empty request: the credential of the first store, whatever its key id.
 	credential, err := svc.GetSigningCredentials(context.Background(), nil)
 	if err != nil {
 		t.Fatalf("select: %v", err)
 	}
-	if credential.Kid != "kid-a" {
-		t.Fatalf("selected kid = %q, want kid-a (lexicographic tiebreak)", credential.Kid)
+	if credential.Kid != "kid-b" {
+		t.Fatalf("selected kid = %q, want kid-b of the first store", credential.Kid)
 	}
 
 	// Restrict to ES256: only the ES256 host credential qualifies.
@@ -166,6 +166,37 @@ func TestKeyMaterialServiceHostSelection(t *testing.T) {
 	// Request an algorithm no host store offers: explicit error.
 	if _, err := svc.GetSigningCredentials(context.Background(), []string{"ES512"}); err == nil {
 		t.Fatal("expected error for unavailable algorithm")
+	}
+}
+
+func TestTheFirstStoreHoldsTheDefaultCredential(t *testing.T) {
+	t.Parallel()
+
+	former := fakeSigningStore{credential: hostCredential(t, "RS256", "m")}
+	smaller := fakeSigningStore{credential: hostCredential(t, "ES256", "a")}
+	empty := fakeSigningStore{}
+	for name, tc := range map[string]struct {
+		stores  []storage.SigningCredentialStore
+		allowed []string
+		want    string
+	}{
+		"added at the end":          {[]storage.SigningCredentialStore{former, smaller}, nil, "m"},
+		"moved to the front":        {[]storage.SigningCredentialStore{smaller, former}, nil, "a"},
+		"the first store is empty":  {[]storage.SigningCredentialStore{empty, former, smaller}, nil, "m"},
+		"both algorithms allowed":   {[]storage.SigningCredentialStore{former, smaller}, []string{"ES256", "RS256"}, "m"},
+		"only the second one fits":  {[]storage.SigningCredentialStore{former, smaller}, []string{"ES256"}, "a"},
+		"an entry without any name": {[]storage.SigningCredentialStore{former, smaller}, []string{""}, "m"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			credential, err := NewKeyMaterialService(tc.stores, nil, nil, nil).GetSigningCredentials(context.Background(), tc.allowed)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if credential.Kid != tc.want {
+				t.Errorf("selected %q, want %q", credential.Kid, tc.want)
+			}
+		})
 	}
 }
 
