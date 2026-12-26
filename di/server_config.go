@@ -48,6 +48,9 @@ type ServerConfig struct {
 	// clientOrigins holds the origins of the static client list, see
 	// client_origins.go.
 	clientOrigins atomic.Pointer[clientOrigins]
+	// extensions are the instances of the host that take part in requests,
+	// see request_extensions.go.
+	extensions requestExtensions
 
 	// loginHintAsSubjectAllowed has the default CIBA user validator take the
 	// login_hint for the subject, see backchannel_authentication_users.go.

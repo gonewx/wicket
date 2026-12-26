@@ -3102,12 +3102,7 @@ func (r *Root) NewPtr_ExtensionGrantValidator() *impl2.ExtensionGrantValidator {
 	if r.guard.Closed() {
 		panic(godi.ProviderClosedError())
 	}
-	v := (func(p godi.Provider) *impl2.ExtensionGrantValidator {
-		return impl2.NewExtensionGrantValidator(
-			godi.GetServices[validators.ExtensionGrantValidator](p),
-			godi.GetRequired[*slog.Logger](p),
-		)
-	})(r)
+	v := (extensionGrantValidatorFromProvider)(r)
 	r.disp.TrackAny(v)
 	return v
 }
@@ -3330,7 +3325,9 @@ func (r *Root) NewUserCodeService() services.UserCodeService {
 	if r.guard.Closed() {
 		panic(godi.ProviderClosedError())
 	}
-	return impl.NewUserCodeService([]services.UserCodeGenerator{r.NewNumericUserCodeGenerator()})
+	v := (userCodeServiceFromProvider)(r)
+	r.disp.TrackAny(v)
+	return v
 }
 
 func (r *Root) NewScopeParser() validators.ScopeParser {
@@ -3664,7 +3661,9 @@ func (r *Root) NewCustomTokenRequestValidator() validators.CustomTokenRequestVal
 	if r.guard.Closed() {
 		panic(godi.ProviderClosedError())
 	}
-	return impl2.NewCustomTokenRequestValidator()
+	v := (customTokenRequestValidatorFromProvider)(r)
+	r.disp.TrackAny(v)
+	return v
 }
 
 func (r *Root) NewUserInfoRequestValidator() validators.UserInfoRequestValidator {
@@ -3699,14 +3698,18 @@ func (r *Root) NewCustomTokenValidator() validators.CustomTokenValidator {
 	if r.guard.Closed() {
 		panic(godi.ProviderClosedError())
 	}
-	return impl2.NewCustomTokenValidator()
+	v := (customTokenValidatorFromProvider)(r)
+	r.disp.TrackAny(v)
+	return v
 }
 
 func (r *Root) NewCustomAuthorizeRequestValidator() validators.CustomAuthorizeRequestValidator {
 	if r.guard.Closed() {
 		panic(godi.ProviderClosedError())
 	}
-	return impl2.NewCustomAuthorizeRequestValidator()
+	v := (customAuthorizeRequestValidatorFromProvider)(r)
+	r.disp.TrackAny(v)
+	return v
 }
 
 func (r *Root) NewClientSecretValidator() validators.ClientSecretValidator {
@@ -7208,12 +7211,7 @@ func (s *RootScope) NewPtr_ExtensionGrantValidator() *impl2.ExtensionGrantValida
 	if s.guard.Closed() || s.root.guard.Closed() {
 		panic(godi.ProviderClosedError())
 	}
-	v := (func(p godi.Provider) *impl2.ExtensionGrantValidator {
-		return impl2.NewExtensionGrantValidator(
-			godi.GetServices[validators.ExtensionGrantValidator](p),
-			godi.GetRequired[*slog.Logger](p),
-		)
-	})(s)
+	v := (extensionGrantValidatorFromProvider)(s)
 	s.disp.TrackAny(v)
 	return v
 }
@@ -7436,7 +7434,9 @@ func (s *RootScope) NewUserCodeService() services.UserCodeService {
 	if s.guard.Closed() || s.root.guard.Closed() {
 		panic(godi.ProviderClosedError())
 	}
-	return impl.NewUserCodeService([]services.UserCodeGenerator{s.NewNumericUserCodeGenerator()})
+	v := (userCodeServiceFromProvider)(s)
+	s.disp.TrackAny(v)
+	return v
 }
 
 func (s *RootScope) NewScopeParser() validators.ScopeParser {
@@ -7770,7 +7770,9 @@ func (s *RootScope) NewCustomTokenRequestValidator() validators.CustomTokenReque
 	if s.guard.Closed() || s.root.guard.Closed() {
 		panic(godi.ProviderClosedError())
 	}
-	return impl2.NewCustomTokenRequestValidator()
+	v := (customTokenRequestValidatorFromProvider)(s)
+	s.disp.TrackAny(v)
+	return v
 }
 
 func (s *RootScope) NewUserInfoRequestValidator() validators.UserInfoRequestValidator {
@@ -7805,14 +7807,18 @@ func (s *RootScope) NewCustomTokenValidator() validators.CustomTokenValidator {
 	if s.guard.Closed() || s.root.guard.Closed() {
 		panic(godi.ProviderClosedError())
 	}
-	return impl2.NewCustomTokenValidator()
+	v := (customTokenValidatorFromProvider)(s)
+	s.disp.TrackAny(v)
+	return v
 }
 
 func (s *RootScope) NewCustomAuthorizeRequestValidator() validators.CustomAuthorizeRequestValidator {
 	if s.guard.Closed() || s.root.guard.Closed() {
 		panic(godi.ProviderClosedError())
 	}
-	return impl2.NewCustomAuthorizeRequestValidator()
+	v := (customAuthorizeRequestValidatorFromProvider)(s)
+	s.disp.TrackAny(v)
+	return v
 }
 
 func (s *RootScope) NewClientSecretValidator() validators.ClientSecretValidator {

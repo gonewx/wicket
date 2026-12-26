@@ -470,12 +470,7 @@ func registerCore() {
 	// From: IdentityServer4/src/IdentityServer/Configuration/DependencyInjection/BuilderExtensions/Core.cs#L345 (AddTransient)
 	godi.AddTransient[validators.SecretValidator, validators_impl.HashedSharedSecretValidator](&r)
 	// From: IdentityServer4/src/IdentityServer/Configuration/DependencyInjection/BuilderExtensions/Core.cs#L154 (Add)
-	godi.AddTransientFactory[*validators_impl.ExtensionGrantValidator](&r, func(p godi.Provider) *validators_impl.ExtensionGrantValidator {
-		return validators_impl.NewExtensionGrantValidator(
-			godi.GetServices[validators.ExtensionGrantValidator](p),
-			godi.GetRequired[*slog.Logger](p),
-		)
-	})
+	godi.AddTransientFactory[*validators_impl.ExtensionGrantValidator](&r, extensionGrantValidatorFromProvider)
 	// From: IdentityServer4/src/IdentityServer/Configuration/DependencyInjection/BuilderExtensions/Core.cs#L155 (Add)
 	godi.AddTransient[*validators_impl.BearerTokenUsageValidator, validators_impl.BearerTokenUsageValidator](&r)
 	// From: IdentityServer4/src/IdentityServer/Configuration/DependencyInjection/BuilderExtensions/Core.cs#L156 (Add)

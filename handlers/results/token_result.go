@@ -25,7 +25,15 @@ func NewTokenResult(
 func (tr *TokenResult) Execute(w http.ResponseWriter, r *http.Request) error {
 	HttpRespSetNoCache(w)
 
-	dto := make(map[string]interface{})
+	dto := make(map[string]interface{}, len(tr.Response.Custom)+6)
+	for key, value := range tr.Response.Custom {
+		dto[key] = value
+	}
+	// Custom entries never replace the parameters written below, nor stand in
+	// for a token that was not issued or an error that did not occur.
+	for _, name := range []string{"id_token", "refresh_token", "error", "error_description", "error_uri"} {
+		delete(dto, name)
+	}
 	// RFC 6749 section 5.1: a token that was not issued is left out.
 	if tr.Response.IdentityToken != "" {
 		dto["id_token"] = tr.Response.IdentityToken

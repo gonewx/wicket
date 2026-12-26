@@ -22,8 +22,10 @@ func NewUserCodeService(generators []services.UserCodeGenerator) *UserCodeServic
 }
 
 func (s *UserCodeService) GetGenerator(codeType string) services.UserCodeGenerator {
-	if len(s.generators) > 0 {
-		return s.generators[0]
+	for _, generator := range s.generators {
+		if generator.GetUserCodeType() == codeType {
+			return generator
+		}
 	}
 	return NewNumericUserCodeGenerator()
 }

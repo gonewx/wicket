@@ -34,6 +34,12 @@ type closeCounter struct{ closed atomic.Int32 }
 
 func (c *closeCounter) Close() error { c.closed.Add(1); return nil }
 
+type exampleGrantValidator struct {
+	validators.ExtensionGrantValidator
+}
+
+func (exampleGrantValidator) GrantType() string { return "urn:example:grant" }
+
 type staticEndpointHandler struct{}
 
 func (staticEndpointHandler) Process(http.ResponseWriter, *http.Request) error { return nil }
@@ -93,6 +99,36 @@ var hostInstances = map[string]func(*ServerConfig, *closeCounter){
 			*storage_memory.MemoryClientStore
 			*closeCounter
 		}{store, n})
+	},
+	"SetCustomAuthorizeRequestValidator": func(c *ServerConfig, n *closeCounter) {
+		c.SetCustomAuthorizeRequestValidator(struct {
+			validators.CustomAuthorizeRequestValidator
+			*closeCounter
+		}{nil, n})
+	},
+	"SetCustomTokenRequestValidator": func(c *ServerConfig, n *closeCounter) {
+		c.SetCustomTokenRequestValidator(struct {
+			validators.CustomTokenRequestValidator
+			*closeCounter
+		}{nil, n})
+	},
+	"SetCustomTokenValidator": func(c *ServerConfig, n *closeCounter) {
+		c.SetCustomTokenValidator(struct {
+			validators.CustomTokenValidator
+			*closeCounter
+		}{nil, n})
+	},
+	"SetExtensionGrantValidators": func(c *ServerConfig, n *closeCounter) {
+		c.SetExtensionGrantValidators([]validators.ExtensionGrantValidator{struct {
+			exampleGrantValidator
+			*closeCounter
+		}{closeCounter: n}})
+	},
+	"SetUserCodeGenerators": func(c *ServerConfig, n *closeCounter) {
+		c.SetUserCodeGenerators([]services.UserCodeGenerator{struct {
+			services.UserCodeGenerator
+			*closeCounter
+		}{nil, n}})
 	},
 	"SetDPoPNonceKeys": func(c *ServerConfig, n *closeCounter) {
 		c.EnableDPoP(dpop.Options{RequireNonce: true})
@@ -403,6 +439,34 @@ func TestRequestScopeLeavesHostInstancesOpen(t *testing.T) {
 				t.Errorf("closed %d times by request scopes", closed)
 			}
 		})
+	}
+}
+
+func TestRootCloseLeavesRequestExtensionsOpen(t *testing.T) {
+	for _, name := range []string{
+		"SetCustomAuthorizeRequestValidator", "SetCustomTokenRequestValidator", "SetCustomTokenValidator",
+		"SetExtensionGrantValidators", "SetUserCodeGenerators",
+	} {
+		root, err := NewRoot()
+		if err != nil {
+			t.Fatal(err)
+		}
+		config := root.ServerConfig()
+		config.AllowInMemoryFallback()
+		var counter closeCounter
+		hostInstances[name](config, &counter)
+		config.Freeze()
+		root.NewCustomAuthorizeRequestValidator()
+		root.NewCustomTokenRequestValidator()
+		root.NewCustomTokenValidator()
+		root.NewPtr_ExtensionGrantValidator()
+		root.NewUserCodeService()
+		if err := root.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if closed := counter.closed.Load(); closed != 0 {
+			t.Errorf("%s: closed %d times with the root", name, closed)
+		}
 	}
 }
 

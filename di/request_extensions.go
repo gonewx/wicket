@@ -1,0 +1,247 @@
+// Copyright 2026 Decker.
+// Licensed under the Apache License, Version 2.0.
+
+package di
+
+import (
+	"errors"
+	"fmt"
+	"log/slog"
+	"slices"
+
+	"github.com/gonewx/godi"
+	"github.com/gonewx/wicket"
+	"github.com/gonewx/wicket/services"
+	services_impl "github.com/gonewx/wicket/services/impl"
+	"github.com/gonewx/wicket/validators"
+	validators_contexts "github.com/gonewx/wicket/validators/contexts"
+	validators_impl "github.com/gonewx/wicket/validators/impl"
+	validators_models "github.com/gonewx/wicket/validators/models"
+)
+
+// requestExtensions are the instances of the host that take part in requests.
+// All of them are shared by requests and stay open: they belong to the host.
+type requestExtensions struct {
+	tokenRequest     validators.CustomTokenRequestValidator
+	authorizeRequest validators.CustomAuthorizeRequestValidator
+	token            validators.CustomTokenValidator
+	grants           []validators.ExtensionGrantValidator
+	userCodes        []services.UserCodeGenerator
+}
+
+// SetCustomTokenRequestValidator sets a validator called once a token request
+// has passed the checks of the server. An authorization code or device code is
+// used up by then: a client that is refused has to start over.
+//
+// The validator refuses the request by setting Result.Error to one of the
+// wicket.TokenErrors values. An error it returns without setting Result.Error
+// refuses the request too: as that value when it is or wraps one, otherwise as
+// invalid_request, and its type is logged. Result.CustomResponse adds members
+// to the response. The validator is used by concurrent requests and is never
+// closed by the server. It panics after Freeze.
+func (c *ServerConfig) SetCustomTokenRequestValidator(validator validators.CustomTokenRequestValidator) {
+	c.mustBeMutable("SetCustomTokenRequestValidator")
+	c.extensions.tokenRequest = validator
+}
+
+// SetCustomAuthorizeRequestValidator sets a validator called once an
+// authorization request has passed the checks of the server, and again when the
+// user returns from the login or consent page. An error refuses the request: as
+// one of the wicket.AuthorizeErrors values when it is or wraps one, otherwise
+// as invalid_request, and its type is logged. The validator is used by concurrent
+// requests and is never closed by the server. It panics after Freeze.
+func (c *ServerConfig) SetCustomAuthorizeRequestValidator(validator validators.CustomAuthorizeRequestValidator) {
+	c.mustBeMutable("SetCustomAuthorizeRequestValidator")
+	c.extensions.authorizeRequest = validator
+}
+
+// SetCustomTokenValidator sets a validator called once the server has accepted
+// an access token or an identity token presented to it. It refuses the token
+// by setting Error on the result, or by returning nil. The validator is used
+// by concurrent requests and is never closed by the server. It panics after
+// Freeze.
+func (c *ServerConfig) SetCustomTokenValidator(validator validators.CustomTokenValidator) {
+	c.mustBeMutable("SetCustomTokenValidator")
+	c.extensions.token = validator
+}
+
+// SetExtensionGrantValidators sets the validators of further grant types. A
+// client uses one when AllowedGrantTypes names it; discovery advertises all of
+// them. The validators are used by concurrent requests and are never closed by
+// the server. It panics after Freeze, for a nil validator, and for a grant type
+// that is empty, named twice or served by the server itself.
+func (c *ServerConfig) SetExtensionGrantValidators(grants []validators.ExtensionGrantValidator) {
+	c.mustBeMutable("SetExtensionGrantValidators")
+	served := []string{
+		wicket.GrantTypeAuthorizationCode, wicket.GrantTypeClientCredentials, wicket.GrantTypeRefreshToken, wicket.GrantTypePassword,
+		wicket.GrantTypeImplicit, wicket.GrantTypeHybrid, wicket.GrantTypeDeviceCode, wicket.GrantTypeBackchannelAuthentication,
+	}
+	for _, grant := range grants {
+		if grant == nil {
+			panic("SetExtensionGrantValidators: a validator is nil")
+		}
+		if grant.GrantType() == "" || slices.Contains(served, grant.GrantType()) {
+			panic(fmt.Sprintf("SetExtensionGrantValidators: %T names the grant type %q, which is empty, repeated or served by the server itself", grant, grant.GrantType()))
+		}
+		served = append(served, grant.GrantType())
+	}
+	c.extensions.grants = slices.Clone(grants)
+}
+
+// SetUserCodeGenerators sets the generators of device flow user codes. A code
+// is made by the first one whose GetUserCodeType equals Client.UserCodeType or,
+// where that is empty, WicketOptions.DeviceFlow.DefaultUserCodeType, and by
+// the numeric generator of the server otherwise. See services.UserCodeGenerator
+// for what a code needs. The generators are used by concurrent requests and are
+// never closed by the server. It panics after Freeze and for a nil generator.
+func (c *ServerConfig) SetUserCodeGenerators(generators []services.UserCodeGenerator) {
+	c.mustBeMutable("SetUserCodeGenerators")
+	if slices.Contains(generators, nil) {
+		panic("SetUserCodeGenerators: a generator is nil")
+	}
+	c.extensions.userCodes = slices.Clone(generators)
+}
+
+func customTokenRequestValidatorFromProvider(p godi.Provider) validators.CustomTokenRequestValidator {
+	host := godi.GetRequired[*ServerConfig](p).extensions.tokenRequest
+	if host == nil {
+		return validators_impl.NewCustomTokenRequestValidator()
+	}
+	return hostTokenRequestValidator{host, godi.GetRequired[*slog.Logger](p)}
+}
+
+func customAuthorizeRequestValidatorFromProvider(p godi.Provider) validators.CustomAuthorizeRequestValidator {
+	host := godi.GetRequired[*ServerConfig](p).extensions.authorizeRequest
+	if host == nil {
+		return validators_impl.NewCustomAuthorizeRequestValidator()
+	}
+	return hostAuthorizeRequestValidator{host, godi.GetRequired[*slog.Logger](p)}
+}
+
+func customTokenValidatorFromProvider(p godi.Provider) validators.CustomTokenValidator {
+	host := godi.GetRequired[*ServerConfig](p).extensions.token
+	if host == nil {
+		return validators_impl.NewCustomTokenValidator()
+	}
+	return hostTokenValidator{host}
+}
+
+func extensionGrantValidatorFromProvider(p godi.Provider) *validators_impl.ExtensionGrantValidator {
+	return validators_impl.NewExtensionGrantValidator(godi.GetRequired[*ServerConfig](p).extensions.grants, godi.GetRequired[*slog.Logger](p))
+}
+
+func userCodeServiceFromProvider(p godi.Provider) services.UserCodeService {
+	return services_impl.NewUserCodeService(godi.GetRequired[*ServerConfig](p).extensions.userCodes)
+}
+
+// tokenErrors are the errors of the token endpoint a validator of the host may
+// return. The first one answers any other error.
+var tokenErrors = []error{
+	wicket.TokenErrorsInvalidRequest,
+	wicket.TokenErrorsInvalidClient,
+	wicket.TokenErrorsInvalidGrant,
+	wicket.TokenErrorsUnauthorizedClient,
+	wicket.TokenErrorsUnsupportedGrantType,
+	wicket.TokenErrorsUnsupportedResponseType,
+	wicket.TokenErrorsInvalidScope,
+	wicket.TokenErrorsAuthorizationPending,
+	wicket.TokenErrorsAccessDenied,
+	wicket.TokenErrorsSlowDown,
+	wicket.TokenErrorsExpiredToken,
+	wicket.TokenErrorsInvalidTarget,
+	wicket.TokenErrorsInvalidDPoPProof,
+	wicket.TokenErrorsUseDPoPNonce,
+}
+
+// authorizeErrors are those of the authorization endpoint, in the same order.
+var authorizeErrors = []error{
+	wicket.AuthorizeErrorsInvalidRequest,
+	wicket.AuthorizeErrorsRequestUriNotSupported,
+	wicket.AuthorizeErrorsRequestNotSupported,
+	wicket.AuthorizeErrorsInvalidRequestObject,
+	wicket.AuthorizeErrorsInvalidRequestUri,
+	wicket.AuthorizeErrorsConsentRequired,
+	wicket.AuthorizeErrorsAccountSelectionRequired,
+	wicket.AuthorizeErrorsRegistrationNotSupported,
+	wicket.AuthorizeErrorsLoginRequired,
+	wicket.AuthorizeErrorsTemporarilyUnavailable,
+	wicket.AuthorizeErrorsServerError,
+	wicket.AuthorizeErrorsInvalidScope,
+	wicket.AuthorizeErrorsUnsupportedResponseType,
+	wicket.AuthorizeErrorsAccessDenied,
+	wicket.AuthorizeErrorsUnauthorizedClient,
+	wicket.AuthorizeErrorsInteractionRequired,
+	wicket.AuthorizeErrorsInvalidTarget,
+	wicket.AuthorizeErrorsUnmetAuthenticationRequirements,
+}
+
+// protocolError returns the value of known that err is or wraps, and the first
+// one for any other error, which it logs by its type.
+func protocolError(err error, known []error, logger *slog.Logger) error {
+	for _, candidate := range known {
+		if errors.Is(err, candidate) {
+			return candidate
+		}
+	}
+	logger.Error("custom request validator failed", slog.String("errorType", fmt.Sprintf("%T", err)))
+	return known[0]
+}
+
+type hostTokenRequestValidator struct {
+	host   validators.CustomTokenRequestValidator
+	logger *slog.Logger
+}
+
+// Validate makes sure that an error of the host refuses the request, and that
+// the result can be used whatever the host has put in its place.
+func (v hostTokenRequestValidator) Validate(validation *validators_contexts.CustomTokenRequestValidationContext) error {
+	// A copy, because the host may also clear the members of the result.
+	accepted := *validation.Result
+	err := v.host.Validate(validation)
+	if validation.Result == nil || validation.Result.ValidationResult == nil {
+		validation.Result = &accepted
+		if err == nil {
+			err = errors.New("no result")
+		}
+	}
+	if validation.Result.ValidatedRequest == nil {
+		validation.Result.ValidatedRequest = accepted.ValidatedRequest
+	}
+	if err != nil && validation.Result.Error == nil {
+		validation.Result.Error = protocolError(err, tokenErrors, v.logger)
+	}
+	return nil
+}
+
+type hostAuthorizeRequestValidator struct {
+	host   validators.CustomAuthorizeRequestValidator
+	logger *slog.Logger
+}
+
+func (v hostAuthorizeRequestValidator) Validate(validation *validators_contexts.CustomAuthorizeRequestValidationContext) error {
+	if err := v.host.Validate(validation); err != nil {
+		return protocolError(err, authorizeErrors, v.logger)
+	}
+	return nil
+}
+
+type hostTokenValidator struct {
+	host validators.CustomTokenValidator
+}
+
+func (v hostTokenValidator) ValidateAccessToken(result *validators_models.TokenValidationResult) *validators_models.TokenValidationResult {
+	return orRefused(v.host.ValidateAccessToken(result))
+}
+
+func (v hostTokenValidator) ValidateIdentityToken(result *validators_models.TokenValidationResult) *validators_models.TokenValidationResult {
+	return orRefused(v.host.ValidateIdentityToken(result))
+}
+
+// orRefused returns answer, or a refusal when the host gave no usable one.
+func orRefused(answer *validators_models.TokenValidationResult) *validators_models.TokenValidationResult {
+	if answer == nil || answer.ValidationResult == nil {
+		answer = validators_models.NewTokenValidationResult()
+		answer.Error = wicket.ProtectedResourceErrorsInvalidToken
+	}
+	return answer
+}

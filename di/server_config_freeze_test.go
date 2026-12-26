@@ -53,6 +53,11 @@ var serverConfigMutators = []serverConfigMutator{
 	{"EnableClientRegistration", func(c *ServerConfig) {
 		c.EnableClientRegistration(func(ClientRegistrationServices) (hosting.EndpointHandler, error) { return nil, nil })
 	}},
+	{"SetCustomAuthorizeRequestValidator", func(c *ServerConfig) { c.SetCustomAuthorizeRequestValidator(nil) }},
+	{"SetCustomTokenRequestValidator", func(c *ServerConfig) { c.SetCustomTokenRequestValidator(nil) }},
+	{"SetCustomTokenValidator", func(c *ServerConfig) { c.SetCustomTokenValidator(nil) }},
+	{"SetExtensionGrantValidators", func(c *ServerConfig) { c.SetExtensionGrantValidators(nil) }},
+	{"SetUserCodeGenerators", func(c *ServerConfig) { c.SetUserCodeGenerators(nil) }},
 	{"EnableDPoP", func(c *ServerConfig) { c.EnableDPoP(dpop.Options{}) }},
 	{"EnableCors", (*ServerConfig).EnableCors},
 	{"EnableDataProtection", (*ServerConfig).EnableDataProtection},
