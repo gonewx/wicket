@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/gonewx/wicket/di"
 	wicket_dpop "github.com/gonewx/wicket/dpop"
 	"github.com/gonewx/wicket/services"
 	storage_models "github.com/gonewx/wicket/storage/models"
@@ -17,8 +18,9 @@ import (
 )
 
 // newRotationScene is a scene with DPoP enabled, the public client and the
-// given refresh token consumption declared.
-func newRotationScene(t *testing.T, consumption services.RefreshTokenConsumption) *scene {
+// given refresh token consumption declared. Each configure is applied to the
+// server before it starts.
+func newRotationScene(t *testing.T, consumption services.RefreshTokenConsumption, configure ...func(*di.ServerConfig)) *scene {
 	t.Helper()
 	s := &scene{t: t, pipeline: integration_common.NewWicketPipeline(), registry: newCountingRegistry()}
 
@@ -48,6 +50,9 @@ func newRotationScene(t *testing.T, consumption services.RefreshTokenConsumption
 	cfg.SetReplayRegistry(s.registry)
 	cfg.EnableDPoP(wicket_dpop.Options{SigningAlgorithms: []string{"ES256", "PS256"}})
 	cfg.SetRefreshTokenConsumption(consumption)
+	for _, apply := range configure {
+		apply(cfg)
+	}
 	s.pipeline.Initialize()
 	t.Cleanup(s.pipeline.TestServer.Close)
 	return s

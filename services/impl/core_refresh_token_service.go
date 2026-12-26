@@ -108,6 +108,9 @@ func (s *RefreshTokenService) UpdateRefreshToken(ctx context.Context, request *r
 		request.RefreshToken.SetAccessToken(request.AccessToken, request.RequestedResourceGap)
 	}
 	if err := s.store.UpdateRefreshToken(ctx, request.Handle, request.RefreshToken, expected); err != nil {
+		if errors.Is(err, storage.ErrVersionConflict) {
+			return s.concurrentlyUpdated(ctx, request, expected, storeerr.Fixed(refreshTokenUpdateFailureMessage, err))
+		}
 		// A record removed since validation (revoked, or removed
 		// concurrently) is answered as the rotation answers one removed
 		// under it: as already redeemed, which the token endpoint refuses

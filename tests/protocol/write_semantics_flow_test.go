@@ -15,6 +15,7 @@ import (
 	config_options "github.com/gonewx/wicket/config/options"
 	responses_impl "github.com/gonewx/wicket/responses/impl"
 	responses_models "github.com/gonewx/wicket/responses/models"
+	"github.com/gonewx/wicket/services"
 	services_impl "github.com/gonewx/wicket/services/impl"
 	"github.com/gonewx/wicket/storage"
 	"github.com/gonewx/wicket/storage/memory"
@@ -142,15 +143,34 @@ func TestAuthorizationCodeIssuanceStoresResponseHandleE2E(t *testing.T) {
 }
 
 // TestRefreshTokenRotationLifecycleE2E pins the optimistic-concurrency
-// rotation contract through the real endpoint path: two validations of the
-// same handle yield independent token copies, the first rotation succeeds and
-// increments the stored version, and rotation of the stale copy fails with
-// invalid_grant wrapping the version-conflict sentinel (RFC 6749 section 5.2).
+// contract of refresh token redemption through the real endpoint path: two
+// validations of the same handle yield independent token copies and the first
+// redemption increments the stored version. What becomes of the stale copy
+// depends on the consumption. While the handle is kept, its redemption
+// succeeds with the same handle and leaves the record alone; under rotation
+// it fails with invalid_grant wrapping the version-conflict sentinel (RFC 6749
+// section 5.2) and leaves no second successor.
 func TestRefreshTokenRotationLifecycleE2E(t *testing.T) {
 	t.Parallel()
 
+	for name, consumption := range map[string]services.RefreshTokenConsumption{
+		"kept":    services.RefreshTokenKeptOnRedemption,
+		"removed": services.RefreshTokenRemovedOnRedemption,
+		"marked":  services.RefreshTokenMarkedOnRedemption,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			testRefreshTokenRotationLifecycle(t, consumption)
+		})
+	}
+}
+
+func testRefreshTokenRotationLifecycle(t *testing.T, consumption services.RefreshTokenConsumption) {
+	t.Helper()
+
 	fixture := newStoragePortContractFixture(t)
 	refreshService := services_impl.NewRefreshTokenService(fixture.refreshTokens, services_impl.NewHandleGenerationService())
+	refreshService.SetConsumption(consumption, fixture.clock, slog.Default())
 	generator := responses_impl.NewTokenResponseGenerator(
 		fixture.clock,
 		e2eTokenCreationStub{},
@@ -186,18 +206,38 @@ func TestRefreshTokenRotationLifecycleE2E(t *testing.T) {
 	if err != nil {
 		t.Fatalf("first rotation: %v", err)
 	}
-	if response.RefreshToken != handle {
-		t.Fatalf("rotated handle = %q, want %q", response.RefreshToken, handle)
+	if (response.RefreshToken == handle) == consumption.Rotates() {
+		t.Fatalf("handle after the first redemption = %q, redeemed %q", response.RefreshToken, handle)
 	}
-	stored, err := fixture.refreshTokens.GetRefreshToken(context.Background(), handle)
-	if err != nil {
-		t.Fatalf("read after rotation: %v", err)
+	requireStored := func(when string) {
+		t.Helper()
+		stored, err := fixture.refreshTokens.GetRefreshToken(context.Background(), handle)
+		if consumption == services.RefreshTokenRemovedOnRedemption {
+			if !errors.Is(err, storage.ErrNotFound) {
+				t.Fatalf("read %s = %v, want storage.ErrNotFound", when, err)
+			}
+			return
+		}
+		if err != nil {
+			t.Fatalf("read %s: %v", when, err)
+		}
+		if stored.Version != 2 {
+			t.Fatalf("stored version %s = %d, want 2", when, stored.Version)
+		}
 	}
-	if stored.Version != 2 {
-		t.Fatalf("stored version after rotation = %d, want 2", stored.Version)
-	}
+	requireStored("after the first redemption")
 
-	_, err = generator.Handle(context.Background(), stale)
+	second, err := generator.Handle(context.Background(), stale)
+	requireStored("after the stale redemption")
+	if !consumption.Rotates() {
+		if err != nil {
+			t.Fatalf("stale redemption of a kept handle: %v", err)
+		}
+		if second.RefreshToken != handle {
+			t.Fatalf("handle after the stale redemption = %q, want %q", second.RefreshToken, handle)
+		}
+		return
+	}
 	if err == nil {
 		t.Fatal("stale rotation succeeded, want invalid_grant")
 	}

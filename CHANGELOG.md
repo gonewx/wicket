@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Refresh tokens that keep their handle, which is the default, can be redeemed by several requests at once. All but one of them used to be refused with `invalid_grant` although the token was still valid, and clients then had their users sign in again. A token that is revoked or removed in the meantime is still refused. With `RefreshTokenRemovedOnRedemption` and `RefreshTokenMarkedOnRedemption`, exactly one redemption succeeds, as before.
+
 ## [0.26.0] - 2026-12-26
 
 ### Added

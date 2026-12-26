@@ -708,10 +708,16 @@ cfg.Freeze()
 - 新句柄的记录继承旧记录的全部授权内容：subject、scope、resource、`SessionId`、`CreationTime`、`Lifetime`、DPoP 绑定（`DPoPKeyThumbprint`）以及本次换发的 access token。绝对方式下寿命不因轮换延长；滑动方式下本次兑换先按滑动规则延长寿命，新记录与被标记为已消费的旧记录都带延长后的 `Lifetime`（见 [refresh token 寿命](#refresh-token-寿命)）。绑定到 DPoP 密钥的 refresh token 轮换后仍绑定同一密钥。
 - 写入顺序：先存新记录，再以兑换时读到的版本号更新旧记录（`UpdateRefreshToken` 的 `expectedVersion`）。存新记录失败时旧 token 原封不动，响应 5xx，client 可重试。更新旧记录时 store 报告了冲突与缺失之外的错误：标记模式下先重读旧记录，若它已以本次的新句柄标记为已消费（写入实际已生效），照常返回新句柄；否则移除新记录并响应 5xx。删除模式下无法分辨写入是否生效，一律移除新记录并响应 5xx；若写入其实已生效，旧句柄已被消费，client 须重新授权。ID token 在写回之前签发：签发失败（签名密钥不可用等）时响应 5xx，不存新记录，旧记录原样保留，client 可用同一句柄重试。
 - 并发兑换同一句柄恰一个成功；其余得 `invalid_grant`，并移除各自预写的新记录（移除失败只记日志）。
-- 错误契约：`services.RefreshTokenService.UpdateRefreshToken` 在记录已被兑换、已被并发更新或自校验后已被删除（撤销或移除）时，返回包裹 `storage.ErrVersionConflict` 的错误（原地更新与轮换两条路径相同）；令牌端点以 `errors.Is(err, storage.ErrVersionConflict)` 判定并答 `invalid_grant`。宿主自定义 `RefreshTokenService` 须遵守此契约，否则此类兑换会被答成 5xx 而非 `invalid_grant`。
+- 错误契约：`services.RefreshTokenService.UpdateRefreshToken` 在记录已被兑换为新句柄，或自校验后已被撤销、删除时，返回包裹 `storage.ErrVersionConflict` 的错误；令牌端点以 `errors.Is(err, storage.ErrVersionConflict)` 判定并答 `invalid_grant`。宿主自定义 `RefreshTokenService` 须遵守此契约，否则此类兑换会被答成 5xx 而非 `invalid_grant`。
 - 删除模式下，旧记录先被标记为已消费、再删除；删除失败只记日志，留下的已消费记录出示时同样被拒。
 - 标记模式下已消费的记录不会随兑换删除：同一授权每兑换一次多留一条，各条继承链首的 `CreationTime`，`Lifetime` 为被兑换时的值（绝对方式下即链首的寿命，滑动方式下为该次兑换延长后的寿命）。记录到期后与其他过期 refresh token 一样，须由宿主调用该 store 的 `RemoveExpired` 回收（wicket 不自动回收），也随按会话、按 client 删除等既有路径移除。存储容量按"每个授权在寿命内的兑换次数"估算。
 - 已知限制：已消费记录过期后，只要仍在存储中，原 client 出示时照常按重放处置；一旦被宿主回收，再出示只得 `invalid_grant`，不再沿链撤销。滑动方式下已消费记录与它当时的后继同时到期，此后链上更晚签发的 token 可能仍有效。
+
+### 不轮换时的并发刷新
+
+原地更新的 refresh token（默认模式与 `TokenUsageReUse`）可以同时兑换，每个请求都成功并返回原句柄。后写的请求发现记录已被更新时重读一次：记录仍存在、未消费、未过期，且 client、用户、会话、scope、资源限制与 DPoP 绑定都没有变，就按成功处理，不再写入；否则答 `invalid_grant`。滑动有效期以先写入的为准。
+
+自备的 `RefreshTokenStore` 须让 `GetRefreshToken` 读到已提交的最新记录，不要读有延迟的副本。
 
 ### 已消费 token 再次出示（RFC 9700 §4.14.2）
 

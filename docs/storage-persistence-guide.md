@@ -335,6 +335,8 @@ reference access token 也在须回收之列：client 配置 `AccessTokenType=Re
 
 声明了 refresh token 消费处置（`ServerConfig.SetRefreshTokenConsumption`，见 [API 契约 · refresh token 的消费处置](./api-contracts.md#refresh-token-的消费处置)）时，自备的 `RefreshTokenStore` 还须往返 `RefreshToken.ConsumedTime` 与 `RefreshToken.RotatedTo`（内嵌 `models.RefreshTokenRotation`）：丢失前者，已消费的 refresh token 可被再次兑换；丢失后者，重放无法撤销其后签发的 refresh token。一次性由 `UpdateRefreshToken` 的版本比较裁决，同一 `expectedVersion` 的并发更新须恰一个成功，比较与写入须是一次原子操作（如带版本条件的 `UPDATE ... WHERE version = $n` 并以影响行数判定），不得先读版本再写。自契约套件 `3.0.0` 起，这两点由 MUST 用例检查（`ConsumedMarkRoundTrips`、`ConcurrentUpdateSucceedsOnce`），不再需要 `WithMay(true)`；MAY 级用例 `LifetimeUpdateRoundTrips` 检查 `UpdateRefreshToken` 写回 `CreationTime` 与 `Lifetime`、`RemoveExpired` 按更新后的值判定（见下文旧记录迁移一节）。标记模式下已消费的记录保留到自身到期（`CreationTime + Lifetime`，滑动方式下为被兑换时延长后的寿命）、由宿主经 `RemoveExpired` 回收，同一授权的记录条数随寿命内的兑换次数增长，容量规划须按此估算。
 
+**从主库读。** `RefreshTokenStore.GetRefreshToken` 须读到已提交的最新记录，无论是否轮换。`UpdateRefreshToken` 报告版本冲突后，核心立即重读该记录，决定并发的刷新是否成功：读到落后的副本时，仍有效的 token 可能被拒绝；副本落后多次写入时，刚被撤销的 token 还可能再换到一次 access token。重放撤销沿链读取时同样如此。
+
 自备 client store 还须往返 `Client.InitiateLoginUri`（client 登记的登录发起端点，见 [API 契约 · 第三方发起登录](./api-contracts.md#第三方发起登录openid-connect-core-4)）：丢失它，`thirdpartylogin.Initiate` 对该 client 返回「未登记」错误，宿主无法再发起它的第三方登录。wicket 自带的 client 编解码（`storage.EncodeClient` / `DecodeClient`）已包含该字段。`RunClientRegistrationStoreSuite` 的夹具设非空 `InitiateLoginUri`，由逐字段比对 client 的 MUST 用例（`RegisterRoundTrip`、`UpdateWithExpectedRevision` 等）检出其丢失。
 
 ### 既有 refresh token 记录的迁移
