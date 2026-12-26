@@ -4,17 +4,24 @@
 package di
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/gonewx/godi"
+	"github.com/gonewx/wicket"
+	config_options "github.com/gonewx/wicket/config/options"
 	"github.com/gonewx/wicket/dpop"
+	"github.com/gonewx/wicket/internal/handlekey"
 	sessionpkg "github.com/gonewx/wicket/session"
 	"github.com/gonewx/wicket/storage"
 	storage_impl "github.com/gonewx/wicket/storage/impl"
 	storage_memory "github.com/gonewx/wicket/storage/memory"
+	storage_models "github.com/gonewx/wicket/storage/models"
 )
 
 // handleStores inject each store of handles in both forms, in the order the
@@ -257,4 +264,154 @@ func TestUnhashedHandleNotice(t *testing.T) {
 	expect("after an hour", storage.HandleKindRefreshToken)
 	notice.found(storage.HandleKindUserCode)
 	expect("for a user code")
+}
+
+// deviceFlowConfig returns a configuration whose user codes need a key: a
+// device flow store of the host, and a client that may use the device flow.
+func deviceFlowConfig(t *testing.T) (*ServerConfig, *config_options.WicketOptions, *storage_models.Client) {
+	t.Helper()
+	root, err := NewRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = root.Close() })
+	config := root.ServerConfig()
+	config.AllowInMemoryFallback()
+	config.SetDeviceFlowStore(storage_memory.NewMemoryDeviceFlowStore())
+	config.SetHandleStorage(storage.HandleStorageHashed)
+	client := storage_models.NewClient()
+	client.ClientId = "device"
+	if err := client.SetAllowedGrantTypes([]string{wicket.GrantTypeDeviceCode}); err != nil {
+		t.Fatal(err)
+	}
+	config.SetClients([]*storage_models.Client{client})
+	return config, godi.GetRequired[*config_options.WicketOptions](root), client
+}
+
+func TestUserCodeWithoutKeyWarns(t *testing.T) {
+	t.Parallel()
+
+	key := bytes.Repeat([]byte{7}, 32)
+	for name, tc := range map[string]struct {
+		change func(*ServerConfig, *config_options.WicketOptions, *storage_models.Client)
+		warns  bool
+	}{
+		"static client": {func(*ServerConfig, *config_options.WicketOptions, *storage_models.Client) {}, true},
+		"client store of the host": {func(c *ServerConfig, _ *config_options.WicketOptions, _ *storage_models.Client) {
+			c.clientsProvider = nil
+			c.SetClientStore(replayOriginClientStore{})
+		}, true},
+		"hashed keys only": {func(c *ServerConfig, _ *config_options.WicketOptions, _ *storage_models.Client) {
+			c.SetHandleStorage(storage.HandleStorageHashedOnly)
+		}, true},
+		"random key of Freeze": {func(c *ServerConfig, _ *config_options.WicketOptions, _ *storage_models.Client) {
+			c.EnableDataProtection()
+		}, true},
+		"key of the host": {func(c *ServerConfig, _ *config_options.WicketOptions, _ *storage_models.Client) {
+			c.EnableDataProtection()
+			c.SetDataProtectionKey(key)
+		}, false},
+		"raw handles": {func(c *ServerConfig, _ *config_options.WicketOptions, _ *storage_models.Client) {
+			c.SetHandleStorage(storage.HandleStorageRaw)
+		}, false},
+		"in-memory device flow store": {func(c *ServerConfig, _ *config_options.WicketOptions, _ *storage_models.Client) {
+			c.deviceFlowStoreProvider = nil
+		}, false},
+		"endpoint disabled": {func(_ *ServerConfig, o *config_options.WicketOptions, _ *storage_models.Client) {
+			o.Endpoints.EnableDeviceAuthorizationEndpoint = false
+		}, false},
+		"no client for the device flow": {func(_ *ServerConfig, _ *config_options.WicketOptions, client *storage_models.Client) {
+			if err := client.SetAllowedGrantTypes([]string{wicket.GrantTypeClientCredentials}); err != nil {
+				panic(err)
+			}
+		}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			config, options, client := deviceFlowConfig(t)
+			logger, out := bufferLogger(slog.LevelDebug)
+			config.SetLogger(logger)
+			tc.change(config, options, client)
+			config.Freeze()
+
+			var lines []string
+			for line := range strings.Lines(out.String()) {
+				if strings.Contains(line, "user codes are stored under a hash without a key") {
+					lines = append(lines, line)
+				}
+			}
+			if !tc.warns {
+				if len(lines) != 0 {
+					t.Fatalf("warned: %s", lines)
+				}
+				return
+			}
+			if len(lines) != 1 {
+				t.Fatalf("%d warnings, want 1:\n%s", len(lines), out)
+			}
+			for _, want := range []string{"level=WARN", "EnableDataProtection", "SetDataProtectionKey"} {
+				if !strings.Contains(lines[0], want) {
+					t.Errorf("warning %q lacks %s", lines[0], want)
+				}
+			}
+		})
+	}
+}
+
+func TestUserCodeKeyUsesHostKey(t *testing.T) {
+	t.Parallel()
+
+	key := bytes.Repeat([]byte{7}, 32)
+	const deviceCode, userCode = "device-code-1", "123456789"
+	keyed := storage.KeyedHandleKey(handlekey.UserCodeKey(key), storage.HandleKindUserCode, userCode)
+	plain := storage.HandleKey(storage.HandleKindUserCode, userCode)
+	for name, tc := range map[string]struct {
+		configure func(*ServerConfig)
+		want      string
+	}{
+		"key of the host": {func(c *ServerConfig) {
+			c.EnableDataProtection()
+			c.SetDataProtectionKey(key)
+		}, keyed},
+		"no key": {func(*ServerConfig) {}, plain},
+		// Every instance generates another one.
+		"random key of Freeze": {func(c *ServerConfig) { c.EnableDataProtection() }, plain},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			root, err := NewRoot()
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = root.Close() })
+			config := root.ServerConfig()
+			config.SetLogger(discardFreezeLogger())
+			config.AllowInMemoryFallback()
+			store := storage_memory.NewMemoryDeviceFlowStore()
+			config.SetDeviceFlowStore(store)
+			config.SetHandleStorage(storage.HandleStorageHashed)
+			tc.configure(config)
+			config.Freeze()
+
+			resolved := godi.GetRequired[storage.DeviceFlowStore](root)
+			if err := resolved.StoreDeviceAuthorization(t.Context(), deviceCode, userCode, &storage_models.DeviceCode{}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := store.FindByUserCode(t.Context(), tc.want); err != nil {
+				t.Errorf("the user code is not under the expected key: %v", err)
+			}
+			if _, err := resolved.FindByUserCode(t.Context(), userCode); err != nil {
+				t.Errorf("the user code is not found: %v", err)
+			}
+			if _, err := resolved.FindByUserCode(t.Context(), tc.want); !errors.Is(err, storage.ErrNotFound) {
+				t.Errorf("the stored key answers %v", err)
+			}
+			// The key protects user codes only.
+			if _, err := store.FindByDeviceCode(t.Context(), storage.HandleKey(storage.HandleKindDeviceCode, deviceCode)); err != nil {
+				t.Errorf("the device code is not under its hash: %v", err)
+			}
+		})
+	}
 }

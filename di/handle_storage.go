@@ -6,13 +6,17 @@ package di
 import (
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/gonewx/wicket"
+	config_options "github.com/gonewx/wicket/config/options"
 	"github.com/gonewx/wicket/internal/handlekey"
 	"github.com/gonewx/wicket/services"
 	"github.com/gonewx/wicket/storage"
+	storage_models "github.com/gonewx/wicket/storage/models"
 )
 
 // SetHandleStorage chooses which keys authorization codes, refresh tokens,
@@ -86,6 +90,10 @@ While v0.25.0 or earlier runs next to HandleStorageHashed it misses revocations 
 func (c *ServerConfig) warnHandleStorage(logger *slog.Logger) {
 	if c.handleStorage == storage.HandleStorageRaw {
 		logger.Warn("new grants are stored under their handles, which whoever reads the stores can use; once no instance of v0.25.0 or earlier is running, call SetHandleStorage with storage.HandleStorageHashed")
+		return
+	}
+	if c.deviceFlowStoreProvider != nil && c.dataProtectionKey == nil && c.issuesDeviceCodes() {
+		logger.Warn("user codes are stored under a hash without a key and have few digits, so whoever reads the device flow store can recover them; call both EnableDataProtection and SetDataProtectionKey, with the same key on every instance")
 	}
 }
 
@@ -96,8 +104,30 @@ func (c *ServerConfig) handleKeys(logger *slog.Logger, clock services.SystemCloc
 	notice := &unhashedHandleNotice{logger: logger, clock: clock}
 	return handlekey.Keys{
 		Storage:       c.HandleStorage,
+		UserCodeKey:   c.userCodeKey,
 		FoundUnhashed: notice.found,
 	}
+}
+
+// userCodeKey returns the key user codes are hashed with, derived from the data
+// protection key the host shares between its instances, or nil without one. The
+// random key Freeze generates is not used: another instance has another one.
+func (c *ServerConfig) userCodeKey() []byte {
+	if c.dataProtectionKey == nil || !c.DataProtectionEnabled() {
+		return nil
+	}
+	return handlekey.UserCodeKey(c.dataProtectionKey)
+}
+
+// issuesDeviceCodes reports whether a client may obtain device codes: the
+// device authorization endpoint is served, and a static client is allowed the
+// device flow or the clients of the host are not known here.
+func (c *ServerConfig) issuesDeviceCodes() bool {
+	return slices.ContainsFunc(c.boundWicketOptions(), func(options *config_options.WicketOptions) bool {
+		return options != nil && options.Endpoints != nil && options.Endpoints.EnableDeviceAuthorizationEndpoint
+	}) && (c.ClientStore() != nil || slices.ContainsFunc(c.Clients(), func(client *storage_models.Client) bool {
+		return client != nil && slices.Contains(client.AllowedGrantTypes(), wicket.GrantTypeDeviceCode)
+	}))
 }
 
 // unhashedHandleNoticeInterval is the shortest time between two notices about
