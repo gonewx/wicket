@@ -964,9 +964,47 @@ if err := grants.RemoveAllGrantsAsync(ctx, subjectId, "", ""); err != nil {
 | `client_credentials` | 客户端凭据 |
 | `urn:ietf:params:oauth:grant-type:device_code` | 设备授权流（RFC 8628），设备码先经设备授权端点获取，见下文"设备授权" |
 | `urn:openid:params:grant-type:ciba` | CIBA 后端通道 |
-| 扩展授权 | 通过 `ExtensionGrantValidator` 接口扩展。结果带主体时，以该主体调用 `ProfileService.IsActive`（caller 为 `ExtensionGrantValidation`），用户停用答 `invalid_grant` |
+| 扩展授权 | 实现 `ExtensionGrantValidator` 接口，经 `ServerConfig.SetExtensionGrantValidators` 注入，client 须在 `AllowedGrantTypes` 列出该类型，见「[自定义校验与扩展](#自定义校验与扩展)」。结果带主体时，以该主体调用 `ProfileService.IsActive`（caller 为 `ExtensionGrantValidation`），用户停用答 `invalid_grant` |
 
 > `password`（资源所有者密码）**默认不支持**：默认实现 `NotSupportedResourceOwnerPasswordValidator` 直接拒绝，宿主需注入 `ResourceOwnerPasswordValidator` 方可启用。
+
+## 自定义校验与扩展
+
+以下实例由宿主在 `Freeze` 之前注入，之后调用会 panic。它们由并发请求共用，须并发安全；wicket 从不关闭它们，请求结束与 `Root.Close` 时都不关闭。
+
+| `ServerConfig` 的方法 | 用途 |
+|------|------|
+| `SetCustomTokenRequestValidator` | 令牌请求通过内建检查后再作判断，可用 `Result.CustomResponse` 给响应加字段 |
+| `SetCustomAuthorizeRequestValidator` | 授权请求通过内建检查后再作判断，例如检查租户。登录或同意返回后会再次调用 |
+| `SetCustomTokenValidator` | 服务器接受访问令牌或 ID Token 之前再作判断。设 `Error` 或返回 nil 都表示拒绝 |
+| `SetExtensionGrantValidators` | 增加授权类型。discovery 的 `grant_types_supported` 列出全部已注册的类型。含 nil，或类型名称为空、重复、由服务器自带时 panic |
+| `SetUserCodeGenerators` | 按类型提供设备流的 user code，见「[设备授权](#设备授权device-authorization-endpointrfc-8628)」。含 nil 时 panic |
+
+- 两个请求校验器返回协议错误（`wicket.TokenErrors…`、`wicket.AuthorizeErrors…`，可包装）时，client 收到对应的错误码；其他错误按 `invalid_request` 处理，日志只记其 Go 类型。有些授权错误由错误页显示，不发给 client。
+- 令牌请求校验器返回错误一定会拒绝请求，不必另设 `Result.Error`；把 `Result` 置空也算拒绝。自己构造 `TokenRequestValidator` 的宿主，校验器返回错误而没有设 `Result.Error` 时答 `invalid_request`。
+- 令牌请求校验器运行时，授权码或设备码已被取用。拒绝之后 client 须重新授权，不能用同一个码重试。
+- `ClaimsService`、`ClientConfigurationValidator`、`RedirectUriValidator`、`ScopeParser` 由 wicket 提供，不能替换。需要检查 client 配置的宿主，可在自己的 store 中先行检查。
+
+## 不起作用的选项
+
+下列字段从未生效。标有"弃用"的将来会删除，请改用右栏的做法。
+
+| 字段 | 状态 | 说明与替代 |
+|------|------|------|
+| `WicketOptions.ValidateTenantOnAuthorization` | 弃用，启动告警 | 不检查租户。在 `SetCustomAuthorizeRequestValidator` 注入的校验器里检查 |
+| `WicketOptions.LowerCaseIssuerUri` | 弃用 | 签发者按 `IssuerUri` 的写法使用，请直接写成 client 应看到的样子 |
+| `Authentication.CheckSessionCookieDomain` | 弃用，启动告警 | 该 cookie 从不带 `Domain` |
+| `Authentication.CoordinateClientLifetimesWithUserSession`、`Client.CoordinateLifetimeWithUserSession` | 弃用，启动告警 | 登出不因它们撤销令牌。用 `SetRevokeOnlineRefreshTokensOnLogout`，或在登出页[按用户撤销授权](#按用户撤销授权) |
+| `BackchannelAuthentication.Enabled` | 弃用，启动告警 | 用 `Endpoints.EnableBackchannelAuthenticationEndpoint` 关闭 CIBA 端点 |
+| `PersistentGrants.DataProtectData` | 弃用 | 不保护任何内容：授权记录按明文交给存储，存储及其备份须自行加密 |
+| `Client.PairWiseSubjectSalt` | 弃用，启动告警 | 每个 client 收到的 `sub` 都相同，只支持 public 类型 |
+| `Client.AlwaysIncludeUserClaimsInIdToken` | 弃用 | ID Token 总是包含已授予身份资源登记的声明 |
+| `Client.ClientNotificationToken` | 弃用 | CIBA 的通知令牌随每个请求提交 |
+| `GrantValidationResult.CustomResponse` | 弃用 | 在 `SetCustomTokenRequestValidator` 注入的校验器里设 `Result.CustomResponse` |
+| `ClientClaim.ValueType` | 只作说明 | client 的声明一律是字符串 |
+| `InputLengthRestrictions.CspReport`、`IdentityProvider`、`ExternalError` | 只作说明 | 没有对应的输入 |
+
+标有"启动告警"的字段，设了之后 `Freeze` 各记一条 WARN `a security setting that has no effect is set`，属性 `option` 为字段名，`instead` 为替代做法，涉及 client 时带 `clientId`，不含字段的值。注入的 store 中的 client 在启动时看不到，不检查。
 
 ## 认证方案
 
@@ -1173,7 +1211,7 @@ RP 从授权响应（成功或错误）取得 `session_state`，其页面的 ori
 - **名称**：取 `Authentication.CheckSessionCookieName`；与会话 cookie 同名时（默认即如此）加 `.state`。
 - **SameSite**：取 `Authentication.CheckSessionCookieSameSiteMode`，Lax 与 Strict 照用，其余按 None。`ServerSideSessions.CookieSecure=false` 时浏览器会拒收 None，改用 Lax。改动这两项不会产生第二个 cookie，下一次写入覆盖旧的；唯一例外见「限制」。
 - **Secure** 取 `ServerSideSessions.CookieSecure`，`Path=/`。
-- **`Authentication.CheckSessionCookieDomain` 不起作用**，不要依赖它：状态 cookie 从不带 `Domain`，始终仅限 OP 主机。
+- **`Authentication.CheckSessionCookieDomain` 不起作用**（已弃用，设了会在启动时告警），不要依赖它：状态 cookie 从不带 `Domain`，始终仅限 OP 主机。
 - **写入与清除**跟随会话 cookie，在同一响应中排在它之后：登录时写入，登出时清除，换人时换成新值，会话丢失时清除。恢复有效会话时，若请求没有带来相符的值，以会话的剩余寿命补写。
 - 服务端只用它判断是否需要补写，不用它识别、恢复或沿用会话，也不据此撤销授权。它不是登录凭据，但知道 `sid` 的 RP 能算出它，不得当作秘密或防 CSRF 的值。
 
@@ -1728,6 +1766,20 @@ client 用 `resource` 参数指明令牌要面向的 API 资源（其 `Name`，�
 - refresh 换发的形态与所属 client 按兑换时 client 的当前配置决定：`UpdateAccessTokenClaimsOnRefresh` 关闭时，换发仍复用随 refresh token 保存的 access token 模型（声明取自保存值，再按兑换时的登记收窄，见「[令牌里的用户声明](#令牌里的用户声明)」），但其 `AccessTokenType` 与 `ClientId` 取当前 client 的值；开启时每次换发按当前配置重新装配。因此 client 改为 Reference 后，此前（含升级前）签发的 refresh token 下一次兑换即换得句柄，本地验证 JWT 的资源服务器此后会收到句柄、须改用内省；client 改回 Jwt 时同理换得 JWT。切换不追溯已签发的令牌：已签发的 JWT 在过期前继续有效且不可撤销，已入库的句柄在过期或被撤销前继续有效。复用保存模型时 `jti` 是否签发同样按兑换时 client 当前的 `IncludeJwtId` 决定：开启时每次换发生成新的 `jti`，关闭时换发的令牌不带 `jti`（保存模型上此前签发留下的 `jti` 不进令牌）；JWT 与句柄（及其内省结果）相同。换发只改签发出去的副本：`UpdateAccessTokenClaimsOnRefresh` 关闭时，随 refresh token 保存的模型（含声明、`jti` 与各字段）原样写回；开启时写回重新装配的模型。
 - 签发句柄时 `ReferenceTokenStore` 写入失败则不签发任何令牌（不退回 JWT），端点按基础设施错误返回非 200 与固定文本；store 的错误文本不进入响应与 wicket 日志，wicket 只记录 client id、故障分类与错误类型，具体原因须由宿主的 store 自行记录（其错误文本与日志不应包含句柄或记录内容）。access token 入库后同一请求的后续步骤失败时，已入库的记录不回滚，其句柄从未交出。
 
+- 自定义令牌请求校验器在 `Result.CustomResponse` 中给出的字段与标准字段并列输出。标准字段总是优先；没有签发的 `id_token`、`refresh_token` 不能由自定义字段给出，`error`、`error_description`、`error_uri` 不出现在成功响应中。
+
+### 访问令牌的受众与 client 声明
+
+**缺省受众。** 访问令牌只含不属于任何 API 资源的 scope 时没有 `aud`，资源服务器无从判断令牌是不是发给自己的（RFC 9068 §2.2 要求 `aud`）。请把 scope 登记到 `ApiResource`，或设 `EmitStaticAudienceClaim`，令牌的 `aud` 便是签发者标识。面向 API 资源的令牌不受该选项影响。刷新沿用首次签发时的受众，除非 client 开启了 `UpdateAccessTokenClaimsOnRefresh`。静态配置中有这样的 scope 时，启动记一条 WARN。
+
+**client 的声明。** `Client.Claims` 以 `ClientClaimsPrefix`（默认 `client_`）加名称写进访问令牌，值为字符串；ID Token 与 userinfo 不含它们。
+
+- 令牌属于用户时，只有设了 `AlwaysSendClientClaims` 且前缀不为空才写入，因为没有前缀就分不清 `role=admin` 说的是 client 还是用户。用户已有同名声明时，以用户的为准。
+- 加前缀后与协议声明或内省响应成员同名的不写入，例如默认前缀加 `id` 就是 `client_id`。
+- 刷新时按 client 当前的配置判断：已删除或改值的不再写入。新增的要等重新授权，或 client 开启了 `UpdateAccessTokenClaimsOnRefresh`。声明了 `AllowUnscopedTokenClaims()` 时，刷新保留全部已保存的声明，其中包括 client 的声明。
+- JWT 访问令牌的内容 client 自己能读到，不要放机密。
+- 静态 client 设了 `Claims` 时，启动各记一条 INFO，列出写入（`claims`）与没有写入（`leftOut`）的声明名，不含值。设了 `AlwaysSendClientClaims` 而前缀为空时，另记一条 WARN。
+
 ### 令牌里的用户声明
 
 登录用户的声明不会全部进入令牌。access token 与 ID Token 按下表取主体上的声明；同名的多个值全部保留，顺序、取值与类型不变。
@@ -1792,6 +1844,9 @@ orders.UserClaims = []string{"role"} // 授权了 orders 的 access token 带 ro
 
 **自定义校验器**：实现 `validators.BackchannelAuthenticationUserValidator`，经 `SetBackchannelAuthenticationUserValidator` 注入。每次调用恰有一个提示。
 
+- `UserCode` 是请求的 `user_code`（使用签名 request object 时取自对象），没有时为空。只有宿主知道用户的 user code，wicket 不检查，默认校验器也不检查。超过 `InputLengthRestrictions.UserCode` 的请求在调用校验器之前就答 400 `invalid_request`。
+- 校验器检查 `UserCode` 时，才把 `BackchannelAuthentication.UserCodeParameterSupported`（默认 false）设为 true，让 discovery 宣告 `backchannel_user_code_parameter_supported`。设为 true 而没有注入校验器时，启动记一条 WARN。请对错误次数限流，wicket 不提供。
+- `Client.BackchannelUserCodeParameter` 供校验器读取，wicket 不据此拒绝请求。静态 client 设了它而服务器没有宣告支持时，启动记一条 WARN；`user_code` 仍会交给校验器。
 - 识别出用户时，把 `Subject` 设为带 `sub` 的主体，`sub` 用宿主自己的用户标识，按用户撤销与 `IsActive` 才认得出。用户是否停用由校验器自行检查，兑换时还会再查一次。
 - 返回 nil 而不设 `Subject`，请求仍会保存，宿主须在批准时写入；届时仍没有，兑换答 `invalid_grant`。
 - 返回的错误可以包装，client 只看到错误码：
@@ -1800,6 +1855,8 @@ orders.UserClaims = []string{"role"} // 授权了 orders 的 access token 带 ro
 |------|------|
 | `wicket.BackchannelAuthenticationErrorsUnknownUserId` | 400 `unknown_user_id` |
 | `wicket.BackchannelAuthenticationErrorsExpiredLoginHintToken` | 400 `expired_login_hint_token` |
+| `wicket.BackchannelAuthenticationErrorsMissingUserCode` | 400 `missing_user_code` |
+| `wicket.BackchannelAuthenticationErrorsInvalidUserCode` | 400 `invalid_user_code` |
 | `wicket.TokenErrorsInvalidRequest` | 400 `invalid_request` |
 | `wicket.AuthorizeErrorsServerError` | 500 固定体，记 ERROR |
 | 其他错误 | 400 `invalid_request`，记 ERROR |
@@ -2006,6 +2063,7 @@ client_id=<client_id>
 
   `expires_in` 取客户端的 `DeviceCodeLifetime`。`interval` 取客户端的 `PollingInterval`（设置即原样采用，含 0），未设时取 `DeviceFlow.Interval`（默认 5），与令牌端点节流判定所用的间隔一致。`verification_uri` 取 `UserInteraction.DeviceVerificationUrl`（相对路径时拼上服务器 base URL）；`verification_uri_complete` 在 `verification_uri` 已有的查询参数上设置 `<参数名>=<user_code>`（参数名取 `DeviceVerificationUserCodeParameter`）：已有参数保留，只出现一个 `?`（`/device?tenant=a` 得到 `…/device?tenant=a&userCode=…`）；查询串按 `url.Values.Encode` 重新编码并按键排序，参数名与 user code 经 URL 查询编码；同名参数被覆盖；fragment 保留在查询串之后（`/device#top` 得到 `/device?userCode=…#top`）。`verification_uri` 无法解析或已有查询串无法解析（畸形转义如 `?a=%zz`，或 Go 拒绝的 `;` 分隔符如 `?a=1;b=2`）时回退为直接拼接（参数名与 user code 各自 `url.QueryEscape`），不报错：`verification_uri` 第一个 `#` 之前的部分已含 `?` 时，在该部分末尾以 `&` 追加 `<参数名>=<user_code>`，fragment 接回其后（`/device?a=1;b=2` 得到 `/device?a=1;b=2&userCode=…`，`/device?a=%zz#top` 得到 `/device?a=%zz&userCode=…#top`），只出现一个 `?`，原查询串逐字节保留，同名参数不覆盖（会重复出现）；不含 `?`（URI 无法解析且无查询串）时，在该部分末尾以 `?` 追加 `<参数名>=<user_code>`，fragment 同样原样接回其后（`…/%zz#top` 得到 `…/%zz?userCode=…#top`）。参数名为空白时不输出 `verification_uri_complete`。
 - user code 默认为 9 位数字（`[100000000, 999999999]`），由 `crypto/rand` 生成。生成后按 user code 查询 store 判断是否已被占用：store 返回 `storage.ErrNotFound` 或空记录时采用；已被占用则重新生成，达到生成器的重试上限仍未得到可用 user code 时请求失败；查询时的其他存储错误按基础设施错误（包装后）上抛，不再重试，也不写入 device code。
+- 宿主可经 `ServerConfig.SetUserCodeGenerators` 注入自己的生成器。类型取 `Client.UserCodeType`，为空时取 `DeviceFlow.DefaultUserCodeType`，由 `GetUserCodeType` 与之相等的第一个生成器生成；没有匹配时用内建的 9 位数字生成器。
 - 宿主自定义 `services.UserCodeGenerator` 时，`Generate` 须使用密码学安全随机源（CSPRNG，如 `crypto/rand`），且码空间的熵须足以使 user code 在其有效期内无法被实际猜中（RFC 8628 §5.1、§6.1）；必要时同时配合较短的 `DeviceCodeLifetime`，并由宿主在验证页自行限制尝试次数（wicket 不提供）。
 - 设备随后在令牌端点轮询：
 
