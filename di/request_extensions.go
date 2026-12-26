@@ -33,12 +33,13 @@ type requestExtensions struct {
 // has passed the checks of the server. An authorization code or device code is
 // used up by then: a client that is refused has to start over.
 //
-// The validator refuses the request by setting Result.Error to one of the
-// wicket.TokenErrors values. An error it returns without setting Result.Error
-// refuses the request too: as that value when it is or wraps one, otherwise as
-// invalid_request, and its type is logged. Result.CustomResponse adds members
-// to the response. The validator is used by concurrent requests and is never
-// closed by the server. It panics after Freeze.
+// The validator refuses the request by setting Result.Error or by returning an
+// error; Result.Error counts when it does both. The client receives the
+// wicket.TokenErrors value the error is or wraps, and invalid_request for any
+// other error, whose type is logged. The text of the error is neither sent nor
+// logged, so log what an operator needs; Result.Description is sent as it is.
+// Result.CustomResponse adds members to the response. The validator is used by
+// concurrent requests and is never closed by the server. It panics after Freeze.
 func (c *ServerConfig) SetCustomTokenRequestValidator(validator validators.CustomTokenRequestValidator) {
 	c.mustBeMutable("SetCustomTokenRequestValidator")
 	c.extensions.tokenRequest = validator
@@ -46,10 +47,14 @@ func (c *ServerConfig) SetCustomTokenRequestValidator(validator validators.Custo
 
 // SetCustomAuthorizeRequestValidator sets a validator called once an
 // authorization request has passed the checks of the server, and again when the
-// user returns from the login or consent page. An error refuses the request: as
-// one of the wicket.AuthorizeErrors values when it is or wraps one, otherwise
-// as invalid_request, and its type is logged. The validator is used by concurrent
-// requests and is never closed by the server. It panics after Freeze.
+// user returns from the login or consent page. A pushed authorization request
+// reaches it when it is pushed as well: no user has logged in then, and an error
+// refuses the push. Device authorization and CIBA requests do not reach it.
+//
+// An error refuses the request: as one of the wicket.AuthorizeErrors values
+// when it is or wraps one, otherwise as invalid_request, and its type is logged.
+// The validator is used by concurrent requests and is never closed by the
+// server. It panics after Freeze.
 func (c *ServerConfig) SetCustomAuthorizeRequestValidator(validator validators.CustomAuthorizeRequestValidator) {
 	c.mustBeMutable("SetCustomAuthorizeRequestValidator")
 	c.extensions.authorizeRequest = validator
@@ -67,9 +72,17 @@ func (c *ServerConfig) SetCustomTokenValidator(validator validators.CustomTokenV
 
 // SetExtensionGrantValidators sets the validators of further grant types. A
 // client uses one when AllowedGrantTypes names it; discovery advertises all of
-// them. The validators are used by concurrent requests and are never closed by
-// the server. It panics after Freeze, for a nil validator, and for a grant type
-// that is empty, named twice or served by the server itself.
+// them.
+//
+// A validator refuses the request by setting Result.Error or by returning an
+// error, which counts when it does both. The client receives the
+// wicket.TokenErrors value the error is or wraps, and invalid_grant for any
+// other error, whose type is logged. The text of the error is neither sent nor
+// logged; Result.Description is sent with Result.Error as it is.
+//
+// The validators are used by concurrent requests and are never closed by the
+// server. It panics after Freeze, for a nil validator, and for a grant type that
+// is empty, named twice or served by the server itself.
 func (c *ServerConfig) SetExtensionGrantValidators(grants []validators.ExtensionGrantValidator) {
 	c.mustBeMutable("SetExtensionGrantValidators")
 	served := []string{
@@ -127,7 +140,12 @@ func customTokenValidatorFromProvider(p godi.Provider) validators.CustomTokenVal
 }
 
 func extensionGrantValidatorFromProvider(p godi.Provider) *validators_impl.ExtensionGrantValidator {
-	return validators_impl.NewExtensionGrantValidator(godi.GetRequired[*ServerConfig](p).extensions.grants, godi.GetRequired[*slog.Logger](p))
+	logger := godi.GetRequired[*slog.Logger](p)
+	var grants []validators.ExtensionGrantValidator
+	for _, grant := range godi.GetRequired[*ServerConfig](p).extensions.grants {
+		grants = append(grants, hostExtensionGrantValidator{grant, logger.With(slog.String("grantType", grant.GrantType()))})
+	}
+	return validators_impl.NewExtensionGrantValidator(grants, logger)
 }
 
 func userCodeServiceFromProvider(p godi.Provider) services.UserCodeService {
@@ -135,7 +153,7 @@ func userCodeServiceFromProvider(p godi.Provider) services.UserCodeService {
 }
 
 // tokenErrors are the errors of the token endpoint a validator of the host may
-// return. The first one answers any other error.
+// use.
 var tokenErrors = []error{
 	wicket.TokenErrorsInvalidRequest,
 	wicket.TokenErrorsInvalidClient,
@@ -153,7 +171,7 @@ var tokenErrors = []error{
 	wicket.TokenErrorsUseDPoPNonce,
 }
 
-// authorizeErrors are those of the authorization endpoint, in the same order.
+// authorizeErrors are those of the authorization endpoint.
 var authorizeErrors = []error{
 	wicket.AuthorizeErrorsInvalidRequest,
 	wicket.AuthorizeErrorsRequestUriNotSupported,
@@ -175,16 +193,17 @@ var authorizeErrors = []error{
 	wicket.AuthorizeErrorsUnmetAuthenticationRequirements,
 }
 
-// protocolError returns the value of known that err is or wraps, and the first
-// one for any other error, which it logs by its type.
-func protocolError(err error, known []error, logger *slog.Logger) error {
+// protocolError returns the value of known that err is or wraps, and other for
+// any other error, which it logs by its type. The text of err goes neither to
+// the client nor to the log.
+func protocolError(err error, known []error, other error, logger *slog.Logger) error {
 	for _, candidate := range known {
 		if errors.Is(err, candidate) {
 			return candidate
 		}
 	}
 	logger.Error("custom request validator failed", slog.String("errorType", fmt.Sprintf("%T", err)))
-	return known[0]
+	return other
 }
 
 type hostTokenRequestValidator struct {
@@ -207,8 +226,11 @@ func (v hostTokenRequestValidator) Validate(validation *validators_contexts.Cust
 	if validation.Result.ValidatedRequest == nil {
 		validation.Result.ValidatedRequest = accepted.ValidatedRequest
 	}
-	if err != nil && validation.Result.Error == nil {
-		validation.Result.Error = protocolError(err, tokenErrors, v.logger)
+	if validation.Result.Error != nil {
+		err = validation.Result.Error
+	}
+	if err != nil {
+		validation.Result.Error = protocolError(err, tokenErrors, wicket.TokenErrorsInvalidRequest, v.logger)
 	}
 	return nil
 }
@@ -220,7 +242,34 @@ type hostAuthorizeRequestValidator struct {
 
 func (v hostAuthorizeRequestValidator) Validate(validation *validators_contexts.CustomAuthorizeRequestValidationContext) error {
 	if err := v.host.Validate(validation); err != nil {
-		return protocolError(err, authorizeErrors, v.logger)
+		return protocolError(err, authorizeErrors, wicket.AuthorizeErrorsInvalidRequest, v.logger)
+	}
+	return nil
+}
+
+type hostExtensionGrantValidator struct {
+	host   validators.ExtensionGrantValidator
+	logger *slog.Logger
+}
+
+func (v hostExtensionGrantValidator) GrantType() string { return v.host.GrantType() }
+
+// Validate makes sure that a refusal of the host names an error of the
+// protocol, and that it leaves a result that can be used.
+func (v hostExtensionGrantValidator) Validate(validation *validators_contexts.ExtensionGrantValidationContext) error {
+	err := v.host.Validate(validation)
+	if err == nil && (validation.Result == nil || validation.Result.ValidationResult == nil) {
+		err = errors.New("no result")
+	}
+	if err != nil {
+		// The result is that of a refusal from the start, so an error counts
+		// before what the result says.
+		validation.Result = validators_models.NewGrantValidationResult()
+	} else {
+		err = validation.Result.Error
+	}
+	if err != nil {
+		validation.Result.Error = protocolError(err, tokenErrors, wicket.TokenErrorsInvalidGrant, v.logger)
 	}
 	return nil
 }

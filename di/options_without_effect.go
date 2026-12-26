@@ -22,7 +22,7 @@ type optionWithoutEffect struct{ name, instead string }
 var optionsWithoutEffect = []optionWithoutEffect{
 	{"Authentication.CheckSessionCookieDomain", "the cookie of the check session page never carries a Domain attribute; remove the setting"},
 	{"Authentication.CoordinateClientLifetimesWithUserSession", revokesNothing},
-	{"ValidateTenantOnAuthorization", "no tenant is checked; check it in a validator set with SetCustomAuthorizeRequestValidator"},
+	{"ValidateTenantOnAuthorization", "no tenant is checked; check it in a validator set with SetCustomAuthorizeRequestValidator, and for device and CIBA requests, which do not reach it, where the user approves them"},
 }
 
 // clientOptionsWithoutEffect are those of a client.

@@ -19,7 +19,10 @@ import (
 
 	"github.com/gonewx/wicket"
 	"github.com/gonewx/wicket/di"
+	"github.com/gonewx/wicket/dp"
+	"github.com/gonewx/wicket/pushedauth"
 	"github.com/gonewx/wicket/services"
+	storage_memory "github.com/gonewx/wicket/storage/memory"
 	"github.com/gonewx/wicket/validators"
 	validators_contexts "github.com/gonewx/wicket/validators/contexts"
 	validators_models "github.com/gonewx/wicket/validators/models"
@@ -45,6 +48,23 @@ func TestCustomTokenRequestValidator(t *testing.T) {
 			c.Result.Error, c.Result.CustomResponse = wicket.TokenErrorsInvalidGrant, map[string]any{"tenant": "a", "error": "forged"}
 			return nil
 		}, 400, "invalid_grant"},
+		"sets a wrapped error of the protocol": {func(c *validators_contexts.CustomTokenRequestValidationContext) error {
+			c.Result.Error, c.Result.CustomResponse = fmt.Errorf("secret detail: %w", wicket.TokenErrorsInvalidGrant), map[string]any{"tenant": "a"}
+			return nil
+		}, 400, "invalid_grant"},
+		"sets another error": {func(c *validators_contexts.CustomTokenRequestValidationContext) error {
+			c.Result.Error, c.Result.CustomResponse = errors.New("secret detail"), map[string]any{"tenant": "a"}
+			return nil
+		}, 400, "invalid_request"},
+		"sets an error and returns another": {func(c *validators_contexts.CustomTokenRequestValidationContext) error {
+			c.Result.Error, c.Result.CustomResponse = fmt.Errorf("secret detail: %w", wicket.TokenErrorsInvalidGrant), map[string]any{"tenant": "a"}
+			return errors.New("secret detail")
+		}, 400, "invalid_grant"},
+		"replaces the result by one with another error": {func(c *validators_contexts.CustomTokenRequestValidationContext) error {
+			c.Result = validators_models.NewTokenRequestValidationResult(nil)
+			c.Result.Error = errors.New("secret detail")
+			return nil
+		}, 400, "invalid_request"},
 		"returns an error of the protocol": {func(*validators_contexts.CustomTokenRequestValidationContext) error {
 			return fmt.Errorf("no: %w", wicket.TokenErrorsInvalidScope)
 		}, 400, "invalid_scope"},
@@ -98,8 +118,8 @@ func TestCustomTokenRequestValidator(t *testing.T) {
 			if code == 200 && (body["token_type"] != "Bearer" || body["scope"] != "api.read" || body["expires_in"] == "forged") {
 				t.Errorf("a custom entry replaces a standard one: %v", body)
 			}
-			if strings.Contains(logs.String(), "secret detail") {
-				t.Error("the text of the error is logged")
+			if strings.Contains(logs.String()+fmt.Sprint(body), "secret detail") {
+				t.Errorf("the text of the error is logged or sent: %v\n%s", body, logs)
 			}
 		})
 	}
@@ -143,6 +163,65 @@ func TestCustomAuthorizeRequestValidator(t *testing.T) {
 			t.Errorf("want %s: %d %s", want, w.Code, location)
 		}
 	}
+}
+
+// A request pushed ahead reaches the validator too, before any user has logged
+// in. The answer is the endpoint's own: nothing after the validator changes it.
+func TestCustomAuthorizeRequestValidatorOfAPushedRequest(t *testing.T) {
+	for name, tc := range map[string]struct{ err, want error }{
+		"accepts":                         {nil, nil},
+		"an error of the protocol":        {wicket.AuthorizeErrorsAccessDenied, wicket.AuthorizeErrorsAccessDenied},
+		"a wrapped error of the protocol": {fmt.Errorf("secret detail: %w", wicket.AuthorizeErrorsInvalidScope), wicket.AuthorizeErrorsInvalidScope},
+		"another error":                   {errors.New("secret detail"), wicket.AuthorizeErrorsInvalidRequest},
+	} {
+		t.Run(name, func(t *testing.T) {
+			logs, calls := &bytes.Buffer{}, 0
+			h := tokenServer(t, func(s *setup) {
+				s.config.SetLogger(slog.New(slog.NewTextHandler(logs, nil)))
+				_ = s.client.SetAllowedGrantTypes([]string{"authorization_code"})
+				s.client.RedirectUris = []string{"https://app.example/cb"}
+				s.config.SetPushedAuthorizationRequestStore(storage_memory.NewMemoryPushedAuthorizationRequestStore())
+				s.config.SetPushedAuthorizationDataProtectionProvider(reversible{})
+				s.config.EnablePushedAuthorizationRequests(pushedauth.Options{})
+				s.config.SetCustomAuthorizeRequestValidator(pushedRequests(func(c *validators_contexts.CustomAuthorizeRequestValidationContext) error {
+					if calls++; c.Request.Subject != nil && len(c.Request.Subject.Claims()) > 0 {
+						t.Error("a pushed request has a user")
+					}
+					return tc.err
+				}))
+			})
+			code, body := post(h, "/connect/pushedauthorization", "response_type", "code", "scope", "openid", "redirect_uri", "https://app.example/cb",
+				"code_challenge", "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM", "code_challenge_method", "S256")
+			if calls != 1 {
+				t.Errorf("%d calls", calls)
+			}
+			if tc.want == nil && (code != 201 || body["request_uri"] == nil) || tc.want != nil && (code != 400 || body["error"] != tc.want.Error() || body["request_uri"] != nil) {
+				t.Errorf("%d %v", code, body)
+			}
+			if strings.Contains(logs.String()+fmt.Sprint(body), "secret detail") {
+				t.Errorf("the text of the error is logged or sent: %v\n%s", body, logs)
+			}
+		})
+	}
+}
+
+type pushedRequests func(*validators_contexts.CustomAuthorizeRequestValidationContext) error
+
+func (f pushedRequests) Validate(c *validators_contexts.CustomAuthorizeRequestValidationContext) error {
+	return f(c)
+}
+
+// reversible stands for the data protection of the host.
+type reversible struct{}
+
+func (reversible) Create(string) dp.DataProtector { return reversible{} }
+
+func (reversible) Protect(data []byte) []byte {
+	return []byte(base64.StdEncoding.EncodeToString(data))
+}
+
+func (reversible) Unprotect(data []byte) ([]byte, error) {
+	return base64.StdEncoding.DecodeString(string(data))
 }
 
 const authorizeUrl = "https://issuer.example/connect/authorize?client_id=app&response_type=code&scope=openid&redirect_uri=https%3A%2F%2Fapp.example%2Fcb&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256"
@@ -306,6 +385,78 @@ func TestExtensionGrantValidators(t *testing.T) {
 			}()
 			set(di.NewServerConfig())
 		}()
+	}
+}
+
+type grantRequests func(*validators_contexts.ExtensionGrantValidationContext) error
+
+func (grantRequests) GrantType() string { return "urn:example:grant" }
+
+func (f grantRequests) Validate(c *validators_contexts.ExtensionGrantValidationContext) error {
+	return f(c)
+}
+
+func TestExtensionGrantValidatorRefusals(t *testing.T) {
+	refuse := func(err error) grantRequests {
+		return func(c *validators_contexts.ExtensionGrantValidationContext) error {
+			c.Result = validators_models.NewGrantValidationResult(validators_models.WithGrantValidationResultPrincipal(user("alice")))
+			c.Result.Error, c.Result.Description = err, "ask again"
+			return nil
+		}
+	}
+	for name, tc := range map[string]struct {
+		validate    grantRequests
+		want        string
+		description any
+	}{
+		"sets an error of the protocol":        {refuse(wicket.TokenErrorsInvalidScope), "invalid_scope", "ask again"},
+		"sets a wrapped error of the protocol": {refuse(fmt.Errorf("secret detail: %w", wicket.TokenErrorsInvalidScope)), "invalid_scope", "ask again"},
+		"sets another error":                   {refuse(errors.New("secret detail")), "invalid_grant", "ask again"},
+		"returns another error": {func(*validators_contexts.ExtensionGrantValidationContext) error {
+			return errors.New("secret detail")
+		}, "invalid_grant", nil},
+		"returns a wrapped error of the protocol": {func(*validators_contexts.ExtensionGrantValidationContext) error {
+			return fmt.Errorf("secret detail: %w", wicket.TokenErrorsInvalidTarget)
+		}, "invalid_target", nil},
+		"accepts and returns an error": {func(c *validators_contexts.ExtensionGrantValidationContext) error {
+			_ = refuse(nil)(c)
+			return errors.New("secret detail")
+		}, "invalid_grant", nil},
+		"empties the result": {func(c *validators_contexts.ExtensionGrantValidationContext) error {
+			c.Result = &validators_models.GrantValidationResult{Subject: user("alice")}
+			return nil
+		}, "invalid_grant", nil},
+		"empties the result and returns an error": {func(c *validators_contexts.ExtensionGrantValidationContext) error {
+			c.Result = &validators_models.GrantValidationResult{}
+			return wicket.TokenErrorsAccessDenied
+		}, "access_denied", nil},
+		"drops the result": {func(c *validators_contexts.ExtensionGrantValidationContext) error {
+			c.Result = nil
+			return nil
+		}, "invalid_grant", nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			logs := &bytes.Buffer{}
+			h := tokenServer(t, func(s *setup) {
+				s.config.SetLogger(slog.New(slog.NewTextHandler(logs, nil)))
+				s.config.SetExtensionGrantValidators([]validators.ExtensionGrantValidator{tc.validate})
+			})
+			defer func() {
+				if r := recover(); r != nil {
+					t.Errorf("panic: %v", r)
+				}
+			}()
+			code, body := post(h, "/connect/token", "grant_type", "urn:example:grant", "scope", "api.read")
+			if code != 400 || body["error"] != tc.want || body["error_description"] != tc.description || body["access_token"] != nil {
+				t.Errorf("%d %v", code, body)
+			}
+			if strings.Contains(logs.String()+fmt.Sprint(body), "secret detail") {
+				t.Errorf("the text of the error is logged or sent: %v\n%s", body, logs)
+			}
+			if strings.Contains(name, "another") && !strings.Contains(logs.String(), "errorType=*errors.errorString") {
+				t.Errorf("the type of the error is not logged: %s", logs)
+			}
+		})
 	}
 }
 
