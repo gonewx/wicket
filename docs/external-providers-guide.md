@@ -12,6 +12,9 @@ Wicket 支持多种外部身份提供者（IdP），允许用户通过第三方�
 ```
 宿主应用
     │
+    ├── ServerConfig.AddGoogleLogin / AddFacebookLogin / AddOAuthLogin(scheme, configure)
+    │       → 用内置处理器登记外部登录，方案名自定，见「登记外部登录」
+    │
     ├── ServerConfig.SetAuthenticationHandlerProvider(scheme, factory)
     │       → wicket / wicket.external（Cookie 方案）：注入宿主 Handler（wicket 不内置）
     │       → Google / Facebook / JWT Bearer：注入自定义 Handler（覆盖内置默认）
@@ -40,7 +43,7 @@ Wicket 支持多种外部身份提供者（IdP），允许用户通过第三方�
 
 - **登记**：自定义 `CallbackPath` 后，须在提供者后台同步登记完整的回调 URL（协议、主机、路径基与回调路径），路径用上述编码形式（如 `https://example.com/a%20b`）。
 - **精确匹配**：handler 把 `CallbackPath` 与其收到的请求的解码后路径（`r.URL.Path`）逐字符比较，区分大小写与尾部斜杠：`/cb` 不匹配 `/CB` 或 `/cb/`。`OriginalPathBase` 不参与比较。
-- **路径互不相同**：同时启用的各方案（包括同一提供者的多个方案）须使用互不相同的 `CallbackPath`；`Validate` 不检查跨方案冲突。
+- **路径互不相同**：同时启用的各方案（包括同一提供者的多个方案）须使用互不相同的 `CallbackPath`；`Validate` 不检查跨方案冲突。用 `Add…Login` 登记的方案由 `Freeze` 检查，也不能与 wicket 的端点同路径；与自建处理器的冲突不检查，请自行保证不同。
 - **避免连续斜杠**：如 `//cb` 或 `/a//cb`；`Validate` 不检查，而请求路径若在途中被改写，就不再匹配。
 - **`OriginalPathBase`**：宿主经 `auth.Feature` 的 `SetOriginalPathBase` 设置的值须为浏览器请求路径的百分号编码形式（如 `/my%20app`，而非 `/my app`），且不得含 `;`。该值不经校验或编码，原样进入关联 cookie 的 Path 与 `redirect_uri`，也是 `AccessDeniedPath` 跳转与登录后默认返回地址的前缀（默认返回地址整体非本地，或其路径部分含原始反斜杠时，被 `/` 替换，见下条）。末尾不要带 `/`，否则与 `CallbackPath` 拼接后出现连续斜杠；值为 `/` 时默认返回地址还会以 `//` 开头，从而被换成 `/`。
 - **`OriginalPath`**：宿主经 `auth.Feature` 的 `SetOriginalPath` 设置的值须为浏览器请求路径的百分号编码形式（如 `/a%3Fb`，而非 `/a?b`；取 `r.URL.EscapedPath()`，而非 `r.URL.Path`），不含路径基与查询串。该值（含空串）不经编码，原样接在 `OriginalPathBase` 之后，作为登录后默认返回地址的路径；须同时设置它与 `OriginalPathBase`，只设后者时路径为空。未设置 feature 时用请求的编码路径（`r.URL.EscapedPath()`）。查询串总取自请求；拼出的完整默认返回地址（路径基、路径与查询串，无论是否设置 feature）若非空且不是本地地址（`utils.IsLocalUrl`，如路径基为空时的 `//host/x`，或只有查询串的 `?x=1`），或其路径部分（首个 `?` 之前）含原始反斜杠（如 `/./\host/x`；查询串中的反斜杠与路径中的 `%5C` 不算），则整体（含查询串）换成 `/`。challenge 已设置 `RedirectUri` 时不使用默认返回地址，也不做该检查；但登录后跳转时，若最终的 `ReturnUri`（来自 `RedirectUri` 或由 `OnTicketReceived` 改写）是本地地址（`utils.IsLocalUrl`），或是 `http.Redirect` 会当作相对地址处理的引用（`url.Parse` 成功且无 scheme 与 host，如 `./\host`、`x/../\host`、`/\host`、`\\host`、`///\host`；`http.Redirect` 会把它拼到回调目录并清理点段），首个 `?` 之前的每个原始反斜杠在 `Location` 中编码为 `%5C`（如 `/./\host/x` 跳到 `/%5Chost/x`，`x/../\host` 跳到 `/%5Chost`），存入 state 的值不变。查询串、已编码的 `%5C`、带 scheme 的绝对地址（如 `https://host/a\b`）、带非空 authority 的 `//host/a\b`，以及 `url.Parse` 解析失败的非本地值（如 `//\host`，`http.Redirect` 原样发送）不受影响。
@@ -91,30 +94,117 @@ Wicket 支持多种外部身份提供者（IdP），允许用户通过第三方�
 | `urn:google:profile` | `link` |
 | `Email` | `email` |
 
-### 集成示例
+### 登记外部登录
+
+在 `cfg.Freeze()` 之前调用。方案由 `Freeze` 登记，不要再调用 `AddScheme`。`wicket.external` 方案和它的处理器仍由宿主提供。
 
 ```go
-root, err := di.NewRoot()
-if err != nil {
-    return err
+func addLogins(cfg *di.ServerConfig) {
+	googleId, googleSecret := os.Getenv("GOOGLE_CLIENT_ID"), os.Getenv("GOOGLE_CLIENT_SECRET")
+	provider := &http.Client{Timeout: 10 * time.Second}
+
+	cfg.AddGoogleLogin(wicket.GoogleAuthenticationScheme, func(o *google.Options) {
+		o.SetClientId(googleId)
+		o.SetClientSecret(googleSecret)
+		o.SetBackchannel(provider)
+	})
+	cfg.AddGoogleLogin("Google-Partner", func(o *google.Options) {
+		o.SetClientId("partner-id")
+		o.SetClientSecret(googleSecret)
+		o.SetCallbackPath("/signin-google-partner")
+	})
+	facebookId, facebookSecret := os.Getenv("FACEBOOK_APP_ID"), os.Getenv("FACEBOOK_APP_SECRET")
+	cfg.AddFacebookLogin(wicket.FacebookAuthenticationScheme, func(o *facebook.Options) {
+		o.SetAppId(facebookId)
+		o.SetAppSecret(facebookSecret)
+	})
+	exampleId, exampleSecret := os.Getenv("EXAMPLE_CLIENT_ID"), os.Getenv("EXAMPLE_CLIENT_SECRET")
+	cfg.AddOAuthLogin("Example", func(o *oauthcore.Options) {
+		o.SetClientId(exampleId)
+		o.SetClientSecret(exampleSecret)
+		o.SetCallbackPath("/signin-example")
+		o.SetAuthorizationEndpoint("https://login.example.com/authorize")
+		o.SetTokenEndpoint("https://login.example.com/token")
+		o.SetUserInformationEndpoint("https://login.example.com/user")
+		o.AddScope("profile")
+		o.AddClaimAction(oauth.NewJsonKeyClaimAction(claims.NameIdentifier, "id"))
+		loginEvents := oauthcore.NewEvents[*oauthcore.Options]()
+		loginEvents.OnCreatingTicket = readUser
+		o.SetEvents(loginEvents)
+	})
 }
-defer root.Close()
 
-cfg := godi.GetRequired[*di.ServerConfig](root)
-
-// Google 选项通过 Options 管道配置
-// 在宿主启动时设置 ClientId/ClientSecret
-// （通过 godi Options Configure 机制）
-
-// 如需覆盖默认 Handler：
-cfg.SetAuthenticationHandlerProvider(wicket.GoogleAuthenticationScheme, func(p godi.Provider) auth.Handler {
-    return google.NewHandler(
-        godi.GetRequired[optspkg.OptionsMonitor[*google.Options]](p),
-        godi.GetRequired[*slog.Logger](p),
-        godi.GetRequired[services.SystemClock](p),
-    )
-})
+func readUser(ctx *oauthcore.CreatingTicketContext[*oauthcore.Options]) error {
+	request, err := http.NewRequest(http.MethodGet, ctx.Options.UserInformationEndpoint(), nil)
+	if err != nil {
+		return err
+	}
+	request.Header.Set("Authorization", "Bearer "+ctx.AccessToken())
+	response, err := oauthcore.SendBackchannel(ctx.Request.Context(), ctx.Backchannel, request)
+	if err != nil {
+		return err
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return fmt.Errorf("reading the user failed with status %d", response.StatusCode)
+	}
+	const limit = 1 << 20
+	body, err := io.ReadAll(io.LimitReader(response.Body, limit+1))
+	if err != nil {
+		return err
+	}
+	if len(body) > limit || !json.Valid(body) {
+		return errors.New("the user is too large or not JSON")
+	}
+	ctx.RunClaimActionsWithData(string(body))
+	if id := ctx.Identity().FindFirst(claims.NameIdentifier); id == nil || id.Value == "" {
+		return errors.New("the user has no id")
+	}
+	return nil
+}
 ```
+
+`configure` 每个请求都会运行，也会并发运行，每次须设出相同的值。请在外面读取密钥、创建 `http.Client`，在里面只设置选项。wicket 不会关闭你的客户端。
+
+缺少凭据、回调路径重复或选项不可用时，`Freeze` 会 panic 并指出方案与选项。
+
+`AddOAuthLogin` 默认使用 PKCE。提供者因此拒绝请求时，用 `o.SetUsePkce(false)` 关闭。
+
+**用户标识**：`AddOAuthLogin` 的登录必须在 `OnCreatingTicket` 里加上 `NameIdentifier` 或 `sub` 声明，值是字符串，取提供者给用户的固定标识，不要用邮箱或姓名。没有它，登录失败，谁也不会登录。`NewJsonKeyClaimAction` 只读字符串；提供者的标识是数字时，去掉 `addLogins` 里对应的 claim action，在 `readUser` 检查标识之前自己转换：
+
+```go
+var user struct {
+	Id json.Number `json:"id"`
+}
+if err := json.Unmarshal(body, &user); err != nil {
+	return errors.New("the user is not valid JSON")
+}
+if user.Id != "" {
+	ctx.Identity().AddClaim(claims.NewClaim(
+		claims.WithClaimType(claims.NameIdentifier),
+		claims.WithClaimValue(user.Id.String()),
+		claims.WithClaimIssuer(ctx.Scheme.Name),
+	))
+}
+```
+
+**只在有凭据的环境里提供登录**：把登记放在条件里。
+
+```go
+if googleId != "" {
+	cfg.AddGoogleLogin(wicket.GoogleAuthenticationScheme, configureGoogle)
+}
+```
+
+**本机开发**：关联 cookie 的名称带 `__Host-` 前缀并且总是 `Secure`。Chrome 在 `http://localhost` 和 `http://127.0.0.1` 上接受它，不需要改设置。只有用其他地址的普通 HTTP 开发时，才用下面三行。三行都要，不要用于生产：
+
+```go
+o.CorrelationCookie().SetName(authcore.CorrelationPrefix)
+o.CorrelationCookie().SetSecurePolicy(cookiespkg.CookieSecurePolicySameAsRequest)
+o.CorrelationCookie().SetSameSite(http.SameSiteLaxMode)
+```
+
+需要另写处理器时，继续使用 `SetAuthenticationHandlerProvider`。同一方案只能选一种办法。
 
 ---
 
@@ -175,7 +265,7 @@ opts.SetAppSecret("your-facebook-app-secret")
 
 ### 验证要求
 
-`Options.Validate()` 强制要求 `AppId` 和 `AppSecret` 非空，否则启动失败。它还校验 `CallbackPath`，见[回调路径规则](#回调路径规则)。
+`Options.Validate()` 强制要求 `AppId` 和 `AppSecret` 非空，否则用 `AddFacebookLogin` 登记时 `Freeze` panic。登记方法见[登记外部登录](#登记外部登录)。它还校验 `CallbackPath`，见[回调路径规则](#回调路径规则)。
 
 ---
 
@@ -848,6 +938,8 @@ type ProviderStore interface {
 ```go
 options.SetSignInScheme(wicket.ExternalCookieAuthenticationScheme)
 ```
+
+用 `AddGoogleLogin`、`AddFacebookLogin`、`AddOAuthLogin` 登记的登录已经设好 `SignInScheme`。要改时只能用内置的名称，通常是 `wicket.external`；自定义名称的 cookie 处理器不会被使用。
 
 宿主的回调页登录本地用户时，写明三个声明（规则见 [API 端点文档](api-contracts.md#登录票据的声明)）：
 

@@ -18,4 +18,5 @@ var (
 	_ = registerAdditional
 	_ = registerBackchannelAuthenticationDecision
 	_ = registerCrossOriginAccess
+	_ = registerExternalLogins
 )

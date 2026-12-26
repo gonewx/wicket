@@ -104,6 +104,11 @@ type ServerConfig struct {
 
 	authenticationHandlerProviders map[string]func(godi.Provider) auth.Handler
 
+	// externalLogins are the logins added with AddGoogleLogin and the like, see
+	// external_logins.go. externalLoginContainer is set by NewRoot.
+	externalLogins         []*externalLogin
+	externalLoginContainer *externalLoginContainer
+
 	backchannelAuthenticationUserValidator          validators.BackchannelAuthenticationUserValidator
 	resourceOwnerValidator                          validators.ResourceOwnerPasswordValidator
 	profileProvider                                 func() services.ProfileService
@@ -397,6 +402,9 @@ func (c *ServerConfig) mustBeMutable(name string) {
 // while Freeze runs: a host that wants them in its own logger must call
 // SetLogger before Freeze.
 //
+// Freeze also checks the logins added with AddGoogleLogin, AddFacebookLogin and
+// AddOAuthLogin, and registers their schemes.
+//
 // Freeze reads WicketOptions.KeyManagement once and copies it; changes made
 // afterwards have no effect. When Freeze panics, automatic key management stays
 // off; a host may correct the options and call Freeze again, while the setters
@@ -426,6 +434,7 @@ func (c *ServerConfig) Freeze() {
 		logger = defaultLogger()
 	}
 	validateStoreSeams(c.storeSeams(), c.allowInMemoryFallback, logger)
+	c.requireExternalLogins(logger)
 	c.warnIncompleteAssembly(logger, keyManagement.config.Enabled)
 	c.warnKeyManagement(keyManagement, logger)
 	c.warnSigningAlgorithms(logger, keyManagement.config)

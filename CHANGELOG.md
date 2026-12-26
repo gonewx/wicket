@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `ServerConfig.EnableCors` lets browser applications of other origins call the discovery, authorization server metadata, key set, token, user information and revocation endpoints. An origin is allowed when an enabled client lists it in `AllowedCorsOrigins`. `WicketOptions.Cors.CorsPaths` can add the pushed authorization, device authorization and client registration endpoints, and `PreflightCacheDuration` takes effect. The authorization and end session endpoints can never be opened. It is off by default.
 - `ServerConfig.SetJwtRequestUriHttpClient` sets the client that fetches request objects passed by reference, and `ServerConfig.SetJwtRequestUriPolicy` decides which addresses may be fetched, for instance only those registered for the client.
+- `ServerConfig.AddGoogleLogin`, `AddFacebookLogin` and `AddOAuthLogin` add logins with Google, Facebook and other OAuth 2.0 providers, several for the same provider if you like. `Freeze` checks the options and registers the schemes. A login added with `AddOAuthLogin` fails unless `OnCreatingTicket` adds an identifier of the user.
 
 ### Changed
 
@@ -26,6 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking**, **Security**: every request object that cannot be fetched from its `request_uri`, or is not acceptable, is answered with `invalid_request_uri` and no description. A request object that was fetched but not valid used to be answered with `invalid_request_object`, as RFC 9101 sections 6.1 and 6.2 ask. This departs from the RFC on purpose: the answer no longer tells whether an address returned anything. Request objects passed by value or pushed are answered as before. The log entry `request_uri fetch failure` holds a fixed reason, the client and the host instead of the address and the network error.
 - **Breaking**: with `StrictJarValidation` the answer of a `request_uri` has to have the media type `application/oauth-authz-req+jwt`.
 - **Breaking**, **Security**: `services/impl.NewJwtRequestUriHttpClient` restricts addresses when it is given nil or `http.DefaultClient`. Pass a client of your own to avoid that. A `services.JwtRequestUriHttpClient` taken from the container is restricted too and does not use the client or the policy set on `ServerConfig`.
+- `Freeze` logs a warning when the scheme `Google` or `Facebook` is registered without credentials and without a handler of the host. Every login with such a scheme fails. The next version will panic instead.
 - **Security**: `fmt`, `log/slog` and `encoding/json` no longer print the client secret of `oauthcore.Options`, `google.Options` and `facebook.Options`.
 
 ### Fixed
@@ -52,6 +54,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 12. If request objects are served inside your network, or your server needs a proxy or a certificate authority of its own, call `SetJwtRequestUriHttpClient`. Addresses are then no longer restricted, so call `SetJwtRequestUriPolicy` too and allow only the addresses you expect. `Freeze` logs a warning when the policy is missing. Give the transport a dial timeout.
 13. After the upgrade, look for `request_uri fetch failure` in the log. The reason tells what to change: `refused_address` is an address that is not public, `status` includes redirects, `invalid_uri` includes `http`. The warning `request_uri not fetched, too many fetches are under way` means that a limit was reached: set `SetJwtRequestUriPolicy`, so that other addresses cannot use up the places, and limit the rate of requests to the authorization endpoint.
 14. If clients, monitoring or conformance tests react to `invalid_request_object` for requests with a `request_uri`, make them expect `invalid_request_uri`.
+15. If you register the scheme `Google` or `Facebook`, do it only where the login also has credentials. A server that always registers the scheme but supplies a handler only in some environments still starts, with a warning; the next version will refuse to start there. Check every environment, test environments included. Use `AddGoogleLogin` or `AddFacebookLogin` under the condition that the credentials are present, without calling `AddScheme`, or put `AddScheme` and `SetAuthenticationHandlerProvider` under the same condition:
+
+    ```go
+    if clientId != "" {
+        cfg.SetAuthenticationHandlerProvider(wicket.GoogleAuthenticationScheme, newGoogleHandler)
+        if err := schemes.AddScheme(auth.NewRequestHandlerScheme(wicket.GoogleAuthenticationScheme, "google")); err != nil {
+            return err
+        }
+    }
+    ```
+16. If you replace a handler of your own with `AddGoogleLogin` or `AddFacebookLogin`, remove the call of `SetAuthenticationHandlerProvider` for that scheme. The correlation cookie gets a name that starts with `__Host-` and is always `Secure`, so it needs HTTPS, except on loopback addresses in browsers that accept it there, such as Chrome. Logins under way during the change fail once.
 
 ## [0.23.0] - 2026-12-25
 

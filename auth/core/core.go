@@ -18,6 +18,7 @@ import (
 	"github.com/gonewx/wicket/auth"
 	"github.com/gonewx/wicket/claims"
 	"github.com/gonewx/wicket/hosting"
+	"github.com/gonewx/wicket/internal/loginhandlers"
 	"github.com/gonewx/wicket/utils"
 )
 
@@ -233,15 +234,17 @@ func NewHandlerProvider(schemes auth.SchemeProvider, provider godi.Provider) *Ha
 	return &HandlerProvider{schemes: schemes, provider: provider, handlers: map[string]auth.Handler{}}
 }
 
-// ErrHandlerNotRegistered reports that a registered scheme has no keyed
-// auth.Handler in the request scope: a constant wiring error. Errors returned
-// by HandlerProvider.GetHandler for that case wrap it, so callers can match it
+// ErrHandlerNotRegistered reports that a registered scheme has no handler: no
+// keyed auth.Handler in the request scope, and no external login added under
+// its name. It is a constant wiring error. Errors returned by
+// HandlerProvider.GetHandler for that case wrap it, so callers can match it
 // with errors.Is.
 var ErrHandlerNotRegistered = errors.New("no authentication handler registered")
 
 // GetHandler resolves the handler for a scheme name through the request scope,
-// keyed by the scheme name, initializes it, and reuses it for the remainder of
-// the request. An unregistered scheme yields no handler and no error; a
+// keyed by the scheme name, or else makes the one of the external login added
+// under that name. It initializes the handler and reuses it for the remainder
+// of the request. An unregistered scheme yields no handler and no error; a
 // registered scheme with no resolvable handler yields an error naming it that
 // wraps ErrHandlerNotRegistered. A failing Initialize is returned as is and
 // does not match ErrHandlerNotRegistered.
@@ -255,7 +258,7 @@ func (p *HandlerProvider) GetHandler(request *http.Request, response http.Respon
 	if scheme == nil {
 		return nil, nil
 	}
-	handler, ok := godi.GetKeyed[auth.Handler](p.provider, schemeName)
+	handler, ok := p.newHandler(schemeName)
 	if !ok || handler == nil {
 		return nil, fmt.Errorf("%w for scheme %q", ErrHandlerNotRegistered, schemeName)
 	}
@@ -264,6 +267,20 @@ func (p *HandlerProvider) GetHandler(request *http.Request, response http.Respon
 	}
 	p.handlers[schemeName] = handler
 	return handler, nil
+}
+
+// newHandler makes the handler registered under the scheme name, or the one of
+// the external login of that name when there is none.
+func (p *HandlerProvider) newHandler(schemeName string) (auth.Handler, bool) {
+	if handler, ok := godi.GetKeyed[auth.Handler](p.provider, schemeName); ok {
+		return handler, true
+	}
+	source, ok := godi.Get[loginhandlers.LoginHandlerSource](p.provider)
+	if !ok {
+		return nil, false
+	}
+	handler := source.NewHandler(p.provider, schemeName)
+	return handler, handler != nil
 }
 
 type NoopClaimsTransformation struct{}

@@ -29,6 +29,7 @@ import (
 	"github.com/gonewx/wicket/hosting"
 	"github.com/gonewx/wicket/hosting/dynamic/schemes"
 	"github.com/gonewx/wicket/infrastructure"
+	"github.com/gonewx/wicket/internal/loginhandlers"
 	"github.com/gonewx/wicket/keymgmt"
 	"github.com/gonewx/wicket/models/contexts"
 	"github.com/gonewx/wicket/models/messages"
@@ -144,80 +145,86 @@ var rootTypeIndex = map[reflect.Type]int{
 	reflect.TypeFor[*hosting.CrossOriginAccess]():                                    87,
 	reflect.TypeFor[[]storage.SigningCredentialStore]():                              88,
 	reflect.TypeFor[[]storage.ValidationKeysStore]():                                 89,
-	reflect.TypeFor[options2.PostConfigureOptions[*options.WicketOptions]]():         90,
-	reflect.TypeFor[options2.PostConfigureOptions[*jwt.Options]]():                   91,
-	reflect.TypeFor[storage.ClientStore]():                                           92,
-	reflect.TypeFor[services.CorsPolicyService]():                                    93,
-	reflect.TypeFor[storage.ResourceStore]():                                         94,
-	reflect.TypeFor[storage.PersistedGrantStore]():                                   95,
-	reflect.TypeFor[storage.DeviceFlowStore]():                                       96,
-	reflect.TypeFor[storage.BackchannelAuthenticationRequestStore]():                 97,
-	reflect.TypeFor[keymgmt.RecordStore]():                                           98,
-	reflect.TypeFor[*keymgmt.Manager]():                                              99,
-	reflect.TypeFor[*impl4.PersistentGrantSerializer]():                              100,
-	reflect.TypeFor[*oidcverify.ProviderConfig]():                                    101,
-	reflect.TypeFor[*phoneverify.PhoneAuthConfig]():                                  102,
-	reflect.TypeFor[*impl.BackchannelAuthenticationDeliveries]():                     103,
-	reflect.TypeFor[services.BackchannelAuthenticationDecisionService]():             104,
-	reflect.TypeFor[storage.MessageStore[messages.LogoutMessage]]():                  105,
-	reflect.TypeFor[storage.MessageStore[messages.ErrorMessage]]():                   106,
-	reflect.TypeFor[storage.MessageStore[contexts.LogoutNotificationContext]]():      107,
-	reflect.TypeFor[services.DistributedCache]():                                     108,
-	reflect.TypeFor[services.JwtRequestUriHttpClient]():                              109,
-	reflect.TypeFor[services.BackChannelLogoutHttpClient]():                          110,
-	reflect.TypeFor[storage.ConsentMessageStore]():                                   111,
-	reflect.TypeFor[services.HandleGenerationService]():                              112,
-	reflect.TypeFor[services.UserCodeGenerator]():                                    113,
-	reflect.TypeFor[services.UserCodeService]():                                      114,
-	reflect.TypeFor[validators.ScopeParser]():                                        115,
-	reflect.TypeFor[storage.AuthorizationCodeStore]():                                116,
-	reflect.TypeFor[storage.RefreshTokenStore]():                                     117,
-	reflect.TypeFor[storage.ReferenceTokenStore]():                                   118,
-	reflect.TypeFor[storage.UserConsentStore]():                                      119,
-	reflect.TypeFor[services.PersistedGrantService]():                                120,
-	reflect.TypeFor[services.KeyMaterialService]():                                   121,
-	reflect.TypeFor[services.TokenCreationService]():                                 122,
-	reflect.TypeFor[services.ProfileService]():                                       123,
-	reflect.TypeFor[services.ClaimsService]():                                        124,
-	reflect.TypeFor[services.RefreshTokenService]():                                  125,
-	reflect.TypeFor[services.DeviceFlowCodeService]():                                126,
-	reflect.TypeFor[services.ConsentService]():                                       127,
-	reflect.TypeFor[services.LogoutNotificationService]():                            128,
-	reflect.TypeFor[services.BackchannelLogoutService]():                             129,
-	reflect.TypeFor[validators.ResourceValidator]():                                  130,
-	reflect.TypeFor[services.DeviceFlowThrottlingService]():                          131,
-	reflect.TypeFor[services.BackchannelAuthenticationThrottlingService]():           132,
-	reflect.TypeFor[services.BackchannelAuthenticationNotificationService]():         133,
-	reflect.TypeFor[validators.BackchannelAuthenticationRequestIdValidator]():        134,
-	reflect.TypeFor[validators.BackchannelAuthenticationUserValidator]():             135,
-	reflect.TypeFor[validators.BackchannelAuthenticationRequestValidator]():          136,
-	reflect.TypeFor[services.TokenService]():                                         137,
-	reflect.TypeFor[services.InteractionService]():                                   138,
-	reflect.TypeFor[services.DeviceFlowInteractionService]():                         139,
-	reflect.TypeFor[session.Store]():                                                 140,
-	reflect.TypeFor[services.SessionCoordinationService]():                           141,
-	reflect.TypeFor[*tools.TokenTools]():                                             142,
-	reflect.TypeFor[validators.TokenRevocationRequestValidator]():                    143,
-	reflect.TypeFor[validators.AuthorizeRequestValidator]():                          144,
-	reflect.TypeFor[validators.EndSessionRequestValidator]():                         145,
-	reflect.TypeFor[validators.TokenRequestValidator]():                              146,
-	reflect.TypeFor[validators.RedirectUriValidator]():                               147,
-	reflect.TypeFor[validators.TokenValidator]():                                     148,
-	reflect.TypeFor[validators.IntrospectionRequestValidator]():                      149,
-	reflect.TypeFor[validators.ResourceOwnerPasswordValidator]():                     150,
-	reflect.TypeFor[validators.CustomTokenRequestValidator]():                        151,
-	reflect.TypeFor[validators.UserInfoRequestValidator]():                           152,
-	reflect.TypeFor[validators.ClientConfigurationValidator]():                       153,
-	reflect.TypeFor[validators.DeviceAuthorizationRequestValidator]():                154,
-	reflect.TypeFor[validators.DeviceCodeValidator]():                                155,
-	reflect.TypeFor[validators.CustomTokenValidator]():                               156,
-	reflect.TypeFor[validators.CustomAuthorizeRequestValidator]():                    157,
-	reflect.TypeFor[validators.ClientSecretValidator]():                              158,
-	reflect.TypeFor[validators.ApiSecretValidator]():                                 159,
-	reflect.TypeFor[services.ReturnUrlParser]():                                      160,
-	reflect.TypeFor[*handlers.PushedAuthorizationRequestHandler]():                   161,
-	reflect.TypeFor[*wechatverify.Config]():                                          162,
-	reflect.TypeFor[auth.Handler]():                                                  163,
+	reflect.TypeFor[options2.ConfigureOptions[*google.Options]]():                    90,
+	reflect.TypeFor[options2.ConfigureOptions[*facebook.Options]]():                  91,
+	reflect.TypeFor[options2.ConfigureOptions[*core2.Options]]():                     92,
+	reflect.TypeFor[options2.PostConfigureOptions[*core2.Options]]():                 93,
+	reflect.TypeFor[options2.ValidateOptions[*core2.Options]]():                      94,
+	reflect.TypeFor[loginhandlers.LoginHandlerSource]():                              95,
+	reflect.TypeFor[options2.PostConfigureOptions[*options.WicketOptions]]():         96,
+	reflect.TypeFor[options2.PostConfigureOptions[*jwt.Options]]():                   97,
+	reflect.TypeFor[storage.ClientStore]():                                           98,
+	reflect.TypeFor[services.CorsPolicyService]():                                    99,
+	reflect.TypeFor[storage.ResourceStore]():                                         100,
+	reflect.TypeFor[storage.PersistedGrantStore]():                                   101,
+	reflect.TypeFor[storage.DeviceFlowStore]():                                       102,
+	reflect.TypeFor[storage.BackchannelAuthenticationRequestStore]():                 103,
+	reflect.TypeFor[keymgmt.RecordStore]():                                           104,
+	reflect.TypeFor[*keymgmt.Manager]():                                              105,
+	reflect.TypeFor[*impl4.PersistentGrantSerializer]():                              106,
+	reflect.TypeFor[*oidcverify.ProviderConfig]():                                    107,
+	reflect.TypeFor[*phoneverify.PhoneAuthConfig]():                                  108,
+	reflect.TypeFor[*impl.BackchannelAuthenticationDeliveries]():                     109,
+	reflect.TypeFor[services.BackchannelAuthenticationDecisionService]():             110,
+	reflect.TypeFor[storage.MessageStore[messages.LogoutMessage]]():                  111,
+	reflect.TypeFor[storage.MessageStore[messages.ErrorMessage]]():                   112,
+	reflect.TypeFor[storage.MessageStore[contexts.LogoutNotificationContext]]():      113,
+	reflect.TypeFor[services.DistributedCache]():                                     114,
+	reflect.TypeFor[services.JwtRequestUriHttpClient]():                              115,
+	reflect.TypeFor[services.BackChannelLogoutHttpClient]():                          116,
+	reflect.TypeFor[storage.ConsentMessageStore]():                                   117,
+	reflect.TypeFor[services.HandleGenerationService]():                              118,
+	reflect.TypeFor[services.UserCodeGenerator]():                                    119,
+	reflect.TypeFor[services.UserCodeService]():                                      120,
+	reflect.TypeFor[validators.ScopeParser]():                                        121,
+	reflect.TypeFor[storage.AuthorizationCodeStore]():                                122,
+	reflect.TypeFor[storage.RefreshTokenStore]():                                     123,
+	reflect.TypeFor[storage.ReferenceTokenStore]():                                   124,
+	reflect.TypeFor[storage.UserConsentStore]():                                      125,
+	reflect.TypeFor[services.PersistedGrantService]():                                126,
+	reflect.TypeFor[services.KeyMaterialService]():                                   127,
+	reflect.TypeFor[services.TokenCreationService]():                                 128,
+	reflect.TypeFor[services.ProfileService]():                                       129,
+	reflect.TypeFor[services.ClaimsService]():                                        130,
+	reflect.TypeFor[services.RefreshTokenService]():                                  131,
+	reflect.TypeFor[services.DeviceFlowCodeService]():                                132,
+	reflect.TypeFor[services.ConsentService]():                                       133,
+	reflect.TypeFor[services.LogoutNotificationService]():                            134,
+	reflect.TypeFor[services.BackchannelLogoutService]():                             135,
+	reflect.TypeFor[validators.ResourceValidator]():                                  136,
+	reflect.TypeFor[services.DeviceFlowThrottlingService]():                          137,
+	reflect.TypeFor[services.BackchannelAuthenticationThrottlingService]():           138,
+	reflect.TypeFor[services.BackchannelAuthenticationNotificationService]():         139,
+	reflect.TypeFor[validators.BackchannelAuthenticationRequestIdValidator]():        140,
+	reflect.TypeFor[validators.BackchannelAuthenticationUserValidator]():             141,
+	reflect.TypeFor[validators.BackchannelAuthenticationRequestValidator]():          142,
+	reflect.TypeFor[services.TokenService]():                                         143,
+	reflect.TypeFor[services.InteractionService]():                                   144,
+	reflect.TypeFor[services.DeviceFlowInteractionService]():                         145,
+	reflect.TypeFor[session.Store]():                                                 146,
+	reflect.TypeFor[services.SessionCoordinationService]():                           147,
+	reflect.TypeFor[*tools.TokenTools]():                                             148,
+	reflect.TypeFor[validators.TokenRevocationRequestValidator]():                    149,
+	reflect.TypeFor[validators.AuthorizeRequestValidator]():                          150,
+	reflect.TypeFor[validators.EndSessionRequestValidator]():                         151,
+	reflect.TypeFor[validators.TokenRequestValidator]():                              152,
+	reflect.TypeFor[validators.RedirectUriValidator]():                               153,
+	reflect.TypeFor[validators.TokenValidator]():                                     154,
+	reflect.TypeFor[validators.IntrospectionRequestValidator]():                      155,
+	reflect.TypeFor[validators.ResourceOwnerPasswordValidator]():                     156,
+	reflect.TypeFor[validators.CustomTokenRequestValidator]():                        157,
+	reflect.TypeFor[validators.UserInfoRequestValidator]():                           158,
+	reflect.TypeFor[validators.ClientConfigurationValidator]():                       159,
+	reflect.TypeFor[validators.DeviceAuthorizationRequestValidator]():                160,
+	reflect.TypeFor[validators.DeviceCodeValidator]():                                161,
+	reflect.TypeFor[validators.CustomTokenValidator]():                               162,
+	reflect.TypeFor[validators.CustomAuthorizeRequestValidator]():                    163,
+	reflect.TypeFor[validators.ClientSecretValidator]():                              164,
+	reflect.TypeFor[validators.ApiSecretValidator]():                                 165,
+	reflect.TypeFor[services.ReturnUrlParser]():                                      166,
+	reflect.TypeFor[*handlers.PushedAuthorizationRequestHandler]():                   167,
+	reflect.TypeFor[*wechatverify.Config]():                                          168,
+	reflect.TypeFor[auth.Handler]():                                                  169,
 }
 
 // Root is the generated singleton container: every singleton is one of its fields.
@@ -318,6 +325,18 @@ type Root struct {
 	st_Ptr_WicketOptions                                      uint8
 	f_Ptr_PersistentGrantOptions                              *options.PersistentGrantOptions
 	st_Ptr_PersistentGrantOptions                             uint8
+	f_ConfigureOptions__google_Options                        options2.ConfigureOptions[*google.Options]
+	st_ConfigureOptions__google_Options                       uint8
+	f_ConfigureOptions__facebook_Options                      options2.ConfigureOptions[*facebook.Options]
+	st_ConfigureOptions__facebook_Options                     uint8
+	f_ConfigureOptions__core_Options                          options2.ConfigureOptions[*core2.Options]
+	st_ConfigureOptions__core_Options                         uint8
+	f_PostConfigureOptions__core_Options                      options2.PostConfigureOptions[*core2.Options]
+	st_PostConfigureOptions__core_Options                     uint8
+	f_ValidateOptions__core_Options                           options2.ValidateOptions[*core2.Options]
+	st_ValidateOptions__core_Options                          uint8
+	f_LoginHandlerSource                                      loginhandlers.LoginHandlerSource
+	st_LoginHandlerSource                                     uint8
 	f_PostConfigureOptions__options_WicketOptions             options2.PostConfigureOptions[*options.WicketOptions]
 	st_PostConfigureOptions__options_WicketOptions            uint8
 	f_PostConfigureOptions__jwt_Options                       options2.PostConfigureOptions[*jwt.Options]
@@ -432,6 +451,12 @@ func NewRoot() (root *Root, err error) {
 	r.get_ValidateOptions__cookies_AuthenticationOptions__2()
 	r.get_Ptr_WicketOptions()
 	r.get_Ptr_PersistentGrantOptions()
+	r.get_ConfigureOptions__google_Options()
+	r.get_ConfigureOptions__facebook_Options()
+	r.get_ConfigureOptions__core_Options()
+	r.get_PostConfigureOptions__core_Options()
+	r.get_ValidateOptions__core_Options()
+	r.get_LoginHandlerSource()
 	r.get_PostConfigureOptions__options_WicketOptions()
 	r.get_PostConfigureOptions__jwt_Options()
 	r.get_lazyPersistedGrantStore()
@@ -1719,6 +1744,173 @@ func (r *Root) get_Ptr_PersistentGrantOptions() *options.PersistentGrantOptions 
 	r.f_Ptr_PersistentGrantOptions = v
 	r.disp.TrackAny(v)
 	r.st_Ptr_PersistentGrantOptions = 2
+	r.failed = ""
+	return v
+}
+
+func (r *Root) get_ConfigureOptions__google_Options() options2.ConfigureOptions[*google.Options] {
+	if r.st_ConfigureOptions__google_Options == 2 {
+		return r.f_ConfigureOptions__google_Options
+	}
+	if r.st_ConfigureOptions__google_Options == 1 {
+		panic(godi.CircularDependencyError("ConfigureOptions__google_Options"))
+	}
+	r.st_ConfigureOptions__google_Options = 1
+	defer func() {
+		if r.st_ConfigureOptions__google_Options != 2 {
+			r.st_ConfigureOptions__google_Options = 0
+			if r.failed == "" {
+				r.failed = "ConfigureOptions__google_Options"
+			}
+		}
+	}()
+	v := (func(p godi.Provider) options2.ConfigureOptions[*google.Options] {
+		return googleLoginOptions{godi.GetRequired[*ServerConfig](p)}
+	})(r)
+	r.f_ConfigureOptions__google_Options = v
+	r.disp.TrackAny(v)
+	r.st_ConfigureOptions__google_Options = 2
+	r.failed = ""
+	return v
+}
+
+func (r *Root) get_ConfigureOptions__facebook_Options() options2.ConfigureOptions[*facebook.Options] {
+	if r.st_ConfigureOptions__facebook_Options == 2 {
+		return r.f_ConfigureOptions__facebook_Options
+	}
+	if r.st_ConfigureOptions__facebook_Options == 1 {
+		panic(godi.CircularDependencyError("ConfigureOptions__facebook_Options"))
+	}
+	r.st_ConfigureOptions__facebook_Options = 1
+	defer func() {
+		if r.st_ConfigureOptions__facebook_Options != 2 {
+			r.st_ConfigureOptions__facebook_Options = 0
+			if r.failed == "" {
+				r.failed = "ConfigureOptions__facebook_Options"
+			}
+		}
+	}()
+	v := (func(p godi.Provider) options2.ConfigureOptions[*facebook.Options] {
+		return facebookLoginOptions{godi.GetRequired[*ServerConfig](p)}
+	})(r)
+	r.f_ConfigureOptions__facebook_Options = v
+	r.disp.TrackAny(v)
+	r.st_ConfigureOptions__facebook_Options = 2
+	r.failed = ""
+	return v
+}
+
+func (r *Root) get_ConfigureOptions__core_Options() options2.ConfigureOptions[*core2.Options] {
+	if r.st_ConfigureOptions__core_Options == 2 {
+		return r.f_ConfigureOptions__core_Options
+	}
+	if r.st_ConfigureOptions__core_Options == 1 {
+		panic(godi.CircularDependencyError("ConfigureOptions__core_Options"))
+	}
+	r.st_ConfigureOptions__core_Options = 1
+	defer func() {
+		if r.st_ConfigureOptions__core_Options != 2 {
+			r.st_ConfigureOptions__core_Options = 0
+			if r.failed == "" {
+				r.failed = "ConfigureOptions__core_Options"
+			}
+		}
+	}()
+	v := (func(p godi.Provider) options2.ConfigureOptions[*core2.Options] {
+		return oauthLoginOptions{godi.GetRequired[*ServerConfig](p)}
+	})(r)
+	r.f_ConfigureOptions__core_Options = v
+	r.disp.TrackAny(v)
+	r.st_ConfigureOptions__core_Options = 2
+	r.failed = ""
+	return v
+}
+
+func (r *Root) get_PostConfigureOptions__core_Options() options2.PostConfigureOptions[*core2.Options] {
+	if r.st_PostConfigureOptions__core_Options == 2 {
+		return r.f_PostConfigureOptions__core_Options
+	}
+	if r.st_PostConfigureOptions__core_Options == 1 {
+		panic(godi.CircularDependencyError("PostConfigureOptions__core_Options"))
+	}
+	r.st_PostConfigureOptions__core_Options = 1
+	defer func() {
+		if r.st_PostConfigureOptions__core_Options != 2 {
+			r.st_PostConfigureOptions__core_Options = 0
+			if r.failed == "" {
+				r.failed = "PostConfigureOptions__core_Options"
+			}
+		}
+	}()
+	v := (func(p godi.Provider) options2.PostConfigureOptions[*core2.Options] {
+		return oauthLoginDefaults{
+			login: oauthLoginOptions{godi.GetRequired[*ServerConfig](p)},
+			fill:  core2.NewPostConfigureOptions[*core2.Options](godi.GetRequired[dp.DataProtectionProvider](p)),
+		}
+	})(r)
+	r.f_PostConfigureOptions__core_Options = v
+	r.disp.TrackAny(v)
+	r.st_PostConfigureOptions__core_Options = 2
+	r.failed = ""
+	return v
+}
+
+func (r *Root) get_ValidateOptions__core_Options() options2.ValidateOptions[*core2.Options] {
+	if r.st_ValidateOptions__core_Options == 2 {
+		return r.f_ValidateOptions__core_Options
+	}
+	if r.st_ValidateOptions__core_Options == 1 {
+		panic(godi.CircularDependencyError("ValidateOptions__core_Options"))
+	}
+	r.st_ValidateOptions__core_Options = 1
+	defer func() {
+		if r.st_ValidateOptions__core_Options != 2 {
+			r.st_ValidateOptions__core_Options = 0
+			if r.failed == "" {
+				r.failed = "ValidateOptions__core_Options"
+			}
+		}
+	}()
+	v := (func(p godi.Provider) options2.ValidateOptions[*core2.Options] {
+		return oauthLoginOptions{godi.GetRequired[*ServerConfig](p)}
+	})(r)
+	r.f_ValidateOptions__core_Options = v
+	r.disp.TrackAny(v)
+	r.st_ValidateOptions__core_Options = 2
+	r.failed = ""
+	return v
+}
+
+func (r *Root) get_LoginHandlerSource() loginhandlers.LoginHandlerSource {
+	if r.st_LoginHandlerSource == 2 {
+		return r.f_LoginHandlerSource
+	}
+	if r.st_LoginHandlerSource == 1 {
+		panic(godi.CircularDependencyError("LoginHandlerSource"))
+	}
+	r.st_LoginHandlerSource = 1
+	defer func() {
+		if r.st_LoginHandlerSource != 2 {
+			r.st_LoginHandlerSource = 0
+			if r.failed == "" {
+				r.failed = "LoginHandlerSource"
+			}
+		}
+	}()
+	v := (func(p godi.Provider) loginhandlers.LoginHandlerSource {
+		config := godi.GetRequired[*ServerConfig](p)
+		config.externalLoginContainer = &externalLoginContainer{
+			schemes:   godi.GetRequired[*core.SchemeProvider](p),
+			endpoints: godi.GetServices[*hosting.Endpoint](p),
+			google:    godi.GetRequired[options2.OptionsFactory[*google.Options]](p),
+			facebook:  godi.GetRequired[options2.OptionsFactory[*facebook.Options]](p),
+			oauth:     godi.GetRequired[options2.OptionsFactory[*core2.Options]](p),
+		}
+		return externalLoginSource{config}
+	})(r)
+	r.f_LoginHandlerSource = v
+	r.disp.TrackAny(v)
+	r.st_LoginHandlerSource = 2
 	r.failed = ""
 	return v
 }
@@ -3877,6 +4069,48 @@ func (r *Root) Ptr_PersistentGrantOptions() *options.PersistentGrantOptions {
 	return r.get_Ptr_PersistentGrantOptions()
 }
 
+func (r *Root) ConfigureOptions__google_Options() options2.ConfigureOptions[*google.Options] {
+	if r.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
+	return r.get_ConfigureOptions__google_Options()
+}
+
+func (r *Root) ConfigureOptions__facebook_Options() options2.ConfigureOptions[*facebook.Options] {
+	if r.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
+	return r.get_ConfigureOptions__facebook_Options()
+}
+
+func (r *Root) ConfigureOptions__core_Options() options2.ConfigureOptions[*core2.Options] {
+	if r.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
+	return r.get_ConfigureOptions__core_Options()
+}
+
+func (r *Root) PostConfigureOptions__core_Options() options2.PostConfigureOptions[*core2.Options] {
+	if r.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
+	return r.get_PostConfigureOptions__core_Options()
+}
+
+func (r *Root) ValidateOptions__core_Options() options2.ValidateOptions[*core2.Options] {
+	if r.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
+	return r.get_ValidateOptions__core_Options()
+}
+
+func (r *Root) LoginHandlerSource() loginhandlers.LoginHandlerSource {
+	if r.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
+	return r.get_LoginHandlerSource()
+}
+
 func (r *Root) PostConfigureOptions__options_WicketOptions() options2.PostConfigureOptions[*options.WicketOptions] {
 	if r.guard.Closed() {
 		panic(godi.ProviderClosedError())
@@ -4226,151 +4460,163 @@ func (r *Root) GetService(t reflect.Type) any {
 		return r.NewSlice_SigningCredentialStore()
 	case 89: // []storage.ValidationKeysStore
 		return r.NewSlice_ValidationKeysStore()
-	case 90: // options2.PostConfigureOptions[*options.WicketOptions]
+	case 90: // options2.ConfigureOptions[*google.Options]
+		return r.get_ConfigureOptions__google_Options()
+	case 91: // options2.ConfigureOptions[*facebook.Options]
+		return r.get_ConfigureOptions__facebook_Options()
+	case 92: // options2.ConfigureOptions[*core2.Options]
+		return r.get_ConfigureOptions__core_Options()
+	case 93: // options2.PostConfigureOptions[*core2.Options]
+		return r.get_PostConfigureOptions__core_Options()
+	case 94: // options2.ValidateOptions[*core2.Options]
+		return r.get_ValidateOptions__core_Options()
+	case 95: // loginhandlers.LoginHandlerSource
+		return r.get_LoginHandlerSource()
+	case 96: // options2.PostConfigureOptions[*options.WicketOptions]
 		return r.get_PostConfigureOptions__options_WicketOptions()
-	case 91: // options2.PostConfigureOptions[*jwt.Options]
+	case 97: // options2.PostConfigureOptions[*jwt.Options]
 		return r.get_PostConfigureOptions__jwt_Options()
-	case 92: // storage.ClientStore
+	case 98: // storage.ClientStore
 		return r.NewClientStore()
-	case 93: // services.CorsPolicyService
+	case 99: // services.CorsPolicyService
 		return r.NewCorsPolicyService()
-	case 94: // storage.ResourceStore
+	case 100: // storage.ResourceStore
 		return r.NewResourceStore()
-	case 95: // storage.PersistedGrantStore
+	case 101: // storage.PersistedGrantStore
 		return r.get_lazyPersistedGrantStore()
-	case 96: // storage.DeviceFlowStore
+	case 102: // storage.DeviceFlowStore
 		return r.get_lazyDeviceFlowStore()
-	case 97: // storage.BackchannelAuthenticationRequestStore
+	case 103: // storage.BackchannelAuthenticationRequestStore
 		return r.get_lazyBackchannelAuthenticationRequestStore()
-	case 98: // keymgmt.RecordStore
+	case 104: // keymgmt.RecordStore
 		return r.get_lazyRecordStore()
-	case 99: // *keymgmt.Manager
+	case 105: // *keymgmt.Manager
 		return r.get_Ptr_Manager()
-	case 100: // *impl4.PersistentGrantSerializer
+	case 106: // *impl4.PersistentGrantSerializer
 		return r.NewPtr_PersistentGrantSerializer()
-	case 101: // *oidcverify.ProviderConfig
+	case 107: // *oidcverify.ProviderConfig
 		return r.get_Ptr_ProviderConfig()
-	case 102: // *phoneverify.PhoneAuthConfig
+	case 108: // *phoneverify.PhoneAuthConfig
 		return r.get_Ptr_PhoneAuthConfig()
-	case 103: // *impl.BackchannelAuthenticationDeliveries
+	case 109: // *impl.BackchannelAuthenticationDeliveries
 		return r.get_Ptr_BackchannelAuthenticationDeliveries()
-	case 104: // services.BackchannelAuthenticationDecisionService
+	case 110: // services.BackchannelAuthenticationDecisionService
 		return r.NewBackchannelAuthenticationDecisionService()
-	case 105: // storage.MessageStore[messages.LogoutMessage]
+	case 111: // storage.MessageStore[messages.LogoutMessage]
 		return r.NewMessageStore_messages_LogoutMessage()
-	case 106: // storage.MessageStore[messages.ErrorMessage]
+	case 112: // storage.MessageStore[messages.ErrorMessage]
 		return r.NewMessageStore_messages_ErrorMessage()
-	case 107: // storage.MessageStore[contexts.LogoutNotificationContext]
+	case 113: // storage.MessageStore[contexts.LogoutNotificationContext]
 		return r.NewMessageStore_contexts_LogoutNotificationContext()
-	case 108: // services.DistributedCache
+	case 114: // services.DistributedCache
 		return r.get_lazyDistributedCache()
-	case 109: // services.JwtRequestUriHttpClient
+	case 115: // services.JwtRequestUriHttpClient
 		return r.NewJwtRequestUriHttpClient()
-	case 110: // services.BackChannelLogoutHttpClient
+	case 116: // services.BackChannelLogoutHttpClient
 		return r.NewBackChannelLogoutHttpClient()
-	case 111: // storage.ConsentMessageStore
+	case 117: // storage.ConsentMessageStore
 		return r.NewConsentMessageStore()
-	case 112: // services.HandleGenerationService
+	case 118: // services.HandleGenerationService
 		return r.NewHandleGenerationService()
-	case 113: // services.UserCodeGenerator
+	case 119: // services.UserCodeGenerator
 		return r.NewNumericUserCodeGenerator()
-	case 114: // services.UserCodeService
+	case 120: // services.UserCodeService
 		return r.NewUserCodeService()
-	case 115: // validators.ScopeParser
+	case 121: // validators.ScopeParser
 		return r.NewScopeParser()
-	case 116: // storage.AuthorizationCodeStore
+	case 122: // storage.AuthorizationCodeStore
 		return r.get_lazyAuthorizationCodeStore()
-	case 117: // storage.RefreshTokenStore
+	case 123: // storage.RefreshTokenStore
 		return r.get_lazyRefreshTokenStore()
-	case 118: // storage.ReferenceTokenStore
+	case 124: // storage.ReferenceTokenStore
 		return r.get_lazyReferenceTokenStore()
-	case 119: // storage.UserConsentStore
+	case 125: // storage.UserConsentStore
 		return r.get_lazyUserConsentStore()
-	case 120: // services.PersistedGrantService
+	case 126: // services.PersistedGrantService
 		return r.NewPersistedGrantService()
-	case 121: // services.KeyMaterialService
+	case 127: // services.KeyMaterialService
 		return r.NewKeyMaterialService()
-	case 122: // services.TokenCreationService
+	case 128: // services.TokenCreationService
 		return r.NewTokenCreationService()
-	case 123: // services.ProfileService
+	case 129: // services.ProfileService
 		return r.NewProfileService()
-	case 124: // services.ClaimsService
+	case 130: // services.ClaimsService
 		return r.NewClaimsService()
-	case 125: // services.RefreshTokenService
+	case 131: // services.RefreshTokenService
 		return r.newRefreshTokenService__2()
-	case 126: // services.DeviceFlowCodeService
+	case 132: // services.DeviceFlowCodeService
 		return r.NewDeviceFlowCodeService()
-	case 127: // services.ConsentService
+	case 133: // services.ConsentService
 		return r.NewConsentService()
-	case 128: // services.LogoutNotificationService
+	case 134: // services.LogoutNotificationService
 		return r.NewLogoutNotificationService()
-	case 129: // services.BackchannelLogoutService
+	case 135: // services.BackchannelLogoutService
 		return r.NewBackchannelLogoutService()
-	case 130: // validators.ResourceValidator
+	case 136: // validators.ResourceValidator
 		return r.NewResourceValidator()
-	case 131: // services.DeviceFlowThrottlingService
+	case 137: // services.DeviceFlowThrottlingService
 		return r.NewDistributedDeviceFlowThrottlingService()
-	case 132: // services.BackchannelAuthenticationThrottlingService
+	case 138: // services.BackchannelAuthenticationThrottlingService
 		return r.NewBackchannelAuthenticationThrottlingService()
-	case 133: // services.BackchannelAuthenticationNotificationService
+	case 139: // services.BackchannelAuthenticationNotificationService
 		return r.NewBackchannelAuthenticationNotificationService()
-	case 134: // validators.BackchannelAuthenticationRequestIdValidator
+	case 140: // validators.BackchannelAuthenticationRequestIdValidator
 		return r.NewBackchannelAuthenticationRequestIdValidator()
-	case 135: // validators.BackchannelAuthenticationUserValidator
+	case 141: // validators.BackchannelAuthenticationUserValidator
 		return r.NewBackchannelAuthenticationUserValidator()
-	case 136: // validators.BackchannelAuthenticationRequestValidator
+	case 142: // validators.BackchannelAuthenticationRequestValidator
 		return r.NewBackchannelAuthenticationRequestValidator()
-	case 137: // services.TokenService
+	case 143: // services.TokenService
 		return r.NewTokenService()
-	case 138: // services.InteractionService
+	case 144: // services.InteractionService
 		return r.NewInteractionService()
-	case 139: // services.DeviceFlowInteractionService
+	case 145: // services.DeviceFlowInteractionService
 		return r.NewDeviceFlowInteractionService()
-	case 140: // session.Store
+	case 146: // session.Store
 		return r.get_lazySessionStore()
-	case 141: // services.SessionCoordinationService
+	case 147: // services.SessionCoordinationService
 		return r.NewSessionCoordinationService()
-	case 142: // *tools.TokenTools
+	case 148: // *tools.TokenTools
 		return r.NewTokenTools()
-	case 143: // validators.TokenRevocationRequestValidator
+	case 149: // validators.TokenRevocationRequestValidator
 		return r.NewTokenRevocationRequestValidator()
-	case 144: // validators.AuthorizeRequestValidator
+	case 150: // validators.AuthorizeRequestValidator
 		return r.newAuthorizeRequestValidator__2()
-	case 145: // validators.EndSessionRequestValidator
+	case 151: // validators.EndSessionRequestValidator
 		return r.NewEndSessionRequestValidator()
-	case 146: // validators.TokenRequestValidator
+	case 152: // validators.TokenRequestValidator
 		return r.NewTokenRequestValidator()
-	case 147: // validators.RedirectUriValidator
+	case 153: // validators.RedirectUriValidator
 		return r.NewRedirectUriValidator()
-	case 148: // validators.TokenValidator
+	case 154: // validators.TokenValidator
 		return r.NewTokenValidator()
-	case 149: // validators.IntrospectionRequestValidator
+	case 155: // validators.IntrospectionRequestValidator
 		return r.NewIntrospectionRequestValidator()
-	case 150: // validators.ResourceOwnerPasswordValidator
+	case 156: // validators.ResourceOwnerPasswordValidator
 		return r.NewResourceOwnerPasswordValidator()
-	case 151: // validators.CustomTokenRequestValidator
+	case 157: // validators.CustomTokenRequestValidator
 		return r.NewCustomTokenRequestValidator()
-	case 152: // validators.UserInfoRequestValidator
+	case 158: // validators.UserInfoRequestValidator
 		return r.NewUserInfoRequestValidator()
-	case 153: // validators.ClientConfigurationValidator
+	case 159: // validators.ClientConfigurationValidator
 		return r.NewClientConfigurationValidator()
-	case 154: // validators.DeviceAuthorizationRequestValidator
+	case 160: // validators.DeviceAuthorizationRequestValidator
 		return r.NewDeviceAuthorizationRequestValidator()
-	case 155: // validators.DeviceCodeValidator
+	case 161: // validators.DeviceCodeValidator
 		return r.NewDeviceCodeValidator()
-	case 156: // validators.CustomTokenValidator
+	case 162: // validators.CustomTokenValidator
 		return r.NewCustomTokenValidator()
-	case 157: // validators.CustomAuthorizeRequestValidator
+	case 163: // validators.CustomAuthorizeRequestValidator
 		return r.NewCustomAuthorizeRequestValidator()
-	case 158: // validators.ClientSecretValidator
+	case 164: // validators.ClientSecretValidator
 		return r.NewClientSecretValidator()
-	case 159: // validators.ApiSecretValidator
+	case 165: // validators.ApiSecretValidator
 		return r.NewApiSecretValidator()
-	case 160: // services.ReturnUrlParser
+	case 166: // services.ReturnUrlParser
 		return r.NewReturnUrlParser()
-	case 161: // *handlers.PushedAuthorizationRequestHandler
+	case 167: // *handlers.PushedAuthorizationRequestHandler
 		return r.NewPtr_PushedAuthorizationRequestHandler()
-	case 162: // *wechatverify.Config
+	case 168: // *wechatverify.Config
 		return r.get_Ptr_Config()
 	}
 	return nil
@@ -4556,151 +4802,163 @@ func (r *Root) IsService(t reflect.Type) bool {
 		return true
 	case 89: // []storage.ValidationKeysStore
 		return true
-	case 90: // options2.PostConfigureOptions[*options.WicketOptions]
+	case 90: // options2.ConfigureOptions[*google.Options]
 		return true
-	case 91: // options2.PostConfigureOptions[*jwt.Options]
+	case 91: // options2.ConfigureOptions[*facebook.Options]
 		return true
-	case 92: // storage.ClientStore
+	case 92: // options2.ConfigureOptions[*core2.Options]
 		return true
-	case 93: // services.CorsPolicyService
+	case 93: // options2.PostConfigureOptions[*core2.Options]
 		return true
-	case 94: // storage.ResourceStore
+	case 94: // options2.ValidateOptions[*core2.Options]
 		return true
-	case 95: // storage.PersistedGrantStore
+	case 95: // loginhandlers.LoginHandlerSource
 		return true
-	case 96: // storage.DeviceFlowStore
+	case 96: // options2.PostConfigureOptions[*options.WicketOptions]
 		return true
-	case 97: // storage.BackchannelAuthenticationRequestStore
+	case 97: // options2.PostConfigureOptions[*jwt.Options]
 		return true
-	case 98: // keymgmt.RecordStore
+	case 98: // storage.ClientStore
 		return true
-	case 99: // *keymgmt.Manager
+	case 99: // services.CorsPolicyService
 		return true
-	case 100: // *impl4.PersistentGrantSerializer
+	case 100: // storage.ResourceStore
 		return true
-	case 101: // *oidcverify.ProviderConfig
+	case 101: // storage.PersistedGrantStore
 		return true
-	case 102: // *phoneverify.PhoneAuthConfig
+	case 102: // storage.DeviceFlowStore
 		return true
-	case 103: // *impl.BackchannelAuthenticationDeliveries
+	case 103: // storage.BackchannelAuthenticationRequestStore
 		return true
-	case 104: // services.BackchannelAuthenticationDecisionService
+	case 104: // keymgmt.RecordStore
 		return true
-	case 105: // storage.MessageStore[messages.LogoutMessage]
+	case 105: // *keymgmt.Manager
 		return true
-	case 106: // storage.MessageStore[messages.ErrorMessage]
+	case 106: // *impl4.PersistentGrantSerializer
 		return true
-	case 107: // storage.MessageStore[contexts.LogoutNotificationContext]
+	case 107: // *oidcverify.ProviderConfig
 		return true
-	case 108: // services.DistributedCache
+	case 108: // *phoneverify.PhoneAuthConfig
 		return true
-	case 109: // services.JwtRequestUriHttpClient
+	case 109: // *impl.BackchannelAuthenticationDeliveries
 		return true
-	case 110: // services.BackChannelLogoutHttpClient
+	case 110: // services.BackchannelAuthenticationDecisionService
 		return true
-	case 111: // storage.ConsentMessageStore
+	case 111: // storage.MessageStore[messages.LogoutMessage]
 		return true
-	case 112: // services.HandleGenerationService
+	case 112: // storage.MessageStore[messages.ErrorMessage]
 		return true
-	case 113: // services.UserCodeGenerator
+	case 113: // storage.MessageStore[contexts.LogoutNotificationContext]
 		return true
-	case 114: // services.UserCodeService
+	case 114: // services.DistributedCache
 		return true
-	case 115: // validators.ScopeParser
+	case 115: // services.JwtRequestUriHttpClient
 		return true
-	case 116: // storage.AuthorizationCodeStore
+	case 116: // services.BackChannelLogoutHttpClient
 		return true
-	case 117: // storage.RefreshTokenStore
+	case 117: // storage.ConsentMessageStore
 		return true
-	case 118: // storage.ReferenceTokenStore
+	case 118: // services.HandleGenerationService
 		return true
-	case 119: // storage.UserConsentStore
+	case 119: // services.UserCodeGenerator
 		return true
-	case 120: // services.PersistedGrantService
+	case 120: // services.UserCodeService
 		return true
-	case 121: // services.KeyMaterialService
+	case 121: // validators.ScopeParser
 		return true
-	case 122: // services.TokenCreationService
+	case 122: // storage.AuthorizationCodeStore
 		return true
-	case 123: // services.ProfileService
+	case 123: // storage.RefreshTokenStore
 		return true
-	case 124: // services.ClaimsService
+	case 124: // storage.ReferenceTokenStore
 		return true
-	case 125: // services.RefreshTokenService
+	case 125: // storage.UserConsentStore
 		return true
-	case 126: // services.DeviceFlowCodeService
+	case 126: // services.PersistedGrantService
 		return true
-	case 127: // services.ConsentService
+	case 127: // services.KeyMaterialService
 		return true
-	case 128: // services.LogoutNotificationService
+	case 128: // services.TokenCreationService
 		return true
-	case 129: // services.BackchannelLogoutService
+	case 129: // services.ProfileService
 		return true
-	case 130: // validators.ResourceValidator
+	case 130: // services.ClaimsService
 		return true
-	case 131: // services.DeviceFlowThrottlingService
+	case 131: // services.RefreshTokenService
 		return true
-	case 132: // services.BackchannelAuthenticationThrottlingService
+	case 132: // services.DeviceFlowCodeService
 		return true
-	case 133: // services.BackchannelAuthenticationNotificationService
+	case 133: // services.ConsentService
 		return true
-	case 134: // validators.BackchannelAuthenticationRequestIdValidator
+	case 134: // services.LogoutNotificationService
 		return true
-	case 135: // validators.BackchannelAuthenticationUserValidator
+	case 135: // services.BackchannelLogoutService
 		return true
-	case 136: // validators.BackchannelAuthenticationRequestValidator
+	case 136: // validators.ResourceValidator
 		return true
-	case 137: // services.TokenService
+	case 137: // services.DeviceFlowThrottlingService
 		return true
-	case 138: // services.InteractionService
+	case 138: // services.BackchannelAuthenticationThrottlingService
 		return true
-	case 139: // services.DeviceFlowInteractionService
+	case 139: // services.BackchannelAuthenticationNotificationService
 		return true
-	case 140: // session.Store
+	case 140: // validators.BackchannelAuthenticationRequestIdValidator
 		return true
-	case 141: // services.SessionCoordinationService
+	case 141: // validators.BackchannelAuthenticationUserValidator
 		return true
-	case 142: // *tools.TokenTools
+	case 142: // validators.BackchannelAuthenticationRequestValidator
 		return true
-	case 143: // validators.TokenRevocationRequestValidator
+	case 143: // services.TokenService
 		return true
-	case 144: // validators.AuthorizeRequestValidator
+	case 144: // services.InteractionService
 		return true
-	case 145: // validators.EndSessionRequestValidator
+	case 145: // services.DeviceFlowInteractionService
 		return true
-	case 146: // validators.TokenRequestValidator
+	case 146: // session.Store
 		return true
-	case 147: // validators.RedirectUriValidator
+	case 147: // services.SessionCoordinationService
 		return true
-	case 148: // validators.TokenValidator
+	case 148: // *tools.TokenTools
 		return true
-	case 149: // validators.IntrospectionRequestValidator
+	case 149: // validators.TokenRevocationRequestValidator
 		return true
-	case 150: // validators.ResourceOwnerPasswordValidator
+	case 150: // validators.AuthorizeRequestValidator
 		return true
-	case 151: // validators.CustomTokenRequestValidator
+	case 151: // validators.EndSessionRequestValidator
 		return true
-	case 152: // validators.UserInfoRequestValidator
+	case 152: // validators.TokenRequestValidator
 		return true
-	case 153: // validators.ClientConfigurationValidator
+	case 153: // validators.RedirectUriValidator
 		return true
-	case 154: // validators.DeviceAuthorizationRequestValidator
+	case 154: // validators.TokenValidator
 		return true
-	case 155: // validators.DeviceCodeValidator
+	case 155: // validators.IntrospectionRequestValidator
 		return true
-	case 156: // validators.CustomTokenValidator
+	case 156: // validators.ResourceOwnerPasswordValidator
 		return true
-	case 157: // validators.CustomAuthorizeRequestValidator
+	case 157: // validators.CustomTokenRequestValidator
 		return true
-	case 158: // validators.ClientSecretValidator
+	case 158: // validators.UserInfoRequestValidator
 		return true
-	case 159: // validators.ApiSecretValidator
+	case 159: // validators.ClientConfigurationValidator
 		return true
-	case 160: // services.ReturnUrlParser
+	case 160: // validators.DeviceAuthorizationRequestValidator
 		return true
-	case 161: // *handlers.PushedAuthorizationRequestHandler
+	case 161: // validators.DeviceCodeValidator
 		return true
-	case 162: // *wechatverify.Config
+	case 162: // validators.CustomTokenValidator
+		return true
+	case 163: // validators.CustomAuthorizeRequestValidator
+		return true
+	case 164: // validators.ClientSecretValidator
+		return true
+	case 165: // validators.ApiSecretValidator
+		return true
+	case 166: // services.ReturnUrlParser
+		return true
+	case 167: // *handlers.PushedAuthorizationRequestHandler
+		return true
+	case 168: // *wechatverify.Config
 		return true
 	}
 	return false
@@ -4714,7 +4972,7 @@ func (r *Root) IsKeyedService(t reflect.Type, key any) bool {
 		return false
 	}
 	switch rootTypeIndex[t] {
-	case 163: // auth.Handler
+	case 169: // auth.Handler
 		switch key {
 		case wicket.DefaultCookieAuthenticationScheme:
 			return true
@@ -4742,7 +5000,7 @@ func (r *Root) GetKeyedService(t reflect.Type, key any) any {
 		panic(godi.AnyKeySingleResolveError(t))
 	}
 	switch rootTypeIndex[t] {
-	case 163: // auth.Handler
+	case 169: // auth.Handler
 		switch key {
 		case wicket.DefaultCookieAuthenticationScheme:
 			return r.NewHandler_wicket_DefaultCookieAuthenticationScheme()
@@ -4943,6 +5201,18 @@ func (r *Root) GetKeyedServices(t reflect.Type, key any) []any {
 			return []any{r.NewSlice_SigningCredentialStore()}
 		case reflect.TypeFor[[]storage.ValidationKeysStore]():
 			return []any{r.NewSlice_ValidationKeysStore()}
+		case reflect.TypeFor[options2.ConfigureOptions[*google.Options]]():
+			return []any{r.get_ConfigureOptions__google_Options()}
+		case reflect.TypeFor[options2.ConfigureOptions[*facebook.Options]]():
+			return []any{r.get_ConfigureOptions__facebook_Options()}
+		case reflect.TypeFor[options2.ConfigureOptions[*core2.Options]]():
+			return []any{r.get_ConfigureOptions__core_Options()}
+		case reflect.TypeFor[options2.PostConfigureOptions[*core2.Options]]():
+			return []any{r.get_PostConfigureOptions__core_Options()}
+		case reflect.TypeFor[options2.ValidateOptions[*core2.Options]]():
+			return []any{r.get_ValidateOptions__core_Options()}
+		case reflect.TypeFor[loginhandlers.LoginHandlerSource]():
+			return []any{r.get_LoginHandlerSource()}
 		case reflect.TypeFor[options2.PostConfigureOptions[*options.WicketOptions]]():
 			return []any{r.get_PostConfigureOptions__options_WicketOptions()}
 		case reflect.TypeFor[options2.PostConfigureOptions[*jwt.Options]]():
@@ -5100,7 +5370,7 @@ func (r *Root) GetKeyedServices(t reflect.Type, key any) []any {
 		return nil
 	}
 	switch rootTypeIndex[t] {
-	case 163: // auth.Handler
+	case 169: // auth.Handler
 		switch key {
 		case wicket.DefaultCookieAuthenticationScheme:
 			return []any{r.NewHandler_wicket_DefaultCookieAuthenticationScheme()}
@@ -5337,151 +5607,163 @@ func (s *RootScope) GetService(t reflect.Type) any {
 		return s.NewSlice_SigningCredentialStore()
 	case 89: // []storage.ValidationKeysStore
 		return s.NewSlice_ValidationKeysStore()
-	case 90: // options2.PostConfigureOptions[*options.WicketOptions]
+	case 90: // options2.ConfigureOptions[*google.Options]
+		return s.root.get_ConfigureOptions__google_Options()
+	case 91: // options2.ConfigureOptions[*facebook.Options]
+		return s.root.get_ConfigureOptions__facebook_Options()
+	case 92: // options2.ConfigureOptions[*core2.Options]
+		return s.root.get_ConfigureOptions__core_Options()
+	case 93: // options2.PostConfigureOptions[*core2.Options]
+		return s.root.get_PostConfigureOptions__core_Options()
+	case 94: // options2.ValidateOptions[*core2.Options]
+		return s.root.get_ValidateOptions__core_Options()
+	case 95: // loginhandlers.LoginHandlerSource
+		return s.root.get_LoginHandlerSource()
+	case 96: // options2.PostConfigureOptions[*options.WicketOptions]
 		return s.root.get_PostConfigureOptions__options_WicketOptions()
-	case 91: // options2.PostConfigureOptions[*jwt.Options]
+	case 97: // options2.PostConfigureOptions[*jwt.Options]
 		return s.root.get_PostConfigureOptions__jwt_Options()
-	case 92: // storage.ClientStore
+	case 98: // storage.ClientStore
 		return s.NewClientStore()
-	case 93: // services.CorsPolicyService
+	case 99: // services.CorsPolicyService
 		return s.NewCorsPolicyService()
-	case 94: // storage.ResourceStore
+	case 100: // storage.ResourceStore
 		return s.NewResourceStore()
-	case 95: // storage.PersistedGrantStore
+	case 101: // storage.PersistedGrantStore
 		return s.root.get_lazyPersistedGrantStore()
-	case 96: // storage.DeviceFlowStore
+	case 102: // storage.DeviceFlowStore
 		return s.root.get_lazyDeviceFlowStore()
-	case 97: // storage.BackchannelAuthenticationRequestStore
+	case 103: // storage.BackchannelAuthenticationRequestStore
 		return s.root.get_lazyBackchannelAuthenticationRequestStore()
-	case 98: // keymgmt.RecordStore
+	case 104: // keymgmt.RecordStore
 		return s.root.get_lazyRecordStore()
-	case 99: // *keymgmt.Manager
+	case 105: // *keymgmt.Manager
 		return s.root.get_Ptr_Manager()
-	case 100: // *impl4.PersistentGrantSerializer
+	case 106: // *impl4.PersistentGrantSerializer
 		return s.NewPtr_PersistentGrantSerializer()
-	case 101: // *oidcverify.ProviderConfig
+	case 107: // *oidcverify.ProviderConfig
 		return s.root.get_Ptr_ProviderConfig()
-	case 102: // *phoneverify.PhoneAuthConfig
+	case 108: // *phoneverify.PhoneAuthConfig
 		return s.root.get_Ptr_PhoneAuthConfig()
-	case 103: // *impl.BackchannelAuthenticationDeliveries
+	case 109: // *impl.BackchannelAuthenticationDeliveries
 		return s.root.get_Ptr_BackchannelAuthenticationDeliveries()
-	case 104: // services.BackchannelAuthenticationDecisionService
+	case 110: // services.BackchannelAuthenticationDecisionService
 		return s.NewBackchannelAuthenticationDecisionService()
-	case 105: // storage.MessageStore[messages.LogoutMessage]
+	case 111: // storage.MessageStore[messages.LogoutMessage]
 		return s.NewMessageStore_messages_LogoutMessage()
-	case 106: // storage.MessageStore[messages.ErrorMessage]
+	case 112: // storage.MessageStore[messages.ErrorMessage]
 		return s.NewMessageStore_messages_ErrorMessage()
-	case 107: // storage.MessageStore[contexts.LogoutNotificationContext]
+	case 113: // storage.MessageStore[contexts.LogoutNotificationContext]
 		return s.NewMessageStore_contexts_LogoutNotificationContext()
-	case 108: // services.DistributedCache
+	case 114: // services.DistributedCache
 		return s.root.get_lazyDistributedCache()
-	case 109: // services.JwtRequestUriHttpClient
+	case 115: // services.JwtRequestUriHttpClient
 		return s.NewJwtRequestUriHttpClient()
-	case 110: // services.BackChannelLogoutHttpClient
+	case 116: // services.BackChannelLogoutHttpClient
 		return s.NewBackChannelLogoutHttpClient()
-	case 111: // storage.ConsentMessageStore
+	case 117: // storage.ConsentMessageStore
 		return s.NewConsentMessageStore()
-	case 112: // services.HandleGenerationService
+	case 118: // services.HandleGenerationService
 		return s.NewHandleGenerationService()
-	case 113: // services.UserCodeGenerator
+	case 119: // services.UserCodeGenerator
 		return s.NewNumericUserCodeGenerator()
-	case 114: // services.UserCodeService
+	case 120: // services.UserCodeService
 		return s.NewUserCodeService()
-	case 115: // validators.ScopeParser
+	case 121: // validators.ScopeParser
 		return s.NewScopeParser()
-	case 116: // storage.AuthorizationCodeStore
+	case 122: // storage.AuthorizationCodeStore
 		return s.root.get_lazyAuthorizationCodeStore()
-	case 117: // storage.RefreshTokenStore
+	case 123: // storage.RefreshTokenStore
 		return s.root.get_lazyRefreshTokenStore()
-	case 118: // storage.ReferenceTokenStore
+	case 124: // storage.ReferenceTokenStore
 		return s.root.get_lazyReferenceTokenStore()
-	case 119: // storage.UserConsentStore
+	case 125: // storage.UserConsentStore
 		return s.root.get_lazyUserConsentStore()
-	case 120: // services.PersistedGrantService
+	case 126: // services.PersistedGrantService
 		return s.NewPersistedGrantService()
-	case 121: // services.KeyMaterialService
+	case 127: // services.KeyMaterialService
 		return s.NewKeyMaterialService()
-	case 122: // services.TokenCreationService
+	case 128: // services.TokenCreationService
 		return s.NewTokenCreationService()
-	case 123: // services.ProfileService
+	case 129: // services.ProfileService
 		return s.NewProfileService()
-	case 124: // services.ClaimsService
+	case 130: // services.ClaimsService
 		return s.NewClaimsService()
-	case 125: // services.RefreshTokenService
+	case 131: // services.RefreshTokenService
 		return s.newRefreshTokenService__2()
-	case 126: // services.DeviceFlowCodeService
+	case 132: // services.DeviceFlowCodeService
 		return s.NewDeviceFlowCodeService()
-	case 127: // services.ConsentService
+	case 133: // services.ConsentService
 		return s.NewConsentService()
-	case 128: // services.LogoutNotificationService
+	case 134: // services.LogoutNotificationService
 		return s.NewLogoutNotificationService()
-	case 129: // services.BackchannelLogoutService
+	case 135: // services.BackchannelLogoutService
 		return s.NewBackchannelLogoutService()
-	case 130: // validators.ResourceValidator
+	case 136: // validators.ResourceValidator
 		return s.NewResourceValidator()
-	case 131: // services.DeviceFlowThrottlingService
+	case 137: // services.DeviceFlowThrottlingService
 		return s.NewDistributedDeviceFlowThrottlingService()
-	case 132: // services.BackchannelAuthenticationThrottlingService
+	case 138: // services.BackchannelAuthenticationThrottlingService
 		return s.NewBackchannelAuthenticationThrottlingService()
-	case 133: // services.BackchannelAuthenticationNotificationService
+	case 139: // services.BackchannelAuthenticationNotificationService
 		return s.NewBackchannelAuthenticationNotificationService()
-	case 134: // validators.BackchannelAuthenticationRequestIdValidator
+	case 140: // validators.BackchannelAuthenticationRequestIdValidator
 		return s.NewBackchannelAuthenticationRequestIdValidator()
-	case 135: // validators.BackchannelAuthenticationUserValidator
+	case 141: // validators.BackchannelAuthenticationUserValidator
 		return s.NewBackchannelAuthenticationUserValidator()
-	case 136: // validators.BackchannelAuthenticationRequestValidator
+	case 142: // validators.BackchannelAuthenticationRequestValidator
 		return s.NewBackchannelAuthenticationRequestValidator()
-	case 137: // services.TokenService
+	case 143: // services.TokenService
 		return s.NewTokenService()
-	case 138: // services.InteractionService
+	case 144: // services.InteractionService
 		return s.NewInteractionService()
-	case 139: // services.DeviceFlowInteractionService
+	case 145: // services.DeviceFlowInteractionService
 		return s.NewDeviceFlowInteractionService()
-	case 140: // session.Store
+	case 146: // session.Store
 		return s.root.get_lazySessionStore()
-	case 141: // services.SessionCoordinationService
+	case 147: // services.SessionCoordinationService
 		return s.NewSessionCoordinationService()
-	case 142: // *tools.TokenTools
+	case 148: // *tools.TokenTools
 		return s.NewTokenTools()
-	case 143: // validators.TokenRevocationRequestValidator
+	case 149: // validators.TokenRevocationRequestValidator
 		return s.NewTokenRevocationRequestValidator()
-	case 144: // validators.AuthorizeRequestValidator
+	case 150: // validators.AuthorizeRequestValidator
 		return s.newAuthorizeRequestValidator__2()
-	case 145: // validators.EndSessionRequestValidator
+	case 151: // validators.EndSessionRequestValidator
 		return s.NewEndSessionRequestValidator()
-	case 146: // validators.TokenRequestValidator
+	case 152: // validators.TokenRequestValidator
 		return s.NewTokenRequestValidator()
-	case 147: // validators.RedirectUriValidator
+	case 153: // validators.RedirectUriValidator
 		return s.NewRedirectUriValidator()
-	case 148: // validators.TokenValidator
+	case 154: // validators.TokenValidator
 		return s.NewTokenValidator()
-	case 149: // validators.IntrospectionRequestValidator
+	case 155: // validators.IntrospectionRequestValidator
 		return s.NewIntrospectionRequestValidator()
-	case 150: // validators.ResourceOwnerPasswordValidator
+	case 156: // validators.ResourceOwnerPasswordValidator
 		return s.NewResourceOwnerPasswordValidator()
-	case 151: // validators.CustomTokenRequestValidator
+	case 157: // validators.CustomTokenRequestValidator
 		return s.NewCustomTokenRequestValidator()
-	case 152: // validators.UserInfoRequestValidator
+	case 158: // validators.UserInfoRequestValidator
 		return s.NewUserInfoRequestValidator()
-	case 153: // validators.ClientConfigurationValidator
+	case 159: // validators.ClientConfigurationValidator
 		return s.NewClientConfigurationValidator()
-	case 154: // validators.DeviceAuthorizationRequestValidator
+	case 160: // validators.DeviceAuthorizationRequestValidator
 		return s.NewDeviceAuthorizationRequestValidator()
-	case 155: // validators.DeviceCodeValidator
+	case 161: // validators.DeviceCodeValidator
 		return s.NewDeviceCodeValidator()
-	case 156: // validators.CustomTokenValidator
+	case 162: // validators.CustomTokenValidator
 		return s.NewCustomTokenValidator()
-	case 157: // validators.CustomAuthorizeRequestValidator
+	case 163: // validators.CustomAuthorizeRequestValidator
 		return s.NewCustomAuthorizeRequestValidator()
-	case 158: // validators.ClientSecretValidator
+	case 164: // validators.ClientSecretValidator
 		return s.NewClientSecretValidator()
-	case 159: // validators.ApiSecretValidator
+	case 165: // validators.ApiSecretValidator
 		return s.NewApiSecretValidator()
-	case 160: // services.ReturnUrlParser
+	case 166: // services.ReturnUrlParser
 		return s.NewReturnUrlParser()
-	case 161: // *handlers.PushedAuthorizationRequestHandler
+	case 167: // *handlers.PushedAuthorizationRequestHandler
 		return s.NewPtr_PushedAuthorizationRequestHandler()
-	case 162: // *wechatverify.Config
+	case 168: // *wechatverify.Config
 		return s.root.get_Ptr_Config()
 	}
 	return nil
@@ -5667,151 +5949,163 @@ func (s *RootScope) IsService(t reflect.Type) bool {
 		return true
 	case 89: // []storage.ValidationKeysStore
 		return true
-	case 90: // options2.PostConfigureOptions[*options.WicketOptions]
+	case 90: // options2.ConfigureOptions[*google.Options]
 		return true
-	case 91: // options2.PostConfigureOptions[*jwt.Options]
+	case 91: // options2.ConfigureOptions[*facebook.Options]
 		return true
-	case 92: // storage.ClientStore
+	case 92: // options2.ConfigureOptions[*core2.Options]
 		return true
-	case 93: // services.CorsPolicyService
+	case 93: // options2.PostConfigureOptions[*core2.Options]
 		return true
-	case 94: // storage.ResourceStore
+	case 94: // options2.ValidateOptions[*core2.Options]
 		return true
-	case 95: // storage.PersistedGrantStore
+	case 95: // loginhandlers.LoginHandlerSource
 		return true
-	case 96: // storage.DeviceFlowStore
+	case 96: // options2.PostConfigureOptions[*options.WicketOptions]
 		return true
-	case 97: // storage.BackchannelAuthenticationRequestStore
+	case 97: // options2.PostConfigureOptions[*jwt.Options]
 		return true
-	case 98: // keymgmt.RecordStore
+	case 98: // storage.ClientStore
 		return true
-	case 99: // *keymgmt.Manager
+	case 99: // services.CorsPolicyService
 		return true
-	case 100: // *impl4.PersistentGrantSerializer
+	case 100: // storage.ResourceStore
 		return true
-	case 101: // *oidcverify.ProviderConfig
+	case 101: // storage.PersistedGrantStore
 		return true
-	case 102: // *phoneverify.PhoneAuthConfig
+	case 102: // storage.DeviceFlowStore
 		return true
-	case 103: // *impl.BackchannelAuthenticationDeliveries
+	case 103: // storage.BackchannelAuthenticationRequestStore
 		return true
-	case 104: // services.BackchannelAuthenticationDecisionService
+	case 104: // keymgmt.RecordStore
 		return true
-	case 105: // storage.MessageStore[messages.LogoutMessage]
+	case 105: // *keymgmt.Manager
 		return true
-	case 106: // storage.MessageStore[messages.ErrorMessage]
+	case 106: // *impl4.PersistentGrantSerializer
 		return true
-	case 107: // storage.MessageStore[contexts.LogoutNotificationContext]
+	case 107: // *oidcverify.ProviderConfig
 		return true
-	case 108: // services.DistributedCache
+	case 108: // *phoneverify.PhoneAuthConfig
 		return true
-	case 109: // services.JwtRequestUriHttpClient
+	case 109: // *impl.BackchannelAuthenticationDeliveries
 		return true
-	case 110: // services.BackChannelLogoutHttpClient
+	case 110: // services.BackchannelAuthenticationDecisionService
 		return true
-	case 111: // storage.ConsentMessageStore
+	case 111: // storage.MessageStore[messages.LogoutMessage]
 		return true
-	case 112: // services.HandleGenerationService
+	case 112: // storage.MessageStore[messages.ErrorMessage]
 		return true
-	case 113: // services.UserCodeGenerator
+	case 113: // storage.MessageStore[contexts.LogoutNotificationContext]
 		return true
-	case 114: // services.UserCodeService
+	case 114: // services.DistributedCache
 		return true
-	case 115: // validators.ScopeParser
+	case 115: // services.JwtRequestUriHttpClient
 		return true
-	case 116: // storage.AuthorizationCodeStore
+	case 116: // services.BackChannelLogoutHttpClient
 		return true
-	case 117: // storage.RefreshTokenStore
+	case 117: // storage.ConsentMessageStore
 		return true
-	case 118: // storage.ReferenceTokenStore
+	case 118: // services.HandleGenerationService
 		return true
-	case 119: // storage.UserConsentStore
+	case 119: // services.UserCodeGenerator
 		return true
-	case 120: // services.PersistedGrantService
+	case 120: // services.UserCodeService
 		return true
-	case 121: // services.KeyMaterialService
+	case 121: // validators.ScopeParser
 		return true
-	case 122: // services.TokenCreationService
+	case 122: // storage.AuthorizationCodeStore
 		return true
-	case 123: // services.ProfileService
+	case 123: // storage.RefreshTokenStore
 		return true
-	case 124: // services.ClaimsService
+	case 124: // storage.ReferenceTokenStore
 		return true
-	case 125: // services.RefreshTokenService
+	case 125: // storage.UserConsentStore
 		return true
-	case 126: // services.DeviceFlowCodeService
+	case 126: // services.PersistedGrantService
 		return true
-	case 127: // services.ConsentService
+	case 127: // services.KeyMaterialService
 		return true
-	case 128: // services.LogoutNotificationService
+	case 128: // services.TokenCreationService
 		return true
-	case 129: // services.BackchannelLogoutService
+	case 129: // services.ProfileService
 		return true
-	case 130: // validators.ResourceValidator
+	case 130: // services.ClaimsService
 		return true
-	case 131: // services.DeviceFlowThrottlingService
+	case 131: // services.RefreshTokenService
 		return true
-	case 132: // services.BackchannelAuthenticationThrottlingService
+	case 132: // services.DeviceFlowCodeService
 		return true
-	case 133: // services.BackchannelAuthenticationNotificationService
+	case 133: // services.ConsentService
 		return true
-	case 134: // validators.BackchannelAuthenticationRequestIdValidator
+	case 134: // services.LogoutNotificationService
 		return true
-	case 135: // validators.BackchannelAuthenticationUserValidator
+	case 135: // services.BackchannelLogoutService
 		return true
-	case 136: // validators.BackchannelAuthenticationRequestValidator
+	case 136: // validators.ResourceValidator
 		return true
-	case 137: // services.TokenService
+	case 137: // services.DeviceFlowThrottlingService
 		return true
-	case 138: // services.InteractionService
+	case 138: // services.BackchannelAuthenticationThrottlingService
 		return true
-	case 139: // services.DeviceFlowInteractionService
+	case 139: // services.BackchannelAuthenticationNotificationService
 		return true
-	case 140: // session.Store
+	case 140: // validators.BackchannelAuthenticationRequestIdValidator
 		return true
-	case 141: // services.SessionCoordinationService
+	case 141: // validators.BackchannelAuthenticationUserValidator
 		return true
-	case 142: // *tools.TokenTools
+	case 142: // validators.BackchannelAuthenticationRequestValidator
 		return true
-	case 143: // validators.TokenRevocationRequestValidator
+	case 143: // services.TokenService
 		return true
-	case 144: // validators.AuthorizeRequestValidator
+	case 144: // services.InteractionService
 		return true
-	case 145: // validators.EndSessionRequestValidator
+	case 145: // services.DeviceFlowInteractionService
 		return true
-	case 146: // validators.TokenRequestValidator
+	case 146: // session.Store
 		return true
-	case 147: // validators.RedirectUriValidator
+	case 147: // services.SessionCoordinationService
 		return true
-	case 148: // validators.TokenValidator
+	case 148: // *tools.TokenTools
 		return true
-	case 149: // validators.IntrospectionRequestValidator
+	case 149: // validators.TokenRevocationRequestValidator
 		return true
-	case 150: // validators.ResourceOwnerPasswordValidator
+	case 150: // validators.AuthorizeRequestValidator
 		return true
-	case 151: // validators.CustomTokenRequestValidator
+	case 151: // validators.EndSessionRequestValidator
 		return true
-	case 152: // validators.UserInfoRequestValidator
+	case 152: // validators.TokenRequestValidator
 		return true
-	case 153: // validators.ClientConfigurationValidator
+	case 153: // validators.RedirectUriValidator
 		return true
-	case 154: // validators.DeviceAuthorizationRequestValidator
+	case 154: // validators.TokenValidator
 		return true
-	case 155: // validators.DeviceCodeValidator
+	case 155: // validators.IntrospectionRequestValidator
 		return true
-	case 156: // validators.CustomTokenValidator
+	case 156: // validators.ResourceOwnerPasswordValidator
 		return true
-	case 157: // validators.CustomAuthorizeRequestValidator
+	case 157: // validators.CustomTokenRequestValidator
 		return true
-	case 158: // validators.ClientSecretValidator
+	case 158: // validators.UserInfoRequestValidator
 		return true
-	case 159: // validators.ApiSecretValidator
+	case 159: // validators.ClientConfigurationValidator
 		return true
-	case 160: // services.ReturnUrlParser
+	case 160: // validators.DeviceAuthorizationRequestValidator
 		return true
-	case 161: // *handlers.PushedAuthorizationRequestHandler
+	case 161: // validators.DeviceCodeValidator
 		return true
-	case 162: // *wechatverify.Config
+	case 162: // validators.CustomTokenValidator
+		return true
+	case 163: // validators.CustomAuthorizeRequestValidator
+		return true
+	case 164: // validators.ClientSecretValidator
+		return true
+	case 165: // validators.ApiSecretValidator
+		return true
+	case 166: // services.ReturnUrlParser
+		return true
+	case 167: // *handlers.PushedAuthorizationRequestHandler
+		return true
+	case 168: // *wechatverify.Config
 		return true
 	}
 	return false
@@ -5832,7 +6126,7 @@ func (s *RootScope) GetKeyedService(t reflect.Type, key any) any {
 		panic(godi.AnyKeySingleResolveError(t))
 	}
 	switch rootTypeIndex[t] {
-	case 163: // auth.Handler
+	case 169: // auth.Handler
 		switch key {
 		case wicket.DefaultCookieAuthenticationScheme:
 			return s.NewHandler_wicket_DefaultCookieAuthenticationScheme()
@@ -6033,6 +6327,18 @@ func (s *RootScope) GetKeyedServices(t reflect.Type, key any) []any {
 			return []any{s.NewSlice_SigningCredentialStore()}
 		case reflect.TypeFor[[]storage.ValidationKeysStore]():
 			return []any{s.NewSlice_ValidationKeysStore()}
+		case reflect.TypeFor[options2.ConfigureOptions[*google.Options]]():
+			return []any{s.root.get_ConfigureOptions__google_Options()}
+		case reflect.TypeFor[options2.ConfigureOptions[*facebook.Options]]():
+			return []any{s.root.get_ConfigureOptions__facebook_Options()}
+		case reflect.TypeFor[options2.ConfigureOptions[*core2.Options]]():
+			return []any{s.root.get_ConfigureOptions__core_Options()}
+		case reflect.TypeFor[options2.PostConfigureOptions[*core2.Options]]():
+			return []any{s.root.get_PostConfigureOptions__core_Options()}
+		case reflect.TypeFor[options2.ValidateOptions[*core2.Options]]():
+			return []any{s.root.get_ValidateOptions__core_Options()}
+		case reflect.TypeFor[loginhandlers.LoginHandlerSource]():
+			return []any{s.root.get_LoginHandlerSource()}
 		case reflect.TypeFor[options2.PostConfigureOptions[*options.WicketOptions]]():
 			return []any{s.root.get_PostConfigureOptions__options_WicketOptions()}
 		case reflect.TypeFor[options2.PostConfigureOptions[*jwt.Options]]():
@@ -6190,7 +6496,7 @@ func (s *RootScope) GetKeyedServices(t reflect.Type, key any) []any {
 		return nil
 	}
 	switch rootTypeIndex[t] {
-	case 163: // auth.Handler
+	case 169: // auth.Handler
 		switch key {
 		case wicket.DefaultCookieAuthenticationScheme:
 			return []any{s.NewHandler_wicket_DefaultCookieAuthenticationScheme()}
@@ -7867,6 +8173,48 @@ func (s *RootScope) Ptr_PersistentGrantOptions() *options.PersistentGrantOptions
 		panic(godi.ProviderClosedError())
 	}
 	return s.root.get_Ptr_PersistentGrantOptions()
+}
+
+func (s *RootScope) ConfigureOptions__google_Options() options2.ConfigureOptions[*google.Options] {
+	if s.guard.Closed() || s.root.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
+	return s.root.get_ConfigureOptions__google_Options()
+}
+
+func (s *RootScope) ConfigureOptions__facebook_Options() options2.ConfigureOptions[*facebook.Options] {
+	if s.guard.Closed() || s.root.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
+	return s.root.get_ConfigureOptions__facebook_Options()
+}
+
+func (s *RootScope) ConfigureOptions__core_Options() options2.ConfigureOptions[*core2.Options] {
+	if s.guard.Closed() || s.root.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
+	return s.root.get_ConfigureOptions__core_Options()
+}
+
+func (s *RootScope) PostConfigureOptions__core_Options() options2.PostConfigureOptions[*core2.Options] {
+	if s.guard.Closed() || s.root.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
+	return s.root.get_PostConfigureOptions__core_Options()
+}
+
+func (s *RootScope) ValidateOptions__core_Options() options2.ValidateOptions[*core2.Options] {
+	if s.guard.Closed() || s.root.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
+	return s.root.get_ValidateOptions__core_Options()
+}
+
+func (s *RootScope) LoginHandlerSource() loginhandlers.LoginHandlerSource {
+	if s.guard.Closed() || s.root.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
+	return s.root.get_LoginHandlerSource()
 }
 
 func (s *RootScope) PostConfigureOptions__options_WicketOptions() options2.PostConfigureOptions[*options.WicketOptions] {

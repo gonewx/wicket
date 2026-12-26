@@ -237,6 +237,9 @@ var providerForms = map[string]string{
 // noHostInstance names the methods that take no instance the container could
 // resolve, with the reason.
 var noHostInstance = map[string]string{
+	"AddFacebookLogin":                                   "a function that sets options",
+	"AddGoogleLogin":                                     "a function that sets options",
+	"AddOAuthLogin":                                      "a function that sets options",
 	"AuthenticationHandlerProvider":                      "reads a handler factory by scheme name",
 	"ClientCertificateMethodEnabled":                     "reads a setting by name",
 	"EnableClientCertificateAuthentication":              "options without an instance",

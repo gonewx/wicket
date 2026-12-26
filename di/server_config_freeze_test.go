@@ -13,6 +13,9 @@ import (
 
 	"github.com/gonewx/godi"
 	"github.com/gonewx/wicket/auth"
+	"github.com/gonewx/wicket/auth/facebook"
+	"github.com/gonewx/wicket/auth/google"
+	oauthcore "github.com/gonewx/wicket/auth/oauth/core"
 	"github.com/gonewx/wicket/clientassertion"
 	"github.com/gonewx/wicket/clientcert"
 	"github.com/gonewx/wicket/dpop"
@@ -38,6 +41,9 @@ type serverConfigMutator struct {
 // serverConfigMutators lists every exported ServerConfig mutator except
 // SetLogger. TestServerConfigMutatorTableIsComplete keeps it complete.
 var serverConfigMutators = []serverConfigMutator{
+	{"AddFacebookLogin", func(c *ServerConfig) { c.AddFacebookLogin("Facebook", func(*facebook.Options) {}) }},
+	{"AddGoogleLogin", func(c *ServerConfig) { c.AddGoogleLogin("Google", func(*google.Options) {}) }},
+	{"AddOAuthLogin", func(c *ServerConfig) { c.AddOAuthLogin("Example", func(*oauthcore.Options) {}) }},
 	{"AllowInMemoryFallback", (*ServerConfig).AllowInMemoryFallback},
 	{"AllowInMemoryReplayRegistryFallback", (*ServerConfig).AllowInMemoryReplayRegistryFallback},
 	{"AllowLoginHintAsSubject", (*ServerConfig).AllowLoginHintAsSubject},
@@ -205,7 +211,7 @@ func TestServerConfigMutatorTableIsComplete(t *testing.T) {
 		if name == "SetLogger" {
 			continue
 		}
-		for _, prefix := range []string{"Set", "Allow", "Enable", "Require", "Refuse"} {
+		for _, prefix := range []string{"Add", "Set", "Allow", "Enable", "Require", "Refuse"} {
 			if strings.HasPrefix(name, prefix) && !listed[name] {
 				t.Errorf("exported mutator %s is not in serverConfigMutators", name)
 			}
