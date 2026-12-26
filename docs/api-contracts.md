@@ -394,6 +394,46 @@ request object 经 `request`、`request_uri` 或推送（PAR）传来时，规�
 - 数字按十进制展开读取：`max_age` 可写 `2592000`，也可写 `3000.0`。非整数、负数、布尔值和超出 64 位整数范围的值答 `invalid_request`（`Invalid max_age`）。
 - 因 `null` 或空数组被拒时，回答与其他无效的 request object 相同。服务端记一条 WARN，含 `clientId` 与参数名 `parameter`，不含参数值。
 - `null` 与空数组只在 request object 是 JWS 时检查，内置的 `JwtRequestValidator` 只接受 JWS。**宿主自定义的 `validators.JwtRequestValidator` 若接受加密等其他格式，须自己处理**：成员的值为 `null` 或空数组时返回错误，否则外层的同名参数会被采用。
+- 对象是服务端按 `request_uri` 抓取的，凡本文写明答 `invalid_request_object` 的情形都改答 `invalid_request_uri`，不带描述，见「[按引用取 request object](#按引用取-request-objectrequest_uri)」。
+
+## 按引用取 request object（`request_uri`）
+
+默认关闭，由 `Endpoints.EnableJwtRequestUri` 开启。推送授权请求（PAR）签发的 `request_uri` 不属于此列：它不经抓取，也不受本节设置影响。要求使用 PAR 时（含高安全档位），其他 `request_uri` 一律答 `invalid_request`，不抓取。
+
+**抓取规则**
+
+- 地址须为 https，带主机，不带用户信息，不超过 512 字符。
+- 默认只连接公网地址，按实际连接的地址检查，范围与「[动态客户端注册](#动态客户端注册rfc-7591)」中的外呼地址过滤相同；不使用环境中的代理。
+- 不跟随跳转，10 秒内须完成，内容不超过 `InputLengthRestrictions.Jwt`。用户断开时停止，连接一并关闭。
+- 全进程同时最多抓取 64 个，同一 client 最多 16 个，超过的立即失败。上限不可调。
+- 开启 `StrictJarValidation` 时，响应的媒体类型须为 `application/oauth-authz-req+jwt`。建议 client 总是这样返回。
+
+**回答**：抓取失败，或抓到的不是可接受的 request object，一律答 `invalid_request_uri`，不带描述。原因见 ERROR 日志 `request_uri fetch failure` 与 `request JWT validation failure`；达到并发上限时为 WARN `request_uri not fetched, too many fetches are under way`，每分钟最多一条，`refused` 是其间被拒的次数。
+
+对解密或验签失败的对象，RFC 9101 §6.1、§6.2 规定答 `invalid_request_object`。这里**有意不同**：回答不应透露某个地址有没有返回内容。经 `request` 参数或推送端点传来的对象仍按标准答 `invalid_request_object`。
+
+**限制可抓取的地址**
+
+抓取发生在用户与 client 认证之前，名额又有限，所以不能假定名额总是可用：用尽时，按引用的授权请求会暂时失败，可能涉及所有 client；普通参数、经 `request` 参数传来的对象和 PAR 不受影响。开启本功能时应设策略函数，只放行已登记的地址（被拒绝的地址不占名额），并在反向代理上按来源限流；要求可用性的 client 宜改用 PAR。
+
+```go
+cfg.SetJwtRequestUriPolicy(func(ctx context.Context, client *models.Client, uri string) bool {
+	return slices.Contains(registered[client.ClientId], uri)
+})
+```
+
+- 每次抓取前调用，早于用户与 client 的认证，可能并发。宜只查内存或缓存，须在 ctx 结束时返回，不得 panic。用整串比较。
+- `uri` 是 client 送来的原值，可带片段。
+- 要求登记时，在 `Discovery.CustomEntries` 中宣告 `require_request_uri_registration: true`。
+
+默认限制只判断地址是否属于公网。本服务自己的公网地址，以及使用公网地址、但只对内提供的服务，不会因此被拒绝。部署环境中有这类服务时，用策略函数只放行需要的地址。
+
+**内网地址、代理与自有 CA**：用 `SetJwtRequestUriHttpClient` 注入 client。
+
+- transport 原样使用，地址不再受限，**务必同时设置上面的策略**。https、不跟随跳转、10 秒时限和并发上限仍然有效。传入 `http.DefaultClient` 也一样不受限。
+- client 在设置时浅拷贝，之后再改它的字段不起作用；wicket 不修改也不关闭它。
+- transport 须在请求的 context 结束时放弃，并自设拨号超时：`http.Transport` 在请求结束后仍会继续拨号。
+- 直接从容器取 `services.JwtRequestUriHttpClient` 的，得到的是默认受限的实例，不含这里设的 client 与策略。
 
 ## 回调地址（`redirect_uri`）
 
@@ -988,7 +1028,7 @@ cfg.Freeze()
 - **注册时**（`RefusePrivateNetworkUris` 或档位）：上述四个成员非空时必须是带主机的绝对 https URI，主机不得是拒绝范围内的字面地址，否则返回 400 `invalid_client_metadata`，描述点名该成员，不写存储；POST 与 PUT 相同。主机先去掉 IPv6 方括号、zone 与末尾点；最后一个 label 为纯 ASCII 十进制数字或 `0x` 加 ASCII 十六进制数字、而整体不是规范点分 IPv4 的（如 `2130706433`、`0x7f.1`、`127.1`）一律拒绝；含全角数字等其他字符的 label 不按数字识别。主机名（含 `localhost`）不做字面拒绝，交给拨号期过滤。`redirect_uris`、`initiate_login_uri` 不在此列；已存储的 client 不复检。与本开关无关，任何装配下（不论开关与档位）`backchannel_logout_uri`、`client_uri`、`logo_uri` 也先按 `redirect_uris` 的生效前缀表（`javascript:`、`data:` 等）拒绝（见下方成员表），该检查在本过滤之前执行。此时 http 的 `jwks_uri` 在注册时即被拒绝，即使 `clientassertion.Options.AllowInsecureJwksUri` 为 true。
 - **外呼时**（只看生效值）：`PrivateKeyJwtOptions()` 置 `clientassertion.Options.RefusePrivateNetworkAddresses`，KeySource 的专用 transport 改用过滤拨号器；`BackChannelLogoutHttpClient()` 与 `BackchannelAuthenticationNotificationHttpClient()`（CIBA 通知）的默认 client 改用一个共享的过滤 transport（超时与不跟随重定向不变）。拨号器在 `net.Dialer.Control` 中检查实际连接的 `ip:port`，挡住解析到私网的名字与 DNS rebinding。被拒的抓取在 KeySource 记 `category=refused_address` 的 warn，token 端点照旧答 `invalid_client`；被拒的 back-channel logout POST 返回包装 `netguard.ErrRefusedAddress` 的错误。
 - **代理**：过滤 transport 的 `Proxy` 为 nil，不读环境代理——经代理时检查只会落在代理地址上。需要经代理外呼的宿主应注入自己的 client。
-- **宿主注入的 client 的 transport 不受过滤**：`SetBackChannelLogoutHttpClient` 与 `SetBackchannelAuthenticationNotificationHttpClient` 注入的 client 的 transport、`clientassertion.Options.HTTPClient.Transport` 原样使用，档位下也一样（back-channel logout 与 CIBA 通知投递时对注入的 client 另行强制不跟随重定向（`CheckRedirect`），见 Back-Channel Logout 宿主要求与「[CIBA 决定与 ping 通知](#ciba-决定与-ping-通知)」）；宿主对它们自负其责，可用 `netguard.DialContext` / `netguard.Control` / `netguard.NewTransport()` 自行装配同样的过滤。`request_uri` 抓取、wechatverify 与 `auth/*` 的外呼不在过滤范围内。
+- **宿主注入的 client 的 transport 不受过滤**：`SetBackChannelLogoutHttpClient` 与 `SetBackchannelAuthenticationNotificationHttpClient` 注入的 client 的 transport、`clientassertion.Options.HTTPClient.Transport` 原样使用，档位下也一样（back-channel logout 与 CIBA 通知投递时对注入的 client 另行强制不跟随重定向（`CheckRedirect`），见 Back-Channel Logout 宿主要求与「[CIBA 决定与 ping 通知](#ciba-决定与-ping-通知)」）；宿主对它们自负其责，可用 `netguard.DialContext` / `netguard.Control` / `netguard.NewTransport()` 自行装配同样的过滤。wechatverify 与 `auth/*` 的外呼不在过滤范围内。只要宿主没有注入 client，`request_uri` 的抓取总是过滤，与本开关无关，见「[按引用取 request object](#按引用取-request-objectrequest_uri)」。
 - **`netguard` 包**：只依赖标准库的叶子包，导出 `IsRefusedAddr`、`IsRefusedHostLiteral`、`Control`、`NewDialer`、`DialContext`、`NewTransport` 与 `ErrRefusedAddress`。
 
 ### 端点契约
@@ -1333,7 +1373,7 @@ cfg.Freeze()
 
 | 约束 | 生效方式 |
 |------|----------|
-| PAR 对所有 client 必需 | `PushedAuthorizationRequestsOptions().RequireForAllClients` 为 true；未经 PAR 的授权请求按既有路径拒绝 |
+| PAR 对所有 client 必需 | `PushedAuthorizationRequestsOptions().RequireForAllClients` 为 true；未经 PAR 的授权请求按既有路径拒绝。因此从不按 `request_uri` 抓取 request object |
 | PAR 必须带 `redirect_uri` | 由既有的授权请求校验满足（行为不变）：任何 PAR 或授权请求缺 `redirect_uri` 都返回 HTTP 400 `invalid_request`，档位不另加检查 |
 | request object 只收 PS256、ES256 | `AsymmetricRequestObjectsRequired()` 为 true，规则同「收紧选项」，但生效算法集收窄为 {PS256, ES256}（authorize 的 `request` / `request_uri`、PAR、CIBA 共用同一装饰器）：头部 `alg` 为其他算法（含 RS*、PS384/512、ES384/512）→ `invalid_request_object`（CIBA 为 `invalid_request`）；验签前除剔除对称密钥外，还剔除自身声明了 `alg` 且不在集内的 client 密钥（这类密钥按自身 `alg` 验签而不看头部，例如头部写 PS256、密钥声明 `alg: RS256` 时会以 RS256 验签）。只开 `RequireAsymmetricRequestObjects()` 而未开档位时仍为九个算法。client 的 `BackchannelAuthenticationRequestSigningAlgorithm` 在档位下只能取 PS256 或 ES256，其他值（如 `RS256`）使该 client 成为无效配置 |
 | `client_credentials` 必须认证 | `ClientCredentialsAuthenticationRequired()` 为 true，同「收紧选项」 |
