@@ -82,6 +82,9 @@ func (h *authorizeBaseHandler) dispatch(ctx context.Context, validation *validat
 	if refused, err := h.consumePushedBeforeIssue(ctx, request); refused != nil || err != nil {
 		return refused, err
 	}
+	if refused := h.refuseIncompatibleResources(request); refused != nil {
+		return refused, nil
+	}
 	response, err := h.generator.Create(ctx, request)
 	if errors.Is(err, wicket.AuthorizeErrorsInvalidTarget) {
 		return results.NewAuthorizeClientErrorResult(h.errorResult(request, wicket.AuthorizeErrorsInvalidTarget, "").Response), nil

@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Breaking**, **Security**: identity tokens are signed with an algorithm in `Client.AllowedIdentityTokenSigningAlgorithms`. The list used to affect only the hashes in the token, so it was signed with another algorithm and `at_hash`, `c_hash` and `s_hash` could be wrong. The implicit flow now fails when no credential matches.
 - `Freeze` warns about every declared client whose algorithm list no signing credential of the host satisfies. With automatic key management it did so already; the text of that warning changed. When a credential store of the host cannot be read, `Freeze` logs one warning that the lists were not checked; the server starts all the same.
+- **Breaking**, **Security**: `ApiResource.AllowedAccessTokenSigningAlgorithms` takes effect. JWT access tokens are signed with an algorithm every API resource in the audience accepts, also when a refresh token issued earlier is used. Without a common algorithm the request fails with `invalid_target` and a warning names the lists. For an authorization request that names no `resource` this is decided once the user has signed in and consented, before a code is issued, so a user who leaves the conflicting scopes out can go on. Without a signing credential of such an algorithm the request fails with a server error. Reference tokens and signed introspection responses are not affected.
+- `Freeze` warns about every declared API resource whose algorithm list no signing credential satisfies. Only requests for JWT access tokens fail then.
 
 ### Fixed
 
@@ -20,7 +22,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Upgrading
 
 1. Find clients with a non-empty `AllowedIdentityTokenSigningAlgorithms` and check that you have a signing credential of a listed algorithm. Their identity tokens change to that algorithm; tell the client developers. `Freeze` warns about clients set with `SetClients` or `SetClientsProvider` only, so query your own client store.
-2. With automatic key management, an algorithm list that does not contain `DefaultAlgorithm` needs a key you add and rotate yourself, and `AllowMultipleActive`. Otherwise only the preferred key signs.
+2. With automatic key management, an algorithm list that does not contain `DefaultAlgorithm` needs a key you add and rotate yourself, and `AllowMultipleActive`. Otherwise only the preferred key signs. This applies to clients and to API resources.
+3. Find API resources with a non-empty `AllowedAccessTokenSigningAlgorithms`. The list had no effect before, and the documentation of v0.20.0 to v0.22.0 said that nothing needs to be done about it; if you relied on that, check again. Unless the API gets reference tokens only, add a signing credential of a listed algorithm, publish its public key and wait until the APIs have loaded it, or correct or empty the list, before you upgrade. With the high security profile the list has to contain `PS256` or `ES256`. `Freeze` warns about resources set with `SetApiResources` or `SetApiResourcesProvider` only.
+4. If clients get one JWT access token for several of these API resources, make the lists share an algorithm before you upgrade. Without one, requests fail with `invalid_target`, and refresh tokens authorized by scope alone stay unusable until the lists agree or the user authorizes again: neither `resource` nor a smaller scope helps them. If the lists cannot agree, clients have to name the API resources with `resource` in the authorization request (or the CIBA request) and one of them in every token request; for client credentials and the password grant the token request is enough. The device flow does not support `resource`; such clients have to ask for the scopes of one API resource at a time. `Freeze` does not report disagreeing lists.
+5. If your own `TokenService` sets `Token.AllowedSigningAlgorithms` on access tokens, set it in `CreateSecurityToken`. A refresh computes the value anew from the API resources.
 
 ## [0.23.0] - 2026-12-25
 

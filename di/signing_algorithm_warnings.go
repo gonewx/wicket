@@ -27,11 +27,11 @@ type algorithmRequirement struct {
 	listed  []string
 }
 
-// warnSigningAlgorithms names every declared client whose algorithm list no
-// signing credential satisfies. It is a warning only: a credential may still
-// be added while the server runs. The stores of the host are read when there
-// is a list to compare; when one of them fails or is late only that is said,
-// as the missing credential may be the one that matters.
+// warnSigningAlgorithms names every declared client and API resource whose
+// algorithm list no signing credential satisfies. It is a warning only: a
+// credential may still be added while the server runs. The stores of the host
+// are read when there is a list to compare; when one of them fails or is late
+// only that is said, as the missing credential may be the one that matters.
 func (c *ServerConfig) warnSigningAlgorithms(logger *slog.Logger, keyManagement keymgmt.Config) {
 	required := c.signingAlgorithmRequirements()
 	if len(required) == 0 {
@@ -55,7 +55,7 @@ func (c *ServerConfig) warnSigningAlgorithms(logger *slog.Logger, keyManagement 
 }
 
 // signingAlgorithmRequirements returns the algorithm lists of the declared
-// clients. A list without a name in it restricts nothing.
+// clients and API resources. A list without a name in it restricts nothing.
 func (c *ServerConfig) signingAlgorithmRequirements() []algorithmRequirement {
 	var required []algorithmRequirement
 	add := func(message string, subject slog.Attr, algorithms []string) {
@@ -68,6 +68,12 @@ func (c *ServerConfig) signingAlgorithmRequirements() []algorithmRequirement {
 		if client != nil {
 			add("a client requires a signing algorithm that no signing key has; requests for its identity tokens fail until a key of it exists",
 				slog.String("clientId", client.ClientId), client.AllowedIdentityTokenSigningAlgorithms)
+		}
+	}
+	for _, resource := range c.ApiResources() {
+		if resource != nil && resource.Resource != nil {
+			add("an API resource requires a signing algorithm that no signing key has; requests for its JWT access tokens (not reference tokens) fail until a key of it exists",
+				slog.String("apiResource", resource.Name), resource.AllowedAccessTokenSigningAlgorithms)
 		}
 	}
 	return required

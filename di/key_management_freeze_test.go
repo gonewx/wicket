@@ -72,7 +72,7 @@ type managedKeysCase struct {
 }
 
 // keyManagementWarnings are the warnings Freeze has about key management.
-var keyManagementWarnings = []string{"kept in memory only", "AllowUnencryptedKeys is set", "stop soon after the key store", unmetClientText}
+var keyManagementWarnings = []string{"kept in memory only", "AllowUnencryptedKeys is set", "stop soon after the key store", unmetClientText, unmetResourceText}
 
 func (tc managedKeysCase) run(t *testing.T) {
 	root, cfg, out := newDataProtectionRoot(t)
@@ -301,8 +301,9 @@ func TestFreezeWarnsAboutShortBridgingAndAlgorithms(t *testing.T) {
 		"period=5m0s":                   1,
 		unmetClientText:                 1,
 		"clientId=rsa-client":           1,
-		"available=[ES256]":             1,
-		"rsa-resource":                  0,
+		"available=[ES256]":             2,
+		unmetResourceText:               1,
+		"apiResource=rsa-resource":      1,
 	} {
 		if got := strings.Count(out.String(), text); got != want {
 			t.Errorf("%q appears %d times, want %d, in %s", text, got, want, out)

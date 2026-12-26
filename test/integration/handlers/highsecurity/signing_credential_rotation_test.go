@@ -565,6 +565,8 @@ func TestAlgorithmListsOfClientsAndResources(t *testing.T) {
 		r.first.rotateTo(r.rs256)
 		r.second.rotateTo(r.ps256)
 		answer, body := r.redeem(r.code("openid api"))
-		requireSigned(t, "code", answer, body, "PS256", "id_token", "access_token")
+		if answer.status != http.StatusInternalServerError {
+			t.Fatalf("the profile cannot sign with RS256, yet the answer is %d %s", answer.status, body)
+		}
 	})
 }

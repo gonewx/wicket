@@ -1332,7 +1332,7 @@ cfg.Freeze()
 
 宿主应确认所有轮换来源只产出 PS256 或 ES256，轮换时先发布新公钥、再换签名凭据，并监控上述日志。
 
-client 的 `AllowedIdentityTokenSigningAlgorithms` 如果只含集外算法（如只有 `RS256`），它的 ID Token 请求答 500，登出令牌也不投递，换凭据不能恢复。`Freeze` 对静态登记的 client 各记一条 WARN，不阻止启动。应在列表中加入 `PS256` 或 `ES256`，或清空列表。API 资源的 `AllowedAccessTokenSigningAlgorithms` 不影响签名，无须处理。
+client 的 `AllowedIdentityTokenSigningAlgorithms` 或 API 资源的 `AllowedAccessTokenSigningAlgorithms` 如果只含集外算法（如只有 `RS256`），相应的 ID Token 或 JWT access token 请求答 500，换凭据不能恢复；登出令牌同 ID Token，也不投递；reference token 不受影响。`Freeze` 对静态登记的 client 与资源各记一条 WARN，不阻止启动。应在列表中加入 `PS256` 或 `ES256`，或清空列表。v0.20.0 至 v0.22.0 的本文写过 API 资源的列表无须处理，这一点已不适用。
 
 验签与 JWKS 不按档位收窄：开启档位之前以其他算法签发的令牌，在其公钥撤下之前仍能通过验证。FAPI 2.0 Security Profile §5.4.1 的算法要求也覆盖处理 JWT 的一方，这一点目前没有做到；不需要旧令牌时，应从验证公钥中撤下集外算法的公钥。
 
@@ -1365,6 +1365,7 @@ client 的 `AllowedIdentityTokenSigningAlgorithms` 如果只含集外算法（�
 | TLS、HSTS、授权端点不支持 CORS | 属宿主网络层 |
 | EdDSA | FAPI 2.0 SP §5.4.1 要求在 PS256、ES256、EdDSA（Ed25519）中取用，只用前两者即为合规子集；`keymgmt` 不能生成 Ed25519 密钥，`wicket.SupportedSigningAlgorithms` 与 `clientassertion` 都不含 EdDSA，纳入只会宣告无法端到端服务的算法 |
 | client 的 `AllowedIdentityTokenSigningAlgorithms` | 只记 WARN：列出 RS256 等集外算法的 client 在签发 ID token 时找不到匹配凭据而失败（安全侧失败） |
+| API 资源的 `AllowedAccessTokenSigningAlgorithms` | 只记 WARN：列出 RS256 等集外算法的资源在签发 JWT access token 时找不到匹配凭据而失败（安全侧失败）；只影响 JWT access token，reference token 不受影响 |
 
 ## 数据保护（AEAD，默认关闭）
 
@@ -1400,14 +1401,33 @@ cfg.Freeze()
 | 令牌 | 允许的算法 |
 |------|-----------|
 | ID Token、登出令牌 | client 的 `AllowedIdentityTokenSigningAlgorithms` |
+| JWT access token | 受众中各 API 资源的 `AllowedAccessTokenSigningAlgorithms`，取非空列表的交集 |
+| reference token | 不签名，不检查 |
 | JWT 内省响应、登录页回执 | 不限定，用默认凭据 |
 
-空列表或只含空串的列表表示不限制。列表内的次序没有意义。自动密钥管理的 `AllowedAlgorithms` 与高安全档位在此之上继续限制。
+client 的列表不影响 access token，API 资源的列表不影响 ID Token。空列表或只含空串的列表表示不限制。列表内的次序没有意义。自动密钥管理的 `AllowedAlgorithms` 与高安全档位在此之上继续限制。
 
-- **没有匹配的凭据**：不会改用列表之外的算法。令牌端点答 500，正文固定；授权端点不签发令牌，显示错误页。日志写出所要求的算法和 client。refresh token 不消耗，补上凭据后可继续使用。
-- **启动时的提醒**：`Freeze` 对现有凭据都满足不了的静态 client 各记一条 WARN，写出所要求的算法与现有的算法，不阻止启动。为此会读取宿主的签名凭据 store，合计最多等 5 秒，store 须遵守 context；任一 store 读取失败或超时就不作比对，只记一条 WARN 说明没有检查，其中只写错误类型，不写错误原文；启动照常。存储在数据库里的 client 不在检查之列。
+- **没有匹配的凭据**：不会改用列表之外的算法。令牌端点答 500，正文固定；授权端点不签发令牌，显示错误页。日志写出所要求的算法，ID Token 另写 client。refresh token 不消耗，补上凭据后可继续使用。
+- **启动时的提醒**：`Freeze` 对现有凭据都满足不了的静态 client 与 API 资源各记一条 WARN，写出所要求的算法与现有的算法，不阻止启动。为此会读取宿主的签名凭据 store，合计最多等 5 秒，store 须遵守 context；任一 store 读取失败或超时就不作比对，只记一条 WARN 说明没有检查，其中只写错误类型，不写错误原文；启动照常。存储在数据库里的 client 不在检查之列，静态资源的列表互相冲突也不告警。
 - **一次请求只选一次**：wicket 端点处理一个请求时，对同一组允许的算法始终用同一把凭据，中途轮换从下一个请求起生效。容器装配的服务共用这一选择；宿主自行构造多个 `services/impl.KeyMaterialService` 时各选各的，凭据来源相同的，须对每个调用 `ShareSelections` 并传入同一个指针，它应指向宿主自己的非空对象，例如配置对象；传 nil 或不可比较的值等于不共用。宿主自己的 handler 每次都取当前凭据；在哈希与签名之间算法若已改变，返回错误，不签出令牌。
 - **`s_hash`**：授权码流程在签发授权码时算好它，`state` 原文不保存。兑换时若签名算法已换成哈希长度不同的一种（如 RS256 换成 ES384），ID Token 省略 `s_hash`，并记一条 WARN。
+- **刷新**：按 API 资源当前的列表重新计算，不沿用签发时的结果。资源停用后，只要还在令牌的受众里，它的列表仍然有效；已删除的资源不构成限制。宿主自己的 `TokenService` 若要限定 access token 的算法，应在 `CreateSecurityToken` 里设置。
+
+**资源之间没有共同算法**时，请求以 `invalid_target` 失败，并记一条 WARN（`clientId`，以及各资源的名称与列表）：
+
+- 令牌端点答 400。授权码与 CIBA 的 `auth_req_id` 已经用掉；refresh token 不消耗。
+- 没有带 `resource` 的授权请求，在用户登录并同意之后、签发授权码之前检查，以 `invalid_target` 送回 client。用户在同意页去掉冲突的 scope 时照常签发；`prompt=none` 下需要登录或同意时，先答 `login_required` 或 `consent_required`。使用 reference token 的 client 不检查。推送的授权请求被拒绝后不能再用。
+
+首选的办法是让这些资源的列表有共同算法。做不到时，client 能否自行解决取决于授权方式：
+
+| 授权方式 | 改请求能否解决 |
+|----------|----------------|
+| 授权码、混合流程 | 能，授权请求与令牌请求都要带 `resource`；只在令牌请求里带仍是 `invalid_target` |
+| CIBA | 能，发起请求与令牌请求都要带 `resource` |
+| client credentials、密码授权 | 能，令牌请求带一个 `resource` |
+| 设备码 | 不支持 `resource`，只能减少 scope |
+| refresh token，授权时带过 `resource` | 能，刷新时带其中一个 |
+| refresh token，授权时只用 scope | 不能，须让列表有共同算法，或由用户重新授权 |
 
 ## 自动签名密钥管理（默认关闭）
 
@@ -1461,7 +1481,7 @@ cfg.Freeze()
 
 - **没有注入密钥存储**（已声明 `AllowInMemoryFallback()`）：密钥只在内存中，重启后已签发的令牌全部验不过，多个实例各签各的。只适合开发环境。
 - 提前量过短，密钥存储不可用后不到 1 小时就会停止签名。
-- 静态列表中的 client 登记了 `AllowedIdentityTokenSigningAlgorithms`，而其中不含 `DefaultAlgorithm`。管理器只生成默认算法的密钥；要满足它们，须自行写入并轮换该算法的密钥，并开启 `AllowMultipleActive`，否则相应的 ID Token 请求失败。API 资源的 `AllowedAccessTokenSigningAlgorithms` 目前不影响签名，不作检查。
+- 静态列表中的 client 或 API 资源登记了算法，而其中不含 `DefaultAlgorithm`。管理器只生成默认算法的密钥；要满足它们，须自行写入并轮换该算法的密钥，并开启 `AllowMultipleActive`，否则相应的 ID Token 或 JWT access token 请求失败。
 
 ### 运行中的行为
 
@@ -1503,7 +1523,7 @@ cfg.Freeze()
 3. **启用。** 去掉 `SetSigningCredentialStores` 与第 1 步的管理器（并 `Close` 它），设 `Enabled = true`，**保留原验证公钥**，滚动部署。签名用的就是第 1 步已发布的密钥，新旧实例签发的令牌在任何实例上都能验证。需要退回时恢复第 1 步的配置。
 4. 从最后一个旧实例停止签名起，等过最长的令牌寿命加 `ClockSkew`，再移除原验证公钥。
 
-登记了 `AllowedIdentityTokenSigningAlgorithms` 的 client，须先确认其中包含 `DefaultAlgorithm`。
+登记了 `AllowedIdentityTokenSigningAlgorithms` 的 client 与登记了 `AllowedAccessTokenSigningAlgorithms` 的 API 资源，须先确认其中包含 `DefaultAlgorithm`。
 
 **退回宿主凭据**时顺序相同：先用 `ExportValidationMaterial` 导出自动密钥的公钥，经 `SetValidationKeysStores` 发布，直到自动密钥签发的令牌全部过期。
 

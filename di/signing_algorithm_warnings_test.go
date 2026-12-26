@@ -19,6 +19,7 @@ import (
 const (
 	unmetClientText        = "requests for its identity tokens fail until a key of it exists"
 	unknownCredentialsText = "the signing credentials could not be read"
+	unmetResourceText      = "requests for its JWT access tokens (not reference tokens) fail until a key of it exists"
 )
 
 // signingStoreFunc is a signing credential store of the host.
@@ -126,6 +127,28 @@ func TestFreezeSaysThatTheSigningCredentialsAreUnknown(t *testing.T) {
 				t.Errorf("the log holds the text of the error or a judgement: %s", out)
 			}
 		})
+	}
+}
+
+func TestFreezeNamesApiResourcesNoCredentialOfTheHostServes(t *testing.T) {
+	t.Parallel()
+
+	resource := func(name string, algorithms ...string) *storage_models.ApiResource {
+		r := storage_models.NewApiResource()
+		r.Name = name
+		r.AllowedAccessTokenSigningAlgorithms = algorithms
+		return r
+	}
+	_, cfg, out := newDataProtectionRoot(t)
+	cfg.SetSigningCredentialStores(signingStoresOf(signingCredentialOf("RS256")))
+	// Lists that disagree are fine as long as nobody needs one token for both.
+	cfg.SetApiResources([]*storage_models.ApiResource{nil, {}, resource("any", ""), resource("fits", "RS256"), resource("unmet", "ES384"), resource("unmet too", "PS256")})
+	cfg.Freeze()
+
+	if warnings := linesWith(out.String(), "level=WARN", unmetResourceText); len(warnings) != 2 ||
+		!strings.Contains(warnings[0], "apiResource=unmet required=[ES384] available=[RS256]") ||
+		!strings.Contains(warnings[1], "apiResource=\"unmet too\" required=[PS256] available=[RS256]") {
+		t.Errorf("warnings %v, want one for each unmet API resource", warnings)
 	}
 }
 

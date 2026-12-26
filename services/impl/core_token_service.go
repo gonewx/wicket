@@ -16,6 +16,7 @@ import (
 	"github.com/gonewx/wicket"
 	"github.com/gonewx/wicket/claims"
 	config_options "github.com/gonewx/wicket/config/options"
+	"github.com/gonewx/wicket/internal/signing"
 	"github.com/gonewx/wicket/internal/storeerr"
 	"github.com/gonewx/wicket/internal/tokenclaims"
 	responses_models "github.com/gonewx/wicket/responses/models"
@@ -173,6 +174,15 @@ func (s *TokenService) CreateAccessToken(ctx context.Context, request *responses
 		}
 		sort.Strings(audiences)
 	}
+	// Reference tokens are not signed. For a JWT every API resource of the
+	// audience has a say.
+	var algorithms []string
+	if request.ValidatedRequest.AccessTokenType != wicket.AccessTokenTypeReference && request.ValidatedResources != nil && request.ValidatedResources.Resources != nil {
+		algorithms, err = signing.AccessTokenAlgorithms(s.logger, request.ValidatedRequest.ClientId, request.ValidatedResources.Resources.ApiResources())
+		if err != nil {
+			return nil, fmt.Errorf("create access token: %w", err)
+		}
+	}
 	// A session-bound access token carries the session id so downstream
 	// validation can coordinate server-side session lifetime. Any session id
 	// carried in from the subject's claims is dropped first so the token never
@@ -207,7 +217,7 @@ func (s *TokenService) CreateAccessToken(ctx context.Context, request *responses
 			))
 		}
 	}
-	token := &storage_models.Token{CreationTime: s.clock.Now(), Type: wicket.TokenTypesAccessToken, Claims: tokenClaims, Audiences: audiences}
+	token := &storage_models.Token{CreationTime: s.clock.Now(), Type: wicket.TokenTypesAccessToken, Claims: tokenClaims, Audiences: audiences, AllowedSigningAlgorithms: algorithms}
 	token.Issuer = request.ValidatedRequest.IssuerName
 	token.Lifetime = request.ValidatedRequest.AccessTokenLifetime
 	// The token names its client and the form that client is configured

@@ -308,28 +308,47 @@ func TestEnabledKeyManagementServesTokensAndKeys(t *testing.T) {
 	}
 }
 
-// The algorithms an API resource lists do not take part in signing: a token for
-// it is issued with a managed key of another algorithm, and Freeze does not
-// announce a failure.
-func TestAlgorithmsListedByAnApiResourceDoNotStopTokens(t *testing.T) {
+// Automatic key management makes keys of the default algorithm only. An API
+// resource that lists another one gets no JWT; reference tokens are not signed,
+// so clients that use them are served, and Freeze says so.
+func TestAlgorithmsListedByAnApiResourceStopItsJwtAccessTokens(t *testing.T) {
 	t.Parallel()
 
 	var logs bytes.Buffer
+	var client *storage_models.Client
 	enable := withKeys(keymgmt.NewMemoryRecordStore(), dataProtectionKeyOf(1), nil, es256Keys)
 	s := startKeyFlowServer(t, func(cfg *di.ServerConfig, options *config_options.WicketOptions) {
 		enable(cfg, options)
 		cfg.ApiResources()[0].AllowedAccessTokenSigningAlgorithms = []string{keymgmt.AlgRS256}
+		client = cfg.Clients()[0]
 		cfg.SetLogger(slog.New(slog.NewTextHandler(&logs, nil)))
 	})
 	s.root.ServerConfig().SetLogger(slog.New(slog.DiscardHandler))
+	if warnings := linesOf(logs.String(), "level=WARN", "requests for its JWT access tokens (not reference tokens) fail"); len(warnings) != 1 {
+		t.Errorf("Freeze logs %d warnings about the API resource, want 1: %s", len(warnings), logs.String())
+	}
+	if status, token := s.requestToken(); status != http.StatusInternalServerError || token != "" {
+		t.Errorf("a JWT access token is answered with %d and %q, want 500", status, token)
+	}
+
+	client.AccessTokenType = wicket.AccessTokenTypeReference
 	token := s.issue()
-	s.verify(token)
-	if _, algorithm := signedWith(t, token); algorithm != keymgmt.AlgES256 {
-		t.Errorf("the token is signed with %s", algorithm)
+	if strings.Contains(token, ".") {
+		t.Fatalf("%q is not a reference token", token)
 	}
-	if strings.Contains(logs.String(), "token requests fail") {
-		t.Errorf("Freeze announces failing token requests: %s", logs.String())
+	if !s.active(token) {
+		t.Error("introspection refuses the reference token")
 	}
+}
+
+func linesOf(log string, parts ...string) []string {
+	var out []string
+	for line := range strings.Lines(log) {
+		if !slices.ContainsFunc(parts, func(part string) bool { return !strings.Contains(line, part) }) {
+			out = append(out, line)
+		}
+	}
+	return out
 }
 
 // Replacing the whole options value enables key management as well.

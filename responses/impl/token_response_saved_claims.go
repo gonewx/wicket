@@ -5,10 +5,13 @@ package impl
 
 import (
 	"context"
+	"errors"
 	"slices"
 
 	"github.com/gonewx/wicket"
 	"github.com/gonewx/wicket/claims"
+	"github.com/gonewx/wicket/internal/signing"
+	"github.com/gonewx/wicket/internal/storeerr"
 	"github.com/gonewx/wicket/internal/tokenclaims"
 	responses_models "github.com/gonewx/wicket/responses/models"
 	"github.com/gonewx/wicket/services"
@@ -30,8 +33,42 @@ func (g *TokenResponseGenerator) reissuedAccessToken(ctx context.Context, reques
 	issued := *saved
 	issued.Claims = withoutUngrantedScopes(released, request)
 	issued.Audiences = slices.Clone(saved.Audiences)
-	issued.AllowedSigningAlgorithms = slices.Clone(saved.AllowedSigningAlgorithms)
+	issued.AllowedSigningAlgorithms, err = g.reissuedAlgorithms(ctx, request, saved.Audiences)
+	if err != nil {
+		return nil, err
+	}
 	return &issued, nil
+}
+
+// reissuedAlgorithms returns the signing algorithms the API resources of
+// audiences accept now. The saved audience may name resources outside the
+// granted ones, such as a disabled one; these are looked up, and one that does
+// not exist any more imposes no limit. A reference token is not signed.
+func (g *TokenResponseGenerator) reissuedAlgorithms(ctx context.Context, request *validators_models.ValidatedTokenRequest, audiences []string) ([]string, error) {
+	if request.AccessTokenType == wicket.AccessTokenTypeReference {
+		return nil, nil
+	}
+	missing := slices.Clone(audiences)
+	var resources []*storage_models.ApiResource
+	if request.ValidatedResources != nil && request.ValidatedResources.Resources != nil {
+		for _, resource := range request.ValidatedResources.Resources.ApiResources() {
+			if resource != nil && resource.Resource != nil && slices.Contains(audiences, resource.Name) {
+				resources = append(resources, resource)
+				missing = slices.DeleteFunc(missing, func(name string) bool { return name == resource.Name })
+			}
+		}
+	}
+	if len(missing) > 0 {
+		if g.resources == nil {
+			return nil, errors.New("reissue access token: a resource store is required to look up its audience")
+		}
+		found, err := g.resources.FindApiResourcesByName(ctx, missing)
+		if err != nil {
+			return nil, storeerr.Wrap("reissue access token: find API resources", err)
+		}
+		resources = append(resources, found...)
+	}
+	return signing.AccessTokenAlgorithms(g.logger, request.ClientId, resources)
 }
 
 // withoutUngrantedScopes returns list without the scopes the refresh token of

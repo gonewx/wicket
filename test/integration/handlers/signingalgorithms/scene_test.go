@@ -18,6 +18,7 @@ import (
 	_ "crypto/sha512"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -25,26 +26,38 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
 
+	"github.com/gonewx/godi"
 	"github.com/gonewx/wicket"
+	"github.com/gonewx/wicket/claims"
+	"github.com/gonewx/wicket/hosting"
+	"github.com/gonewx/wicket/models"
 	"github.com/gonewx/wicket/models/messages"
+	"github.com/gonewx/wicket/services"
 	"github.com/gonewx/wicket/storage"
 	storage_impl "github.com/gonewx/wicket/storage/impl"
+	storage_memory "github.com/gonewx/wicket/storage/memory"
 	storage_models "github.com/gonewx/wicket/storage/models"
 	"github.com/gonewx/wicket/test"
 	integration_common "github.com/gonewx/wicket/test/integration/common"
 	"github.com/gonewx/wicket/tokens"
 	"github.com/gonewx/wicket/utils"
+	validators_models "github.com/gonewx/wicket/validators/models"
 )
 
 const (
 	codeClient     = "signing.code"
 	hybridClient   = "signing.hybrid"
 	implicitClient = "signing.implicit"
+	serviceClient  = "signing.service"
+	passwordClient = "signing.password"
+	deviceClient   = "signing.device"
+	cibaClient     = "signing.ciba"
 
 	secret      = "secret"
 	redirectUri = "https://client.example/callback"
@@ -119,6 +132,20 @@ func (s *hostStore) readCount() int {
 	return s.reads
 }
 
+// resourceStore is the resource store of the token endpoint. Looking up API
+// resources by name fails while broken is set.
+type resourceStore struct {
+	storage.ResourceStore
+	broken *atomic.Bool
+}
+
+func (s resourceStore) FindApiResourcesByName(ctx context.Context, names []string) ([]*storage_models.ApiResource, error) {
+	if s.broken.Load() {
+		return nil, errors.New("resource store unavailable")
+	}
+	return s.ResourceStore.FindApiResourcesByName(ctx, names)
+}
+
 // logBuffer collects the log of a server.
 type logBuffer struct {
 	mu  sync.Mutex
@@ -144,11 +171,43 @@ func (b *logBuffer) lines(parts ...string) []string {
 	return out
 }
 
+func (b *logBuffer) reset() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.buf.Reset()
+}
+
 type scene struct {
 	*integration_common.WicketPipeline
-	stores  []*hostStore
-	refresh *storage_impl.RefreshTokenStore
-	logs    *logBuffer
+	stores   []*hostStore
+	refresh  *storage_impl.RefreshTokenStore
+	requests storage.BackchannelAuthenticationRequestStore
+	logs     *logBuffer
+	// endpoints replaces endpoints of the server by path, as a host that
+	// assembles them itself does.
+	endpoints endpoints
+}
+
+type endpoints map[string]func(godi.Provider) (hosting.EndpointHandler, error)
+
+func (e endpoints) Find(r *http.Request) (hosting.EndpointHandler, error) {
+	if build := e[r.URL.Path]; build != nil {
+		return build(hosting.ScopeFrom(r.Context()))
+	}
+	return nil, nil
+}
+
+// knownUser resolves every hint to alice.
+type knownUser struct{}
+
+func (knownUser) Validate(_ context.Context, validation *validators_models.BackchannelAuthenticationUserValidationContext) error {
+	principal, err := alice()
+	validation.Subject = principal
+	return err
+}
+
+func alice() (*claims.ClaimsPrincipal, error) {
+	return models.NewLocalUser(models.WithLocalUserSubjectId("alice")).CreatePrincipal()
 }
 
 // newScene serves the clients above and an API with the scope orders. It signs
@@ -159,10 +218,14 @@ func newScene(t *testing.T, configure func(*scene), credentials ...*tokens.Signi
 	f := &scene{
 		WicketPipeline: integration_common.NewWicketPipeline(),
 		refresh:        storage_impl.NewRefreshTokenStore(),
+		requests:       storage_memory.NewMemoryBackchannelAuthenticationRequestStore(),
 		logs:           &logBuffer{},
+		endpoints:      endpoints{},
 	}
 	cfg := f.Root.ServerConfig()
 	cfg.SetRefreshTokenStore(f.refresh)
+	cfg.SetBackchannelAuthenticationRequestStore(f.requests)
+	f.BackchannelAuthenticationUserValidator = knownUser{}
 	cfg.SetLogger(slog.New(slog.NewTextHandler(f.logs, nil)))
 	user := test.NewTestUser()
 	user.SubjectId = "alice"
@@ -175,6 +238,10 @@ func newScene(t *testing.T, configure func(*scene), credentials ...*tokens.Signi
 		codeClient:     wicket.GrantTypesCode,
 		hybridClient:   wicket.GrantTypesHybrid,
 		implicitClient: wicket.GrantTypesImplicit,
+		serviceClient:  wicket.GrantTypesClientCredentials,
+		passwordClient: {wicket.GrantTypePassword},
+		deviceClient:   wicket.GrantTypesDeviceFlow,
+		cibaClient:     wicket.GrantTypesBackchannelAuthentication,
 	} {
 		f.addClient(t, id, grantTypes)
 	}
@@ -182,7 +249,10 @@ func newScene(t *testing.T, configure func(*scene), credentials ...*tokens.Signi
 		configure(f)
 	}
 	for _, client := range f.Clients {
-		client.AllowedScopes = []string{"openid"}
+		client.AllowedScopes = nil
+		if client.ClientId != serviceClient {
+			client.AllowedScopes = []string{"openid"}
+		}
 		for _, scope := range f.ApiScopes {
 			client.AllowedScopes = append(client.AllowedScopes, scope.Name)
 		}
@@ -190,6 +260,10 @@ func newScene(t *testing.T, configure func(*scene), credentials ...*tokens.Signi
 	f.Initialize()
 	t.Cleanup(f.TestServer.Close)
 	f.Options.EmitStateHash = true
+	if len(f.endpoints) > 0 {
+		own := hosting.NewMiddleware(slog.New(slog.DiscardHandler), f.endpoints).Use(f.TestServer.Config.Handler)
+		f.TestServer.Config.Handler = hosting.ScopeMiddleware(f.Root)(own)
+	}
 	// These replace the developer credential of the pipeline. The container
 	// asks for the stores on every request.
 	f.signWith(credentials...)
@@ -233,6 +307,10 @@ func (f *scene) addApi(name string, algorithms ...string) {
 	api.Scopes = []string{name}
 	api.AllowedAccessTokenSigningAlgorithms = algorithms
 	f.ApiResources = append(f.ApiResources, api)
+}
+
+func (f *scene) api(name string) *storage_models.ApiResource {
+	return f.ApiResources[slices.IndexFunc(f.ApiResources, func(r *storage_models.ApiResource) bool { return r.Name == identifier(name) })]
 }
 
 func identifier(name string) string { return "https://api.example/" + name }
@@ -315,7 +393,7 @@ func (f *scene) browse(t *testing.T, r request, parameters url.Values) front {
 		if !strings.HasPrefix(target.String(), f.TestServer.URL+"/") {
 			require.True(t, strings.HasPrefix(location, redirectUri), location)
 			raw := target.RawQuery
-			if target.Fragment != "" {
+			if raw == "" {
 				raw = target.EscapedFragment()
 			}
 			out.values, err = url.ParseQuery(raw)
@@ -326,6 +404,29 @@ func (f *scene) browse(t *testing.T, r request, parameters url.Values) front {
 	}
 	t.Fatal("too many redirects")
 	return out
+}
+
+// firstStop sends parameters to the authorization endpoint and returns the
+// path the browser is sent to first.
+func (f *scene) firstStop(t *testing.T, parameters url.Values) string {
+	t.Helper()
+	response, err := f.BrowserClient.Get(f.TestServer.URL + integration_common.AuthorizeEndpoint + "?" + parameters.Encode())
+	require.NoError(t, err)
+	_ = response.Body.Close()
+	target, err := response.Request.URL.Parse(response.Header.Get("Location"))
+	require.NoError(t, err)
+	require.True(t, strings.HasPrefix(target.String(), f.TestServer.URL+"/"), "sent to %s", target)
+	return target.Path
+}
+
+// signOut ends the session of the browser. The login page signs alice in
+// again when a request sends the browser there.
+func (f *scene) signOut(t *testing.T) {
+	t.Helper()
+	f.RemoveLoginCookie()
+	user, err := alice()
+	require.NoError(t, err)
+	f.Subject = user
 }
 
 // granted is authorize for a request that must succeed.
@@ -376,6 +477,68 @@ func (f *scene) redeem(t *testing.T, client, code, resource string) answer {
 func (f *scene) refreshWith(t *testing.T, handle, resource string) answer {
 	t.Helper()
 	return f.tokens(t, codeClient, resource, url.Values{"grant_type": {"refresh_token"}, "refresh_token": {handle}})
+}
+
+// openCiba opens a CIBA request that names resources and approves it.
+func (f *scene) openCiba(t *testing.T, scope, resources string) string {
+	t.Helper()
+	form := url.Values{"scope": {scope}, "login_hint": {"alice"}}
+	for _, name := range strings.Fields(resources) {
+		form.Add("resource", identifier(name))
+	}
+	got := f.post(t, integration_common.BackchannelAuthenticationEndpoint, cibaClient, form)
+	require.Equal(t, http.StatusOK, got.status, got.body)
+	id := got.get("auth_req_id")
+	stored, err := f.requests.FindBackchannelAuthenticationRequest(t.Context(), id)
+	require.NoError(t, err)
+	approved := *stored
+	approved.Status = storage_models.BackchannelAuthenticationRequestStatusApproved
+	require.NoError(t, f.requests.UpdateBackchannelAuthenticationRequest(t.Context(), id, &approved, stored.Version))
+	return id
+}
+
+func (f *scene) redeemCiba(t *testing.T, id, resource string) answer {
+	t.Helper()
+	return f.tokens(t, cibaClient, resource, url.Values{"grant_type": {wicket.GrantTypeBackchannelAuthentication}, "auth_req_id": {id}})
+}
+
+// device asks for scope as a device, has alice approve all of it and redeems
+// the device code.
+func (f *scene) device(t *testing.T, scope string) answer {
+	t.Helper()
+	opened := f.post(t, integration_common.DeviceAuthorization, deviceClient, url.Values{"scope": {scope}})
+	require.Equal(t, http.StatusOK, opened.status, opened.body)
+	container := f.Root.CreateScope()
+	defer func() { _ = container.Close() }()
+	user, err := alice()
+	require.NoError(t, err)
+	require.NoError(t, godi.GetRequired[services.DeviceFlowInteractionService](container).Approve(t.Context(), opened.get("user_code"), user, "", strings.Fields(scope)))
+	return f.tokens(t, deviceClient, "", url.Values{"grant_type": {wicket.GrantTypeDeviceCode}, "device_code": {opened.get("device_code")}})
+}
+
+// requireSigned checks that got holds an access token signed with algorithm.
+func requireSigned(t *testing.T, algorithm string, got answer) {
+	t.Helper()
+	require.Equal(t, http.StatusOK, got.status, got.body)
+	require.Equal(t, algorithm, algorithmOf(t, got.get("access_token")))
+}
+
+func requireInvalidTarget(t *testing.T, got answer) {
+	t.Helper()
+	require.Equal(t, http.StatusBadRequest, got.status, got.body)
+	require.Equal(t, "invalid_target", got.get("error"))
+}
+
+const conflictText = "access token refused: its API resources accept no common signing algorithm"
+
+// requireConflictLogged checks that want refusals of client since the last
+// check name the lists of c and d.
+func (f *scene) requireConflictLogged(t *testing.T, client string, want int) {
+	t.Helper()
+	all := f.logs.lines(conflictText)
+	require.Len(t, all, want)
+	require.Len(t, f.logs.lines("level=WARN", conflictText, "clientId="+client+" ", identifier("c")+": ES384", identifier("d")+": RS256"), want, "%v", all)
+	f.logs.reset()
 }
 
 func requireServerError(t *testing.T, got answer) {
