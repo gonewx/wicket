@@ -892,7 +892,7 @@ func TestRedactSignedQueryValues(t *testing.T) {
 func TestClassifyPrefersADefinitiveAnswerOverContextState(t *testing.T) {
 	t.Parallel()
 
-	v := &verifier{accessKeyID: testKeyID, accessKeySecret: testSecret}
+	v := &verifier{accessKeyID: testKeyID, accessKeySecret: new(testSecret)}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 

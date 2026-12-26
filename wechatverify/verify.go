@@ -330,7 +330,7 @@ func (v *verifier) Verify(ctx context.Context, code string) (*VerifiedIdentity, 
 
 	query := url.Values{}
 	query.Set("appid", v.appID)
-	query.Set("secret", v.appSecret)
+	query.Set("secret", *v.appSecret)
 	query.Set("code", code)
 	query.Set("grant_type", "authorization_code")
 
@@ -342,7 +342,7 @@ func (v *verifier) Verify(ctx context.Context, code string) (*VerifiedIdentity, 
 		name:     "exchange",
 		endpoint: v.endpoint,
 		query:    query,
-		redact:   newRedactor(v.appSecret, code),
+		redact:   newRedactor(*v.appSecret, code),
 	}
 
 	body, received, err := v.roundTrip(ctx, call)
@@ -405,7 +405,7 @@ func (v *verifier) Refresh(ctx context.Context, refreshToken string) (*Refreshed
 		name:     "refresh",
 		endpoint: v.refreshEndpoint,
 		query:    query,
-		redact:   newProtectedRedactor(v.appSecret, refreshToken),
+		redact:   newProtectedRedactor(*v.appSecret, refreshToken),
 	}
 
 	body, received, err := v.roundTrip(ctx, call)
@@ -451,7 +451,7 @@ func (v *verifier) UserInfo(ctx context.Context, accessToken, openid string) (*U
 		name:     "userinfo",
 		endpoint: v.userInfoEndpoint,
 		query:    query,
-		redact:   newProtectedRedactor(v.appSecret, accessToken),
+		redact:   newProtectedRedactor(*v.appSecret, accessToken),
 	}
 
 	body, _, err := v.roundTrip(ctx, call)

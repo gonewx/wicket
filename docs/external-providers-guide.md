@@ -777,9 +777,26 @@ type VerifiedIdentity struct {
 
 code 不做长度校验：极短的 code 只会撕碎该次请求自身的错误文本；密钥区间优先、重叠的 code 匹配丢弃，保证密钥的任何部分都不会因此外泄，也不能借此逐字符猜测密钥（若 code 本身包含完整密钥，输出仍可能因猜中与否而不同，但这要求调用方已掌握整段密钥，不构成反推途径）。代价是：文本中 code 与密钥直接粘连（URL 中两者以 `&…=` 隔开，不会出现）时，code 与密钥重叠之外的部分可能可见。
 
-`Config` 另实现了 `json.Marshaler` 与 `slog.LogValuer`，因此 `json.Marshal(cfg)` 与结构化日志记录 `cfg` 输出的同样是 `[REDACTED]`；反序列化方向未做改动，配置仍可从 JSON 读入。
+`Config` 另实现了 `GoString()`、`fmt.Formatter`、`json.Marshaler` 与 `slog.LogValuer`，因此 `%#v`、`%d` 等其他动词、`json.Marshal(cfg)` 与结构化日志记录 `cfg` 输出的同样是 `[REDACTED]`；反序列化方向未做改动，配置仍可从 JSON 读入。
 
 本包**不写任何日志**。消费方在调用侧记日志时请注意：拿不到密钥的是**错误值**，而持有 `Config` 的是你自己——记录 `Config` 本身是安全的（已脱敏），但把 `AppSecret` 字段单独取出来打印不在本包的保护范围内。
+
+这种保护有例外，下列做法会输出密钥原文，请避免：
+
+- 用 `%p` 打印 `Config`，或把 `Config`（含指针、切片、map 中的）误交给 `%w`；
+- 用 `fmt` 或 `slog` 的文本处理器输出把 `Config` 放在**未导出字段**里的结构体；
+- 以它为底层类型另定义类型（如 `type X wechatverify.Config`）后输出；
+- 用 `encoding/xml` 等 `encoding/json` 以外的编码器输出。
+
+验证器不受 `fmt` 各项的影响。
+
+结构体**嵌入** `Config` 又自带 `String()` 或 `Error()` 时，`fmt` 会改用 `Config` 的格式化方法，输出配置内容（已脱敏）而不是你的文字，错误原因可能因此丢失。请改为具名字段，或让你的类型自己实现 `Format`：
+
+```go
+func (e loginError) Format(f fmt.State, verb rune) {
+	fmt.Fprintf(f, fmt.FormatString(f, verb), e.Error())
+}
+```
 
 **厂商错误消息（`VendorError.Msg`）同样经过脱敏后才保留**——厂商预期不会回显密钥，但该文本会到达调用方，包内所有此类路径一律脱敏而非信任。
 
@@ -952,9 +969,26 @@ type VerifiedPhone struct {
 
 `AccessKeyID` 的口径是刻意的不对称：错误文本里它伴随签名处于可重放的 URL 语境，故剥除；配置渲染里它只是账号标识（控制台可见），保留明文供运维识别。
 
-`PhoneAuthConfig` 实现了 `String()`（值接收者）、`GoString()`、`json.Marshaler` 与 `slog.LogValuer`，因此 `%v`/`%+v`/`%#v`、`json.Marshal(cfg)` 与结构化日志记录 `cfg` 输出的同样是 `[REDACTED]`；反序列化方向未做改动，配置仍可从 JSON 读入。
+`PhoneAuthConfig` 实现了 `String()`（值接收者）、`GoString()`、`fmt.Formatter`、`json.Marshaler` 与 `slog.LogValuer`，因此 `%v`/`%+v`/`%#v` 及 `%d` 等其他动词、`json.Marshal(cfg)` 与结构化日志记录 `cfg` 输出的同样是 `[REDACTED]`；反序列化方向未做改动，配置仍可从 JSON 读入。
 
 本包**不写任何日志**，并对每个 SDK client 关闭了链路追踪（SDK 在检测到进程内全局 tracer 时会以完整请求 URI 命名 span，那会绕过本包脱敏）。消费方记录 `PhoneAuthConfig` 本身是安全的（已脱敏），但把 `AccessKeySecret` 字段单独取出来打印不在本包的保护范围内；另注意 SDK 自带的 `DEBUG=sdk` 环境变量调试开关会把完整请求 URI 打到标准输出，生产环境不应设置。
+
+这种保护有例外，下列做法会输出密钥原文，请避免：
+
+- 用 `%p` 打印 `PhoneAuthConfig`，或把 `PhoneAuthConfig`（含指针、切片、map 中的）误交给 `%w`；
+- 用 `fmt` 或 `slog` 的文本处理器输出把 `PhoneAuthConfig` 放在**未导出字段**里的结构体；
+- 以它为底层类型另定义类型（如 `type X phoneverify.PhoneAuthConfig`）后输出；
+- 用 `encoding/xml` 等 `encoding/json` 以外的编码器输出。
+
+验证器不受 `fmt` 各项的影响。
+
+结构体**嵌入** `PhoneAuthConfig` 又自带 `String()` 或 `Error()` 时，`fmt` 会改用 `PhoneAuthConfig` 的格式化方法，输出配置内容（已脱敏）而不是你的文字，错误原因可能因此丢失。请改为具名字段，或让你的类型自己实现 `Format`：
+
+```go
+func (e loginError) Format(f fmt.State, verb rune) {
+	fmt.Fprintf(f, fmt.FormatString(f, verb), e.Error())
+}
+```
 
 ### 并发与超时
 

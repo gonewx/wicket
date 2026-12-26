@@ -215,9 +215,10 @@ func (t RefreshedToken) LogValue() slog.Value {
 	)
 }
 
-// formatRedacted writes a value that carries tokens through only its redacted
-// renderings. Without it, a verb String does not govern (%d, for one) would
-// make fmt print the struct field by field, tokens included.
+// formatRedacted writes a value that carries tokens or the secret through only
+// its redacted renderings. Without it, a verb String does not govern (%d, for
+// one) would make fmt print the struct field by field, tokens or secret
+// included.
 func formatRedacted(f fmt.State, verb rune, str, goStr string) {
 	if verb == 'v' && f.Flag('#') {
 		_, _ = io.WriteString(f, goStr)
@@ -299,6 +300,16 @@ func (c Config) String() string {
 		c.AppID, secretDisplay(c.AppSecret), c.Endpoint, c.RefreshEndpoint, c.UserInfoEndpoint)
 }
 
+// GoString mirrors String for the %#v verb.
+func (c Config) GoString() string { return c.String() }
+
+// Format implements fmt.Formatter so that no verb falls back to printing the
+// fields. fmt asks no method for %p, for %w, and for a configuration held in an
+// unexported field of another struct; these still print the secret.
+func (c Config) Format(f fmt.State, verb rune) {
+	formatRedacted(f, verb, c.String(), c.GoString())
+}
+
 // MarshalJSON renders the configuration with the secret removed. String covers
 // only the fmt verbs; a Config reaching a structured encoder — directly, or as
 // a field of something larger — would otherwise emit the secret in clear text.
@@ -371,8 +382,13 @@ func secretDisplay(secret string) string {
 }
 
 type verifier struct {
-	appID            string
-	appSecret        string
+	appID string
+
+	// appSecret is a pointer because fmt calls no method on a verifier held in
+	// an unexported field of another struct and prints its fields; of a pointer
+	// in a field it prints only the address.
+	appSecret *string
+
 	endpoint         string
 	refreshEndpoint  string
 	userInfoEndpoint string
@@ -383,7 +399,15 @@ type verifier struct {
 func (v *verifier) String() string {
 	return fmt.Sprintf("wechatverify.Verifier{AppID:%s, AppSecret:%s, Endpoint:%s, "+
 		"RefreshEndpoint:%s, UserInfoEndpoint:%s}",
-		v.appID, secretDisplay(v.appSecret), v.endpoint, v.refreshEndpoint, v.userInfoEndpoint)
+		v.appID, secretDisplay(*v.appSecret), v.endpoint, v.refreshEndpoint, v.userInfoEndpoint)
+}
+
+// GoString mirrors String for the %#v verb.
+func (v *verifier) GoString() string { return v.String() }
+
+// Format implements fmt.Formatter; see Config.Format.
+func (v *verifier) Format(f fmt.State, verb rune) {
+	formatRedacted(f, verb, v.String(), v.GoString())
 }
 
 // resolveEndpoint applies the default to an empty endpoint and validates the
@@ -458,7 +482,7 @@ func newVerifier(cfg Config) (*verifier, error) {
 
 	return &verifier{
 		appID:            cfg.AppID,
-		appSecret:        cfg.AppSecret,
+		appSecret:        new(cfg.AppSecret),
 		endpoint:         endpoint,
 		refreshEndpoint:  refreshEndpoint,
 		userInfoEndpoint: userInfoEndpoint,

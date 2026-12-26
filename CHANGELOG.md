@@ -26,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The warning about a redeemed refresh token presented again no longer says that none was revoked when no valid one is left or a later one was not found; in the latter case it says that this attempt revoked none. An earlier attempt may have revoked it although the store reported an error.
 - The JWT bearer handler accepts tokens without a `kid` and asymmetric keys without an `alg`, unless their `key_ops` lack `verify`. A symmetric key still needs an `alg`. At most 10 keys that fit the token are tried; with more, the token is refused.
 - The JWT bearer example in the external providers guide used options without keys, so every token was refused.
+- **Security**: the secrets in `wechatverify.Config`, `phoneverify.PhoneAuthConfig` and the verifiers built from them are no longer printed by format verbs such as `%#v` and `%d`. A configuration printed with `%p`, passed to `%w`, held in an unexported field of another struct, converted to a type of your own or written by an encoder other than `encoding/json` is still not protected.
 - `phoneverify` reads at most 1 MiB of a response.
 
 ### Upgrading
@@ -34,6 +35,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 2. If you changed `AccessTokenJwtType` to a value of your own, set `ValidTypes` of your resource servers to it. The list replaces the default, so include `at+jwt` while such tokens are still in use.
 3. If your tokens have no `sub` but a private claim named like `claims.NameIdentifier`, have the issuer write `sub`, or add the claim in `OnTokenValidated`.
 4. If `phoneverify.PhoneAuthConfig.Endpoint` names a gateway that redirects, set it to the final address.
+5. If a type of yours embeds `wechatverify.Config` or `phoneverify.PhoneAuthConfig` and has its own `String` or `Error` method, `fmt` now prints the configuration, without its secret, instead of your text, and an error loses its reason. Make the configuration a named field, or implement `Format` on your type.
 
 ## [0.26.0] - 2026-12-26
 

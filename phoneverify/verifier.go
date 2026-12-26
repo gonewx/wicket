@@ -16,6 +16,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/url"
 	"strings"
@@ -126,6 +127,13 @@ func (c PhoneAuthConfig) MarshalJSON() ([]byte, error) {
 // than String — cannot leak the secret either.
 func (c PhoneAuthConfig) GoString() string { return c.String() }
 
+// Format implements fmt.Formatter so that no verb falls back to printing the
+// fields. fmt asks no method for %p, for %w, and for a configuration held in an
+// unexported field of another struct; these still print the secret.
+func (c PhoneAuthConfig) Format(f fmt.State, verb rune) {
+	formatRedacted(f, verb, c.String(), c.GoString())
+}
+
 // LogValue renders the configuration with the secret removed. A structured
 // logger reaches for this before it reflects over the fields, which is the path
 // a consumer takes when it logs its own configuration.
@@ -140,11 +148,27 @@ func (c PhoneAuthConfig) LogValue() slog.Value {
 	)
 }
 
+// formatRedacted writes a value that carries the secret through only its
+// redacted renderings. Without it, a verb String does not govern (%d, for one)
+// would make fmt print the struct field by field, secret included.
+func formatRedacted(f fmt.State, verb rune, str, goStr string) {
+	if verb == 'v' && f.Flag('#') {
+		_, _ = io.WriteString(f, goStr)
+		return
+	}
+	_, _ = fmt.Fprintf(f, fmt.FormatString(f, verb), str)
+}
+
 type verifier struct {
-	appKey          string
-	accessKeyID     string
-	accessKeySecret string
-	regionID        string
+	appKey      string
+	accessKeyID string
+
+	// accessKeySecret is a pointer because fmt calls no method on a verifier
+	// held in an unexported field of another struct and prints its fields; of
+	// a pointer in a field it prints only the address.
+	accessKeySecret *string
+
+	regionID string
 
 	// scheme and host are the endpoint split into the two pieces the request
 	// carries separately.
@@ -157,12 +181,17 @@ type verifier struct {
 // String renders the verifier with the secret removed.
 func (v *verifier) String() string {
 	return fmt.Sprintf("phoneverify.Verifier{AppKey:%s, AccessKeyID:%s, AccessKeySecret:%s, RegionID:%s, Endpoint:%s://%s}",
-		v.appKey, v.accessKeyID, secretDisplay(v.accessKeySecret),
+		v.appKey, v.accessKeyID, secretDisplay(*v.accessKeySecret),
 		v.regionID, v.scheme, v.host)
 }
 
 // GoString mirrors String for the %#v verb.
 func (v *verifier) GoString() string { return v.String() }
+
+// Format implements fmt.Formatter; see PhoneAuthConfig.Format.
+func (v *verifier) Format(f fmt.State, verb rune) {
+	formatRedacted(f, verb, v.String(), v.GoString())
+}
 
 // NewVerifier builds a Verifier. Missing credentials are refused at
 // construction time rather than deferred to the first exchange, so a consumer
@@ -204,7 +233,7 @@ func NewVerifier(cfg PhoneAuthConfig) (Verifier, error) {
 	return &verifier{
 		appKey:          cfg.AppKey,
 		accessKeyID:     cfg.AccessKeyID,
-		accessKeySecret: cfg.AccessKeySecret,
+		accessKeySecret: new(cfg.AccessKeySecret),
 		regionID:        regionID,
 		scheme:          scheme,
 		host:            host,
@@ -258,6 +287,6 @@ func splitEndpoint(endpoint string) (scheme, host string, err error) {
 // the token do — both are part of the signed request URL a transport error
 // embeds — so all of them are stripped.
 func (v *verifier) redact(s string, extras ...string) string {
-	secrets := append([]string{v.accessKeySecret, v.accessKeyID}, extras...)
+	secrets := append([]string{*v.accessKeySecret, v.accessKeyID}, extras...)
 	return redactSignedQueryValues(redactSecrets(s, secrets...))
 }

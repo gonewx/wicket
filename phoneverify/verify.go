@@ -133,7 +133,7 @@ func (v *verifier) Verify(ctx context.Context, token string) (*VerifiedPhone, er
 	// Building one per call costs a few tens of microseconds, which is far
 	// below the cost of the network round trip it precedes.
 	warmEndpointData()
-	client, err := dypnsapi.NewClientWithAccessKey(v.regionID, v.accessKeyID, v.accessKeySecret)
+	client, err := dypnsapi.NewClientWithAccessKey(v.regionID, v.accessKeyID, *v.accessKeySecret)
 	if err != nil {
 		// No exchange took place: the credentials could not even be turned
 		// into a client, which is a fault on this side. The message may quote
