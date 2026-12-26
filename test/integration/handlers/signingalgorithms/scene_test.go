@@ -224,6 +224,7 @@ func newScene(t *testing.T, configure func(*scene), credentials ...*tokens.Signi
 	}
 	cfg := f.Root.ServerConfig()
 	cfg.SetRefreshTokenStore(f.refresh)
+	cfg.SetHandleStorage(storage.HandleStorageHashed)
 	cfg.SetBackchannelAuthenticationRequestStore(f.requests)
 	f.BackchannelAuthenticationUserValidator = knownUser{}
 	cfg.SetLogger(slog.New(slog.NewTextHandler(f.logs, nil)))

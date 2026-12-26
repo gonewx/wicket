@@ -200,6 +200,7 @@ func newDeletionHost(t *testing.T, failing string) *deletionHost {
 			cfg.SetAuthorizationCodeStore(recordingCodeStore{codes, removals})
 			cfg.SetRefreshTokenStore(recordingRefreshStore{refresh, removals})
 			cfg.SetReferenceTokenStore(recordingReferenceStore{reference, removals})
+			cfg.SetHandleStorage(storage.HandleStorageHashed)
 			cfg.SetUserConsentStore(recordingConsentStore{stores.consents, removals})
 			cfg.SetPersistedGrantStore(recordingPersistedStore{stores.persisted, removals})
 		},
@@ -241,12 +242,12 @@ func (d *deletionHost) seed(t *testing.T) grantClient {
 	now := time.Now()
 	code := models.NewAuthorizationCode()
 	code.ClientId, code.CreationTime, code.Lifetime = c.clientId, now, 300
-	require.NoError(t, d.stores.codes.StoreAuthorizationCode(ctx, c.handle(codeGrants), code))
+	require.NoError(t, d.stores.codes.StoreAuthorizationCode(ctx, storage.HandleKey(storage.HandleKindAuthorizationCode, c.handle(codeGrants)), code))
 	refresh := models.NewRefreshToken()
 	refresh.ClientId, refresh.CreationTime, refresh.Lifetime = c.clientId, now, 3600
-	require.NoError(t, d.stores.refresh.StoreRefreshToken(ctx, c.handle(refreshGrants), refresh))
+	require.NoError(t, d.stores.refresh.StoreRefreshToken(ctx, storage.HandleKey(storage.HandleKindRefreshToken, c.handle(refreshGrants)), refresh))
 	reference := &models.Token{ClientId: c.clientId, CreationTime: now, Lifetime: 3600}
-	require.NoError(t, d.stores.reference.StoreReferenceToken(ctx, c.handle(referenceGrants), reference))
+	require.NoError(t, d.stores.reference.StoreReferenceToken(ctx, storage.HandleKey(storage.HandleKindReferenceToken, c.handle(referenceGrants)), reference))
 	require.NoError(t, d.stores.consents.StoreUserConsent(ctx, &models.Consent{
 		SubjectId: c.subject(), ClientId: c.clientId, Scopes: []string{"api"}, CreationTime: now,
 	}))
@@ -264,11 +265,11 @@ func (d *deletionHost) holds(t *testing.T, kind string, c grantClient) bool {
 	var err error
 	switch kind {
 	case codeGrants:
-		_, err = d.stores.codes.GetAuthorizationCode(ctx, c.handle(kind))
+		_, err = d.stores.codes.GetAuthorizationCode(ctx, storage.HandleKey(storage.HandleKindAuthorizationCode, c.handle(kind)))
 	case refreshGrants:
-		_, err = d.stores.refresh.GetRefreshToken(ctx, c.handle(kind))
+		_, err = d.stores.refresh.GetRefreshToken(ctx, storage.HandleKey(storage.HandleKindRefreshToken, c.handle(kind)))
 	case referenceGrants:
-		_, err = d.stores.reference.GetReferenceToken(ctx, c.handle(kind))
+		_, err = d.stores.reference.GetReferenceToken(ctx, storage.HandleKey(storage.HandleKindReferenceToken, c.handle(kind)))
 	case consentGrants:
 		_, err = d.stores.consents.GetUserConsent(ctx, c.subject(), c.clientId)
 	case persistedGrants:

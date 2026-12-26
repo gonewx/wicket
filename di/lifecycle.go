@@ -50,7 +50,9 @@ import (
 	"io"
 	"log/slog"
 
+	"github.com/gonewx/wicket/internal/handlekey"
 	"github.com/gonewx/wicket/services"
+	"github.com/gonewx/wicket/storage"
 )
 
 // The constructors below follow the generator's discovery convention for
@@ -74,9 +76,11 @@ func (s *lazyPersistedGrantStore) Close() error {
 }
 
 // NewLazyDeviceFlowStore returns the lazy wrapper for the device flow
-// store seam.
-func NewlazyDeviceFlowStore(cfg *ServerConfig, logger *slog.Logger) *lazyDeviceFlowStore {
-	return &lazyDeviceFlowStore{cfg: cfg, logger: logger}
+// store seam, behind the decorator that turns handles into storage keys, as do
+// the constructors for the other three stores of handles. The clock limits how
+// often records stored under their handle are reported.
+func NewlazyDeviceFlowStore(cfg *ServerConfig, logger *slog.Logger, clock services.SystemClock) storage.DeviceFlowStore {
+	return handlekey.NewDeviceFlowStore(&lazyDeviceFlowStore{cfg: cfg, logger: logger}, cfg.handleKeys(logger, clock))
 }
 
 // Close releases a materialized host adapter, if any. See the package
@@ -99,8 +103,8 @@ func (s *lazyBackchannelAuthenticationRequestStore) Close() error {
 
 // NewLazyAuthorizationCodeStore returns the lazy wrapper for the
 // authorization code store seam.
-func NewlazyAuthorizationCodeStore(cfg *ServerConfig, logger *slog.Logger) *lazyAuthorizationCodeStore {
-	return &lazyAuthorizationCodeStore{cfg: cfg, logger: logger}
+func NewlazyAuthorizationCodeStore(cfg *ServerConfig, logger *slog.Logger, clock services.SystemClock) storage.AuthorizationCodeStore {
+	return handlekey.NewAuthorizationCodeStore(&lazyAuthorizationCodeStore{cfg: cfg, logger: logger}, cfg.handleKeys(logger, clock))
 }
 
 // Close releases a materialized host adapter, if any. See the package
@@ -111,8 +115,8 @@ func (s *lazyAuthorizationCodeStore) Close() error {
 
 // NewLazyRefreshTokenStore returns the lazy wrapper for the refresh token
 // store seam.
-func NewlazyRefreshTokenStore(cfg *ServerConfig, logger *slog.Logger) *lazyRefreshTokenStore {
-	return &lazyRefreshTokenStore{cfg: cfg, logger: logger}
+func NewlazyRefreshTokenStore(cfg *ServerConfig, logger *slog.Logger, clock services.SystemClock) storage.RefreshTokenStore {
+	return handlekey.NewRefreshTokenStore(&lazyRefreshTokenStore{cfg: cfg, logger: logger}, cfg.handleKeys(logger, clock))
 }
 
 // Close releases a materialized host adapter, if any. See the package
@@ -123,8 +127,8 @@ func (s *lazyRefreshTokenStore) Close() error {
 
 // NewLazyReferenceTokenStore returns the lazy wrapper for the reference
 // token store seam.
-func NewlazyReferenceTokenStore(cfg *ServerConfig, logger *slog.Logger) *lazyReferenceTokenStore {
-	return &lazyReferenceTokenStore{cfg: cfg, logger: logger}
+func NewlazyReferenceTokenStore(cfg *ServerConfig, logger *slog.Logger, clock services.SystemClock) storage.ReferenceTokenStore {
+	return handlekey.NewReferenceTokenStore(&lazyReferenceTokenStore{cfg: cfg, logger: logger}, cfg.handleKeys(logger, clock))
 }
 
 // Close releases a materialized host adapter, if any. See the package

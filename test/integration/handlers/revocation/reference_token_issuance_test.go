@@ -49,7 +49,7 @@ const (
 
 var issuedHandlePattern = regexp.MustCompile(`^[0-9A-F]{64}$`)
 
-// observedReferenceStore wraps the real in-memory store. It records the handle
+// observedReferenceStore wraps the real in-memory store. It records the key
 // of every write it is asked for and can be switched to refuse writes, so a
 // test can watch what the token endpoint stores without placing anything in
 // the store itself.
@@ -114,7 +114,7 @@ func (s *observedReferenceStore) writeCount() int {
 	return len(s.writes)
 }
 
-// writesSince returns the handles written after the first n writes.
+// writesSince returns the keys written after the first n writes.
 func (s *observedReferenceStore) writesSince(n int) []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -169,6 +169,7 @@ func newIssuanceFixture(t *testing.T) *issuanceFixture {
 	inner := storage_impl.NewReferenceTokenStore()
 	observed := &observedReferenceStore{ReferenceTokenStore: inner}
 	pipeline.Root.ServerConfig().SetReferenceTokenStore(observed)
+	pipeline.Root.ServerConfig().SetHandleStorage(storage.HandleStorageHashed)
 
 	passwordAndClientCredentials := wicket.GrantTypesResourceOwnerPasswordAndClientCredentials
 	shortLived := issuanceClient(issuanceShortLived, wicket.AccessTokenTypeReference, passwordAndClientCredentials)
@@ -304,10 +305,19 @@ func (f *issuanceFixture) userInfo(t *testing.T, token string) (int, string) {
 // storedRecord reads back the record the token endpoint stored under handle.
 func (f *issuanceFixture) storedRecord(t *testing.T, handle string) *storage_models.Token {
 	t.Helper()
-	record, err := f.referenceTokens.GetReferenceToken(context.Background(), handle)
+	record, err := f.referenceTokens.GetReferenceToken(context.Background(), storage.HandleKey(storage.HandleKindReferenceToken, handle))
 	require.NoError(t, err)
 	require.NotNil(t, record)
 	return record
+}
+
+// storedKeys returns the keys the store keeps the records of handles under.
+func storedKeys(handles ...string) []string {
+	keys := make([]string, 0, len(handles))
+	for _, handle := range handles {
+		keys = append(keys, storage.HandleKey(storage.HandleKindReferenceToken, handle))
+	}
+	return keys
 }
 
 func requireIssuedHandle(t *testing.T, token string) {
@@ -360,7 +370,7 @@ func TestReferenceClientReceivesStoredHandle(t *testing.T) {
 	before = f.store.writeCount()
 	referenceTokens := f.passwordGrant(t, issuanceReferenceA, "bob", scope)
 	requireIssuedHandle(t, referenceTokens.access)
-	require.Equal(t, []string{referenceTokens.access}, f.store.writesSince(before))
+	require.Equal(t, storedKeys(referenceTokens.access), f.store.writesSince(before))
 
 	t.Run("stored record", func(t *testing.T) {
 		record := f.storedRecord(t, referenceTokens.access)
@@ -451,7 +461,7 @@ func TestIssuedReferenceTokensFollowRefreshTokenRevocation(t *testing.T) {
 	})
 	requireIssuedHandle(t, renewed.access)
 	require.NotEqual(t, initial.access, renewed.access)
-	require.Equal(t, []string{renewed.access}, f.store.writesSince(before))
+	require.Equal(t, storedKeys(renewed.access), f.store.writesSince(before))
 	refresh := renewed.refresh
 	if refresh == "" {
 		refresh = initial.refresh
@@ -524,7 +534,7 @@ func TestReferenceClientCredentialsGrant(t *testing.T) {
 	second := f.clientCredentialsGrant(t, issuanceReferenceA)
 	requireIssuedHandle(t, first.access)
 	requireIssuedHandle(t, second.access)
-	require.Equal(t, []string{first.access, second.access}, f.store.writesSince(before))
+	require.Equal(t, storedKeys(first.access, second.access), f.store.writesSince(before))
 
 	record := f.storedRecord(t, first.access)
 	require.Equal(t, issuanceReferenceA, record.ClientId)
@@ -600,18 +610,18 @@ func TestReferenceTokenStoreFailureIssuesNothing(t *testing.T) {
 			require.NotContains(t, body, "id_token")
 			require.NotContains(t, body, "eyJ", "the response must not carry a JWT")
 
-			// Control: the store was asked to write a real handle and its own
-			// error does hold that handle and the marker.
+			// Control: the store was asked to write under the key of a handle and
+			// its own error does hold that key and the marker.
 			attempted := f.store.writesSince(before)
 			require.Len(t, attempted, 1)
-			requireIssuedHandle(t, attempted[0])
+			require.True(t, storage.IsHandleKey(attempted[0]), "the store is asked to write the key of a handle")
 			require.Contains(t, storeError.Error(), attempted[0])
 			require.Contains(t, storeError.Error(), marker)
 
 			requireNoHandleTrace(t, body, attempted[0])
 			require.NotContains(t, body, marker)
 			require.NotContains(t, body, storage.ErrDuplicateHandle.Error())
-			require.False(t, f.active(t, attempted[0]), "a handle that was never stored must not be active")
+			require.False(t, f.active(t, attempted[0]), "the key given to the store must not be active")
 
 			// Control: the same fixture issues again once the store accepts writes.
 			f.store.setRefuse(nil)
@@ -658,7 +668,7 @@ func TestReferenceClientAuthorizationCodeFlow(t *testing.T) {
 
 		requireIssuedHandle(t, tokens.access)
 		requireIssuedJwt(t, tokens.identity)
-		require.Equal(t, []string{tokens.access}, f.store.writesSince(before), "only the access token is stored")
+		require.Equal(t, storedKeys(tokens.access), f.store.writesSince(before), "only the access token is stored")
 		require.True(t, f.active(t, tokens.access))
 	})
 
@@ -710,7 +720,7 @@ func TestReferenceClientAtAuthorizeEndpoint(t *testing.T) {
 
 			requireIssuedHandle(t, accessToken)
 			requireIssuedJwt(t, identityToken)
-			require.Equal(t, []string{accessToken}, f.store.writesSince(before))
+			require.Equal(t, storedKeys(accessToken), f.store.writesSince(before))
 			require.True(t, f.active(t, accessToken))
 		})
 

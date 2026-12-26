@@ -34,9 +34,9 @@ func (e *echoingStoreError) Error() string {
 	return "refresh token store: " + redactionSecret + " handle=" + e.handle
 }
 
-// faultyStore is the in-memory store whose reads of chosen handles, writes
+// faultyStore is the in-memory store whose reads of chosen keys, writes
 // and updates fail on demand with an echoing error, and which records the
-// handles stored through it and those whose writes it failed.
+// keys stored through it and those whose writes it failed.
 type faultyStore struct {
 	*storage_impl.RefreshTokenStore
 
@@ -51,6 +51,11 @@ type faultyStore struct {
 
 func newFaultyStore() *faultyStore {
 	return &faultyStore{RefreshTokenStore: storage_impl.NewRefreshTokenStore(), failGet: map[string]bool{}}
+}
+
+// refreshKey is the key the record of a refresh token is stored under.
+func refreshKey(handle string) string {
+	return storage.HandleKey(storage.HandleKindRefreshToken, handle)
 }
 
 func (s *faultyStore) set(change func(*faultyStore)) {
@@ -141,14 +146,14 @@ func TestRefreshStoreErrorsAreRedacted(t *testing.T) {
 			consumption: new(services.RefreshTokenMarkedOnRedemption),
 			clientId:    oneTimeClient,
 			category:    "read",
-			fail:        func(s *faultyStore, refresh string, _ string) { s.failGet[refresh] = true },
+			fail:        func(s *faultyStore, refresh string, _ string) { s.failGet[refreshKey(refresh)] = true },
 		},
 		"revoke": {
 			consumption: new(services.RefreshTokenMarkedOnRedemption),
 			clientId:    oneTimeClient,
 			category:    "revoke",
 			redeemFirst: true,
-			fail:        func(s *faultyStore, _ string, rotated string) { s.failGet[rotated] = true },
+			fail:        func(s *faultyStore, _ string, rotated string) { s.failGet[refreshKey(rotated)] = true },
 		},
 		"store successor": {
 			consumption: new(services.RefreshTokenMarkedOnRedemption),
@@ -193,9 +198,9 @@ func TestRefreshStoreErrorsAreRedacted(t *testing.T) {
 			require.Equal(t, http.StatusInternalServerError, status, "refresh exchange: %s", body)
 			require.Equal(t, "Internal Server Error\n", body)
 			record := logs.String()
-			leaks := append([]string{redactionSecret, "hunter2", refresh}, store.storedHandles()...)
+			leaks := append([]string{redactionSecret, "hunter2", refresh, refreshKey(refresh)}, store.storedHandles()...)
 			if rotated != "" {
-				leaks = append(leaks, rotated)
+				leaks = append(leaks, rotated, refreshKey(rotated))
 			}
 			for _, leaked := range leaks {
 				require.NotContains(t, record, leaked, "the log carries a store error text or a handle")

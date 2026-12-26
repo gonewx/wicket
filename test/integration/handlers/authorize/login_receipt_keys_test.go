@@ -20,6 +20,7 @@ import (
 	"github.com/gonewx/wicket/di"
 	"github.com/gonewx/wicket/keymgmt"
 	"github.com/gonewx/wicket/models"
+	"github.com/gonewx/wicket/storage"
 	storage_impl "github.com/gonewx/wicket/storage/impl"
 	storage_models "github.com/gonewx/wicket/storage/models"
 )
@@ -178,6 +179,7 @@ func TestTwoServersWithoutSigningCredentials(t *testing.T) {
 			tickets := newTicketStore()
 			options := sceneOptions{noKeySource: true, client: referenceTokens, tickets: tickets, configure: func(root *di.Root) {
 				root.ServerConfig().SetAuthorizationCodeStore(codes)
+				root.ServerConfig().SetHandleStorage(storage.HandleStorageHashed)
 			}}
 			inBubble(t, options, func(t *testing.T, s *loginScene) {
 				a := require.New(t)

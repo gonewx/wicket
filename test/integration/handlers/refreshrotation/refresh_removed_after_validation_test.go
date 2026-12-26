@@ -61,7 +61,7 @@ func TestRefreshTokenRemovedAfterValidation(t *testing.T) {
 				require.Empty(t, gjson.Get(body, field).String(), "the refused redemption answered %s: %s", field, body)
 			}
 
-			_, err := store.GetRefreshToken(context.Background(), refresh)
+			_, err := store.GetRefreshToken(context.Background(), storage.HandleKey(storage.HandleKindRefreshToken, refresh))
 			require.ErrorIs(t, err, storage.ErrNotFound, "the removed record was recreated")
 		})
 	}

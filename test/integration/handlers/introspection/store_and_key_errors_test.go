@@ -17,6 +17,7 @@ import (
 
 	"github.com/gonewx/wicket"
 	"github.com/gonewx/wicket/models"
+	"github.com/gonewx/wicket/storage"
 	storage_impl "github.com/gonewx/wicket/storage/impl"
 	storage_memory "github.com/gonewx/wicket/storage/memory"
 	storage_models "github.com/gonewx/wicket/storage/models"
@@ -58,6 +59,7 @@ func newReferenceIntrospectionPipeline() (*integration_common.WicketPipeline, *f
 			}
 		}
 		p.ReferenceTokenStore = store
+		p.Root.ServerConfig().SetHandleStorage(storage.HandleStorageHashed)
 	})
 	return pipeline, store
 }

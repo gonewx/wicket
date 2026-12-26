@@ -67,7 +67,10 @@ type storeSeamE2EInjection struct {
 	resolve func(*di.Root) any
 	write   func(any, context.Context) error
 	read    func(any, context.Context) error
-	store   any
+	// readInjected reads the injected instance itself, when it keeps the
+	// record under another key than the container-resolved store takes.
+	readInjected func(any, context.Context) error
+	store        any
 }
 
 // storeSeamE2EInjections enumerates every store seam the composition root
@@ -117,6 +120,10 @@ func storeSeamE2EInjections(clock storeSeamE2EClock) map[string]storeSeamE2EInje
 				_, err := s.(storage.DeviceFlowStore).FindByDeviceCode(ctx, "dev-1")
 				return err
 			},
+			readInjected: func(s any, ctx context.Context) error {
+				_, err := s.(storage.DeviceFlowStore).FindByDeviceCode(ctx, storage.HandleKey(storage.HandleKindDeviceCode, "dev-1"))
+				return err
+			},
 			store: storage_memory.NewMemoryDeviceFlowStore(),
 		},
 		"backchannel authentication request store": {
@@ -147,6 +154,10 @@ func storeSeamE2EInjections(clock storeSeamE2EClock) map[string]storeSeamE2EInje
 				_, err := s.(storage.AuthorizationCodeStore).GetAuthorizationCode(ctx, "code-1")
 				return err
 			},
+			readInjected: func(s any, ctx context.Context) error {
+				_, err := s.(storage.AuthorizationCodeStore).GetAuthorizationCode(ctx, storage.HandleKey(storage.HandleKindAuthorizationCode, "code-1"))
+				return err
+			},
 			store: storage_impl.NewAuthorizationCodeStore(),
 		},
 		"refresh token store": {
@@ -161,6 +172,10 @@ func storeSeamE2EInjections(clock storeSeamE2EClock) map[string]storeSeamE2EInje
 				_, err := s.(storage.RefreshTokenStore).GetRefreshToken(ctx, "rt-1")
 				return err
 			},
+			readInjected: func(s any, ctx context.Context) error {
+				_, err := s.(storage.RefreshTokenStore).GetRefreshToken(ctx, storage.HandleKey(storage.HandleKindRefreshToken, "rt-1"))
+				return err
+			},
 			store: storage_impl.NewRefreshTokenStore(),
 		},
 		"reference token store": {
@@ -173,6 +188,10 @@ func storeSeamE2EInjections(clock storeSeamE2EClock) map[string]storeSeamE2EInje
 			},
 			read: func(s any, ctx context.Context) error {
 				_, err := s.(storage.ReferenceTokenStore).GetReferenceToken(ctx, "ref-1")
+				return err
+			},
+			readInjected: func(s any, ctx context.Context) error {
+				_, err := s.(storage.ReferenceTokenStore).GetReferenceToken(ctx, storage.HandleKey(storage.HandleKindReferenceToken, "ref-1"))
 				return err
 			},
 			store: storage_impl.NewReferenceTokenStore(),
@@ -245,6 +264,7 @@ func storeSeamE2EInjections(clock storeSeamE2EClock) map[string]storeSeamE2EInje
 // injectStoreSeamE2EAll injects every seam except the one named by skip, so a
 // host-assembly test can exercise exactly one missing store.
 func injectStoreSeamE2EAll(cfg *di.ServerConfig, injections map[string]storeSeamE2EInjection, skip string) {
+	cfg.SetHandleStorage(storage.HandleStorageHashed)
 	for name, tc := range injections {
 		if name == skip {
 			continue
@@ -284,6 +304,7 @@ func TestStoreSeamFullInjectionAssemblyE2E(t *testing.T) {
 	for _, tc := range injections {
 		tc.set(cfg, tc.store)
 	}
+	cfg.SetHandleStorage(storage.HandleStorageHashed)
 	cfg.Freeze() // must not panic when every seam is injected
 
 	ctx := context.Background()
@@ -296,7 +317,11 @@ func TestStoreSeamFullInjectionAssemblyE2E(t *testing.T) {
 			if err := tc.write(resolved, ctx); err != nil {
 				t.Fatalf("write through container store: %v", err)
 			}
-			if err := tc.read(tc.store, ctx); err != nil {
+			readInjected := tc.readInjected
+			if readInjected == nil {
+				readInjected = tc.read
+			}
+			if err := readInjected(tc.store, ctx); err != nil {
 				t.Fatalf("injected instance did not observe the write: %v", err)
 			}
 		})
@@ -373,6 +398,7 @@ func TestStoreSeamMissingInjectionFailsAssemblyE2E(t *testing.T) {
 		cfg := root.ServerConfig()
 		injections["authorization code store"].set(cfg, storage_impl.NewAuthorizationCodeStore())
 		injections["distributed cache"].set(cfg, services_memory.NewMemoryDistributedCache())
+		cfg.SetHandleStorage(storage.HandleStorageHashed)
 		defer func() {
 			r := recover()
 			if r == nil {

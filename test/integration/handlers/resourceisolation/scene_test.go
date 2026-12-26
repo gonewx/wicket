@@ -127,6 +127,7 @@ func newScene(t *testing.T, resources []resource, configure func(*scene)) *scene
 	cfg := f.Root.ServerConfig()
 	cfg.SetAuthorizationCodeStore(f.codes)
 	cfg.SetRefreshTokenStore(f.refresh)
+	cfg.SetHandleStorage(storage.HandleStorageHashed)
 	cfg.SetBackchannelAuthenticationRequestStore(f.requests)
 	f.ReferenceTokenStore = f.references
 	f.BackchannelAuthenticationUserValidator = knownUser{}
@@ -383,7 +384,7 @@ func (f *scene) reach(t *testing.T, token string) string {
 		payload := claimsOf(t, token)
 		audience, scopes = list(payload["aud"]), list(payload["scope"])
 	} else {
-		record, err := f.references.GetReferenceToken(t.Context(), token)
+		record, err := f.references.GetReferenceToken(t.Context(), storage.HandleKey(storage.HandleKindReferenceToken, token))
 		require.NoError(t, err)
 		audience = record.Audiences
 		for _, claim := range record.Claims {
@@ -503,7 +504,7 @@ func (f *scene) device(t *testing.T, scope string) answer {
 
 func (f *scene) storedRefresh(t *testing.T, handle string) *storage_models.RefreshToken {
 	t.Helper()
-	stored, err := f.refresh.GetRefreshToken(t.Context(), handle)
+	stored, err := f.refresh.GetRefreshToken(t.Context(), storage.HandleKey(storage.HandleKindRefreshToken, handle))
 	require.NoError(t, err)
 	return stored
 }
@@ -514,5 +515,5 @@ func (f *scene) storeRefresh(t *testing.T, handle string, change func(*storage_m
 	stored := f.storedRefresh(t, handle)
 	changed := *stored
 	change(&changed)
-	require.NoError(t, f.refresh.UpdateRefreshToken(t.Context(), handle, &changed, stored.Version))
+	require.NoError(t, f.refresh.UpdateRefreshToken(t.Context(), storage.HandleKey(storage.HandleKindRefreshToken, handle), &changed, stored.Version))
 }

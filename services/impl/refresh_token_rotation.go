@@ -13,6 +13,7 @@ import (
 
 	"github.com/gonewx/wicket"
 	"github.com/gonewx/wicket/dpop"
+	"github.com/gonewx/wicket/internal/handlekey"
 	"github.com/gonewx/wicket/internal/storeerr"
 	responses_models "github.com/gonewx/wicket/responses/models"
 	"github.com/gonewx/wicket/services"
@@ -80,7 +81,7 @@ func (s *RefreshTokenService) rotate(ctx context.Context, request *responses_mod
 	consumed.ConsumedTime = &now
 	consumed.RotatedTo = ""
 	if s.consumption == services.RefreshTokenMarkedOnRedemption {
-		consumed.RotatedTo = handle
+		consumed.RotatedTo = handlekey.RefreshTokenLink(s.store, handle)
 	}
 	if err := s.store.UpdateRefreshToken(ctx, request.Handle, &consumed, expected); err != nil {
 		if !errors.Is(err, storage.ErrVersionConflict) && !errors.Is(err, storage.ErrNotFound) &&
@@ -112,7 +113,8 @@ func (s *RefreshTokenService) rotate(ctx context.Context, request *responses_mod
 }
 
 // consumedInto reports whether the record under handle is consumed with a
-// link to successor, which only the redemption that stored successor writes.
+// successor as its link, which only the redemption that stored that token
+// writes. The link may have been migrated to the hashed key since.
 // Only a marking consumption writes the link; under a removing one the
 // record cannot be told apart from one consumed by a concurrent redemption,
 // so it reports false.
@@ -121,7 +123,8 @@ func (s *RefreshTokenService) consumedInto(ctx context.Context, handle string, s
 		return false
 	}
 	token, err := s.store.GetRefreshToken(ctx, handle)
-	return err == nil && token.ConsumedTime != nil && token.RotatedTo == successor
+	return err == nil && token.ConsumedTime != nil && token.RotatedTo != "" &&
+		handlekey.SameRefreshToken(token.RotatedTo) == handlekey.SameRefreshToken(successor)
 }
 
 // successorOf returns the record stored under a new handle: everything the
@@ -189,28 +192,30 @@ func (s *RefreshTokenService) unlinkReplayed(ctx context.Context, handle string,
 	}
 }
 
-// revokeFrom walks the link from the replayed token (under replayed) starting
-// at handle and marks the first refresh token still valid as consumed,
+// revokeFrom walks the links from the replayed token (under replayed) starting
+// at link and marks the first refresh token still valid as consumed,
 // without a successor. Marking rather than removing goes through the version
 // check, so a redemption racing the revocation either loses or is seen and
 // walked past. A missing record ends the walk; any other store error is
 // returned redacted to its Go type, never as a missing record.
-func (s *RefreshTokenService) revokeFrom(ctx context.Context, replayed string, handle string) error {
+func (s *RefreshTokenService) revokeFrom(ctx context.Context, replayed string, link string) error {
 	// The walk has no length limit, since a legitimate chain grows by one
 	// link per redemption for the whole lifetime of the token. Only a cycle,
 	// which a faulty store could hold, would make it endless; every record
-	// on a cycle is consumed, so reaching a handle walked past again leaves
-	// nothing to revoke.
-	walked := map[string]struct{}{replayed: {}}
+	// on a cycle is consumed, so reaching a token walked past again leaves
+	// nothing to revoke. A chain can hold links of both forms, the handle and
+	// the hashed key, also to one token.
+	linked := handlekey.LinkedRefreshTokens(s.store)
+	walked := map[string]struct{}{handlekey.SameRefreshToken(replayed): {}}
 	conflicts := 0
-	for handle != "" {
-		if _, seen := walked[handle]; seen {
+	for link != "" {
+		if _, seen := walked[handlekey.SameRefreshToken(link)]; seen {
 			if s.logger != nil {
 				s.logger.Warn("Refresh token revocation stopped at a cycle in the rotation links")
 			}
 			return nil
 		}
-		token, err := s.store.GetRefreshToken(ctx, handle)
+		token, err := linked.GetRefreshToken(ctx, link)
 		if errors.Is(err, storage.ErrNotFound) {
 			return nil
 		}
@@ -218,20 +223,20 @@ func (s *RefreshTokenService) revokeFrom(ctx context.Context, replayed string, h
 			return storeerr.Wrap("read refresh token", err)
 		}
 		if token.ConsumedTime != nil {
-			walked[handle] = struct{}{}
-			handle = token.RotatedTo
+			walked[handlekey.SameRefreshToken(link)] = struct{}{}
+			link = token.RotatedTo
 			conflicts = 0
 			continue
 		}
 		now := s.clock.Now()
 		token.ConsumedTime = &now
 		token.RotatedTo = ""
-		err = s.store.UpdateRefreshToken(ctx, handle, token, token.Version)
+		err = linked.UpdateRefreshToken(ctx, link, token, token.Version)
 		switch {
 		case err == nil, errors.Is(err, storage.ErrNotFound):
 			return nil
 		case errors.Is(err, storage.ErrVersionConflict):
-			// Redeemed or revoked meanwhile: read the same handle again.
+			// Redeemed or revoked meanwhile: read the same record again.
 			conflicts++
 			if conflicts >= maxConflictRereads {
 				return fmt.Errorf("refresh token store kept reporting version conflicts after %d attempts", conflicts)

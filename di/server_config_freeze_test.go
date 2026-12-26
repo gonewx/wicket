@@ -140,6 +140,7 @@ var serverConfigMutators = []serverConfigMutator{
 	{"SetRefreshTokenConsumption", func(c *ServerConfig) {
 		c.SetRefreshTokenConsumption(services.RefreshTokenKeptOnRedemption)
 	}},
+	{"SetHandleStorage", func(c *ServerConfig) { c.SetHandleStorage(storage.HandleStorageHashed) }},
 	{"SetRefreshTokenStore", func(c *ServerConfig) { c.SetRefreshTokenStore(nil) }},
 	{"SetRefreshTokenStoreProvider", func(c *ServerConfig) {
 		c.SetRefreshTokenStoreProvider(func() storage.RefreshTokenStore { return nil })

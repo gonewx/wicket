@@ -14,6 +14,7 @@ import (
 
 	"github.com/gonewx/wicket"
 	"github.com/gonewx/wicket/di"
+	"github.com/gonewx/wicket/storage"
 	storage_impl "github.com/gonewx/wicket/storage/impl"
 	"github.com/gonewx/wicket/storage/models"
 	integration_common "github.com/gonewx/wicket/test/integration/common"
@@ -96,6 +97,7 @@ func forEveryRefresh(t *testing.T, names []string, test func(t *testing.T, f *co
 				f.scene = newScene(t, setup{usage: wicket.TokenUsageOneTimeOnly, consumption: consumptions[name], configure: func(cfg *di.ServerConfig) {
 					cfg.SetRefreshTokenStore(f.refreshStore)
 					cfg.SetReferenceTokenStore(f.referenceStore)
+					cfg.SetHandleStorage(storage.HandleStorageHashed)
 				}})
 				require.NoError(t, f.LoginWithPrincipal(principal([]string{alice})))
 				f.handle = f.token(t, clientX, redeemCode(f.code(t, clientX))).get("refresh_token")

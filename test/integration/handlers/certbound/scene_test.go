@@ -29,6 +29,7 @@ import (
 	claimspkg "github.com/gonewx/wicket/claims"
 	"github.com/gonewx/wicket/clientcert"
 	config_options "github.com/gonewx/wicket/config/options"
+	"github.com/gonewx/wicket/storage"
 	storage_impl "github.com/gonewx/wicket/storage/impl"
 	storage_models "github.com/gonewx/wicket/storage/models"
 	"github.com/gonewx/wicket/test"
@@ -169,6 +170,7 @@ func newScene(t *testing.T, o sceneOptions) *scene {
 
 	s.referenceTokens = storage_impl.NewReferenceTokenStore()
 	s.pipeline.Root.ServerConfig().SetReferenceTokenStore(s.referenceTokens)
+	s.pipeline.Root.ServerConfig().SetHandleStorage(storage.HandleStorageHashed)
 
 	mtls := storage_models.NewClient()
 	mtls.ClientId = mtlsClientId
@@ -390,5 +392,5 @@ func (s *scene) storeReference(t *testing.T, handle string, clientId string, con
 			claimspkg.NewClaim(claimspkg.WithClaimType(wicket.JwtClaimTypesScope), claimspkg.WithClaimValue(scopeName)),
 		}, extra...),
 	}
-	require.NoError(t, s.referenceTokens.StoreReferenceToken(context.Background(), handle, token))
+	require.NoError(t, s.referenceTokens.StoreReferenceToken(context.Background(), storage.HandleKey(storage.HandleKindReferenceToken, handle), token))
 }

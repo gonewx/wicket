@@ -72,6 +72,7 @@ func newConfiguredFixture(t *testing.T, store storage.RefreshTokenStore, consump
 	pipeline := integration_common.NewWicketPipeline()
 	cfg := pipeline.Root.ServerConfig()
 	cfg.SetRefreshTokenStore(store)
+	cfg.SetHandleStorage(storage.HandleStorageHashed)
 	if consumption != nil {
 		cfg.SetRefreshTokenConsumption(*consumption)
 	}
@@ -189,7 +190,7 @@ func TestRemovedOnRedemption(t *testing.T) {
 
 	rotated := f.redeem(t, oneTimeClient, refresh)
 	require.NotEqual(t, refresh, rotated)
-	_, err := f.store.GetRefreshToken(context.Background(), refresh)
+	_, err := f.store.GetRefreshToken(context.Background(), storage.HandleKey(storage.HandleKindRefreshToken, refresh))
 	require.ErrorIs(t, err, storage.ErrNotFound, "the redeemed record is removed")
 
 	f.requireRefused(t, oneTimeClient, refresh)
@@ -205,10 +206,10 @@ func TestMarkedOnRedemption(t *testing.T) {
 
 	first := f.redeem(t, oneTimeClient, refresh)
 	require.NotEqual(t, refresh, first)
-	redeemed, err := f.store.GetRefreshToken(context.Background(), refresh)
+	redeemed, err := f.store.GetRefreshToken(context.Background(), storage.HandleKey(storage.HandleKindRefreshToken, refresh))
 	require.NoError(t, err)
 	require.NotNil(t, redeemed.ConsumedTime)
-	require.Equal(t, first, redeemed.RotatedTo)
+	require.Equal(t, storage.HandleKey(storage.HandleKindRefreshToken, first), redeemed.RotatedTo)
 
 	second := f.redeem(t, oneTimeClient, first)
 	otherRotated := f.redeem(t, oneTimeClient, other)

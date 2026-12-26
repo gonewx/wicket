@@ -173,6 +173,7 @@ func newScene(t *testing.T, s setup) *scene {
 	f.signInGrant(alice())
 	cfg := f.Root.ServerConfig()
 	cfg.SetRefreshTokenStore(f.refreshTokens)
+	cfg.SetHandleStorage(storage.HandleStorageHashed)
 	f.ReferenceTokenStore = f.referenceTokens
 	cfg.SetRefreshTokenConsumption(s.consumption)
 	if s.unscoped {

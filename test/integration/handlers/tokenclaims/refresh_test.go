@@ -16,6 +16,7 @@ import (
 	"github.com/gonewx/wicket/claims"
 	"github.com/gonewx/wicket/services"
 	sessionpkg "github.com/gonewx/wicket/session"
+	"github.com/gonewx/wicket/storage"
 	storage_models "github.com/gonewx/wicket/storage/models"
 )
 
@@ -42,12 +43,12 @@ func (f *scene) storeWide(t *testing.T, handle, client, scope string, subject *c
 		Type: wicket.TokenTypesAccessToken, ClientId: client, Issuer: f.TestServer.URL, Audiences: audiences,
 		CreationTime: time.Now().UTC(), Lifetime: 3600, IncludeJwtId: true, Claims: list,
 	}, "")
-	require.NoError(t, f.refreshTokens.StoreRefreshToken(context.Background(), handle, refresh))
+	require.NoError(t, f.refreshTokens.StoreRefreshToken(context.Background(), storage.HandleKey(storage.HandleKindRefreshToken, handle), refresh))
 }
 
 func (f *scene) stored(t *testing.T, handle string) *storage_models.RefreshToken {
 	t.Helper()
-	record, err := f.refreshTokens.GetRefreshToken(context.Background(), handle)
+	record, err := f.refreshTokens.GetRefreshToken(context.Background(), storage.HandleKey(storage.HandleKindRefreshToken, handle))
 	require.NoError(t, err)
 	return record
 }
@@ -58,7 +59,7 @@ func (f *scene) accessClaims(t *testing.T, token string) []string {
 	if strings.Count(token, ".") == 2 {
 		return names(payload(t, token))
 	}
-	record, err := f.referenceTokens.GetReferenceToken(context.Background(), token)
+	record, err := f.referenceTokens.GetReferenceToken(context.Background(), storage.HandleKey(storage.HandleKindReferenceToken, token))
 	require.NoError(t, err)
 	got := map[string]any{"iss": 0, "aud": 0, "exp": 0, "iat": 0, "nbf": 0}
 	for _, claim := range record.Claims {

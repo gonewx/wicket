@@ -18,6 +18,7 @@ import (
 
 	"github.com/gonewx/wicket"
 	claimspkg "github.com/gonewx/wicket/claims"
+	"github.com/gonewx/wicket/storage"
 	storage_models "github.com/gonewx/wicket/storage/models"
 	integration_common "github.com/gonewx/wicket/test/integration/common"
 )
@@ -142,7 +143,7 @@ func (s *scene) storeUserInfoReference(handle string, creation time.Time, cnf ..
 		AccessTokenType: wicket.AccessTokenTypeReference,
 		Claims:          tokenClaims,
 	}
-	require.NoError(s.t, s.referenceTokens.StoreReferenceToken(context.Background(), handle, token))
+	require.NoError(s.t, s.referenceTokens.StoreReferenceToken(context.Background(), storage.HandleKey(storage.HandleKindReferenceToken, handle), token))
 }
 
 // issue returns an access token issued to clientId by the password grant,

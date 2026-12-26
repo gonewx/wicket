@@ -165,6 +165,10 @@ type ServerConfig struct {
 	// refresh token, see refresh_token_consumption.go.
 	refreshTokenConsumption services.RefreshTokenConsumption
 
+	// handleStorage chooses the keys handles are stored under, see
+	// handle_storage.go.
+	handleStorage storage.HandleStorage
+
 	// sessionGrantRevocation revokes the grants of a browser session once
 	// another subject signs in on it, see session_grant_revocation.go.
 	sessionGrantRevocation bool

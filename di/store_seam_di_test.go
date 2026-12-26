@@ -55,8 +55,9 @@ func TestStoreSeamAdoptedByContainer(t *testing.T) {
 				return s.(storage.AuthorizationCodeStore).StoreAuthorizationCode(ctx, "code-1", &storage_models.AuthorizationCode{})
 			},
 			readback: func(s any, ctx context.Context) (string, error) {
-				_, err := s.(storage.AuthorizationCodeStore).GetAuthorizationCode(ctx, "code-1")
-				return "code-1", err
+				key := storage.HandleKey(storage.HandleKindAuthorizationCode, "code-1")
+				_, err := s.(storage.AuthorizationCodeStore).GetAuthorizationCode(ctx, key)
+				return key, err
 			},
 			store: storage_impl.NewAuthorizationCodeStore(),
 		},
@@ -69,8 +70,9 @@ func TestStoreSeamAdoptedByContainer(t *testing.T) {
 				return s.(storage.RefreshTokenStore).StoreRefreshToken(ctx, "rt-1", &storage_models.RefreshToken{})
 			},
 			readback: func(s any, ctx context.Context) (string, error) {
-				_, err := s.(storage.RefreshTokenStore).GetRefreshToken(ctx, "rt-1")
-				return "rt-1", err
+				key := storage.HandleKey(storage.HandleKindRefreshToken, "rt-1")
+				_, err := s.(storage.RefreshTokenStore).GetRefreshToken(ctx, key)
+				return key, err
 			},
 			store: storage_impl.NewRefreshTokenStore(),
 		},
@@ -83,8 +85,9 @@ func TestStoreSeamAdoptedByContainer(t *testing.T) {
 				return s.(storage.ReferenceTokenStore).StoreReferenceToken(ctx, "ref-1", &storage_models.Token{})
 			},
 			readback: func(s any, ctx context.Context) (string, error) {
-				_, err := s.(storage.ReferenceTokenStore).GetReferenceToken(ctx, "ref-1")
-				return "ref-1", err
+				key := storage.HandleKey(storage.HandleKindReferenceToken, "ref-1")
+				_, err := s.(storage.ReferenceTokenStore).GetReferenceToken(ctx, key)
+				return key, err
 			},
 			store: storage_impl.NewReferenceTokenStore(),
 		},
@@ -173,8 +176,9 @@ func TestStoreSeamAdoptedByContainer(t *testing.T) {
 				return s.(storage.DeviceFlowStore).StoreDeviceAuthorization(ctx, "dev-1", "user-1", &storage_models.DeviceCode{})
 			},
 			readback: func(s any, ctx context.Context) (string, error) {
-				_, err := s.(storage.DeviceFlowStore).FindByDeviceCode(ctx, "dev-1")
-				return "dev-1", err
+				key := storage.HandleKey(storage.HandleKindDeviceCode, "dev-1")
+				_, err := s.(storage.DeviceFlowStore).FindByDeviceCode(ctx, key)
+				return key, err
 			},
 			store: storage_memory.NewMemoryDeviceFlowStore(),
 		},
@@ -211,6 +215,7 @@ func TestStoreSeamAdoptedByContainer(t *testing.T) {
 			})
 
 			tc.inject(root.ServerConfig(), tc.store)
+			root.ServerConfig().SetHandleStorage(storage.HandleStorageHashed)
 			resolved := tc.resolve(root)
 
 			// A write through the container-resolved store must land in the

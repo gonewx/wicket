@@ -158,11 +158,13 @@ func TestTheResolvedServiceActsOnTheStoresOfTheServer(t *testing.T) {
 				cfg.SetBackchannelAuthenticationRequestStore(requests)
 				cfg.SetRefreshTokenStore(refresh)
 				cfg.SetReferenceTokenStore(reference)
+				cfg.SetHandleStorage(storage.HandleStorageHashed)
 				cfg.SetUserConsentStore(consents)
 				cfg.SetPersistedGrantStore(persisted)
 			}})
 			// The grants are read from the stores the host set.
 			f.codes, f.devices, f.requests, f.refresh, f.reference, f.consents, f.persisted = codes, devices, requests, refresh, reference, consents, persisted
+			f.hostStores = true
 			g := f.obtain(t, alice, clientX)
 
 			var service services.PersistedGrantService

@@ -115,6 +115,9 @@ func newFixture(t *testing.T, s setup) *fixture {
 	if s.devices != nil {
 		cfg.SetDeviceFlowStore(s.devices)
 	}
+	if s.codes != nil || s.devices != nil {
+		cfg.SetHandleStorage(storage.HandleStorageHashed)
+	}
 	if s.sessions != nil {
 		cfg.SetSessionStore(s.sessions)
 	}

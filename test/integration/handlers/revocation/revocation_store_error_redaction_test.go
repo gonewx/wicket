@@ -165,6 +165,7 @@ func newFaultyRevocationPipeline(t *testing.T, logs *revocationLogBuffer) (*revo
 	refreshTokens := storage_impl.NewRefreshTokenStore()
 	faulty := &faultyRefreshTokens{RefreshTokenStore: refreshTokens}
 	pipeline.Root.ServerConfig().SetRefreshTokenStore(faulty)
+	pipeline.Root.ServerConfig().SetHandleStorage(storage.HandleStorageHashed)
 	pipeline.Root.ServerConfig().SetLogger(slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	pipeline.Clients = append(pipeline.Clients, revocationClient(clientA), revocationClient(clientB))
 
@@ -200,7 +201,8 @@ func requireRevocationStoreFailure(t *testing.T, answer revocationAnswer, logs *
 	require.Equal(t, http.StatusInternalServerError, answer.status, "revocation: %s", answer.body)
 	require.Equal(t, "Internal Server Error\n", answer.body)
 	record := logs.String()
-	for _, leaked := range append([]string{revocationStoreSecret, "hunter2", submitted}, leaked...) {
+	for _, leaked := range append([]string{revocationStoreSecret, "hunter2", submitted,
+		storage.HandleKey(storage.HandleKindRefreshToken, submitted), storage.HandleKey(storage.HandleKindReferenceToken, submitted)}, leaked...) {
 		require.NotContains(t, record, leaked, "the log carries a store error text or a submitted value")
 		require.NotContains(t, answer.body, leaked)
 	}
@@ -336,7 +338,7 @@ func TestRevocationReferenceStoreErrorsAreRedacted(t *testing.T) {
 		return pipeline.refreshTokenStored(t, handle)
 	}
 	referenceStored := func(t *testing.T, pipeline *revocationFixture, handle string) bool {
-		_, err := pipeline.referenceTokens.GetReferenceToken(context.Background(), handle)
+		_, err := pipeline.referenceTokens.GetReferenceToken(context.Background(), storage.HandleKey(storage.HandleKindReferenceToken, handle))
 		if errors.Is(err, storage.ErrNotFound) {
 			return false
 		}

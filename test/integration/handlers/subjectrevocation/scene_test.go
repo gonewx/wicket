@@ -77,6 +77,9 @@ type scene struct {
 	reference storage.ReferenceTokenStore
 	consents  storage.UserConsentStore
 	persisted storage.PersistedGrantStore
+	// hostStores says that the stores above are those the host set, which
+	// hold the grants under their keys, not those of the container.
+	hostStores bool
 }
 
 // newScene starts a server with two clients that ask for consent, an API, and
@@ -396,6 +399,13 @@ func (f *scene) obtain(t *testing.T, subjectId, client string) grants {
 // lookups reads every record of g from its store.
 func (f *scene) lookups(g grants) map[string]error {
 	ctx := context.Background()
+	if f.hostStores {
+		g.code = storage.HandleKey(storage.HandleKindAuthorizationCode, g.code)
+		g.deviceCode = storage.HandleKey(storage.HandleKindDeviceCode, g.deviceCode)
+		g.userCode = storage.HandleKey(storage.HandleKindUserCode, g.userCode)
+		g.refresh = storage.HandleKey(storage.HandleKindRefreshToken, g.refresh)
+		g.access = storage.HandleKey(storage.HandleKindReferenceToken, g.access)
+	}
 	_, code := f.codes.GetAuthorizationCode(ctx, g.code)
 	_, deviceCode := f.devices.FindByDeviceCode(ctx, g.deviceCode)
 	_, userCode := f.devices.FindByUserCode(ctx, g.userCode)

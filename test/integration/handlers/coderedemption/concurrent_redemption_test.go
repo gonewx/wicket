@@ -16,6 +16,7 @@ import (
 	"github.com/tidwall/gjson"
 
 	"github.com/gonewx/wicket"
+	"github.com/gonewx/wicket/storage"
 	storage_impl "github.com/gonewx/wicket/storage/impl"
 	storage_models "github.com/gonewx/wicket/storage/models"
 	"github.com/gonewx/wicket/test"
@@ -117,6 +118,7 @@ func newRedemptionFixture(t *testing.T, codes *barrierCodeStore) *redemptionFixt
 	pipeline := integration_common.NewWicketPipeline()
 	if codes != nil {
 		pipeline.Root.ServerConfig().SetAuthorizationCodeStore(codes)
+		pipeline.Root.ServerConfig().SetHandleStorage(storage.HandleStorageHashed)
 	}
 	pipeline.Clients = append(pipeline.Clients, codeClient(ownerClient), codeClient(foreignClient))
 	pipeline.IdentityScopes = append(pipeline.IdentityScopes, storage_models.IdentityResourcesOpenId())

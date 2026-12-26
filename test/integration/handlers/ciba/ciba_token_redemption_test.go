@@ -95,6 +95,7 @@ func newRedemptionFixture(t *testing.T, configure ...func(*integration_common.Wi
 		cfg := p.Root.ServerConfig()
 		cfg.SetBackchannelAuthenticationRequestStore(f.requests)
 		cfg.SetRefreshTokenStore(f.refresh)
+		cfg.SetHandleStorage(storage.HandleStorageHashed)
 	}}, configure...)
 	f.WicketPipeline = newCibaPipeline(&capturingUserValidator{subject: "123"}, hooks...)
 	t.Cleanup(f.TestServer.Close)

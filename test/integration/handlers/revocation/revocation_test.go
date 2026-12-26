@@ -67,6 +67,7 @@ func newRevocationPipeline() *revocationFixture {
 	pipeline.Root.ServerConfig().SetReferenceTokenStore(referenceTokens)
 	refreshTokens := storage_impl.NewRefreshTokenStore()
 	pipeline.Root.ServerConfig().SetRefreshTokenStore(refreshTokens)
+	pipeline.Root.ServerConfig().SetHandleStorage(storage.HandleStorageHashed)
 	pipeline.Clients = append(pipeline.Clients, revocationClient(clientA), revocationClient(clientB))
 
 	resource := storage_models.NewApiResource()
@@ -96,15 +97,15 @@ func newRevocationPipeline() *revocationFixture {
 // returns the copy's handle.
 func (f *revocationFixture) storeRefreshTokenUnder(t *testing.T, issued string, handle string) string {
 	t.Helper()
-	token, err := f.refreshTokens.GetRefreshToken(context.Background(), issued)
+	token, err := f.refreshTokens.GetRefreshToken(context.Background(), storage.HandleKey(storage.HandleKindRefreshToken, issued))
 	require.NoError(t, err, "the issued refresh token must be in the fixture's store")
-	require.NoError(t, f.refreshTokens.StoreRefreshToken(context.Background(), handle, token))
+	require.NoError(t, f.refreshTokens.StoreRefreshToken(context.Background(), storage.HandleKey(storage.HandleKindRefreshToken, handle), token))
 	return handle
 }
 
 func (f *revocationFixture) refreshTokenStored(t *testing.T, handle string) bool {
 	t.Helper()
-	_, err := f.refreshTokens.GetRefreshToken(context.Background(), handle)
+	_, err := f.refreshTokens.GetRefreshToken(context.Background(), storage.HandleKey(storage.HandleKindRefreshToken, handle))
 	if errors.Is(err, storage.ErrNotFound) {
 		return false
 	}
@@ -141,7 +142,7 @@ func (f *revocationFixture) storeReferenceTokenUnder(t *testing.T, clientId stri
 			claimspkg.NewClaim(claimspkg.WithClaimType(wicket.JwtClaimTypesScope), claimspkg.WithClaimValue("api1")),
 		},
 	}
-	require.NoError(t, f.referenceTokens.StoreReferenceToken(context.Background(), handle, token))
+	require.NoError(t, f.referenceTokens.StoreReferenceToken(context.Background(), storage.HandleKey(storage.HandleKindReferenceToken, handle), token))
 }
 
 type tokenPair struct {
@@ -670,7 +671,7 @@ func TestRevocationKnownLimitationDottedReferenceHandleIsRefused(t *testing.T) {
 	handle := "host.written.handle"
 	require.Contains(t, handle, ".")
 	pipeline.storeReferenceTokenUnder(t, clientA, handle)
-	stored, err := pipeline.referenceTokens.GetReferenceToken(context.Background(), handle)
+	stored, err := pipeline.referenceTokens.GetReferenceToken(context.Background(), storage.HandleKey(storage.HandleKindReferenceToken, handle))
 	require.NoError(t, err)
 	require.NotNil(t, stored)
 
@@ -679,7 +680,7 @@ func TestRevocationKnownLimitationDottedReferenceHandleIsRefused(t *testing.T) {
 		requireRevocationError(t, answer, http.StatusBadRequest, "unsupported_token_type")
 	}
 
-	stored, err = pipeline.referenceTokens.GetReferenceToken(context.Background(), handle)
+	stored, err = pipeline.referenceTokens.GetReferenceToken(context.Background(), storage.HandleKey(storage.HandleKindReferenceToken, handle))
 	require.NoError(t, err, "the handle must still be in the store")
 	require.NotNil(t, stored)
 	require.Equal(t, clientA, stored.ClientId)

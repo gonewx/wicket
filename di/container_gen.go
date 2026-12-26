@@ -2007,7 +2007,7 @@ func (r *Root) get_lazyDeviceFlowStore() storage.DeviceFlowStore {
 			}
 		}
 	}()
-	v := NewlazyDeviceFlowStore(r.get_ServerConfig(), r.get_Ptr_Logger())
+	v := NewlazyDeviceFlowStore(r.get_ServerConfig(), r.get_Ptr_Logger(), r.get_SystemClock())
 	r.f_lazyDeviceFlowStore = v
 	r.disp.TrackAny(v)
 	r.st_lazyDeviceFlowStore = 2
@@ -2219,7 +2219,7 @@ func (r *Root) get_lazyAuthorizationCodeStore() storage.AuthorizationCodeStore {
 			}
 		}
 	}()
-	v := NewlazyAuthorizationCodeStore(r.get_ServerConfig(), r.get_Ptr_Logger())
+	v := NewlazyAuthorizationCodeStore(r.get_ServerConfig(), r.get_Ptr_Logger(), r.get_SystemClock())
 	r.f_lazyAuthorizationCodeStore = v
 	r.disp.TrackAny(v)
 	r.st_lazyAuthorizationCodeStore = 2
@@ -2243,7 +2243,7 @@ func (r *Root) get_lazyRefreshTokenStore() storage.RefreshTokenStore {
 			}
 		}
 	}()
-	v := NewlazyRefreshTokenStore(r.get_ServerConfig(), r.get_Ptr_Logger())
+	v := NewlazyRefreshTokenStore(r.get_ServerConfig(), r.get_Ptr_Logger(), r.get_SystemClock())
 	r.f_lazyRefreshTokenStore = v
 	r.disp.TrackAny(v)
 	r.st_lazyRefreshTokenStore = 2
@@ -2267,7 +2267,7 @@ func (r *Root) get_lazyReferenceTokenStore() storage.ReferenceTokenStore {
 			}
 		}
 	}()
-	v := NewlazyReferenceTokenStore(r.get_ServerConfig(), r.get_Ptr_Logger())
+	v := NewlazyReferenceTokenStore(r.get_ServerConfig(), r.get_Ptr_Logger(), r.get_SystemClock())
 	r.f_lazyReferenceTokenStore = v
 	r.disp.TrackAny(v)
 	r.st_lazyReferenceTokenStore = 2

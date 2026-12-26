@@ -14,6 +14,7 @@ import (
 
 	"github.com/gonewx/wicket"
 	"github.com/gonewx/wicket/models/messages"
+	"github.com/gonewx/wicket/storage"
 	validators_models "github.com/gonewx/wicket/validators/models"
 )
 
@@ -100,7 +101,7 @@ func TestReferenceTokenRecordAndIntrospectionCarryTheSameClaims(t *testing.T) {
 	jwt := requireAccessToken(t, f.password(t, "email openid orders.read").get("access_token"), "role")
 	f.client(serviceClient).AccessTokenType = wicket.AccessTokenTypeReference
 	handle := f.password(t, "email openid orders.read").get("access_token")
-	record, err := f.referenceTokens.GetReferenceToken(t.Context(), handle)
+	record, err := f.referenceTokens.GetReferenceToken(t.Context(), storage.HandleKey(storage.HandleKindReferenceToken, handle))
 	require.NoError(t, err)
 	stored := map[string]any{"iss": 0, "aud": 0, "exp": 0, "iat": 0, "nbf": 0}
 	for _, claim := range record.Claims {

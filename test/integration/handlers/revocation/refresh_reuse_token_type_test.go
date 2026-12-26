@@ -13,6 +13,7 @@ import (
 	"github.com/tidwall/gjson"
 
 	"github.com/gonewx/wicket"
+	"github.com/gonewx/wicket/storage"
 	storage_impl "github.com/gonewx/wicket/storage/impl"
 	storage_models "github.com/gonewx/wicket/storage/models"
 	"github.com/gonewx/wicket/test"
@@ -48,6 +49,7 @@ func newReuseFixture(t *testing.T) *reuseFixture {
 	pipeline.Root.ServerConfig().SetReferenceTokenStore(referenceTokens)
 	refreshTokens := storage_impl.NewRefreshTokenStore()
 	pipeline.Root.ServerConfig().SetRefreshTokenStore(refreshTokens)
+	pipeline.Root.ServerConfig().SetHandleStorage(storage.HandleStorageHashed)
 
 	clients := map[string]*storage_models.Client{}
 	for id, c := range map[string]struct {
@@ -194,12 +196,12 @@ func TestRefreshReuseOfLegacyAccessTokenWithoutClientId(t *testing.T) {
 	_, refresh := f.issue(t, reuseLegacyNoClientId)
 
 	ctx := context.Background()
-	stored, err := f.refreshTokens.GetRefreshToken(ctx, refresh)
+	stored, err := f.refreshTokens.GetRefreshToken(ctx, storage.HandleKey(storage.HandleKindRefreshToken, refresh))
 	require.NoError(t, err)
 	saved := stored.GetAccessToken("")
 	require.NotNil(t, saved, "the refresh token must carry its access token model")
 	saved.ClientId = ""
-	require.NoError(t, f.refreshTokens.UpdateRefreshToken(ctx, refresh, stored, stored.Version))
+	require.NoError(t, f.refreshTokens.UpdateRefreshToken(ctx, storage.HandleKey(storage.HandleKindRefreshToken, refresh), stored, stored.Version))
 
 	reissued, _ := f.refresh(t, reuseLegacyNoClientId, refresh)
 	f.requireReferenceHandle(t, reissued)

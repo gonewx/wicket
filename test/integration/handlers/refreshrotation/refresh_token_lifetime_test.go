@@ -13,6 +13,7 @@ import (
 
 	"github.com/gonewx/wicket"
 	"github.com/gonewx/wicket/services"
+	"github.com/gonewx/wicket/storage"
 	storage_impl "github.com/gonewx/wicket/storage/impl"
 	storage_models "github.com/gonewx/wicket/storage/models"
 	integration_common "github.com/gonewx/wicket/test/integration/common"
@@ -145,18 +146,18 @@ func TestRefreshTokenSlidingExpiryAtTheTokenEndpoint(t *testing.T) {
 // issued before lifetimes were recorded: no creation time, no lifetime.
 func (f *fixture) makeLegacy(t *testing.T, handle string) {
 	t.Helper()
-	token, err := f.store.GetRefreshToken(context.Background(), handle)
+	token, err := f.store.GetRefreshToken(context.Background(), storage.HandleKey(storage.HandleKindRefreshToken, handle))
 	require.NoError(t, err)
 	token.CreationTime = time.Time{}
 	token.Lifetime = 0
-	require.NoError(t, f.store.UpdateRefreshToken(context.Background(), handle, token, token.Version))
+	require.NoError(t, f.store.UpdateRefreshToken(context.Background(), storage.HandleKey(storage.HandleKindRefreshToken, handle), token, token.Version))
 }
 
 // requireDated asserts that the record under handle carries a creation time
 // and the default 30-day absolute lifetime of models.NewClient().
 func (f *fixture) requireDated(t *testing.T, handle string) {
 	t.Helper()
-	token, err := f.store.GetRefreshToken(context.Background(), handle)
+	token, err := f.store.GetRefreshToken(context.Background(), storage.HandleKey(storage.HandleKindRefreshToken, handle))
 	require.NoError(t, err)
 	require.False(t, token.CreationTime.IsZero(), "the redemption did not write the backfilled creation time back")
 	require.Equal(t, 2592000, token.Lifetime)

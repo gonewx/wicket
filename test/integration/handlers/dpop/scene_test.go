@@ -33,6 +33,7 @@ import (
 	wicket_dpop "github.com/gonewx/wicket/dpop"
 	"github.com/gonewx/wicket/pushedauth"
 	"github.com/gonewx/wicket/replay"
+	"github.com/gonewx/wicket/storage"
 	storage_impl "github.com/gonewx/wicket/storage/impl"
 	storage_models "github.com/gonewx/wicket/storage/models"
 	"github.com/gonewx/wicket/test"
@@ -266,6 +267,7 @@ func newScene(t *testing.T, o sceneOptions) *scene {
 
 	s.referenceTokens = storage_impl.NewReferenceTokenStore()
 	s.pipeline.Root.ServerConfig().SetReferenceTokenStore(s.referenceTokens)
+	s.pipeline.Root.ServerConfig().SetHandleStorage(storage.HandleStorageHashed)
 
 	reference := client(referenceClientId)
 	reference.AccessTokenType = wicket.AccessTokenTypeReference
@@ -556,7 +558,7 @@ func confirmationOf(claims map[string]any) map[string]any {
 // reference token, or nil.
 func (s *scene) storedConfirmation(handle string) map[string]any {
 	s.t.Helper()
-	stored, err := s.referenceTokens.GetReferenceToken(context.Background(), handle)
+	stored, err := s.referenceTokens.GetReferenceToken(context.Background(), storage.HandleKey(storage.HandleKindReferenceToken, handle))
 	require.NoError(s.t, err)
 	for _, claim := range stored.Claims {
 		if claim.Type != wicket.JwtClaimTypesConfirmation {

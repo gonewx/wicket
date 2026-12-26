@@ -297,6 +297,7 @@ var noHostInstance = map[string]string{
 	"SetDataProtectionKey":                               "a key",
 	"SetExternalFailurePath":                             "a string",
 	"SetExternalLoginSeeOtherRedirects":                  "a switch",
+	"SetHandleStorage":                                   "a mode",
 	"SetIdentityScopes":                                  "configuration data",
 	"SetIdentityScopesProvider":                          "configuration data",
 	"SetLogger":                                          "a *slog.Logger, which has no Close",

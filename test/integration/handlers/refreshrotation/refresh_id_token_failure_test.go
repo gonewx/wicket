@@ -132,7 +132,7 @@ func (f *idTokenFixture) issueWith(t *testing.T, clientId string, scope string) 
 
 func (f *idTokenFixture) record(t *testing.T, handle string) *storage_models.RefreshToken {
 	t.Helper()
-	token, err := f.store.GetRefreshToken(context.Background(), handle)
+	token, err := f.store.GetRefreshToken(context.Background(), storage.HandleKey(storage.HandleKindRefreshToken, handle))
 	require.NoError(t, err)
 	return token
 }
