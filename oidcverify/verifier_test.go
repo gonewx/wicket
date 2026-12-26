@@ -74,7 +74,7 @@ func newTestEnv(t *testing.T) *testEnv {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		w.Write(buf)
+		_, _ = w.Write(buf)
 	}))
 	t.Cleanup(srv.Close)
 
@@ -429,7 +429,7 @@ func TestVerifyKidRefreshFallback(t *testing.T) {
 		mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		buf, _ := json.Marshal(s)
-		w.Write(buf)
+		_, _ = w.Write(buf)
 	}))
 	t.Cleanup(srv.Close)
 
@@ -833,7 +833,7 @@ func newCountingJWKSWithFirstDelay(t *testing.T, set jwk.Set, delay time.Duratio
 		}
 		w.Header().Set("Content-Type", "application/json")
 		buf, _ := json.Marshal(s)
-		w.Write(buf)
+		_, _ = w.Write(buf)
 	}))
 	return c
 }
@@ -894,7 +894,8 @@ func inBubble(t *testing.T, test func(t *testing.T, env *testEnv)) {
 }
 
 // newVerifierTo builds a verifier that fetches its JWKS from path on srv, with
-// JWKS HTTP requests that time out after httpTimeout. It is closed when the
+// JWKS HTTP requests that time out after httpTimeout, or as those of NewVerifier
+// do when it is zero. It is closed when the
 // test ends, which a bubble requires.
 func (e *testEnv) newVerifierTo(t *testing.T, srv *httptest.Server, path string, httpTimeout time.Duration) Verifier {
 	t.Helper()
@@ -1381,7 +1382,7 @@ func newGatedJWKS(t *testing.T, set jwk.Set) *gatedJWKS {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		buf, _ := json.Marshal(g.set)
-		w.Write(buf)
+		_, _ = w.Write(buf)
 	}))
 	var once sync.Once
 	g.release = func() { once.Do(func() { close(g.gate) }) }
@@ -1594,7 +1595,7 @@ func newHangingJWKS(t *testing.T, set jwk.Set, hang bool) *hangingJWKS {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		buf, _ := json.Marshal(s)
-		w.Write(buf)
+		_, _ = w.Write(buf)
 	}))
 	t.Cleanup(func() { close(h.stop) }) // runs before srv.Close
 	return h
@@ -1708,6 +1709,36 @@ func TestJWKSHTTPTimeoutBounds(t *testing.T) {
 	}
 }
 
+// NewVerifier brings a client without a timeout of its own, for which the
+// 30 seconds of jwx must not apply. A Verify would not tell: it gives up after
+// forcedRefreshTimeout in any case, while the request goes on.
+func TestJWKSRequestEndsAfterTheDefaultTimeout(t *testing.T) {
+	inBubble(t, func(t *testing.T, env *testEnv) {
+		held := make(chan time.Duration, 1)
+		stop := make(chan struct{})
+		srv := httptest.NewTestServer(t, http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			arrived := time.Now()
+			select {
+			case <-r.Context().Done():
+				held <- time.Since(arrived)
+			case <-stop:
+			}
+		}))
+		t.Cleanup(func() { close(stop) })
+		env.newVerifierTo(t, srv, "", 0)
+
+		synctest.Sleep(time.Minute)
+		select {
+		case got := <-held:
+			if got != jwksHTTPTimeout {
+				t.Errorf("the request of the registration ended after %v, want %v", got, jwksHTTPTimeout)
+			}
+		default:
+			t.Error("the request of the registration did not end")
+		}
+	})
+}
+
 func TestVerifyJWKSRedirectLimitKept(t *testing.T) {
 	inBubble(t, func(t *testing.T, env *testEnv) {
 		// A plain-HTTP chain of 6 redirects ending at a valid JWKS: jwx's
@@ -1734,7 +1765,7 @@ func TestVerifyJWKSRedirectLimitKept(t *testing.T) {
 			mu.Unlock()
 			w.Header().Set("Content-Type", "application/json")
 			buf, _ := json.Marshal(set)
-			w.Write(buf)
+			_, _ = w.Write(buf)
 		}))
 
 		v := env.newVerifierTo(t, srv, "/hop/0", testJWKSHTTPTimeout)

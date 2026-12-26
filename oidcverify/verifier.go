@@ -165,12 +165,12 @@ type inflight struct {
 // closing it (verifier.(io.Closer).Close()), after which Verify fails with
 // ErrVerifierClosed.
 func NewVerifier(ctx context.Context, cfg ProviderConfig, clock services.SystemClock) (Verifier, error) {
-	return newVerifier(ctx, cfg, clock, &http.Client{Timeout: jwksHTTPTimeout})
+	return newVerifier(ctx, cfg, clock, &http.Client{})
 }
 
 // newVerifier is NewVerifier with the client of the JWKS HTTP requests injected,
 // so tests can use a short timeout and a transport of their own without mutating
-// package state.
+// package state. A client without a timeout gets jwksHTTPTimeout.
 func newVerifier(ctx context.Context, cfg ProviderConfig, clock services.SystemClock, client *http.Client) (Verifier, error) {
 	issuers := cfg.effectiveIssuers()
 	audiences := cfg.effectiveAudiences()
@@ -219,9 +219,12 @@ func newVerifier(ctx context.Context, cfg ProviderConfig, clock services.SystemC
 	//
 	// The HTTP client is set per resource because jwk.Cache.Register always
 	// attaches one, overriding any client given to httprc.NewClient. It keeps
-	// jwx's default redirect policy; NewVerifier only lowers the timeout
-	// (DW-485).
-	httpClient := jwk.WrapHTTPClientDefaults(client)
+	// jwx's default redirect policy and only lowers the timeout (DW-485).
+	bounded := *client
+	if bounded.Timeout == 0 {
+		bounded.Timeout = jwksHTTPTimeout
+	}
+	httpClient := jwk.WrapHTTPClientDefaults(&bounded)
 	if err := cache.Register(ctx, cfg.JWKSURI,
 		jwk.WithMinInterval(15*time.Minute),
 		jwk.WithWaitReady(false),
