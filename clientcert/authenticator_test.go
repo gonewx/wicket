@@ -4,10 +4,14 @@
 package clientcert
 
 import (
+	"bytes"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/asn1"
+	"log/slog"
 	"net/url"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -189,6 +193,61 @@ func TestSubjectsWithRareEncodings(t *testing.T) {
 		matches, reason := subjectMatches(client, &x509.Certificate{RawSubject: tc.subject})
 		if matches != tc.matches || reason != tc.reason {
 			t.Errorf("%s: matches = %v, reason %q, want %v, %q", tc.name, matches, reason, tc.matches, tc.reason)
+		}
+	}
+}
+
+// A subject beyond the limits has a reason of its own: a certificate may be in
+// order, and another registered name would not help.
+func TestSubjectsBeyondTheLimits(t *testing.T) {
+	element := func(tag int, content []byte) []byte {
+		der, err := asn1.Marshal(asn1.RawValue{Tag: tag, IsCompound: true, Bytes: content})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return der
+	}
+	attribute := []byte{0x30, 0x07, 0x06, 0x03, 0x55, 0x04, 0x0b, 0x0c, 0x00}
+	unit := func(count int) []byte {
+		return element(asn1.TagSequence, element(asn1.TagSet, bytes.Repeat(attribute, count)))
+	}
+	long := element(asn1.TagSequence, bytes.Repeat(append([]byte{0x31, 0x09}, attribute...), 3000))
+	for name, tc := range map[string]struct {
+		subject []byte
+		reason  string
+	}{
+		"32 attributes": {unit(32), ""},
+		"33 attributes": {unit(33), reasonSubjectTooLarge},
+		"33000 bytes":   {long, reasonSubjectTooLarge},
+		"malformed":     {[]byte{0x30, 0x01}, reasonUnreadableSubject},
+	} {
+		client := storage_models.NewClient()
+		client.TlsClientAuthSubjectDn = "OU=a"
+		if matches, reason := subjectMatches(client, &x509.Certificate{RawSubject: tc.subject}); matches || reason != tc.reason {
+			t.Errorf("%s: matches = %v, reason %q, want %q", name, matches, reason, tc.reason)
+		}
+	}
+}
+
+func TestSubjectMismatchAdvice(t *testing.T) {
+	const compare = "compare the registration with the client's own certificate"
+	const other = "another registered name does not help"
+	for reason, want := range map[string]string{
+		reasonSubjectTooLarge: other, reasonReversedOrder: compare, reasonFormOfEarlierVersions: compare,
+		reasonValueNeedsHexadecimal: compare, reasonUnreadableSubject: compare,
+	} {
+		logs := &bytes.Buffer{}
+		a := &ClientAuthenticator{logger: slog.New(slog.NewTextHandler(logs, nil))}
+		a.subjectMismatch("app", reason)
+		for _, advice := range []string{compare, other} {
+			if strings.Contains(logs.String(), advice) != (advice == want) {
+				t.Errorf("%s: %s", reason, logs)
+			}
+		}
+		for _, part := range []string{"level=WARN", "client certificate subject does not match the registration", "client_id=app", "reason=" + reason} {
+			if !strings.Contains(logs.String(), part) {
+				t.Errorf("%s: no %s in %s", reason, part, logs)
+			}
 		}
 	}
 }

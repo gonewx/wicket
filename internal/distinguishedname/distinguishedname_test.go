@@ -6,6 +6,7 @@ package distinguishedname
 import (
 	"encoding/asn1"
 	"encoding/hex"
+	"errors"
 	"math/rand/v2"
 	"slices"
 	"strconv"
@@ -667,5 +668,21 @@ func TestFromDERLimitsTheLength(t *testing.T) {
 	long := derName(t, slices.Repeat([][]testAttribute{one(utf8Attribute(oidCN, ""))}, 5000)...)
 	if allocations := testing.AllocsPerRun(5, func() { _, _ = FromDER(long) }); allocations > 0 {
 		t.Fatalf("%v allocations for a refused name", allocations)
+	}
+}
+
+// A name can be registered although its DER encoding is beyond the limit; no
+// certificate matches it then.
+func TestRegisteredNameWithAnEncodingBeyondTheLimit(t *testing.T) {
+	value := strings.TrimSuffix(strings.Repeat("DC=,", 2048), ",")
+	if name := parse(t, value); len(name.relative) != 2048 {
+		t.Fatalf("%d relative names", len(name.relative))
+	}
+	der := derName(t, slices.Repeat([][]testAttribute{one(utf8Attribute(oidDC, ""))}, 2048)...)
+	if len(der) != 36868 {
+		t.Fatalf("%d bytes", len(der))
+	}
+	if _, err := FromDER(der); !errors.Is(err, ErrEncodingTooLong) {
+		t.Fatalf("FromDER: %v", err)
 	}
 }

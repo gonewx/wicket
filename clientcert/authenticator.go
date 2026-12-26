@@ -135,7 +135,7 @@ func (a *ClientAuthenticator) delegate(request *http.Request) *validators_models
 
 // subjectMismatch records that the presented certificate does not carry the
 // registered subject. With a reason it is a warning, because the registration
-// itself may have to change. The certificate may be an impostor's, so nothing
+// or the certificate of the client may have to change. The certificate may be an impostor's, so nothing
 // of its content is recorded and nothing in it is suggested as a value.
 func (a *ClientAuthenticator) subjectMismatch(clientId string, reason string) {
 	const message = "client certificate subject does not match the registration"
@@ -143,8 +143,12 @@ func (a *ClientAuthenticator) subjectMismatch(clientId string, reason string) {
 		a.info(message, clientId)
 		return
 	}
+	advice := "; compare the registration with the client's own certificate, not with the one presented"
+	if reason == reasonSubjectTooLarge {
+		advice = "; the subject presented is beyond the limits, and another registered name does not help: if the client's own certificate is, it needs another one or a registered subject alternative name"
+	}
 	if a.logger != nil {
-		a.logger.Warn(message+"; compare the registration with the client's own certificate, not with the one presented",
+		a.logger.Warn(message+advice,
 			slog.String("client_id", clientId), slog.String("reason", reason))
 	}
 }

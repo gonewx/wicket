@@ -8,6 +8,7 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net"
 	"slices"
 	"strings"
@@ -44,6 +45,7 @@ func chainTrusted(certificates []*x509.Certificate, roots *x509.CertPool, now ti
 // log only.
 const (
 	reasonUnreadableSubject     = "unreadable_subject"
+	reasonSubjectTooLarge       = "subject_too_large"
 	reasonValueNeedsHexadecimal = "value_needs_hexadecimal_form"
 	reasonReversedOrder         = "reversed_order"
 	reasonFormOfEarlierVersions = "form_of_earlier_versions"
@@ -85,6 +87,8 @@ func subjectNameMatches(value string, leaf *x509.Certificate) (matches bool, rea
 	}
 	subject, err := distinguishedname.FromDER(leaf.RawSubject)
 	switch {
+	case errors.Is(err, distinguishedname.ErrEncodingTooLong), errors.Is(err, distinguishedname.ErrTooManyAttributes):
+		return false, reasonSubjectTooLarge
 	case err != nil:
 		return false, reasonUnreadableSubject
 	case registered.Equal(subject):

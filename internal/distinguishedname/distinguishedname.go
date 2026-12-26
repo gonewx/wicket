@@ -28,9 +28,10 @@ const jurisdictionPrefix = "1.3.6.1" + ".4.1.311.60.2.1."
 const (
 	// maxStringBytes bounds the string form.
 	maxStringBytes = 8192
-	// maxEncodedBytes bounds the DER encoding. It leaves room for every name
-	// whose string form keeps the limit: the shortest attribute, such as "C=,",
-	// takes up to 11 bytes in DER.
+	// maxEncodedBytes bounds the DER encoding. It is far above the subjects
+	// certificates have in practice, but not above every name whose string form
+	// keeps the limit: 2048 times "DC=" can be registered and takes 36868 bytes
+	// in DER. A certificate with that subject never matches.
 	maxEncodedBytes = 4 * maxStringBytes
 	// maxRelativeAttributes bounds the attributes of one relative name, which
 	// are compared with each other.
@@ -102,10 +103,13 @@ func collapseSpaces(value string) string {
 	return strings.Join(words, " ")
 }
 
+var errStringTooLong = fmt.Errorf("the name is longer than %d bytes", maxStringBytes)
+
+// The errors of FromDER for a name beyond the limits, which may be well-formed
+// otherwise.
 var (
-	errStringTooLong     = fmt.Errorf("the name is longer than %d bytes", maxStringBytes)
-	errEncodingTooLong   = fmt.Errorf("the name is longer than %d bytes", maxEncodedBytes)
-	errTooManyAttributes = fmt.Errorf("a relative name has more than %d attributes", maxRelativeAttributes)
+	ErrEncodingTooLong   = fmt.Errorf("the name is longer than %d bytes", maxEncodedBytes)
+	ErrTooManyAttributes = fmt.Errorf("a relative name has more than %d attributes", maxRelativeAttributes)
 )
 
 // Name is a distinguished name: relative distinguished names in the order of
@@ -152,11 +156,12 @@ func (n Name) HasUndecodedValue() bool {
 }
 
 // FromDER reads the DER encoding of a name, such as the RawSubject of a
-// certificate. It refuses an encoding of more than 32768 bytes and a relative
-// name of more than 32 attributes. The errors do not tell the content.
+// certificate. It refuses an encoding of more than 32768 bytes with
+// ErrEncodingTooLong and a relative name of more than 32 attributes with
+// ErrTooManyAttributes. The errors do not tell the content.
 func FromDER(der []byte) (Name, error) {
 	if len(der) > maxEncodedBytes {
-		return Name{}, errEncodingTooLong
+		return Name{}, ErrEncodingTooLong
 	}
 	content, rest, err := constructed(der, asn1.TagSequence)
 	if err != nil {
@@ -177,7 +182,7 @@ func FromDER(der []byte) (Name, error) {
 		var attributes []attribute
 		for len(members) > 0 {
 			if len(attributes) == maxRelativeAttributes {
-				return Name{}, errTooManyAttributes
+				return Name{}, ErrTooManyAttributes
 			}
 			var member []byte
 			if member, members, err = constructed(members, asn1.TagSequence); err != nil {
@@ -285,7 +290,7 @@ func Parse(value string) (Name, error) {
 		var separator byte
 		var err error
 		if len(attributes) == maxRelativeAttributes {
-			return Name{}, errTooManyAttributes
+			return Name{}, ErrTooManyAttributes
 		}
 		if next, separator, rest, err = parseAttribute(rest); err != nil {
 			return Name{}, err

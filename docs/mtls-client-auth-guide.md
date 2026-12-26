@@ -110,7 +110,7 @@ openssl x509 -in client.pem -noout -subject -nameopt RFC2253
   openssl x509 -in client.pem -noout -subject -nameopt RFC2253,dump_all,dump_der
   ```
 
-- 登记值最长 8192 字节，一个 RDN 最多 32 个属性，超出即无法解析。证书主题的 DER 编码最长 32768 字节，一个 RDN 同样最多 32 个属性，超出按不匹配处理。
+- 登记值最长 8192 字节，一个 RDN 最多 32 个属性，超出即无法解析。证书主题的 DER 编码最长 32768 字节，一个 RDN 同样最多 32 个属性，超出按不匹配处理。两边的上限分别计算：个别极端的登记值虽在 8192 字节以内，编码后却超过 32768 字节，这样的名称能登记，但不会与任何证书匹配。
 - 同一 RDN 内重复同一属性类型（`OU=A+OU=B`）、未转义的 `;` 与 `"`、`/O=Bank/CN=x` 写法都无法解析。前一种证书与主题为空的证书无法用主题名登记，请改用 SAN 或重新签发证书。
 - 改用 SAN 登记的前提：证书里已有该 SAN，其值由 CA 核实过，并且在全部受信 CA 签发的证书中只属于这一个 client。
 
@@ -118,7 +118,8 @@ openssl x509 -in client.pem -noout -subject -nameopt RFC2253
 
 | `reason` | 情形 | 处理 |
 | --- | --- | --- |
-| `unreadable_subject` | 证书主题不是合法的 DER 主题名，或超过上述上限 | 重新签发证书，或改用 SAN 登记 |
+| `unreadable_subject` | 证书主题不是合法的 DER 主题名 | 重新签发证书，或改用 SAN 登记 |
+| `subject_too_large` | 证书主题超过上述上限：编码长于 32768 字节，或一个 RDN 多于 32 个属性 | 改主题名的登记值没有用。确认是 client 自己的证书后，重新签发证书，或改用 SAN 登记 |
 | `value_needs_hexadecimal_form` | 证书含不能解码为文本的值，登记值里没有这种值 | 用上面第二条命令取值 |
 | `reversed_order` | 登记值与证书主题恰好次序相反 | 用 `-nameopt RFC2253` 重新取值 |
 | `form_of_earlier_versions` | 登记值是旧版本所用的写法（Go 对证书主题的渲染） | 用 `-nameopt RFC2253` 重新取值 |
