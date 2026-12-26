@@ -5,6 +5,7 @@ package handlestorage
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/url"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"github.com/gonewx/wicket"
 	"github.com/gonewx/wicket/services"
 	"github.com/gonewx/wicket/storage"
+	storage_models "github.com/gonewx/wicket/storage/models"
 	integration_common "github.com/gonewx/wicket/test/integration/common"
 )
 
@@ -244,6 +246,24 @@ func TestReplayRevokesAcrossLinkForms(t *testing.T) {
 			})
 		}
 	}
+}
+
+// The store applied the redemption but reported a failure, and the migration
+// rewrote the link before the server read it again: the link still names the
+// successor, which the client receives.
+func TestReportedFailureOfAnAppliedRedemptionDuringMigration(t *testing.T) {
+	stores := newTables()
+	raw := newHost(t, stores, storage.HandleStorageRaw)
+	redeemed, _ := raw.token(t, redeemCode(raw.code(t)))
+	stores.refresh.updated = func(key string, token *storage_models.RefreshToken) error {
+		stores.refresh.updated = nil
+		stores.refresh.migrate(token.RotatedTo, true)
+		stores.refresh.migrate(key, true)
+		return errors.New("connection reset")
+	}
+	successor, _ := raw.token(t, redeemRefresh(redeemed))
+	require.Equal(t, storage.HandleKey(storage.HandleKindRefreshToken, successor), stores.refresh.record(t, redeemed).RotatedTo)
+	raw.token(t, redeemRefresh(successor))
 }
 
 // Links of both forms that lead back to a token walked past end the walk.

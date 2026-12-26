@@ -103,6 +103,9 @@ func (s *codeTable) migrate(handle string) {
 type refreshTable struct {
 	*storage_impl.RefreshTokenStore
 	table
+	// updated, when set, runs after an update that succeeded and decides what
+	// the store answers.
+	updated func(key string, token *storage_models.RefreshToken) error
 }
 
 func (s *refreshTable) StoreRefreshToken(ctx context.Context, key string, token *storage_models.RefreshToken) error {
@@ -117,9 +120,14 @@ func (s *refreshTable) GetRefreshToken(ctx context.Context, key string) (*storag
 }
 
 func (s *refreshTable) UpdateRefreshToken(ctx context.Context, key string, token *storage_models.RefreshToken, expectedVersion int) error {
-	defer s.enter(key)()
+	leave := s.enter(key)
 	s.wrote(token, key)
-	return s.RefreshTokenStore.UpdateRefreshToken(ctx, key, token, expectedVersion)
+	err := s.RefreshTokenStore.UpdateRefreshToken(ctx, key, token, expectedVersion)
+	leave()
+	if err == nil && s.updated != nil {
+		return s.updated(key, token)
+	}
+	return err
 }
 
 func (s *refreshTable) RemoveRefreshToken(ctx context.Context, key string) error {
