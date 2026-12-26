@@ -7,6 +7,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
+	"slices"
 	"sync"
 	"time"
 
@@ -18,6 +20,7 @@ import (
 // opaque bytes of storage.EncodeClient next to the visible fields.
 type clientRegistrationRecord struct {
 	client                        []byte
+	origins                       []string
 	revision                      int
 	registrationAccessTokenDigest string
 	registrationTime              time.Time
@@ -31,6 +34,9 @@ type MemoryClientRegistrationStore struct {
 	mu         sync.Mutex
 	records    map[string]*clientRegistrationRecord
 	tombstones map[string]struct{}
+	// byOrigin holds the records of each allowed origin by client id. put and
+	// drop change it together with records, under mu.
+	byOrigin map[string]map[string]*clientRegistrationRecord
 }
 
 var (
@@ -43,6 +49,36 @@ func NewMemoryClientRegistrationStore() *MemoryClientRegistrationStore {
 	return &MemoryClientRegistrationStore{
 		records:    map[string]*clientRegistrationRecord{},
 		tombstones: map[string]struct{}{},
+		byOrigin:   map[string]map[string]*clientRegistrationRecord{},
+	}
+}
+
+// put stores record under clientId in place of the current one. It is called
+// with mu held.
+func (s *MemoryClientRegistrationStore) put(clientId string, record *clientRegistrationRecord) {
+	s.drop(clientId)
+	s.records[clientId] = record
+	for _, origin := range record.origins {
+		if s.byOrigin[origin] == nil {
+			s.byOrigin[origin] = map[string]*clientRegistrationRecord{}
+		}
+		s.byOrigin[origin][clientId] = record
+	}
+}
+
+// drop removes the record of clientId, if there is one. It is called with mu
+// held.
+func (s *MemoryClientRegistrationStore) drop(clientId string) {
+	record, ok := s.records[clientId]
+	if !ok {
+		return
+	}
+	delete(s.records, clientId)
+	for _, origin := range record.origins {
+		delete(s.byOrigin[origin], clientId)
+		if len(s.byOrigin[origin]) == 0 {
+			delete(s.byOrigin, origin)
+		}
 	}
 }
 
@@ -63,6 +99,7 @@ func encodeRegistration(registration *models.ClientRegistration, revision int) (
 	}
 	return &clientRegistrationRecord{
 		client:                        data,
+		origins:                       slices.Clone(registration.Client.AllowedCorsOrigins),
 		revision:                      revision,
 		registrationAccessTokenDigest: registration.RegistrationAccessTokenDigest,
 		registrationTime:              registration.RegistrationTime,
@@ -105,7 +142,7 @@ func (s *MemoryClientRegistrationStore) RegisterClient(ctx context.Context, regi
 	if _, ok := s.tombstones[clientId]; ok {
 		return 0, fmt.Errorf("memory: register removed client %q: %w", clientId, storage.ErrDuplicateHandle)
 	}
-	s.records[clientId] = record
+	s.put(clientId, record)
 	return record.revision, nil
 }
 
@@ -157,7 +194,7 @@ func (s *MemoryClientRegistrationStore) UpdateClientRegistration(ctx context.Con
 	if current.revision != expectedRevision {
 		return 0, fmt.Errorf("memory: update client %q: stored revision %d, expected %d: %w", clientId, current.revision, expectedRevision, storage.ErrVersionConflict)
 	}
-	s.records[clientId] = record
+	s.put(clientId, record)
 	return record.revision, nil
 }
 
@@ -176,37 +213,71 @@ func (s *MemoryClientRegistrationStore) RemoveClientRegistration(ctx context.Con
 	if current.revision != expectedRevision {
 		return fmt.Errorf("memory: remove client %q: stored revision %d, expected %d: %w", clientId, current.revision, expectedRevision, storage.ErrVersionConflict)
 	}
-	delete(s.records, clientId)
+	s.drop(clientId)
 	s.tombstones[clientId] = struct{}{}
 	return nil
 }
 
+// recordsOf returns up to limit records that allow origin and reports whether
+// there are more.
+func (s *MemoryClientRegistrationStore) recordsOf(origin string, limit int) ([]*clientRegistrationRecord, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	listed := s.byOrigin[origin]
+	records := make([]*clientRegistrationRecord, 0, min(limit, len(listed)))
+	for _, record := range listed {
+		if len(records) == limit {
+			return records, true
+		}
+		records = append(records, record)
+	}
+	return records, false
+}
+
 // FindClientsByAllowedOrigin returns fresh copies of the registered clients
 // whose AllowedCorsOrigins contain origin exactly, without filtering on
-// Enabled. A miss returns an empty slice.
+// Enabled. A miss returns an empty slice. It decodes the matching clients
+// only.
 func (s *MemoryClientRegistrationStore) FindClientsByAllowedOrigin(ctx context.Context, origin string) ([]*models.Client, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	s.mu.Lock()
-	encoded := make([][]byte, 0, len(s.records))
-	for _, record := range s.records {
-		encoded = append(encoded, record.client)
-	}
-	s.mu.Unlock()
-
-	matches := []*models.Client{}
-	for _, data := range encoded {
-		client, err := storage.DecodeClient(data)
+	records, _ := s.recordsOf(origin, math.MaxInt)
+	matches := make([]*models.Client, 0, len(records))
+	for _, record := range records {
+		registration, err := record.decode()
 		if err != nil {
-			return nil, fmt.Errorf("memory: %w", err)
+			return nil, err
 		}
-		for _, allowed := range client.AllowedCorsOrigins {
-			if allowed == origin {
-				matches = append(matches, client)
-				break
-			}
-		}
+		matches = append(matches, registration.Client)
 	}
 	return matches, nil
+}
+
+// AnyClientAllowsOrigin reports whether accept returns true for one of the
+// clients FindClientsByAllowedOrigin finds. It decodes them one at a time, in
+// no particular order, and stops at the first one accepted, so the work does
+// not grow with the number of clients that share an origin.
+func (s *MemoryClientRegistrationStore) AnyClientAllowsOrigin(ctx context.Context, origin string, accept func(*models.Client) bool) (bool, error) {
+	// A few records nearly always decide; only when all of them are refused
+	// the others are looked at.
+	for _, limit := range []int{8, math.MaxInt} {
+		records, more := s.recordsOf(origin, limit)
+		for _, record := range records {
+			if err := ctx.Err(); err != nil {
+				return false, err
+			}
+			registration, err := record.decode()
+			if err != nil {
+				return false, err
+			}
+			if accept(registration.Client) {
+				return true, nil
+			}
+		}
+		if !more {
+			break
+		}
+	}
+	return false, ctx.Err()
 }
