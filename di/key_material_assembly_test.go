@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/gonewx/godi"
+	"github.com/gonewx/wicket/internal/signing"
 	"github.com/gonewx/wicket/services"
 	"github.com/gonewx/wicket/storage"
 	"github.com/gonewx/wicket/tokens"
@@ -68,5 +69,32 @@ func TestProfileBindsAServiceResolvedBeforeIt(t *testing.T) {
 	}
 	if n := strings.Count(out.String(), "signing credential withheld"); n != 2 {
 		t.Errorf("%d warnings after another algorithm, want 2: %s", n, out)
+	}
+}
+
+// The parts of an endpoint get a service each. They still have to sign with one
+// credential, and not with that of another server.
+func TestServicesOfOneServerShareTheCredentialOfARequest(t *testing.T) {
+	t.Parallel()
+	ctx := signing.ForRequest(context.Background())
+	for _, kid := range []string{"one", "another"} {
+		root, err := NewRoot()
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = root.Close() })
+		store := &switchingSigningStore{credential: &tokens.SigningCredentials{Algorithm: "RS256", Kid: kid}}
+		root.ServerConfig().SetSigningCredentialStores([]storage.SigningCredentialStore{store})
+		scope := root.CreateScope()
+		t.Cleanup(func() { _ = scope.Close() })
+		for i, service := range []services.KeyMaterialService{
+			godi.GetRequired[services.KeyMaterialService](scope), godi.GetRequired[services.KeyMaterialService](scope), godi.GetRequired[services.KeyMaterialService](root),
+		} {
+			credential, err := service.GetSigningCredentials(ctx, nil)
+			if err != nil || credential.Kid != kid {
+				t.Errorf("service %d of server %s: %v, %v", i, kid, credential, err)
+			}
+			store.credential = &tokens.SigningCredentials{Algorithm: "RS256", Kid: kid + " later"}
+		}
 	}
 }

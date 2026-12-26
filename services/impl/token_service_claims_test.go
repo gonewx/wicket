@@ -157,7 +157,9 @@ func TestIdentityTokenCarriesRegisteredClaimsOnly(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			request := scopedRequest(principal(aliceClaims()...), scopedResources(tc.identity, []string{"role"}, []string{"tenant"}), "s1")
-			request.Nonce, request.StateHash = "request-nonce", "state-hash"
+			stateHash, err := utils.CreateHashClaimValue("state", "RS256")
+			require.NoError(t, err)
+			request.Nonce, request.StateHash = "request-nonce", stateHash
 			request.AccessTokenToHash, request.AuthorizationCodeToHash = "access", "code"
 			token, err := claimsTokenService(tc.selector).CreateIdentityToken(context.Background(), request)
 			require.NoError(t, err)
@@ -166,7 +168,7 @@ func TestIdentityTokenCarriesRegisteredClaimsOnly(t *testing.T) {
 			require.NoError(t, err)
 			codeHash, err := utils.CreateHashClaimValue("code", "RS256")
 			require.NoError(t, err)
-			for claimType, want := range map[string]any{"nonce": "request-nonce", "s_hash": "state-hash", "sid": "s1", "at_hash": atHash, "c_hash": codeHash} {
+			for claimType, want := range map[string]any{"nonce": "request-nonce", "s_hash": stateHash, "sid": "s1", "at_hash": atHash, "c_hash": codeHash} {
 				require.Equal(t, []any{want}, claimValues(token.Claims, claimType), claimType)
 			}
 		})

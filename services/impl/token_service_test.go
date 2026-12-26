@@ -207,7 +207,7 @@ func TestCreateTokenIssuerAndLifetimeAssembly(t *testing.T) {
 		},
 	}
 
-	svc := NewTokenService(nil, nil, nil, fixedClock{}, nil, config_options.NewWicketOptions(), nil, nil, nil)
+	svc := NewTokenService(nil, nil, nil, fixedClock{}, fixedKeys{}, config_options.NewWicketOptions(), nil, nil, nil)
 
 	accessToken, err := svc.CreateAccessToken(context.Background(), request)
 	require.NoError(t, err)
@@ -245,7 +245,7 @@ func TestCreateIdentityTokenSessionBinding(t *testing.T) {
 		"anonymous request emits no sid claim":        {sessionId: ""},
 	} {
 		t.Run(name, func(t *testing.T) {
-			svc := NewTokenService(nil, nil, nil, fixedClock{}, nil, config_options.NewWicketOptions(), nil, nil, nil)
+			svc := NewTokenService(nil, nil, nil, fixedClock{}, fixedKeys{}, config_options.NewWicketOptions(), nil, nil, nil)
 			request := &responses_models.TokenCreationRequest{
 				Subject:          tc.subject,
 				ValidatedRequest: &validators_models.ValidatedRequest{SessionId: tc.sessionId, ClientId: "relying-party", Client: storage_models.NewClient()},

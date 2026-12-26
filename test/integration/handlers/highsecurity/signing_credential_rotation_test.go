@@ -37,7 +37,7 @@ const (
 	signedApi         = "signed.api"
 	withheldMessage   = "signing credential withheld: its algorithm is not permitted"
 	rs256KeyId        = "a-rs256-key"
-	ps256KeyId        = "z-ps256-key"
+	ps256KeyId        = "m-ps256-key"
 	serverErrorAnswer = "Internal Server Error"
 )
 
@@ -540,6 +540,22 @@ func TestAlgorithmListsOfClientsAndResources(t *testing.T) {
 		r.second.rotateTo(r.ps256)
 		answer, body := r.redeem(r.code("openid"))
 		requireServerError(t, "code", answer, body)
+	})
+	t.Run("one of the two algorithms of the profile", func(t *testing.T) {
+		t.Parallel()
+		r := newRotationScene(t, rotationOptions{client: func(client *storage_models.Client) {
+			client.AllowedIdentityTokenSigningAlgorithms = []string{"ES256"}
+		}})
+		es256, err := tokens.NewSigningCredentials(newKey(t).private, tokens.WithAlgorithm("ES256"), tokens.WithKid("z-es256-key"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.second.rotateTo(es256)
+		// The identity token of a redeemed code always has an access token next
+		// to it, whose hash it carries.
+		answer, body := r.redeem(r.code("openid api"))
+		requireSigned(t, "code", answer, body, "ES256", "id_token")
+		requireSigned(t, "code", answer, body, "PS256", "access_token")
 	})
 	t.Run("access tokens of an API", func(t *testing.T) {
 		t.Parallel()

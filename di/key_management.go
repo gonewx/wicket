@@ -203,15 +203,6 @@ func (c *ServerConfig) warnKeyManagement(resolved *resolvedKeyManagement, logger
 		logger.Warn("signing and the key set stop soon after the key store becomes unreachable; raise KeyManagement.ActivationLeadTime to bridge a longer failure",
 			slog.Duration("period", period))
 	}
-	const mismatch = "a signing algorithm is required that automatic key management creates no key for; token requests fail unless a key of it exists"
-	refuses := func(algorithms []string) bool {
-		return len(algorithms) > 0 && !slices.Contains(algorithms, config.DefaultAlgorithm)
-	}
-	for _, client := range c.Clients() {
-		if client != nil && refuses(client.AllowedIdentityTokenSigningAlgorithms) {
-			logger.Warn(mismatch, slog.String("clientId", client.ClientId), slog.String("defaultAlgorithm", config.DefaultAlgorithm))
-		}
-	}
 }
 
 // publishKeyManagement hands the result to the key manager. It is the last step

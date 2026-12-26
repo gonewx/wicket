@@ -9,6 +9,7 @@ import (
 
 	"github.com/gonewx/godi"
 	"github.com/gonewx/wicket/accessor"
+	"github.com/gonewx/wicket/internal/signing"
 )
 
 type Middleware struct {
@@ -62,6 +63,10 @@ func (m *Middleware) Use(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
+		// Only requests to the server's own endpoints: a handler of the host may
+		// run for as long as it likes and has to see every change of the
+		// signing credentials.
+		r = r.WithContext(signing.ForRequest(r.Context()))
 		if err := handler.Process(w, r); err != nil {
 			m.failRequest(w, r, "hosting: endpoint handler failed", err)
 		}

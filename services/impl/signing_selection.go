@@ -7,10 +7,12 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"reflect"
 	"slices"
 	"sort"
 	"time"
 
+	"github.com/gonewx/wicket/internal/signing"
 	"github.com/gonewx/wicket/internal/storeerr"
 	"github.com/gonewx/wicket/keymgmt"
 	core_models "github.com/gonewx/wicket/models"
@@ -31,6 +33,9 @@ type KeyMaterialService struct {
 	// permitted decides which algorithms may sign, see
 	// RestrictSigningAlgorithms; nil permits all.
 	permitted func(algorithm string) bool
+	// source is what the service passes to signing.Select, see
+	// ShareSelections; NewKeyMaterialService sets the service itself.
+	source any
 }
 
 func NewKeyMaterialService(
@@ -39,12 +44,33 @@ func NewKeyMaterialService(
 	manager *keymgmt.Manager,
 	logger *slog.Logger,
 ) *KeyMaterialService {
-	return &KeyMaterialService{
+	s := &KeyMaterialService{
 		signingStores:    signingStores,
 		validationStores: validationStores,
 		manager:          manager,
 		logger:           logger,
 	}
+	s.source = s
+	return s
+}
+
+// ShareSelections makes all services given the same source use one selection
+// of credentials during a request to an endpoint of the server. The services
+// must have the same credentials and the same restriction. By default a service
+// keeps its selections to itself, and it does so with a source that is nil or
+// not comparable.
+//
+// source should be a pointer to something of the host that is not empty, such as
+// its configuration. Sources are compared with ==, so equal values that are not
+// pointers count as the same source, and so may pointers to different values
+// without a size, such as new(struct{}). It must be called before the service is
+// used.
+func (s *KeyMaterialService) ShareSelections(source any) {
+	v := reflect.ValueOf(source)
+	if !v.IsValid() || !v.Comparable() || v.Kind() == reflect.Pointer && v.IsNil() {
+		source = s
+	}
+	s.source = source
 }
 
 // RestrictSigningAlgorithms makes the service hand out signing credentials of
@@ -119,11 +145,19 @@ func (s *KeyMaterialService) sourceChoices(ctx context.Context) ([]signingChoice
 	return out, nil
 }
 
-// GetSigningCredentials selects one signing credential by intersecting the
+// GetSigningCredentials selects one signing credential of the allowed
+// algorithms. During one request to an endpoint of the server it returns the
+// same credential every time; another service has to share it, see
+// ShareSelections.
+func (s *KeyMaterialService) GetSigningCredentials(ctx context.Context, allowed []string) (*tokens.SigningCredentials, error) {
+	return signing.Select(ctx, s.source, allowed, func() (*tokens.SigningCredentials, error) { return s.selectSigningCredentials(ctx, allowed) })
+}
+
+// selectSigningCredentials selects one signing credential by intersecting the
 // requested algorithms with the configured allowed set and applying the single
 // selection rule (priority, then newer NotBefore, then newer CreatedAt, then
 // public id ascending).
-func (s *KeyMaterialService) GetSigningCredentials(ctx context.Context, allowed []string) (*tokens.SigningCredentials, error) {
+func (s *KeyMaterialService) selectSigningCredentials(ctx context.Context, allowed []string) (*tokens.SigningCredentials, error) {
 	choices, err := s.signingChoices(ctx)
 	if err != nil {
 		return nil, err
@@ -135,7 +169,7 @@ func (s *KeyMaterialService) GetSigningCredentials(ctx context.Context, allowed 
 	}
 	allowSet, unrestricted, emptyIntersection := resolveAllowedAlgorithms(allowed, configAllowed)
 	if emptyIntersection {
-		return nil, fmt.Errorf("no signing credential: requested algorithms do not overlap the allowed algorithm set")
+		return nil, fmt.Errorf("no signing credential: requested algorithms %q do not overlap the allowed algorithm set", allowed)
 	}
 
 	filtered := make([]signingChoice, 0, len(choices))
@@ -149,7 +183,7 @@ func (s *KeyMaterialService) GetSigningCredentials(ctx context.Context, allowed 
 		filtered = append(filtered, c)
 	}
 	if len(filtered) == 0 {
-		return nil, fmt.Errorf("no signing credential available for the requested algorithms")
+		return nil, fmt.Errorf("no signing credential available for the requested algorithms %q", allowed)
 	}
 
 	sort.SliceStable(filtered, func(i, j int) bool { return lessPreferredChoice(filtered[i], filtered[j]) })

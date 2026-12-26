@@ -235,6 +235,10 @@ func (s *TokenService) CreateIdentityToken(ctx context.Context, request *respons
 	if request.ValidatedRequest.Client == nil {
 		return nil, errors.New("create identity token: client is required")
 	}
+	algorithm, err := s.identitySigningAlgorithm(ctx, request)
+	if err != nil {
+		return nil, err
+	}
 	tokenClaims, err := s.identityTokenClaims(request)
 	if err != nil {
 		return nil, err
@@ -249,32 +253,32 @@ func (s *TokenService) CreateIdentityToken(ctx context.Context, request *respons
 		)
 	}
 	appendClaim(wicket.JwtClaimTypesNonce, request.Nonce)
-	appendClaim(wicket.JwtClaimTypesStateHash, request.StateHash)
+	stateHash, err := s.fittingStateHash(request, algorithm)
+	if err != nil {
+		return nil, err
+	}
+	appendClaim(wicket.JwtClaimTypesStateHash, stateHash)
 	// An identity token issued within a user session names that session
 	// (OIDC Front-Channel and Back-Channel Logout: sid), so a relying party can
 	// match a later logout notification to it. Anonymous requests carry none.
 	appendClaim(wicket.JwtClaimTypesSessionId, request.ValidatedRequest.SessionId)
-	if request.AccessTokenToHash != "" || request.AuthorizationCodeToHash != "" {
-		algorithm, err := s.identitySigningAlgorithm(ctx, request)
+	if request.AccessTokenToHash != "" {
+		hash, err := utils.CreateHashClaimValue(request.AccessTokenToHash, algorithm)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("create identity token: hash access token: %w", err)
 		}
-		if request.AccessTokenToHash != "" {
-			hash, err := utils.CreateHashClaimValue(request.AccessTokenToHash, algorithm)
-			if err != nil {
-				return nil, fmt.Errorf("create identity token: hash access token: %w", err)
-			}
-			appendClaim(wicket.JwtClaimTypesAccessTokenHash, hash)
+		appendClaim(wicket.JwtClaimTypesAccessTokenHash, hash)
+	}
+	if request.AuthorizationCodeToHash != "" {
+		hash, err := utils.CreateHashClaimValue(request.AuthorizationCodeToHash, algorithm)
+		if err != nil {
+			return nil, fmt.Errorf("create identity token: hash authorization code: %w", err)
 		}
-		if request.AuthorizationCodeToHash != "" {
-			hash, err := utils.CreateHashClaimValue(request.AuthorizationCodeToHash, algorithm)
-			if err != nil {
-				return nil, fmt.Errorf("create identity token: hash authorization code: %w", err)
-			}
-			appendClaim(wicket.JwtClaimTypesAuthorizationCodeHash, hash)
-		}
+		appendClaim(wicket.JwtClaimTypesAuthorizationCodeHash, hash)
 	}
 	token := &storage_models.Token{CreationTime: s.clock.Now(), Type: wicket.TokenTypesIdentityToken, Claims: tokenClaims}
+	// The hashes above belong to this algorithm, so no other one may sign.
+	token.AllowedSigningAlgorithms = []string{algorithm}
 	token.Issuer = request.ValidatedRequest.IssuerName
 	// An identity token is addressed to the requesting client (OIDC Core
 	// §2: aud MUST contain the relying party's client_id).
@@ -286,20 +290,40 @@ func (s *TokenService) CreateIdentityToken(ctx context.Context, request *respons
 }
 
 // identitySigningAlgorithm resolves the algorithm the identity token will be
-// signed with, which fixes the hash size of the derived at_hash/c_hash claims.
+// signed with, one the client accepts. It fixes the hash function of the
+// at_hash, c_hash and s_hash claims.
 func (s *TokenService) identitySigningAlgorithm(ctx context.Context, request *responses_models.TokenCreationRequest) (string, error) {
-	var allowed []string
-	if request.ValidatedRequest != nil && request.ValidatedRequest.Client != nil {
-		allowed = request.ValidatedRequest.Client.AllowedIdentityTokenSigningAlgorithms
-	}
-	credential, err := s.keys.GetSigningCredentials(ctx, allowed)
+	client := request.ValidatedRequest.Client
+	credential, err := s.keys.GetSigningCredentials(ctx, client.AllowedIdentityTokenSigningAlgorithms)
 	if err != nil {
-		return "", fmt.Errorf("create identity token: resolve signing credential: %w", err)
+		return "", fmt.Errorf("create identity token for client %q: resolve signing credential: %w", client.ClientId, err)
 	}
 	if credential == nil {
-		return "", errors.New("create identity token: no signing credential available")
+		return "", fmt.Errorf("create identity token for client %q: no signing credential available", client.ClientId)
 	}
 	return credential.Algorithm, nil
+}
+
+// fittingStateHash returns the hash of the state in request, or nothing when
+// its size is not that of algorithm. The hash of an authorization code is
+// computed when the code is issued, and the signing credential may have changed
+// since; the state itself is not kept, so the hash cannot be computed again.
+func (s *TokenService) fittingStateHash(request *responses_models.TokenCreationRequest, algorithm string) (string, error) {
+	if request.StateHash == "" {
+		return "", nil
+	}
+	sample, err := utils.CreateHashClaimValue(request.StateHash, algorithm)
+	if err != nil {
+		return "", fmt.Errorf("create identity token: hash state: %w", err)
+	}
+	if len(sample) == len(request.StateHash) {
+		return request.StateHash, nil
+	}
+	if s.logger != nil {
+		s.logger.Warn("s_hash left out of an identity token: the signing algorithm changed after the authorization code was issued",
+			slog.String("clientId", request.ValidatedRequest.Client.ClientId), slog.String("algorithm", algorithm))
+	}
+	return "", nil
 }
 
 func (s *TokenService) CreateSecurityToken(ctx context.Context, token *storage_models.Token) (string, error) {

@@ -90,7 +90,12 @@ func (h *authorizeBaseHandler) dispatch(ctx context.Context, validation *validat
 		// A generator failure is surfaced to the client through the authorize
 		// result: safe errors return to the client, everything else renders the
 		// error page. This keeps a failed response from reaching the hosting
-		// middleware as an internal server error.
+		// middleware as an internal server error. Neither tells the host the
+		// reason, so it is logged here.
+		if h.logger != nil {
+			h.logger.Error("the authorization response could not be created",
+				slog.String("clientId", request.ClientId), slog.Any("error", err))
+		}
 		return h.pushedErrorResult(ctx, request, err, "")
 	}
 	return results.NewAuthorizeResult(response), nil

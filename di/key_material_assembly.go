@@ -26,6 +26,8 @@ func keyMaterialServiceFromProvider(p godi.Provider) services.KeyMaterialService
 		godi.GetRequired[*keymgmt.Manager](p),
 		logger,
 	)
+	// Every part of an endpoint resolves a service of its own.
+	service.ShareSelections(config)
 	service.RestrictSigningAlgorithms(func(algorithm string) bool {
 		return config.permitsSigningAlgorithm(algorithm, logger)
 	})

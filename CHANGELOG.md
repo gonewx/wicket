@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking**, **Security**: identity tokens are signed with an algorithm in `Client.AllowedIdentityTokenSigningAlgorithms`. The list used to affect only the hashes in the token, so it was signed with another algorithm and `at_hash`, `c_hash` and `s_hash` could be wrong. The implicit flow now fails when no credential matches.
+- `Freeze` warns about every declared client whose algorithm list no signing credential of the host satisfies. With automatic key management it did so already; the text of that warning changed. When a credential store of the host cannot be read, `Freeze` logs one warning that the lists were not checked; the server starts all the same.
+
+### Fixed
+
+- A request to an endpoint of the server uses one signing credential from start to end. When the credential changed while a request ran, `at_hash`, `c_hash` or `s_hash` could be wrong. If you build several `services/impl.KeyMaterialService` for one server yourself, call the new `ShareSelections` on each with the same pointer, such as one to your configuration; otherwise each keeps its own selection, and a request during which the algorithm changes may fail.
+- `s_hash` is left out of an identity token, with a warning, when the signing algorithm changed to one of another hash size after the authorization code was issued. It used to be wrong.
+
+### Upgrading
+
+1. Find clients with a non-empty `AllowedIdentityTokenSigningAlgorithms` and check that you have a signing credential of a listed algorithm. Their identity tokens change to that algorithm; tell the client developers. `Freeze` warns about clients set with `SetClients` or `SetClientsProvider` only, so query your own client store.
+2. With automatic key management, an algorithm list that does not contain `DefaultAlgorithm` needs a key you add and rotate yourself, and `AllowMultipleActive`. Otherwise only the preferred key signs.
+
 ## [0.23.0] - 2026-12-25
 
 ### Added

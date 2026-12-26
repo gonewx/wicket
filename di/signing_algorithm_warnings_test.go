@@ -1,0 +1,176 @@
+// Copyright 2026 Decker.
+// Licensed under the Apache License, Version 2.0.
+
+package di
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gonewx/wicket/storage"
+	storage_models "github.com/gonewx/wicket/storage/models"
+	"github.com/gonewx/wicket/tokens"
+)
+
+const (
+	unmetClientText        = "requests for its identity tokens fail until a key of it exists"
+	unknownCredentialsText = "the signing credentials could not be read"
+)
+
+// signingStoreFunc is a signing credential store of the host.
+type signingStoreFunc func(context.Context) (*tokens.SigningCredentials, error)
+
+func (f signingStoreFunc) GetSigningCredentials(ctx context.Context) (*tokens.SigningCredentials, error) {
+	return f(ctx)
+}
+
+func signingStoresOf(credentials ...*tokens.SigningCredentials) []storage.SigningCredentialStore {
+	var out []storage.SigningCredentialStore
+	for _, credential := range credentials {
+		out = append(out, fixedSigningCredentialStore{credential: credential})
+	}
+	return out
+}
+
+func clientListing(id string, algorithms ...string) *storage_models.Client {
+	client := storage_models.NewClient()
+	client.ClientId = id
+	client.AllowedIdentityTokenSigningAlgorithms = algorithms
+	return client
+}
+
+// linesWith returns the lines of log that hold every one of parts.
+func linesWith(log string, parts ...string) []string {
+	var out []string
+	for line := range strings.Lines(log) {
+		if !slices.ContainsFunc(parts, func(part string) bool { return !strings.Contains(line, part) }) {
+			out = append(out, line)
+		}
+	}
+	return out
+}
+
+func TestFreezeNamesClientsNoCredentialOfTheHostServes(t *testing.T) {
+	t.Parallel()
+
+	rs256, es256 := signingCredentialOf("RS256"), signingCredentialOf("ES256")
+	failing := signingStoreFunc(func(context.Context) (*tokens.SigningCredentials, error) { return nil, errors.New("down") })
+	for name, tc := range map[string]struct {
+		stores []storage.SigningCredentialStore
+		listed []string
+		// available is what the warning says; empty means no warning.
+		available string
+	}{
+		"no credential matches":        {stores: signingStoresOf(rs256, es256), listed: []string{"ES384", "PS256"}, available: "available=\"[RS256 ES256]\""},
+		"no store holds a credential":  {stores: signingStoresOf(nil), listed: []string{"ES384"}, available: "available=[]"},
+		"the second credential serves": {stores: signingStoresOf(rs256, es256), listed: []string{"ES256"}},
+		"no list":                      {stores: signingStoresOf(rs256)},
+		"an empty entry":               {stores: signingStoresOf(rs256), listed: []string{""}},
+		"a store fails":                {stores: append(signingStoresOf(rs256), failing), listed: []string{"ES384"}},
+		"a nil store is left out":      {stores: append(signingStoresOf(rs256), nil), listed: []string{"ES384"}, available: "available=[RS256]"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			_, cfg, out := newDataProtectionRoot(t)
+			cfg.SetSigningCredentialStores(tc.stores)
+			cfg.SetClients([]*storage_models.Client{nil, clientListing("anything"), clientListing("listing", tc.listed...)})
+			cfg.Freeze()
+
+			warnings := linesWith(out.String(), "level=WARN", unmetClientText)
+			if tc.available == "" {
+				if len(warnings) != 0 {
+					t.Fatalf("warnings %v, want none", warnings)
+				}
+				return
+			}
+			if len(warnings) != 1 || !strings.Contains(warnings[0], "clientId=listing") || !strings.Contains(warnings[0], tc.available) {
+				t.Fatalf("warnings %v, want one about the client listing with %s", warnings, tc.available)
+			}
+			for _, algorithm := range tc.listed {
+				if !strings.Contains(warnings[0], algorithm) {
+					t.Errorf("warning %q lacks the required %s", warnings[0], algorithm)
+				}
+			}
+		})
+	}
+}
+
+// Without a word the host would take the missing warnings for a good sign.
+func TestFreezeSaysThatTheSigningCredentialsAreUnknown(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		err       error
+		errorType string
+	}{
+		"the store fails":        {errors.New("dial db: password=hunter2"), "errorType=*errors.errorString"},
+		"the store gives up":     {context.DeadlineExceeded, "errorType=context.deadlineExceededError"},
+		"the store answers both": {errors.Join(errors.New("password=hunter2"), context.Canceled), "errorType="},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			_, cfg, out := newDataProtectionRoot(t)
+			failing := signingStoreFunc(func(context.Context) (*tokens.SigningCredentials, error) { return signingCredentialOf("RS256"), tc.err })
+			cfg.SetSigningCredentialStores([]storage.SigningCredentialStore{failing, failing})
+			cfg.SetClients([]*storage_models.Client{clientListing("listing", "ES384"), clientListing("another", "ES384")})
+			cfg.Freeze()
+
+			if lines := linesWith(out.String(), "level=WARN", unknownCredentialsText); len(lines) != 1 || !strings.Contains(lines[0], tc.errorType) {
+				t.Errorf("warnings %v, want one with %s", lines, tc.errorType)
+			}
+			if strings.Contains(out.String(), "hunter2") || strings.Contains(out.String(), unmetClientText) {
+				t.Errorf("the log holds the text of the error or a judgement: %s", out)
+			}
+		})
+	}
+}
+
+// Without anything to compare the store is not read at start.
+func TestFreezeReadsTheSigningStoreOnlyToCompare(t *testing.T) {
+	t.Parallel()
+
+	_, cfg, _ := newDataProtectionRoot(t)
+	cfg.SetSigningCredentialStores([]storage.SigningCredentialStore{unreadSigningStore{t}})
+	cfg.SetClients([]*storage_models.Client{clientListing("anything"), clientListing("empty entry", "")})
+	cfg.Freeze()
+}
+
+func TestAStoreThatDoesNotAnswerIsGivenUp(t *testing.T) {
+	t.Parallel()
+
+	hanging := signingStoreFunc(func(ctx context.Context) (*tokens.SigningCredentials, error) {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	})
+	stores := append(signingStoresOf(signingCredentialOf("RS256")), hanging)
+	if credentials, err := hostSigningCredentials(stores, 20*time.Millisecond); !errors.Is(err, context.DeadlineExceeded) || credentials != nil {
+		t.Errorf("credentials %v, %v; want only the end of the time limit", credentials, err)
+	}
+}
+
+func TestFreezeLimitsHowLongItWaitsForASigningStore(t *testing.T) {
+	t.Parallel()
+
+	_, cfg, out := newDataProtectionRoot(t)
+	reads := 0
+	cfg.SetSigningCredentialStores([]storage.SigningCredentialStore{signingStoreFunc(func(ctx context.Context) (*tokens.SigningCredentials, error) {
+		reads++
+		deadline, limited := ctx.Deadline()
+		if !limited || time.Until(deadline) > 5*time.Second {
+			t.Errorf("deadline %v, %v; want one at most five seconds ahead", deadline, limited)
+		}
+		return signingCredentialOf("RS256"), nil
+	})})
+	cfg.SetClients([]*storage_models.Client{clientListing("listing", "ES384"), clientListing("another", "ES384")})
+	cfg.Freeze()
+	if reads != 1 {
+		t.Errorf("the store was read %d times, want once", reads)
+	}
+	if n := len(linesWith(out.String(), unmetClientText)); n != 2 {
+		t.Errorf("%d warnings, want 2: %s", n, out)
+	}
+}
