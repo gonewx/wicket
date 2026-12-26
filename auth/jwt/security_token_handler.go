@@ -51,8 +51,10 @@ func (h *SecurityTokenHandler) CanReadToken(token string) bool {
 	return dots == 2
 }
 
-// ValidateToken verifies the token signature and standard claims against the
-// supplied parameters, then projects the token claims onto a ClaimsPrincipal.
+// ValidateToken verifies the token signature, the token type and the standard
+// claims against the supplied parameters, in this order, then projects the
+// token claims onto a ClaimsPrincipal. A token whose type is not accepted fails
+// with ErrTokenTypeNotAccepted.
 // While parameters.RequireExpirationTime is set a token without exp fails
 // with ErrTokenExpirationRequired.
 func (h *SecurityTokenHandler) ValidateToken(
@@ -77,6 +79,10 @@ func (h *SecurityTokenHandler) ValidateToken(
 
 	parsed, err := jwxjwt.Parse([]byte(token), parseOpts...)
 	if err != nil {
+		return nil, nil, err
+	}
+
+	if err := checkTokenType(token, parameters); err != nil {
 		return nil, nil, err
 	}
 

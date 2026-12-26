@@ -82,6 +82,7 @@ func TestValidateOptionsRefuseTokens(t *testing.T) {
 			opts := newTestOptions(t, keySet(t, key), func(o *jwt.Options) {
 				o.TokenValidationParameters.ValidIssuer = ""
 				o.TokenValidationParameters.ValidAudience = ""
+				o.TokenValidationParameters.ValidTypes = []string{"JWT"}
 				o.ValidateOptions = []jwxjwt.ValidateOption{tc.option}
 			})
 			require.True(t, accepts(t, opts, tc.meets), "a token meeting the condition")
@@ -114,6 +115,7 @@ func TestValidateOptionsCombineWithParameters(t *testing.T) {
 	// The conditions of both lists hold, too.
 	lists := newTestOptions(t, keySet(t, key), func(o *jwt.Options) {
 		o.TokenValidationParameters.ValidAudience = ""
+		o.TokenValidationParameters.ValidTypes = []string{"JWT"}
 		o.TokenValidationParameters.ValidateOptions = []jwxjwt.ValidateOption{jwxjwt.WithAudience("x")}
 		o.ValidateOptions = []jwxjwt.ValidateOption{jwxjwt.WithAudience("y")}
 	})
@@ -378,6 +380,7 @@ func TestValidateOptionsChallengeDescription(t *testing.T) {
 				o.IncludeBearerChallenge = true
 				o.TokenValidationParameters.ValidIssuer = ""
 				o.TokenValidationParameters.ValidAudience = ""
+				o.TokenValidationParameters.ValidTypes = []string{"JWT"}
 				o.ValidateOptions = []jwxjwt.ValidateOption{tc.option}
 			})
 			response := challengeOnce(t, opts, "Bearer "+signToken(t, key, nil))

@@ -285,7 +285,7 @@ opts.SetAppSecret("your-facebook-app-secret")
 |------|------|------|------|
 | `Authority` | `string` | — | **已弃用，不起作用**，设置时记一条警告，见表后说明 |
 | `MetadataAddress` | `string` | — | **已弃用，不起作用**，设置时记一条警告，见表后说明 |
-| `Audience` | `string` | — | 有效受众值；`TokenValidationParameters.ValidAudience` 为空时生效，非空时以后者为准。二者都为空则**不检查受众**，会接受同一签发者发给其他 API 的 token，资源服务器应设置其一 |
+| `Audience` | `string` | — | 有效受众值；`TokenValidationParameters.ValidAudience` 为空时生效，非空时以后者为准。二者都为空则**不检查受众**，并且只接受 `at+jwt` 类型的令牌，会接受同一签发者发给其他 API 的 token，资源服务器应设置其一 |
 | `RequireHttpsMetadata` | `bool` | — | **已弃用，不起作用**，设置时记一条警告，见表后说明 |
 | `Challenge` | `string` | 空（即 `Bearer`） | Bearer 质询的方案部分；空或全空白即 `Bearer`，可带参数（如 `Bearer realm="api"`，此时 error 等参数以 `, ` 追加）；仅 `IncludeBearerChallenge` 开启且 `DPoP` 为 nil 时使用 |
 | `SaveToken` | `bool` | — | 验证后是否存储令牌到 Properties |
@@ -295,7 +295,7 @@ opts.SetAppSecret("your-facebook-app-secret")
 | `AutomaticRefreshInterval` | `time.Duration` | — | **已弃用，不起作用**，设置时记一条警告，见表后说明 |
 | `RefreshInterval` | `time.Duration` | — | **已弃用，不起作用**，设置时记一条警告，见表后说明 |
 | `TokenValidationParameters` | `*TokenValidationParameters` | — | 令牌验证参数；其 `RequireExpirationTime`（默认 false）开启后拒绝无 `exp` 的 token（`jwt.ErrTokenExpirationRequired`），见下文"要求过期时间" |
-| `ValidateOptions` | `[]jwt.ValidateOption` | — | 附加的 jwx 校验，与 `TokenValidationParameters` 同时适用，令牌须全部满足。时钟、偏差、精度覆盖参数里的值，又被 `TokenValidationParameters.ValidateOptions` 覆盖。`WithResetValidators(true)` 被忽略并告警，是否检查有效期只由 `ValidateLifetime` 决定。`WithClock(nil)` 与负的偏差使全部令牌被拒。自定义 `SecurityTokenValidator` 须自行执行收到的参数。在事件里改它不起作用；事件若整个替换 `TokenValidationParameters`，须把这些校验一并放进新的 `TokenValidationParameters.ValidateOptions`，否则它们随之丢失。设了它时，事件上下文的 `Options` 是每个请求的副本，在事件里所做的修改不会留到下一个请求 |
+| `ValidateOptions` | `[]jwt.ValidateOption` | — | 附加的 jwx 校验，与 `TokenValidationParameters` 同时适用，令牌须全部满足。时钟、偏差、精度覆盖参数里的值，又被 `TokenValidationParameters.ValidateOptions` 覆盖。`WithResetValidators(true)` 被忽略并告警，是否检查有效期只由 `ValidateLifetime` 决定。用 `WithAudience` 检查受众不影响令牌类型的默认规则，请同时设 `Audience`。`WithClock(nil)` 与负的偏差使全部令牌被拒。自定义 `SecurityTokenValidator` 须自行执行收到的参数。在事件里改它不起作用；事件若整个替换 `TokenValidationParameters`，须把这些校验一并放进新的 `TokenValidationParameters.ValidateOptions`，否则它们随之丢失。设了它时，事件上下文的 `Options` 是每个请求的副本，在事件里所做的修改不会留到下一个请求 |
 | `SecurityTokenValidators` | `[]SecurityTokenValidator` | `[SecurityTokenHandler]` | 验证器链 |
 | `BackchannelHttpHandler` | `http.RoundTripper` | — | **已弃用，不起作用**，设置时记一条警告，见表后说明 |
 | `DPoP` | `*jwt.DPoPValidation` | nil | DPoP 校验（RFC 9449），须由 `jwt.NewDPoPValidation` 构造；nil 关闭，见下文"DPoP 校验" |
@@ -305,6 +305,10 @@ opts.SetAppSecret("your-facebook-app-secret")
 本 handler 不会自动获取元数据。须把签发者的公钥放进 `TokenValidationParameters.Keys`，并设 `ValidIssuer` 与 `Audience`；密钥轮换时由宿主更新。只设 `Authority` 不会检查签发者：任何签发者的令牌，只要由所配密钥签名就会被接受。
 
 这类配置的警告在第一个用到该方案的请求时记录，每份 `Options` 一次；同一方案名最多为 16 份记录。`jwt.NewHandler` 的 logger 不可为 nil，否则认证时会 panic。
+
+**接受哪些令牌类型**：默认接受 `typ` 为 `at+jwt` 的令牌；`typ` 为 `JWT` 或没写时，只有设了 `Audience` 或 `ValidAudience` 才接受；其他类型（内省响应、登出令牌、DPoP 证明等）一律拒绝，错误为 `jwt.ErrTokenTypeNotAccepted`。签发者使用其他类型时设 `TokenValidationParameters.ValidTypes`，空字符串表示允许不写。这个列表取代默认值，例如签发者两种都用时须写全：`[]string{"at+jwt", "JWT"}`。签发者只用 `at+jwt` 时，建议设为 `[]string{"at+jwt"}`。客户端断言等由 client 签名的 JWT 靠签名密钥不同来区分，因此不要让 client 与签发者共用密钥。
+
+只在 `ValidateOptions` 里用 `WithAudience` 检查受众，不算设了受众。请把受众写到 `Audience`；做不到时，把签发者使用的全部类型列入 `ValidTypes`，此时 ID token 也可能被接受。因此拒绝令牌时，处理器会记一条警告，说明原因与改法；每份 `Options` 一次，同一方案最多 16 份。自定义 `SecurityTokenValidator` 须自行检查类型。
 
 ### 集成示例
 
@@ -336,7 +340,7 @@ JWT Handler 支持事件回调（通过 `jwt.Events`）：
 默认（`IncludeBearerChallenge = false`）质询是裸 401，不带 `WWW-Authenticate`，也不为质询查询认证结果。开启后（`Options.DPoP` 为 nil 时）401 带 RFC 6750 §3 质询头：
 
 - 未出示 token：`WWW-Authenticate: Bearer`（RFC 6750 §3.1，无凭据不带 error）。
-- 认证失败且 `IncludeErrorDetails` 为 true：`Bearer error="invalid_token"`，可识别的失败再带固定的 `error_description`：过期 `The token expired`、未生效 `The token is not valid yet`、issuer 不符 `The token issuer is invalid`、audience 不符 `The token audience is invalid`、无 `exp`（`RequireExpirationTime`）`The token has no expiration time`；其他失败不带描述，绝不回显 validator 的原始错误文本。
+- 认证失败且 `IncludeErrorDetails` 为 true：`Bearer error="invalid_token"`，可识别的失败再带固定的 `error_description`：过期 `The token expired`、未生效 `The token is not valid yet`、issuer 不符 `The token issuer is invalid`、audience 不符 `The token audience is invalid`、无 `exp`（`RequireExpirationTime`）`The token has no expiration time`、类型不被接受 `The token type is not accepted`；其他失败不带描述，绝不回显 validator 的原始错误文本。
 - `IncludeErrorDetails` 为 false：只有方案（`Bearer`），且质询不查询认证结果。
 - 方案取 `Options.Challenge`（去首尾空白，空则 `Bearer`）；方案自带参数（含空格）时其余参数以 `, ` 追加。
 - `OnChallenge` 可改写 `ErrorDescription` / `ErrorUri`，二者只随 `error` 参数输出（无 token 或 `IncludeErrorDetails` 为 false 时不输出）；含 RFC 6749 §5.2 不允许字符（允许 `%x20-21 / %x23-5B / %x5D-7E`，即不含 `"`、`\`、控制字符与非 ASCII）的值整项丢弃。

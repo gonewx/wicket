@@ -26,7 +26,7 @@ func TestBearerAudienceOption(t *testing.T) {
 		"option matches":              {audience: testAudience, want: http.StatusOK},
 		"option does not match":       {audience: "other-api", want: http.StatusUnauthorized},
 		"parameters take precedence":  {audience: "other-api", validAudience: testAudience, want: http.StatusOK},
-		"no audience check by either": {want: http.StatusOK},
+		"no audience check by either": {want: http.StatusUnauthorized},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

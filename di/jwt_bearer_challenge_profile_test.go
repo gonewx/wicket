@@ -121,6 +121,7 @@ func TestHighSecurityProfileBearerChallengeExpiredToken(t *testing.T) {
 		t.Fatal("container options lack IncludeErrorDetails")
 	}
 	bearer.Options.TokenValidationParameters.Keys = keys
+	bearer.Options.TokenValidationParameters.ValidTypes = []string{"JWT"}
 	if err := handler.Challenge(nil); err != nil {
 		t.Fatalf("Challenge: %v", err)
 	}

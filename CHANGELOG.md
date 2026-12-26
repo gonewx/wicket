@@ -7,11 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `TokenValidationParameters.ValidTypes` chooses the token types the JWT bearer handler accepts.
+
+### Changed
+
+- **Breaking**, **Security**: the JWT bearer handler checks the `typ` header. It accepts `at+jwt`, and `JWT` or no type only when an audience is configured. Introspection responses, logout tokens and DPoP proofs are refused, as are identity tokens when no audience is configured. Introspection responses used to be accepted as access tokens unless `RequireExpirationTime` was set.
+- The JWT bearer handler logs a warning, once per options, when it refuses a token because no audience is configured. The warning says what to set.
+
 ### Fixed
 
 - Refresh tokens that keep their handle, which is the default, can be redeemed by several requests at once. All but one of them used to be refused with `invalid_grant` although the token was still valid, and clients then had their users sign in again. A token that is revoked or removed in the meantime is still refused. With `RefreshTokenRemovedOnRedemption` and `RefreshTokenMarkedOnRedemption`, exactly one redemption succeeds, as before.
 - **Security**: with `RefreshTokenMarkedOnRedemption`, presenting a redeemed refresh token again revokes the tokens issued after it even when the client disconnects or the request times out. Nothing was revoked in that case, and with a long chain of redemptions every further attempt could fail in the same way. The revocation now runs for up to 10 seconds. If that is not enough, the request is answered with a server error and the next attempt continues where this one stopped. Refreshes that keep updating the newest token no longer make the revocation give up. Allow for more than 12 seconds when you shut a server down gracefully. `http.Server.Shutdown` does not wait for a revocation whose request `http.TimeoutHandler` has already answered.
 - The warning about a redeemed refresh token presented again no longer says that none was revoked when no valid one is left or a later one was not found; in the latter case it says that this attempt revoked none. An earlier attempt may have revoked it although the store reported an error.
+
+### Upgrading
+
+1. Set `Audience` (or `TokenValidationParameters.ValidAudience`) on the JWT bearer options. Without it, tokens whose `typ` is `JWT` or missing are now refused with 401. This includes hosts that check the audience only with `WithAudience` in `ValidateOptions`: the handler cannot see that check, so move the value to `Audience`. If you cannot set an audience, list every type your issuer writes in `TokenValidationParameters.ValidTypes`, such as `[]string{"at+jwt", "JWT"}`; an empty string stands for a missing type. The list replaces the default, so `at+jwt` is refused unless it is listed. Identity tokens may then be accepted too, so keep the check with `WithAudience`. A warning in the log that starts with "a JWT bearer token was refused" names this cause.
+2. If you changed `AccessTokenJwtType` to a value of your own, set `ValidTypes` of your resource servers to it. The list replaces the default, so include `at+jwt` while such tokens are still in use.
 
 ## [0.26.0] - 2026-12-26
 

@@ -30,6 +30,7 @@ var bearerErrorDescriptions = []struct {
 	err         error
 	description string
 }{
+	{ErrTokenTypeNotAccepted, "The token type is not accepted"},
 	{ErrTokenExpirationRequired, "The token has no expiration time"},
 	{jwxjwt.TokenExpiredError(), "The token expired"},
 	{jwxjwt.TokenNotYetValidError(), "The token is not valid yet"},

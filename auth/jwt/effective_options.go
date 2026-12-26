@@ -49,6 +49,7 @@ func (h *Handler) InitializeHandler() error {
 		validate = append(validate, jwxjwt.WithResetValidators(false))
 		h.warnOnce("jwt.WithResetValidators(true) in the JWT bearer option ValidateOptions is ignored; TokenValidationParameters.ValidateLifetime decides whether the lifetime of a token is checked")
 	}
+	parameters.loaded = h.Options
 	parameters.ValidateOptions = append(validate, presentOptions(parameters.ValidateOptions)...)
 	options.TokenValidationParameters = parameters
 	h.Options = &options
@@ -113,6 +114,12 @@ var (
 // handler is built for every request. It has to be called before h.Options is
 // replaced by a copy.
 func (h *Handler) warnOnce(message string, attributes ...slog.Attr) {
+	h.warnOnceFor(h.Options, message, attributes...)
+}
+
+// warnOnceFor is warnOnce for the given options instance, which has to be the
+// one that was loaded.
+func (h *Handler) warnOnceFor(options *Options, message string, attributes ...slog.Attr) {
 	if h.Logger == nil || !h.Logger.Enabled(context.Background(), slog.LevelWarn) {
 		return
 	}
@@ -120,7 +127,7 @@ func (h *Handler) warnOnce(message string, attributes ...slog.Attr) {
 	if h.Scheme != nil {
 		warning.scheme = h.Scheme.Name
 	}
-	instance := weak.Make(h.Options)
+	instance := weak.Make(options)
 
 	reportedWarningsMu.Lock()
 	reported := reportedWarnings[warning]

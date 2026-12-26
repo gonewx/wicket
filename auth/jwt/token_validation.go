@@ -97,6 +97,22 @@ type TokenValidationParameters struct {
 	// the zero time). The default is false, under which a token without exp
 	// never expires; resource servers are advised to set it.
 	RequireExpirationTime bool
+
+	// ValidTypes lists the typ headers a token may carry; every other token
+	// fails with ErrTokenTypeNotAccepted. Types are compared without regard to
+	// case and to one leading "application/". An empty string stands for a
+	// token without a typ header. The list replaces the default, so an issuer
+	// that uses both types needs []string{"at+jwt", "JWT"}.
+	//
+	// When it is empty, "at+jwt" is accepted, and "JWT" or no typ header only
+	// while an audience is configured in ValidAudience or Options.Audience. An
+	// audience checked with ValidateOptions does not count. A custom
+	// SecurityTokenValidator has to check the type itself.
+	ValidTypes []string
+
+	// loaded is the Options the parameters were copied for, nil when they are
+	// not a copy.
+	loaded *Options
 }
 
 // ErrTokenExpirationRequired reports a token without an exp claim refused
