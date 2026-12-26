@@ -11,6 +11,7 @@ import (
 
 	"github.com/gonewx/wicket"
 	config_options "github.com/gonewx/wicket/config/options"
+	"github.com/gonewx/wicket/utils"
 )
 
 func HttpRespSetNoCache(w http.ResponseWriter) {
@@ -23,7 +24,7 @@ func HttpRespSetNoCache(w http.ResponseWriter) {
 func HttpRespSetCache(w http.ResponseWriter, maxAge int, vary string) {
 	w.Header().Set("Cache-Control", fmt.Sprintf("max-age=%d", maxAge))
 	if vary != "" {
-		w.Header().Set("Vary", vary)
+		utils.AddVary(w.Header(), vary)
 	}
 }
 

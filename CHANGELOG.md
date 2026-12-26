@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A request to an endpoint of the server uses one signing credential from start to end. When the credential changed while a request ran, `at_hash`, `c_hash` or `s_hash` could be wrong. If you build several `services/impl.KeyMaterialService` for one server yourself, call the new `ShareSelections` on each with the same pointer, such as one to your configuration; otherwise each keeps its own selection, and a request during which the algorithm changes may fail.
 - `s_hash` is left out of an identity token, with a warning, when the signing algorithm changed to one of another hash size after the authorization code was issued. It used to be wrong.
 - With automatic key management, a key of another algorithm written by the host no longer keeps the keys of `DefaultAlgorithm` from being rotated.
+- The cacheable discovery and key set responses keep the `Vary` values a middleware in front has set.
 
 ### Upgrading
 
