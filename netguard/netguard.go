@@ -70,12 +70,14 @@ var nat64Prefix = netip.MustParsePrefix("64:ff9b::/96")
 // translate to an IPv4 address: ::/96 (IPv4-compatible), 2002::/16 (6to4),
 // 2001::/32 (Teredo) and 64:ff9b:1::/48 are refused whole. An IPv4-mapped
 // IPv6 address, and an address in the NAT64 prefix 64:ff9b::/96, is judged
-// by the IPv4 address it carries. An invalid addr is refused.
+// by the IPv4 address it carries. The zone of an IPv6 address makes no
+// difference. An invalid addr is refused.
 func IsRefusedAddr(addr netip.Addr) bool {
 	if !addr.IsValid() {
 		return true
 	}
-	addr = addr.Unmap()
+	// A prefix never contains an address with a zone, so the zone goes first.
+	addr = addr.Unmap().WithZone("")
 	if nat64Prefix.Contains(addr) {
 		raw := addr.As16()
 		return IsRefusedAddr(netip.AddrFrom4([4]byte(raw[12:16])))

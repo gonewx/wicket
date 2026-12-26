@@ -66,6 +66,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `max_age` given as a number of 1000000 or more in a request object is accepted.
 - **Security**: the `form_post` page encodes the redirect URI.
 - The correlation cookie is limited to the callback path also when no `auth.Feature` is set, and expires with the time limit of the login. When more than 20 unfinished logins of a browser reach the server, the oldest are given up. Logins in several tabs do not affect each other.
+- **Security**: where connections to non-public addresses are refused, an IPv6 address with a zone is judged like the same address without one. This affects fetching JWK Sets while `clientassertion.Options.RefusePrivateNetworkAddresses` is in force, back-channel logout and CIBA notifications sent with the default client while the outbound filtering of client registration is in force, and hosts that use package `netguard` themselves.
 
 ### Deprecated
 

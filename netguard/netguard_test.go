@@ -16,6 +16,21 @@ import (
 	"time"
 )
 
+// zonedRefused and zonedAllowed are IPv6 addresses with a zone, one or more of
+// every kind.
+var (
+	zonedRefused = []string{
+		"::%eth0", "::1%eth0", "::1%1", "fe80::1%eth0", "fd00::1%eth0", "fec0::1%eth0", "ff02::1%eth0",
+		// The IPv4 address inside decides, or the whole range is refused.
+		"::ffff:127.0.0.1%eth0", "::ffff:10.0.0.1%eth0", "::ffff:100.64.0.1%eth0",
+		"64:ff9b::7f00:1%eth0", "64:ff9b::a00:1%eth0", "64:ff9b::6440:1%eth0",
+		"64:ff9b:1::1%eth0", "::5db8:d822%eth0", "2002:5db8:d822::%eth0", "2001::1%eth0",
+	}
+	zonedAllowed = []string{
+		"2001:db8::1%eth0", "2606:4700::1111%eth0", "::ffff:93.184.216.34%eth0", "64:ff9b::5db8:d822%eth0",
+	}
+)
+
 func TestIsRefusedAddr(t *testing.T) {
 	refused := []string{
 		// Loopback.
@@ -75,6 +90,39 @@ func TestIsRefusedAddr(t *testing.T) {
 	}
 	if !IsRefusedAddr(netip.Addr{}) {
 		t.Errorf("the zero address is not refused")
+	}
+}
+
+// TestIsRefusedAddrIgnoresTheZone: a zone names an interface of this machine
+// and says nothing about the range of the address.
+func TestIsRefusedAddrIgnoresTheZone(t *testing.T) {
+	for _, text := range zonedRefused {
+		addr := netip.MustParseAddr(text)
+		if !IsRefusedAddr(addr.WithZone("")) {
+			t.Fatalf("%s is not refused without its zone", text)
+		}
+		if !IsRefusedAddr(addr) {
+			t.Errorf("IsRefusedAddr(%s) = false, want true", text)
+		}
+	}
+	for _, text := range zonedAllowed {
+		if IsRefusedAddr(netip.MustParseAddr(text)) {
+			t.Errorf("IsRefusedAddr(%s) = true, want false", text)
+		}
+	}
+}
+
+// TestControlIgnoresTheZone: the dialer passes the zone on to Control.
+func TestControlIgnoresTheZone(t *testing.T) {
+	for _, text := range zonedRefused {
+		if err := Control("tcp6", net.JoinHostPort(text, "443"), nil); !errors.Is(err, ErrRefusedAddress) {
+			t.Errorf("Control(%s) = %v, want ErrRefusedAddress", text, err)
+		}
+	}
+	for _, text := range zonedAllowed {
+		if err := Control("tcp6", net.JoinHostPort(text, "443"), nil); err != nil {
+			t.Errorf("Control(%s) = %v, want nil", text, err)
+		}
 	}
 }
 
