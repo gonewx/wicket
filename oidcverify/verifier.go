@@ -110,6 +110,13 @@ const (
 	// exceed forcedRefreshTimeout, so a worker is held for at most one wait
 	// window; equal values only race harmlessly between waiter and request.
 	jwksHTTPTimeout = forcedRefreshTimeout
+	// jwksRefreshInterval is the time from the end of one fetch of the JWKS to
+	// the next background fetch, whether the first succeeded or not. The cache
+	// headers of the provider do not count: a long max-age would keep a
+	// withdrawn key in use for as long, and a short one would make the
+	// background fetches more frequent, which new keys do not need, see
+	// refreshForMissingKid.
+	jwksRefreshInterval = 15 * time.Minute
 	// missingKidCapacity bounds the negative cache. When it is full (after
 	// pruning expired entries) new misses are simply not cached; the cooldown
 	// still bounds the fetch rate.
@@ -226,7 +233,7 @@ func newVerifier(ctx context.Context, cfg ProviderConfig, clock services.SystemC
 	}
 	httpClient := jwk.WrapHTTPClientDefaults(&bounded)
 	if err := cache.Register(ctx, cfg.JWKSURI,
-		jwk.WithMinInterval(15*time.Minute),
+		jwk.WithConstantInterval(jwksRefreshInterval),
 		jwk.WithWaitReady(false),
 		jwk.WithHTTPClient(httpClient),
 		// RFC 7517 section 5: a key of an unknown type stays in the set as a

@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The JWT bearer handler logs a warning, once per options, when it refuses a token because no audience is configured. The warning says what to set.
 - **Breaking**, **Security**: the `claims.NameIdentifier` claim of a principal comes only from `sub`. A private claim of that name used to take precedence.
 - **Breaking**, **Security**: `phoneverify` no longer follows redirects. The request URL carries the token of the user and the signature, and a followed redirect passed both to the new host and accepted the phone number it returned. A redirect now fails with `ErrMalformedResponse`.
+- **Security**: `oidcverify` refreshes the keys of a provider every 15 minutes, as documented, whatever its cache headers say. With a long `max-age` a withdrawn key used to be accepted for up to 30 days. A provider with such headers receives more requests. While a provider cannot be reached, the keys fetched last stay in use; `oidcverify` does not report this, so monitor the JWKS address yourself.
 
 ### Fixed
 
