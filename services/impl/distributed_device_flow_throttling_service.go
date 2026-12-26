@@ -46,7 +46,7 @@ func (s *DistributedDeviceFlowThrottlingService) ShouldSlowDown(ctx context.Cont
 		return false, fmt.Errorf("deviceCode is empty")
 	}
 
-	key := KeyPrefix + deviceCode
+	key := KeyPrefix + storage.HandleKey(storage.HandleKindDeviceCode, deviceCode)
 	options := &services.DistributedCacheEntryOptions{
 		AbsoluteExpiration: s.clock.Now().Add(time.Duration(details.Lifetime) * time.Second),
 	}

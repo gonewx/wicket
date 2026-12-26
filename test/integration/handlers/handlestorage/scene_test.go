@@ -26,6 +26,7 @@ import (
 	"github.com/gonewx/wicket/claims"
 	config_options "github.com/gonewx/wicket/config/options"
 	"github.com/gonewx/wicket/services"
+	services_memory "github.com/gonewx/wicket/services/memory"
 	"github.com/gonewx/wicket/storage"
 	storage_models "github.com/gonewx/wicket/storage/models"
 	integration_common "github.com/gonewx/wicket/test/integration/common"
@@ -64,10 +65,45 @@ func (b *logBuffer) String() string {
 	return b.buf.String()
 }
 
+// recordingCache is a distributed cache that keeps what it was called with.
+type recordingCache struct {
+	services.DistributedCache
+	mu    sync.Mutex
+	calls []string
+}
+
+func (c *recordingCache) called(parts ...string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.calls = append(c.calls, parts...)
+}
+
+func (c *recordingCache) String() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return strings.Join(c.calls, "\n")
+}
+
+func (c *recordingCache) Get(key string) ([]byte, error) {
+	c.called(key)
+	return c.DistributedCache.Get(key)
+}
+
+func (c *recordingCache) Set(key string, value []byte, options *services.DistributedCacheEntryOptions) error {
+	c.called(key, string(value))
+	return c.DistributedCache.Set(key, value, options)
+}
+
+func (c *recordingCache) Remove(key string) error {
+	c.called(key)
+	return c.DistributedCache.Remove(key)
+}
+
 // host is one server over the shared stores.
 type host struct {
 	*integration_common.WicketPipeline
-	logs *logBuffer
+	logs  *logBuffer
+	cache *recordingCache
 }
 
 // newHost starts a server over stores. Servers over the same stores name the
@@ -75,7 +111,7 @@ type host struct {
 func newHost(t *testing.T, stores *tables, mode storage.HandleStorage, configure ...func(*integration_common.WicketPipeline)) *host {
 	t.Helper()
 	pipeline := integration_common.NewWicketPipeline()
-	h := &host{WicketPipeline: pipeline, logs: &logBuffer{}}
+	h := &host{WicketPipeline: pipeline, logs: &logBuffer{}, cache: &recordingCache{DistributedCache: services_memory.NewMemoryDistributedCache()}}
 	godi.GetRequired[*config_options.WicketOptions](pipeline.Root).IssuerUri = issuer
 	cfg := pipeline.Root.ServerConfig()
 	cfg.SetLogger(slog.New(slog.NewTextHandler(h.logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
@@ -83,6 +119,7 @@ func newHost(t *testing.T, stores *tables, mode storage.HandleStorage, configure
 	cfg.SetRefreshTokenStore(stores.refresh)
 	cfg.SetReferenceTokenStore(stores.reference)
 	cfg.SetDeviceFlowStore(stores.devices)
+	cfg.SetDistributedCache(h.cache)
 	cfg.SetHandleStorage(mode)
 	cfg.SetRefreshTokenConsumption(services.RefreshTokenMarkedOnRedemption)
 

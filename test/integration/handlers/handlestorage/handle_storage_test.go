@@ -63,8 +63,8 @@ func TestStoredKeysAreRefusedAtEveryEndpoint(t *testing.T) {
 	}
 }
 
-// Neither the stores nor the log receive a handle, and the log does not name a
-// stored key either.
+// Neither the stores, the distributed cache nor the log receive a handle, and
+// the log does not name a stored key either.
 func TestStoreReceivesNoHandle(t *testing.T) {
 	for _, name := range []string{"hashed", "hashed only"} {
 		t.Run(name, func(t *testing.T) {
@@ -95,6 +95,11 @@ func TestStoreReceivesNoHandle(t *testing.T) {
 				require.NotContains(t, logs, handle)
 			}
 			require.NotContains(t, logs, storage.HandleKeyPrefix)
+			cached := h.cache.String()
+			require.Contains(t, cached, storage.HandleKey(storage.HandleKindDeviceCode, g.deviceCode), "the polls are throttled")
+			for _, handle := range handles {
+				require.NotContains(t, cached, handle)
+			}
 		})
 	}
 }
