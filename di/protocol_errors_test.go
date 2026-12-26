@@ -80,7 +80,7 @@ func TestProtocolErrorsAreComplete(t *testing.T) {
 			texts = append(texts, known.Error())
 			logs := &bytes.Buffer{}
 			for _, err := range []error{known, fmt.Errorf("detail: %w", known), errors.Join(errors.New("detail"), known)} {
-				if got := protocolError(err, tc.known, tc.other, slog.New(slog.NewTextHandler(logs, nil))); got != known {
+				if got := protocolError(err, tc.known, tc.other, "validator", slog.New(slog.NewTextHandler(logs, nil))); got != known {
 					t.Errorf("%s: %q answered as %q", prefix, err, got)
 				}
 			}
@@ -92,7 +92,7 @@ func TestProtocolErrorsAreComplete(t *testing.T) {
 		if declared := declaredErrors(t, prefix); !slices.Equal(texts, declared) {
 			t.Errorf("%s: known %v, declared %v", prefix, texts, declared)
 		}
-		if got := protocolError(errors.New("detail"), tc.known, tc.other, slog.New(slog.DiscardHandler)); got != tc.other {
+		if got := protocolError(errors.New("detail"), tc.known, tc.other, "validator", slog.New(slog.DiscardHandler)); got != tc.other {
 			t.Errorf("%s: another error answered as %q", prefix, got)
 		}
 	}

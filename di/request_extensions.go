@@ -194,17 +194,25 @@ var authorizeErrors = []error{
 }
 
 // protocolError returns the value of known that err is or wraps, and other for
-// any other error, which it logs by its type. The text of err goes neither to
-// the client nor to the log.
-func protocolError(err error, known []error, other error, logger *slog.Logger) error {
+// any other error, which it logs by its type as a failure of validator. The
+// text of err goes neither to the client nor to the log.
+func protocolError(err error, known []error, other error, validator string, logger *slog.Logger) error {
 	for _, candidate := range known {
 		if errors.Is(err, candidate) {
 			return candidate
 		}
 	}
-	logger.Error("custom request validator failed", slog.String("errorType", fmt.Sprintf("%T", err)))
+	logger.Error(validator+" failed", slog.String("errorType", fmt.Sprintf("%T", err)))
 	return other
 }
+
+// logNoResult records that validator neither returned an error nor left a
+// result that can be used.
+func logNoResult(validator string, logger *slog.Logger) {
+	logger.Error(validator + " left no result")
+}
+
+const customRequestValidator = "custom request validator"
 
 type hostTokenRequestValidator struct {
 	host   validators.CustomTokenRequestValidator
@@ -220,7 +228,8 @@ func (v hostTokenRequestValidator) Validate(validation *validators_contexts.Cust
 	if validation.Result == nil || validation.Result.ValidationResult == nil {
 		validation.Result = &accepted
 		if err == nil {
-			err = errors.New("no result")
+			logNoResult(customRequestValidator, v.logger)
+			err = wicket.TokenErrorsInvalidRequest
 		}
 	}
 	if validation.Result.ValidatedRequest == nil {
@@ -230,7 +239,7 @@ func (v hostTokenRequestValidator) Validate(validation *validators_contexts.Cust
 		err = validation.Result.Error
 	}
 	if err != nil {
-		validation.Result.Error = protocolError(err, tokenErrors, wicket.TokenErrorsInvalidRequest, v.logger)
+		validation.Result.Error = protocolError(err, tokenErrors, wicket.TokenErrorsInvalidRequest, customRequestValidator, v.logger)
 	}
 	return nil
 }
@@ -242,7 +251,7 @@ type hostAuthorizeRequestValidator struct {
 
 func (v hostAuthorizeRequestValidator) Validate(validation *validators_contexts.CustomAuthorizeRequestValidationContext) error {
 	if err := v.host.Validate(validation); err != nil {
-		return protocolError(err, authorizeErrors, wicket.AuthorizeErrorsInvalidRequest, v.logger)
+		return protocolError(err, authorizeErrors, wicket.AuthorizeErrorsInvalidRequest, customRequestValidator, v.logger)
 	}
 	return nil
 }
@@ -258,20 +267,29 @@ func (v hostExtensionGrantValidator) GrantType() string { return v.host.GrantTyp
 // protocol, and that it leaves a result that can be used.
 func (v hostExtensionGrantValidator) Validate(validation *validators_contexts.ExtensionGrantValidationContext) error {
 	err := v.host.Validate(validation)
-	if err == nil && (validation.Result == nil || validation.Result.ValidationResult == nil) {
-		err = errors.New("no result")
-	}
-	if err != nil {
-		// The result is that of a refusal from the start, so an error counts
-		// before what the result says.
-		validation.Result = validators_models.NewGrantValidationResult()
-	} else {
-		err = validation.Result.Error
-	}
-	if err != nil {
-		validation.Result.Error = protocolError(err, tokenErrors, wicket.TokenErrorsInvalidGrant, v.logger)
-	}
+	validation.Result = checkedGrant(validation.Result, err, "extension grant validator", v.logger)
 	return nil
+}
+
+// checkedGrant returns what validator, which left result and returned err, has
+// decided: result itself, with an error of the protocol in place of its own, or
+// a refusal. The result a validator starts with is a refusal already, so an
+// error it returns counts before what the result says.
+func checkedGrant(result *validators_models.GrantValidationResult, err error, validator string, logger *slog.Logger) *validators_models.GrantValidationResult {
+	switch {
+	case err != nil:
+		result = validators_models.NewGrantValidationResult()
+	case result == nil || result.ValidationResult == nil:
+		logNoResult(validator, logger)
+		result = validators_models.NewGrantValidationResult()
+		err = wicket.TokenErrorsInvalidGrant
+	default:
+		err = result.Error
+	}
+	if err != nil {
+		result.Error = protocolError(err, tokenErrors, wicket.TokenErrorsInvalidGrant, validator, logger)
+	}
+	return result
 }
 
 type hostTokenValidator struct {

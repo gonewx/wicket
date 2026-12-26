@@ -29,6 +29,7 @@ import (
 	"github.com/gonewx/wicket/storage"
 	storage_models "github.com/gonewx/wicket/storage/models"
 	"github.com/gonewx/wicket/validators"
+	validators_impl "github.com/gonewx/wicket/validators/impl"
 )
 
 // ServerConfig stores host-provided runtime seams.
@@ -821,19 +822,33 @@ func (c *ServerConfig) BackchannelAuthenticationUserValidator() validators.Backc
 	return c.backchannelAuthenticationUserValidator
 }
 
+// SetResourceOwnerValidator sets the validator of the password grant, which is
+// not supported without one. The validator refuses a request by leaving the
+// refusal the result starts with, by setting Result.Error, or by returning an
+// error, which counts before the result. The client receives the
+// wicket.TokenErrors value the error is or wraps, and invalid_grant for any
+// other error, whose type is logged. The text of the error is neither sent nor
+// logged; Result.Description is both, as it is.
+//
+// The validator is used by concurrent requests and is never closed by the
+// server. It panics after Freeze.
 func (c *ServerConfig) SetResourceOwnerValidator(validator validators.ResourceOwnerPasswordValidator) {
 	c.mustBeMutable("SetResourceOwnerValidator")
 	c.resourceOwnerValidator = validator
 }
 
+// ResourceOwnerValidator returns the validator of the host behind a type that
+// checks its answer and has no method to close it, or nil without one. The
+// built-in validator that supports no password is returned as it is: discovery
+// recognises it by its type.
 func (c *ServerConfig) ResourceOwnerValidator() validators.ResourceOwnerPasswordValidator {
-	if c == nil {
+	if c == nil || c.resourceOwnerValidator == nil {
 		return nil
 	}
-	if closable(c.resourceOwnerValidator) {
-		return hostResourceOwnerPasswordValidator{c.resourceOwnerValidator}
+	if unsupported, ok := c.resourceOwnerValidator.(*validators_impl.NotSupportedResourceOwnerPasswordValidator); ok {
+		return unsupported
 	}
-	return c.resourceOwnerValidator
+	return hostResourceOwnerPasswordValidator{c.resourceOwnerValidator, newServerConfigLogger(c, server.DefaultLogger())}
 }
 
 // SetAuthenticationHandlerProvider installs a host-provided factory for the

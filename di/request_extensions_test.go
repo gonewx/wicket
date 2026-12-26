@@ -121,6 +121,14 @@ func TestCustomTokenRequestValidator(t *testing.T) {
 			if strings.Contains(logs.String()+fmt.Sprint(body), "secret detail") {
 				t.Errorf("the text of the error is logged or sent: %v\n%s", body, logs)
 			}
+			message := ""
+			switch name {
+			case "sets another error", "returns another error", "replaces the result by one with another error":
+				message = "custom request validator failed"
+			case "replaces the result by an empty one", "drops the result", "clears the members of the result":
+				message = "custom request validator left no result"
+			}
+			requireValidatorLog(t, logs.String(), message)
 		})
 	}
 }
@@ -453,8 +461,16 @@ func TestExtensionGrantValidatorRefusals(t *testing.T) {
 			if strings.Contains(logs.String()+fmt.Sprint(body), "secret detail") {
 				t.Errorf("the text of the error is logged or sent: %v\n%s", body, logs)
 			}
-			if strings.Contains(name, "another") && !strings.Contains(logs.String(), "errorType=*errors.errorString") {
-				t.Errorf("the type of the error is not logged: %s", logs)
+			message := ""
+			switch name {
+			case "sets another error", "returns another error", "accepts and returns an error":
+				message = "extension grant validator failed"
+			case "empties the result", "drops the result":
+				message = "extension grant validator left no result"
+			}
+			requireValidatorLog(t, logs.String(), message)
+			if message != "" && !strings.Contains(logs.String(), "grantType=urn:example:grant") {
+				t.Errorf("the grant type is not logged: %s", logs)
 			}
 		})
 	}

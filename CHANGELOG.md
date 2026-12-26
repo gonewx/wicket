@@ -38,6 +38,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking**: `BackchannelAuthenticationUserValidationContext` has a new field, `UserCode`. A literal of it without field names no longer compiles.
 - `Client.UserCodeType` and `DeviceFlow.DefaultUserCodeType` select the generator of user codes.
 - **Security**: `Freeze` logs a warning for each security setting that is set and has no effect, for a CIBA `user_code` nobody checks, and for API scopes that yield access tokens without an audience.
+- **Breaking**, **Security**: the resource owner validator of the host is treated like the other validators. The client receives the protocol error its error is or wraps, otherwise `invalid_grant`, whether the error is returned or set on `Result.Error`. A returned protocol error used to be answered with `invalid_grant` always. The answer to a returned error now has an `error_description`, `invalid_username_or_password`. The text of the error is no longer sent or logged; log in the validator what you need. Validators passed to a `TokenRequestValidator` you build yourself are not covered.
+- **Breaking**: `ServerConfig.ResourceOwnerValidator` and the container return the validator of the host behind another type also when it has no `Close` method. Keep a reference of your own if you need the instance.
 - `storage.EncodeClient` writes the members of a client in another order. Encoded clients can be read by earlier versions and the other way round, but a hash of the encoded form changes.
 
 ### Fixed
@@ -49,6 +51,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The cacheable discovery and key set responses keep the `Vary` values a middleware in front has set.
 - **Breaking**, **Security**: a custom token request validator that returned an error without setting `Result.Error` did not stop the token. The request is now refused with `invalid_request`. Only hosts that build a `TokenRequestValidator` themselves were affected.
 - A client with a nil element in `Claims` is refused as an invalid configuration, and the log says why. Its requests used to panic.
+- A resource owner validator of the host that leaves no result refuses the request instead of causing a panic.
 
 ### Deprecated
 

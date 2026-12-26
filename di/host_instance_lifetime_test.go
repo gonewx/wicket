@@ -231,9 +231,12 @@ func TestRequestScopeAcceptsAsyncCloseOnly(t *testing.T) {
 	}
 }
 
+// An instance without a method to close it is handed out as it is, except that
+// the password validator is always called through a type that checks its answer.
 func TestHostInstanceWithoutCloseIsUnchanged(t *testing.T) {
 	t.Parallel()
-	profile, password, user, parameters := &plainProfileService{}, &plainPasswordValidator{}, &plainUserValidator{}, newPlainParametersStore()
+	validated := 0
+	profile, password, user, parameters := &plainProfileService{}, &plainPasswordValidator{func() { validated++ }}, &plainUserValidator{}, newPlainParametersStore()
 	root := newAssemblyRoot(t)
 	config := root.ServerConfig()
 	config.SetProfileProvider(func() services.ProfileService { return profile })
@@ -245,12 +248,18 @@ func TestHostInstanceWithoutCloseIsUnchanged(t *testing.T) {
 	defer func() { require.NoError(t, scope.Close()) }()
 
 	require.Same(t, profile, config.ProfileProvider()())
-	require.Same(t, password, config.ResourceOwnerValidator())
 	require.Same(t, user, config.BackchannelAuthenticationUserValidator())
 	require.Same(t, parameters, config.AuthorizationParametersMessageStore())
 	resolvedProfile, resolvedPassword, resolvedUser, resolvedParameters := resolveHostPorts(scope)
 	require.Same(t, profile, resolvedProfile)
-	require.Same(t, password, resolvedPassword)
+	for i, validator := range []validators.ResourceOwnerPasswordValidator{config.ResourceOwnerValidator(), resolvedPassword} {
+		require.False(t, closable(validator), "%T", validator)
+		validation := validators_contexts.NewResourceOwnerPasswordValidationContext()
+		require.NoError(t, validator.Validate(validation))
+		require.Equal(t, i+1, validated)
+		require.NoError(t, validation.Result.Error)
+		require.Equal(t, "alice", validation.Result.Subject.FindFirst("sub").Value)
+	}
 	require.Same(t, user, resolvedUser)
 	require.Same(t, parameters, resolvedParameters)
 
@@ -291,6 +300,10 @@ func TestClosableHostInstanceIsHandedOutWithoutClose(t *testing.T) {
 	profile.IsActive(active)
 	require.True(t, active.IsActive)
 	require.Equal(t, int32(1), instances.profile.used.Load())
+	require.NoError(t, password.Validate(validators_contexts.NewResourceOwnerPasswordValidationContext()))
+	require.Equal(t, int32(1), instances.password.used.Load())
+	require.NoError(t, root.Close())
+	instances.requireClosed(t, 0)
 }
 
 // A function of the host may return a new instance on every call. The host
