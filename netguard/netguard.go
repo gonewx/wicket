@@ -63,9 +63,14 @@ var refusedPrefixes = []netip.Prefix{
 	netip.MustParsePrefix("2001::/32"),
 }
 
-// nat64Prefix is the well-known NAT64 prefix of RFC 6052; an address in it
-// is judged by the IPv4 address in its last 32 bits.
-var nat64Prefix = netip.MustParsePrefix("64:ff9b::/96")
+// embeddingPrefixes are the ranges in which an address is judged by the IPv4
+// address in its last 32 bits.
+var embeddingPrefixes = []netip.Prefix{
+	// The well-known NAT64 prefix, RFC 6052.
+	netip.MustParsePrefix("64:ff9b::/96"),
+	// IPv4-translated, RFC 2765 section 2.1.
+	netip.MustParsePrefix("::ffff:0:0:0/96"),
+}
 
 // IsRefusedAddr reports whether addr lies in a range outbound connections must
 // not reach: loopback, private (RFC 1918 and fc00::/7), link-local unicast
@@ -75,19 +80,24 @@ var nat64Prefix = netip.MustParsePrefix("64:ff9b::/96")
 // 168.63.129.16, at which Microsoft Azure offers platform services to its
 // virtual machines, and the IPv6 forms that embed or translate to an IPv4
 // address: ::/96 (IPv4-compatible), 2002::/16 (6to4), 2001::/32 (Teredo) and
-// 64:ff9b:1::/48 are refused whole. An IPv4-mapped IPv6 address, and an
-// address in the NAT64 prefix 64:ff9b::/96, is judged by the IPv4 address it
-// carries. The zone of an IPv6 address makes no difference. An invalid addr is
-// refused.
+// 64:ff9b:1::/48 are refused whole. An IPv4-mapped IPv6 address, an address in
+// the NAT64 prefix 64:ff9b::/96 and an IPv4-translated one in ::ffff:0:0:0/96
+// is judged by the IPv4 address it carries. The zone of an IPv6 address makes no
+// difference. An invalid addr is refused.
+//
+// NAT64 with a prefix chosen by the operator, and 6rd, cannot be recognised.
+// Where a network has such a prefix, restrict it at the network level.
 func IsRefusedAddr(addr netip.Addr) bool {
 	if !addr.IsValid() {
 		return true
 	}
 	// A prefix never contains an address with a zone, so the zone goes first.
 	addr = addr.Unmap().WithZone("")
-	if nat64Prefix.Contains(addr) {
-		raw := addr.As16()
-		return IsRefusedAddr(netip.AddrFrom4([4]byte(raw[12:16])))
+	for _, prefix := range embeddingPrefixes {
+		if prefix.Contains(addr) {
+			raw := addr.As16()
+			return IsRefusedAddr(netip.AddrFrom4([4]byte(raw[12:16])))
+		}
 	}
 	if addr.IsLoopback() || addr.IsPrivate() || addr.IsLinkLocalUnicast() ||
 		addr.IsLinkLocalMulticast() || addr.IsInterfaceLocalMulticast() ||

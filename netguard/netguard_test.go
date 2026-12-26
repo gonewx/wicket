@@ -24,10 +24,12 @@ var (
 		// The IPv4 address inside decides, or the whole range is refused.
 		"::ffff:127.0.0.1%eth0", "::ffff:10.0.0.1%eth0", "::ffff:100.64.0.1%eth0",
 		"64:ff9b::7f00:1%eth0", "64:ff9b::a00:1%eth0", "64:ff9b::6440:1%eth0",
+		"::ffff:0:127.0.0.1%eth0", "::ffff:0:10.0.0.1%eth0", "::ffff:0:100.64.0.1%eth0",
 		"64:ff9b:1::1%eth0", "::5db8:d822%eth0", "2002:5db8:d822::%eth0", "2001::1%eth0",
 	}
 	zonedAllowed = []string{
 		"2001:db8::1%eth0", "2606:4700::1111%eth0", "::ffff:93.184.216.34%eth0", "64:ff9b::5db8:d822%eth0",
+		"::ffff:0:93.184.216.34%eth0", "::ffff:1:0:0%eth0",
 	}
 )
 
@@ -59,6 +61,9 @@ func TestIsRefusedAddr(t *testing.T) {
 		"fec0::", "feff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
 		// NAT64 judged by the embedded IPv4 address.
 		"64:ff9b::a00:1", "64:ff9b::7f00:1", "64:ff9b::a9fe:a9fe",
+		// IPv4-translated, judged by the embedded IPv4 address.
+		"::ffff:0:0:0", "::ffff:0:127.0.0.1", "::ffff:0:10.0.0.1", "::ffff:0:172.16.0.1", "::ffff:0:192.168.0.1",
+		"::ffff:0:169.254.169.254", "::ffff:0:168.63.129.16", "::ffff:0:100.64.0.1", "::ffff:0:ffff:ffff",
 		// Local-use translation, IPv4-compatible, 6to4 and Teredo, whole.
 		"64:ff9b:1::", "64:ff9b:1:ffff:ffff:ffff:ffff:ffff",
 		"::7f00:1", "::5db8:d822", "::ffff",
@@ -78,6 +83,7 @@ func TestIsRefusedAddr(t *testing.T) {
 		"2001:db8::1", "2606:4700::1111",
 		"::ffff:93.184.216.34",
 		"191.255.255.255", "192.0.1.0", "198.17.255.255", "198.20.0.0",
+		"::ffff:0:93.184.216.34", "::ffff:0:168.63.129.15", "::ffff:0:168.63.129.17", "::fffe:ffff:ffff:ffff", "::ffff:1:0:0",
 		"64:ff9b::5db8:d822", "64:ff9b::1:0:0", "64:ff9b:2::", "64:ff9a:ffff:ffff:ffff:ffff:ffff:ffff",
 		"::1:0:0", "2001:1::", "2000:ffff:ffff:ffff:ffff:ffff:ffff:ffff", "2003::", "2001:ffff::",
 	}
@@ -133,11 +139,13 @@ func TestIsRefusedHostLiteral(t *testing.T) {
 	refused := []string{
 		"", ".", "127.0.0.1", "127.0.0.1.", "10.1.2.3", "[::1]", "::1", "[fe80::1%en0]", "fe80::1%en0",
 		"169.254.169.254", "[::ffff:10.0.0.1]", "0.0.0.0", "168.63.129.16", "[::ffff:a83f:8110]", "[64:ff9b::168.63.129.16]",
+		"[::ffff:0:127.0.0.1]", "[::ffff:0:a9fe:a9fe]", "::ffff:0:10.0.0.1%en0", "[::ffff:0:168.63.129.16]", "[::ffff:0:100.64.0.1]",
 		"2130706433", "0x7f.1", "0x7F000001", "0x", "127.1", "010.0.0.1", "1.2.3", "app.example.123", "app.0x1f",
 		"93.184.216.034",
 	}
 	allowed := []string{
 		"app.example", "app.example.", "localhost", "internal", "93.184.216.34", "168.63.129.15", "168.63.129.17", "[2001:db8::1]",
+		"[::ffff:0:93.184.216.34]", "[::ffff:1:0:0]",
 		"0xapp.example", "app.0xg", "app.123x", "1x.example",
 	}
 	for _, host := range refused {
