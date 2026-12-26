@@ -179,9 +179,9 @@ func (v *verifier) coolingDownLocked(now time.Time) bool {
 
 // startSharedFetchLocked starts the forced refresh that callers share, detached
 // from the cancellation of ctx. It claims the cooldown first and keeps it even
-// if the fetch fails, so a failing IdP is not hammered. missing is the kid the
-// refresh is made for; it is recorded as absent when the fetched set lacks it.
-// The kids of callers that join later are not: their key may have been published
+// if the fetch fails, so a failing IdP is not hammered. missing, if not empty, is
+// the kid the refresh is made for; it is recorded as absent when the fetched set
+// lacks it. The kids of callers that join later are not: their key may have been published
 // after the response. Callers must hold refreshMu.
 func (v *verifier) startSharedFetchLocked(ctx context.Context, missing string, now time.Time) *inflight {
 	f := &inflight{done: make(chan struct{})}
@@ -194,7 +194,7 @@ func (v *verifier) startSharedFetchLocked(ctx context.Context, missing string, n
 		f.set, f.err = v.cache.Refresh(fetchCtx, v.config.JWKSURI)
 
 		v.refreshMu.Lock()
-		if f.err == nil {
+		if f.err == nil && missing != "" {
 			if _, found := f.set.LookupKeyID(missing); !found {
 				v.recordMissingKidLocked(missing, now)
 			}
@@ -220,6 +220,63 @@ func (v *verifier) wait(ctx context.Context, f *inflight) (jwk.Set, error) {
 		}
 		return f.set, f.err
 	}
+}
+
+// awaitOverdueRefresh gives an overdue background refresh a moment to be made up
+// for: timers stand still while a process is suspended, and keys may have been
+// withdrawn meanwhile. It waits for no other fetch, and for this one no longer
+// than waitUntil, so a provider that does not answer cannot hold up tokens whose
+// key is known. It fails only when ctx ends or the verifier is closed.
+func (v *verifier) awaitOverdueRefresh(ctx context.Context) error {
+	v.refreshMu.Lock()
+	f := v.sharedFetch
+	if f == nil && v.overdue() {
+		if now := v.clock.Now(); !v.coolingDownLocked(now) {
+			f = v.startSharedFetchLocked(ctx, "", now)
+			f.waitUntil = time.Now().Add(jwksOverdueWait)
+		}
+	}
+	var waitUntil time.Time
+	if f != nil {
+		waitUntil = f.waitUntil
+	}
+	v.refreshMu.Unlock()
+	if waitUntil.IsZero() {
+		return nil
+	}
+
+	limit := time.Until(waitUntil)
+	if deadline, ok := ctx.Deadline(); ok {
+		// Leave the caller time to use the result.
+		limit = min(limit, time.Until(deadline)/2)
+	}
+	if limit <= 0 {
+		return nil
+	}
+	timer := time.NewTimer(limit)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return nil
+	case <-f.done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-v.lifetime.Done():
+		return ErrVerifierClosed
+	}
+}
+
+// overdue reports whether the background refresh should have run a while ago. It
+// compares without the monotonic reading, which may leave out the time a process
+// was suspended. The due time comes from the cache, which does not use v.clock.
+func (v *verifier) overdue() bool {
+	next := v.resource.Next()
+	// The cache sets the due time to the Unix epoch while it fetches.
+	if next.Unix() <= 0 {
+		return false
+	}
+	return time.Now().Round(0).After(next.Round(0).Add(jwksOverdueAfter))
 }
 
 // recordMissingKidLocked adds kid to the negative cache. Expired entries are
@@ -259,7 +316,11 @@ func (v *verifier) loadKeySet(ctx context.Context) (set jwk.Set, refreshed bool,
 	defer context.AfterFunc(v.lifetime, cancel)()
 	set, err = v.cache.Lookup(lookupCtx, v.config.JWKSURI)
 	if err == nil {
-		return set, false, nil
+		if err := v.awaitOverdueRefresh(ctx); err != nil {
+			return nil, false, err
+		}
+		// Not set: the wait may have brought a newer one.
+		return v.resource.Resource(), false, nil
 	}
 	// Lookup is itself context-sensitive, so with an ended context its
 	// failure says nothing about the cache: do not treat it as a cold start.

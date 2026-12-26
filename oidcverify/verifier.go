@@ -118,6 +118,14 @@ const (
 	// background fetches more frequent, which new keys do not need, see
 	// refreshForMissingKid.
 	jwksRefreshInterval = 15 * time.Minute
+	// jwksOverdueAfter is how long after it was due a background fetch counts
+	// as missed, see awaitOverdueRefresh. It leaves the cache time to make the
+	// fetch by itself.
+	jwksOverdueAfter = time.Minute
+	// jwksOverdueWait bounds how long tokens whose key is known wait for a
+	// missed fetch to be made up for, from the start of that fetch. It is well
+	// below the usual timeout of a request.
+	jwksOverdueWait = 2 * time.Second
 	// missingKidCapacity bounds the negative cache. When it is full (after
 	// pruning expired entries) new misses are simply not cached; the cooldown
 	// still bounds the fetch rate.
@@ -145,7 +153,7 @@ type verifier struct {
 	missingKids       map[string]time.Time
 	// sharedFetch is the forced refresh in flight, nil if there is none.
 	// Tokens whose kid is not in the cached key set wait for it instead of
-	// being rejected by the cooldown.
+	// being rejected by the cooldown; for others see awaitOverdueRefresh.
 	sharedFetch *inflight
 	// coldFetch is the cold-start fetch in flight or, once one has succeeded,
 	// that completed fetch; it is nil before the first cold start and after a
@@ -165,6 +173,10 @@ type inflight struct {
 	done chan struct{}
 	set  jwk.Set
 	err  error
+	// waitUntil is set on a fetch that makes up for an overdue background
+	// refresh: until then tokens whose key is known wait for it too. It is zero
+	// for every other fetch, and guarded by refreshMu.
+	waitUntil time.Time
 }
 
 // NewVerifier builds a Verifier for cfg. It fails at construction when no

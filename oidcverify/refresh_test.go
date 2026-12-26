@@ -402,6 +402,11 @@ func TestKnownKeysDoNotWaitForAForcedRefresh(t *testing.T) {
 		if waited := time.Since(started); waited != 0 {
 			t.Errorf("tokens with a known key waited %v", waited)
 		}
+		// Not even when the background refresh is overdue as well.
+		makeOverdue(v, 2*time.Minute)
+		if err := returned(t, verifyLater(context.Background(), v, token)); err != nil {
+			t.Errorf("Verify with a known key and an overdue refresh: %v", err)
+		}
 		expectWaiting(t, unknown)
 		jwks.expectRequests(t, 2)
 	})
@@ -555,5 +560,201 @@ func TestRefreshesLeaveNoGoroutineBehind(t *testing.T) {
 		if after := runtime.NumGoroutine(); after > before {
 			t.Errorf("goroutines went from %d to %d in 20 refreshes", before, after)
 		}
+	})
+}
+
+// makeOverdue has the background refresh of v due by ago in the past, as after
+// the process was suspended.
+func makeOverdue(v *verifier, ago time.Duration) {
+	v.resource.SetNext(time.Now().Add(-ago))
+}
+
+// After the process was suspended, the first Verify fetches the keys again and
+// judges by the new ones.
+func TestVerifyRefreshesAnOverdueKeySet(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		ago     time.Duration
+		refresh bool
+	}{
+		"due in 2 minutes":  {ago: -2 * time.Minute},
+		"due a moment ago":  {ago: 30 * time.Second},
+		"due 2 minutes ago": {ago: 2 * time.Minute, refresh: true},
+		"due 8 hours ago":   {ago: 8 * time.Hour, refresh: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			inBubble(t, func(t *testing.T, env *testEnv) {
+				v, jwks := newScriptedVerifier(t, env)
+				jwks.publish(rotatedEnvSet(t, env))
+				makeOverdue(v, tc.ago)
+
+				err := returned(t, verifyLater(context.Background(), v, env.signToken(t, nil)))
+				if !tc.refresh {
+					if err != nil {
+						t.Fatalf("Verify: %v", err)
+					}
+					jwks.expectRequests(t, 1)
+					return
+				}
+				if !errors.Is(err, ErrKeyNotFound) {
+					t.Fatalf("Verify with a withdrawn key = %v, want ErrKeyNotFound", err)
+				}
+				jwks.expectRequests(t, 2)
+			})
+		})
+	}
+
+	// The due time the cache sets while it fetches.
+	t.Run("being fetched", func(t *testing.T) {
+		inBubble(t, func(t *testing.T, env *testEnv) {
+			v, jwks := newScriptedVerifier(t, env)
+			v.resource.SetNext(time.Unix(0, 0))
+			expectVerified(t, v, env.signToken(t, nil))
+			jwks.expectRequests(t, 1)
+		})
+	})
+
+	t.Run("callers arriving one after the other", func(t *testing.T) {
+		inBubble(t, func(t *testing.T, env *testEnv) {
+			v, jwks := newScriptedVerifier(t, env)
+			token := env.signToken(t, nil)
+			jwks.publish(rotatedEnvSet(t, env))
+			jwks.hold()
+			makeOverdue(v, 2*time.Minute)
+
+			var waiting []<-chan error
+			for range 20 {
+				waiting = append(waiting, verifyLater(context.Background(), v, token))
+				synctest.Sleep(50 * time.Millisecond)
+			}
+			expectWaiting(t, waiting...)
+			jwks.release()
+			for i, res := range waiting {
+				if err := returned(t, res); !errors.Is(err, ErrKeyNotFound) {
+					t.Errorf("Verify %d with a withdrawn key = %v, want ErrKeyNotFound", i, err)
+				}
+			}
+			jwks.expectRequests(t, 2)
+		})
+	})
+
+	t.Run("provider unavailable", func(t *testing.T) {
+		inBubble(t, func(t *testing.T, env *testEnv) {
+			v, jwks := newScriptedVerifier(t, env)
+			token := env.signToken(t, nil)
+			jwks.answer(http.StatusServiceUnavailable)
+			jwks.publish(rotatedEnvSet(t, env))
+			makeOverdue(v, 2*time.Minute)
+			for range 5 {
+				if err := returned(t, verifyLater(context.Background(), v, token)); err != nil {
+					t.Errorf("Verify: %v", err)
+				}
+			}
+			jwks.expectRequests(t, 2)
+		})
+	})
+}
+
+// An overdue refresh the provider does not answer delays tokens whose key is
+// known, for a moment, and fails none of them.
+func TestOverdueRefreshDoesNotFailKnownKeys(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		deadline, want time.Duration
+	}{
+		"no deadline":        {want: 2 * time.Second},
+		"deadline 3 seconds": {deadline: 3 * time.Second, want: 1500 * time.Millisecond},
+		"deadline 1 second":  {deadline: time.Second, want: 500 * time.Millisecond},
+	} {
+		t.Run(name, func(t *testing.T) {
+			inBubble(t, func(t *testing.T, env *testEnv) {
+				v, jwks := newScriptedVerifier(t, env)
+				token := env.signToken(t, nil)
+				jwks.hold()
+				makeOverdue(v, 2*time.Minute)
+
+				started := time.Now()
+				ctx := context.Background()
+				if tc.deadline > 0 {
+					var cancel context.CancelFunc
+					ctx, cancel = context.WithTimeout(ctx, tc.deadline)
+					defer cancel()
+				}
+				if _, err := v.Verify(ctx, token); err != nil {
+					t.Fatalf("Verify: %v", err)
+				}
+				if got := time.Since(started); got != tc.want {
+					t.Errorf("Verify took %v, want %v", got, tc.want)
+				}
+
+				// The wait counts from the start of the fetch.
+				expectVerified(t, v, token)
+				if got := time.Since(started); got != jwksOverdueWait {
+					t.Errorf("a later Verify returned %v after the start of the fetch, want %v", got, jwksOverdueWait)
+				}
+				expectVerified(t, v, token)
+				if got := time.Since(started); got != jwksOverdueWait {
+					t.Errorf("a Verify after the wait returned %v after the start of the fetch, want %v", got, jwksOverdueWait)
+				}
+				jwks.expectRequests(t, 2)
+
+				// The fetch goes on in the background.
+				jwks.publish(rotatedEnvSet(t, env))
+				jwks.release()
+				synctest.Wait()
+				expectKeyNotFound(t, v, token)
+				jwks.expectRequests(t, 2)
+			})
+		})
+	}
+}
+
+// Waiting for an overdue refresh ends with the context of the caller and with
+// the verifier.
+func TestOverdueRefreshWaitEndsWithTheCaller(t *testing.T) {
+	inBubble(t, func(t *testing.T, env *testEnv) {
+		v, jwks := newScriptedVerifier(t, env)
+		token := env.signToken(t, nil)
+		jwks.hold()
+		makeOverdue(v, 2*time.Minute)
+
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		cancelled := verifyLater(ctx, v, token)
+		other := verifyLater(context.Background(), v, token)
+		expectWaiting(t, cancelled, other)
+		cancel()
+		if err := returned(t, cancelled); !errors.Is(err, ErrKeyNotFound) || !errors.Is(err, context.Canceled) {
+			t.Errorf("Verify of the cancelled caller = %v, want ErrKeyNotFound and context.Canceled", err)
+		}
+		expectWaiting(t, other)
+		if err := v.Close(); err != nil {
+			t.Fatalf("Close: %v", err)
+		}
+		if err := returned(t, other); !errors.Is(err, ErrVerifierClosed) {
+			t.Errorf("Verify = %v, want ErrVerifierClosed", err)
+		}
+		jwks.expectRequests(t, 2)
+	})
+}
+
+// An overdue refresh and one made for an unknown kid share the cooldown.
+func TestOverdueRefreshSharesTheCooldown(t *testing.T) {
+	inBubble(t, func(t *testing.T, env *testEnv) {
+		v, jwks := newScriptedVerifier(t, env)
+		token := env.signToken(t, nil)
+		expectKeyNotFound(t, v, env.signTokenWithKid(t, "unknown-kid", nil))
+		jwks.expectRequests(t, 2)
+
+		makeOverdue(v, 2*time.Minute)
+		expectVerified(t, v, token)
+		jwks.expectRequests(t, 2)
+		env.clock.SetNow(env.fixedNow.Add(forcedRefreshCooldown))
+		expectVerified(t, v, token)
+		jwks.expectRequests(t, 3)
+		expectKeyNotFound(t, v, env.signTokenWithKid(t, "other-kid", nil))
+		jwks.expectRequests(t, 3)
 	})
 }
