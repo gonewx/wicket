@@ -99,6 +99,25 @@ handlers/results LoginPageResult.Execute TestStoreErrRedactionInteractionPageRes
 handlers/results subjectLogoutMessageStore.Write excluded: 转发装饰器：自身实现同一端口，补全消息后转给内层 store，错误原样交还给 EndSessionResult.Execute，由其就地处理
 handlers IntrospectionHandler.Process TestStoreErrRedactionIntrospectionHandler
 handlers TokenRevocationHandler.Process TestStoreErrRedactionTokensRevocationHandler
+internal/handlekey AuthorizationCodeStore.GetAuthorizationCode excluded: 转发装饰器：自身实现同一端口，把句柄换成存储键后转给内层 store，错误原样交还给端口调用方，由其就地脱敏
+internal/handlekey AuthorizationCodeStore.RemoveAuthorizationCode excluded: 转发装饰器：自身实现同一端口，把句柄换成存储键后转给内层 store，错误原样交还给端口调用方，由其就地脱敏
+internal/handlekey AuthorizationCodeStore.StoreAuthorizationCode excluded: 转发装饰器：自身实现同一端口，把句柄换成存储键后转给内层 store，错误原样交还给端口调用方，由其就地脱敏
+internal/handlekey AuthorizationCodeStore.TakeAuthorizationCode excluded: 转发装饰器：自身实现同一端口，把句柄换成存储键后转给内层 store，错误原样交还给端口调用方，由其就地脱敏
+internal/handlekey DeviceFlowStore.FindByDeviceCode excluded: 转发装饰器：自身实现同一端口，把句柄换成存储键后转给内层 store，错误原样交还给端口调用方，由其就地脱敏
+internal/handlekey DeviceFlowStore.FindByUserCode excluded: 转发装饰器：自身实现同一端口，把句柄换成存储键后转给内层 store，错误原样交还给端口调用方，由其就地脱敏
+internal/handlekey DeviceFlowStore.RemoveByDeviceCode excluded: 转发装饰器：自身实现同一端口，把句柄换成存储键后转给内层 store，错误原样交还给端口调用方，由其就地脱敏
+internal/handlekey DeviceFlowStore.StoreDeviceAuthorization excluded: 转发装饰器：自身实现同一端口，把句柄换成存储键后转给内层 store，错误原样交还给端口调用方，由其就地脱敏
+internal/handlekey DeviceFlowStore.TakeByDeviceCode excluded: 转发装饰器：自身实现同一端口，把句柄换成存储键后转给内层 store，错误原样交还给端口调用方，由其就地脱敏
+internal/handlekey DeviceFlowStore.UpdateByUserCode excluded: 转发装饰器：自身实现同一端口，把句柄换成存储键后转给内层 store，错误原样交还给端口调用方，由其就地脱敏
+internal/handlekey linkedRefreshTokenStore.GetRefreshToken excluded: 转发装饰器：自身实现同一端口，把句柄换成存储键后转给内层 store，错误原样交还给端口调用方，由其就地脱敏
+internal/handlekey linkedRefreshTokenStore.UpdateRefreshToken excluded: 转发装饰器：自身实现同一端口，把句柄换成存储键后转给内层 store，错误原样交还给端口调用方，由其就地脱敏
+internal/handlekey ReferenceTokenStore.GetReferenceToken excluded: 转发装饰器：自身实现同一端口，把句柄换成存储键后转给内层 store，错误原样交还给端口调用方，由其就地脱敏
+internal/handlekey ReferenceTokenStore.RemoveReferenceToken excluded: 转发装饰器：自身实现同一端口，把句柄换成存储键后转给内层 store，错误原样交还给端口调用方，由其就地脱敏
+internal/handlekey ReferenceTokenStore.StoreReferenceToken excluded: 转发装饰器：自身实现同一端口，把句柄换成存储键后转给内层 store，错误原样交还给端口调用方，由其就地脱敏
+internal/handlekey RefreshTokenStore.GetRefreshToken excluded: 转发装饰器：自身实现同一端口，把句柄换成存储键后转给内层 store，错误原样交还给端口调用方，由其就地脱敏
+internal/handlekey RefreshTokenStore.RemoveRefreshToken excluded: 转发装饰器：自身实现同一端口，把句柄换成存储键后转给内层 store，错误原样交还给端口调用方，由其就地脱敏
+internal/handlekey RefreshTokenStore.StoreRefreshToken excluded: 转发装饰器：自身实现同一端口，把句柄换成存储键后转给内层 store，错误原样交还给端口调用方，由其就地脱敏
+internal/handlekey RefreshTokenStore.UpdateRefreshToken excluded: 转发装饰器：自身实现同一端口，把句柄换成存储键后转给内层 store，错误原样交还给端口调用方，由其就地脱敏
 keymgmt Manager.ExportValidationMaterial TestStoreErrRedactionManager
 keymgmt Manager.SigningCandidates TestStoreErrRedactionManager
 keymgmt Manager.ValidationKeys TestStoreErrRedactionManager
