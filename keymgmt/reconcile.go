@@ -679,7 +679,12 @@ func (p *pass) newRecord(predecessor *Record) (*Record, error) {
 		if predecessor.Algorithm == alg {
 			record.Priority = predecessor.Priority
 		}
+		// A successor created early is published longer, but does not sign
+		// earlier: that would shorten the use of every key.
 		record.NotBefore = p.now.Add(p.m.effectiveLead())
+		if start := predecessor.NotAfter.Add(-p.m.handover()); start.After(record.NotBefore) {
+			record.NotBefore = start
+		}
 		record.NotAfter = record.NotBefore.Add(p.m.cfg.RotationInterval)
 	}
 	if err := p.m.protector.seal(record, gen.privateDER); err != nil {

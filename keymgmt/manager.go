@@ -39,7 +39,8 @@ type Config struct {
 	// Rotation creates the next key ahead of time whatever its value.
 	AutoCreate       bool
 	RotationInterval time.Duration
-	// ActivationLeadTime is how long a new key is published before it signs.
+	// ActivationLeadTime is how long a new key is at least published before it
+	// signs. The successor of a key is created up to half that time earlier.
 	// Zero means 24 hours, or a quarter of RotationInterval when that is
 	// shorter. The manager uses at least CacheTTL plus ClockSkew.
 	ActivationLeadTime time.Duration
@@ -340,10 +341,20 @@ func (m *Manager) effectiveLead() time.Duration {
 	return max(m.cfg.ActivationLeadTime, m.cfg.CacheTTL+m.cfg.ClockSkew)
 }
 
+// handover is how long before the last usable key expires its successor starts
+// to sign: time for every instance to refresh its key set.
+func (m *Manager) handover() time.Duration {
+	return 2*m.cfg.CacheTTL + m.cfg.ClockSkew
+}
+
 // rotationWindow is how long before the last usable key expires its successor
-// is created: the lead plus room for refreshes that come late.
+// is created: the lead, the handover, and half the lead again. As refreshes
+// follow from requests, the latter lets a server that is asked every half lead
+// still publish the key long enough. That part is shorter where the window
+// would reach the rotation interval otherwise.
 func (m *Manager) rotationWindow() time.Duration {
-	return m.effectiveLead() + 2*m.cfg.CacheTTL + m.cfg.ClockSkew
+	needed := m.effectiveLead() + m.handover()
+	return needed + max(0, min(m.effectiveLead()/2, (m.cfg.RotationInterval-needed)/2))
 }
 
 // staleLimit is how long a snapshot may be served while the store cannot be

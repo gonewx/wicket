@@ -11,10 +11,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Security**: `netguard` refuses 168.63.129.16, the public address at which Microsoft Azure offers platform services to its virtual machines, also when it is written as an IPv4-mapped or NAT64 IPv6 address. This covers every outbound request that is restricted to public addresses. The neighbouring addresses are not affected.
 - The clients of `SetClients` and `SetClientsProvider` are indexed once per slice instead of several times per request, so the time of a request no longer grows with their number. As before, changing a slice in use is not supported and a provider has to return another one when anything changes. What used to work all the same no longer does: a client is found only under the ID and at the position it had when its slice was indexed, so clients that are put into the slice, moved within it or given another ID in place are refused as unknown. Two clients that trade places are both refused.
+- With automatic key management, the next signing key is created half of `ActivationLeadTime` earlier: by default 36 hours and 15 minutes before the current one expires instead of 24 hours and 15 minutes. It starts to sign when it did before, so keys are used as long as before and no more of them are created; the next key only appears in the key set 12 hours sooner. Where `RotationInterval` is short compared with `ActivationLeadTime`, the additional time is shorter. No configuration that was accepted before is refused.
 
 ### Fixed
 
 - Requests are given their own copy of a client set with `SetClients` or `SetClientsProvider`. Device authorization requests without a `scope` could write to the `AllowedScopes` slice of the host at the same time.
+- With automatic key management, a server that receives few requests publishes the next key long enough before it signs, as long as requests, such as those of a health check, arrive at least every half `ActivationLeadTime` (12 hours by default). When requests were more than 15 minutes apart, the next key could be created too late: it then signed before it had been published for `ActivationLeadTime`, or, with a key of another algorithm in the store, that key signed for up to several hours at every rotation. While instances of an earlier version share the key store, this holds only when requests reach an upgraded instance that often.
 
 ### Upgrading
 

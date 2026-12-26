@@ -1,0 +1,289 @@
+// Copyright 2026 Decker.
+// Licensed under the Apache License, Version 2.0.
+
+package keymgmt
+
+import (
+	"fmt"
+	"log/slog"
+	mathrand "math/rand"
+	"testing"
+	"time"
+)
+
+const unripeText = "activating a signing key before it was published long enough, because no other key can sign"
+
+// A server that is asked only now and then notices late that a key is due. The
+// next one still has to be published long enough when the old one expires.
+func TestSparseRequestsRotateInTime(t *testing.T) {
+	t.Parallel()
+
+	longLead := openAlgorithms(AlgES256)
+	longLead.RotationInterval = 30 * day
+	longLead.ActivationLeadTime = 10 * day
+	shortRotation := openAlgorithms(AlgES256)
+	shortRotation.RotationInterval = 7 * day
+	for name, tc := range map[string]struct {
+		cfg      Config
+		lead     time.Duration
+		rotation time.Duration
+	}{
+		"defaults":       {openAlgorithms(AlgES256), day, 90 * day},
+		"long lead":      {longLead, 10 * day, 30 * day},
+		"short rotation": {shortRotation, day, 7 * day},
+	} {
+		for _, foreign := range []bool{false, true} {
+			for _, instances := range []int{1, 2} {
+				for seed := range int64(6) {
+					t.Run(fmt.Sprintf("%s, key of another algorithm %v, %d instances, seed %d", name, foreign, instances, seed), func(t *testing.T) {
+						t.Parallel()
+						rng := mathrand.New(mathrand.NewSource(seed))
+						clock := newFakeClock()
+						store := newSimStore(clock)
+						logs := &logRecorder{}
+						var managers []*Manager
+						for range instances {
+							managers = append(managers, managerWith(tc.cfg, store, clock, logs))
+						}
+						first := signingKid(t, managers[0])
+						clock.advance(2 * tc.lead)
+						signingKid(t, managers[0])
+						if foreign {
+							hostKey(t, store, clock, AlgRS256, PhaseActive, 0, nil)
+						}
+						for start := clock.Now(); clock.Now().Before(start.Add(6 * tc.rotation)); {
+							// Whichever instance answers, some request comes within
+							// half the lead time.
+							kid := signingKid(t, managers[rng.Intn(instances)])
+							r := recordByKid(t, store, kid)
+							if r.Algorithm != AlgES256 {
+								t.Fatalf("signing with %s after %v", r.Algorithm, clock.Now().Sub(start))
+							}
+							if published := clock.Now().Sub(r.CreatedAt); kid != first && published < tc.lead {
+								t.Fatalf("signing with a key published for %v after %v", published, clock.Now().Sub(start))
+							}
+							clock.advance(tc.lead/4 + time.Duration(rng.Int63n(int64(tc.lead/4)+1)))
+						}
+						if entries := logs.messages(slog.LevelWarn, unripeText); len(entries) != 0 {
+							t.Errorf("%d keys activated early", len(entries))
+						}
+						if got := createdOf(t, store, AlgES256); got < 6 || got > 8 {
+							t.Errorf("%d keys in six rotations", got)
+						}
+					})
+				}
+			}
+		}
+	}
+}
+
+// Creating the next key earlier must not make it sign earlier: every key would
+// then be used for a shorter time and more keys would be needed.
+func TestAnEarlierSuccessorDoesNotShortenTheRotation(t *testing.T) {
+	t.Parallel()
+
+	const slack = 15 * time.Minute
+	for name, tc := range map[string]struct {
+		rotation, lead time.Duration
+		// window is how long before the end of a key the next one is created.
+		window time.Duration
+	}{
+		"defaults":                     {90 * day, 0, 36*time.Hour + slack},
+		"weekly":                       {7 * day, 0, 36*time.Hour + slack},
+		"daily":                        {day, 0, 9*time.Hour + slack},
+		"hourly":                       {time.Hour, 0, 37*time.Minute + 30*time.Second},
+		"lead of two thirds":           {30 * day, 20 * day, 25*day + slack/2},
+		"lead almost the whole period": {2 * day, 47 * time.Hour, 47*time.Hour + 37*time.Minute + 30*time.Second},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			cfg := defaultsConfig()
+			cfg.RotationInterval, cfg.ActivationLeadTime = tc.rotation, tc.lead
+			clock := newFakeClock()
+			store := newSimStore(clock)
+			logs := &logRecorder{}
+			m := managerWith(cfg, store, clock, logs)
+			start := clock.Now()
+			most := 0
+			gap := max(5*time.Minute, tc.rotation/500)
+			for clock.Now().Before(start.Add(10 * tc.rotation)) {
+				signingKid(t, m)
+				most = max(most, unexpiredRecords(t, store, clock.Now()))
+				clock.advance(gap)
+			}
+			if logs.count(slog.LevelWarn, "window") != 0 {
+				t.Error("warns that the next key is created too early")
+			}
+			if most != 2 {
+				t.Errorf("up to %d unexpired keys, want 2", most)
+			}
+			records := allRecords(t, store)
+			sortByCreation(records)
+			if expected := int(10*tc.rotation/(tc.rotation-slack)) + 1; len(records) > expected+1 {
+				t.Errorf("%d keys in ten rotations, want about %d", len(records), expected)
+			}
+			for i, next := range records[1:] {
+				last := records[i]
+				if ahead := last.NotAfter.Sub(next.CreatedAt); ahead > tc.window || ahead < tc.window-gap {
+					// A key can be created only once the one before it signs.
+					if last.NotBefore.Add(gap).Before(next.CreatedAt) {
+						t.Errorf("key %d created %v before the end of the last one, want %v", i+1, ahead, tc.window)
+					}
+				}
+				late := max(0, next.CreatedAt.Add(m.effectiveLead()).Sub(last.NotAfter.Add(-slack)))
+				if want := last.NotAfter.Add(-slack + late); !next.NotBefore.Equal(want) || !next.NotAfter.Equal(want.Add(tc.rotation)) {
+					t.Errorf("key %d signs from %v to %v, want %v for one rotation", i+1, next.NotBefore, next.NotAfter, want)
+				}
+			}
+		})
+	}
+}
+
+// Only a rotation too short for the lead and the room for late refreshes makes
+// the window reach the interval, and only then is there a warning.
+func TestTheRotationWindowStaysBelowTheInterval(t *testing.T) {
+	t.Parallel()
+
+	for rotation := 10 * time.Minute; rotation < 200*day; rotation = rotation * 5 / 3 {
+		for _, share := range []int64{0, 1, 10, 25, 45, 60, 80, 99} {
+			cfg := defaultsConfig()
+			cfg.RotationInterval = rotation
+			cfg.ActivationLeadTime = time.Duration(int64(rotation) / 100 * share)
+			logs := &logRecorder{}
+			m := managerWith(cfg, NewMemoryRecordStore(), newFakeClock(), logs)
+			if err := m.checkConfig(); err != nil {
+				t.Fatal(err)
+			}
+			least := m.effectiveLead() + 15*time.Minute
+			got := m.rotationWindow()
+			if least < rotation && (got < least || got >= rotation) || least >= rotation && got != least {
+				t.Errorf("rotation %v, lead %v: window %v, want from %v to less than the rotation", rotation, m.effectiveLead(), got, least)
+			}
+			if warned := logs.count(slog.LevelWarn, "window") == 1; warned != (least >= rotation) {
+				t.Errorf("rotation %v, lead %v: warned %v", rotation, m.effectiveLead(), warned)
+			}
+		}
+	}
+}
+
+// Instances of an earlier version created the next key a day ahead and let it
+// sign after that day. Their keys are neither doubled nor delayed.
+func TestKeysOfAnEarlierVersion(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		left    time.Duration
+		waiting bool
+		created int
+	}{
+		"not due":                    {40 * time.Hour, false, 0},
+		"due now":                    {30 * time.Hour, false, 1},
+		"the next one waits already": {20 * time.Hour, true, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			clock := newFakeClock()
+			store := newSimStore(clock)
+			old := hostKey(t, store, clock, AlgES256, PhaseActive, tc.left, func(r *Record) {
+				r.CreatedAt = clock.Now().Add(tc.left - 91*day)
+				r.NotBefore = r.CreatedAt.Add(day)
+			})
+			want := old.NotAfter.Add(-15 * time.Minute)
+			if tc.waiting {
+				hostKey(t, store, clock, AlgES256, PhaseCandidate, 0, func(r *Record) {
+					r.CreatedAt = old.NotAfter.Add(-day - 10*time.Minute)
+					r.NotBefore = r.CreatedAt.Add(day)
+					r.NotAfter = r.NotBefore.Add(90 * day)
+					want = r.NotBefore
+				})
+			}
+			before := store.created()
+			first := managerWith(defaultsConfig(), store, clock, &logRecorder{})
+			second := managerWith(defaultsConfig(), store, skewedClock{clock, 2 * time.Minute}, &logRecorder{})
+			for range 6 {
+				for _, m := range []*Manager{first, second} {
+					if got := signingKid(t, m); got != old.PublicID {
+						t.Fatal("the key in use changed")
+					}
+				}
+				clock.advance(10 * time.Minute)
+			}
+			if got := store.created() - before; got != tc.created {
+				t.Fatalf("%d keys created within an hour, want %d", got, tc.created)
+			}
+			for signingKid(t, first) == old.PublicID {
+				clock.advance(5 * time.Minute)
+			}
+			if late := clock.Now().Sub(want); late < 0 || late > 5*time.Minute {
+				t.Errorf("the next key signs %v after it may", late)
+			}
+			clock.advance(old.NotAfter.Sub(clock.Now()))
+			if unexpired := unexpiredRecords(t, store, clock.Now()); unexpired != 1 {
+				t.Errorf("%d unexpired keys after the rotation, want 1", unexpired)
+			}
+		})
+	}
+}
+
+// With no request for longer the next key is still published for the whole lead
+// and still signs for one whole rotation.
+func TestASuccessorCreatedLateIsNotCutShort(t *testing.T) {
+	t.Parallel()
+
+	clock := newFakeClock()
+	store := newSimStore(clock)
+	old := hostKey(t, store, clock, AlgES256, PhaseActive, 20*time.Hour, func(r *Record) {
+		r.CreatedAt = clock.Now().Add(-70 * day)
+		r.NotBefore = r.CreatedAt
+	})
+	signingKid(t, managerWith(defaultsConfig(), store, clock, &logRecorder{}))
+	records := allRecords(t, store)
+	if len(records) != 2 {
+		t.Fatalf("%d keys, want 2", len(records))
+	}
+	sortByCreation(records)
+	next, start := records[1], clock.Now().Add(day)
+	if records[0].PublicID != old.PublicID || !next.NotBefore.Equal(start) || !next.NotAfter.Equal(start.Add(90*day)) {
+		t.Errorf("the next key signs from %v to %v, want 90 days from %v", next.NotBefore, next.NotAfter, start)
+	}
+}
+
+// Groups of instances that cannot use each other's keys need one next key each,
+// and a tight store refuses it just as before.
+func TestTheNextKeysOfManyGroups(t *testing.T) {
+	t.Parallel()
+
+	for groups, created := range map[int]int{8: 8, 24: 24, 30: 18} {
+		t.Run(fmt.Sprintf("%d groups", groups), func(t *testing.T) {
+			t.Parallel()
+			clock := newFakeClock()
+			store := newSimStore(clock)
+			var managers []*Manager
+			var kids []string
+			for i := range groups {
+				protection := ring(uint32(i) + 1)
+				r := seedRecord(t, store, protection, AlgES256, func(r *Record) {
+					r.CreatedAt = clock.Now().Add(-60 * day)
+					r.NotBefore = r.CreatedAt
+					r.NotAfter = clock.Now().Add(30 * time.Hour)
+				})
+				kids = append(kids, r.PublicID)
+				managers = append(managers, NewManager(defaultsConfig(), store, protection, clock, nil, quietLogger()))
+			}
+			for range 4 {
+				for i, m := range managers {
+					if got := signingKid(t, m); got != kids[i] {
+						t.Fatalf("group %d signs with another key", i)
+					}
+				}
+				clock.advance(10 * time.Minute)
+			}
+			if got := store.created() - groups; got != created {
+				t.Errorf("%d next keys, want %d", got, created)
+			}
+			if got := unexpiredRecords(t, store, clock.Now()); got > maxRecords {
+				t.Errorf("%d unexpired keys", got)
+			}
+		})
+	}
+}
