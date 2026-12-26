@@ -9,6 +9,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/gonewx/wicket"
@@ -94,7 +95,7 @@ func (v *DeviceAuthorizationRequestValidator) validateScope(ctx context.Context,
 		if len(request.Client.AllowedScopes) > 0 {
 			clientAllowedScopes := request.Client.AllowedScopes
 			if request.Client.AllowOfflineAccess {
-				clientAllowedScopes = append(clientAllowedScopes, wicket.StandardScopesOfflineAccess)
+				clientAllowedScopes = append(slices.Clip(clientAllowedScopes), wicket.StandardScopesOfflineAccess)
 			}
 			scope = strings.Join(clientAllowedScopes, " ")
 
