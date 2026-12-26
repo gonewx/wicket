@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -60,7 +61,7 @@ func (v *verifier) verify(ctx context.Context, idToken, nonce string) (*Verified
 	}
 
 	token, err := jwt.Parse([]byte(idToken),
-		jwt.WithKeySet(set, jws.WithInferAlgorithmFromKey(true)),
+		jwt.WithKeySet(set, jws.WithInferAlgorithmFromKey(true), jws.WithRequireKid(kid != "")),
 		jwt.WithClock(v.clock),
 		jwt.WithAcceptableSkew(v.config.ClockSkew),
 		jwt.WithTruncation(time.Second),
@@ -113,10 +114,54 @@ func (v *verifier) resolveKeySet(ctx context.Context, kid string) (jwk.Set, erro
 		return v.refreshForMissingKid(ctx, kid, refreshed)
 	}
 
-	if set.Len() == 1 {
-		return set, nil
+	return onlyUsableKey(set)
+}
+
+// onlyUsableKey returns a set of the one key in set that can verify RS256. A
+// token without a kid does not say which key signed it, so with several such
+// keys it is refused. OpenID Connect Core section 10.1 asks for a kid as soon as
+// the set has several keys of any kind; keys that cannot verify RS256 are left
+// out of the count on purpose, since they cannot be mistaken for the right one.
+func onlyUsableKey(set jwk.Set) (jwk.Set, error) {
+	var only jwk.Key
+	for i := range set.Len() {
+		key, ok := set.Key(i)
+		if !ok || !verifiesRS256(key) {
+			continue
+		}
+		if only != nil {
+			return nil, fmt.Errorf("%w: no kid in token and JWKS has multiple usable keys", ErrKeyNotFound)
+		}
+		only = key
 	}
-	return nil, fmt.Errorf("%w: no kid in token and JWKS has multiple keys", ErrKeyNotFound)
+	if only == nil {
+		return nil, fmt.Errorf("%w: no kid in token and JWKS has no usable key", ErrKeyNotFound)
+	}
+	single := jwk.NewSet()
+	if err := single.AddKey(only); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrKeyNotFound, err)
+	}
+	return single, nil
+}
+
+// verifiesRS256 reports whether key is an RSA public key whose use, key_ops and
+// alg, where present, allow verifying RS256 (RFC 7517 section 4).
+func verifiesRS256(key jwk.Key) bool {
+	if _, ok := key.(jwk.RSAPublicKey); !ok {
+		return false
+	}
+	// A private key has all methods of a public one.
+	if _, private := key.(jwk.RSAPrivateKey); private {
+		return false
+	}
+	if use, ok := key.KeyUsage(); ok && use != jwk.ForSignature.String() {
+		return false
+	}
+	if ops, ok := key.KeyOps(); ok && !slices.Contains(ops, jwk.KeyOpVerify) {
+		return false
+	}
+	alg, ok := key.Algorithm()
+	return !ok || alg.String() == jwa.RS256().String()
 }
 
 // refreshForMissingKid handles a kid absent from the cached key set. A forced

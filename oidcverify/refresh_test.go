@@ -30,8 +30,9 @@ const withdrawnAfter = 15*time.Minute + 11*time.Second
 type scriptedJWKS struct {
 	srv *httptest.Server
 
-	mu     sync.Mutex
-	set    jwk.Set
+	mu sync.Mutex
+	// set is encoded as the body of the response.
+	set    any
 	header http.Header
 	status int
 	// held is closed to let the requests that arrived meanwhile go on; nil if
@@ -40,7 +41,7 @@ type scriptedJWKS struct {
 	times []time.Time
 }
 
-func newScriptedJWKS(t *testing.T, set jwk.Set) *scriptedJWKS {
+func newScriptedJWKS(t *testing.T, set any) *scriptedJWKS {
 	t.Helper()
 	s := &scriptedJWKS{set: set, status: http.StatusOK}
 	s.srv = httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -69,7 +70,7 @@ func newScriptedJWKS(t *testing.T, set jwk.Set) *scriptedJWKS {
 	return s
 }
 
-func (s *scriptedJWKS) publish(set jwk.Set) {
+func (s *scriptedJWKS) publish(set any) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.set = set

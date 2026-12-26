@@ -30,6 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Security**: the secrets in `wechatverify.Config`, `phoneverify.PhoneAuthConfig` and the verifiers built from them are no longer printed by format verbs such as `%#v` and `%d`. A configuration printed with `%p`, passed to `%w`, held in an unexported field of another struct, converted to a type of your own or written by an encoder other than `encoding/json` is still not protected.
 - `phoneverify` reads at most 1 MiB of a response.
 - `oidcverify`: when a provider changes its key, logins that arrive together share one refresh of the keys. All but the first used to fail. Tokens whose key is already known do not wait for it.
+- `oidcverify`: an ID token without a `kid` is verified when the provider publishes exactly one key usable for RS256. It used to fail always.
 
 ### Upgrading
 
