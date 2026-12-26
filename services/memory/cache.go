@@ -6,12 +6,14 @@ package memory
 import (
 	"context"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
 	"github.com/gonewx/wicket/internal/storeerr"
 	"github.com/gonewx/wicket/services"
 	"github.com/gonewx/wicket/storage"
+	storage_memory "github.com/gonewx/wicket/storage/memory"
 	"github.com/gonewx/wicket/storage/models"
 )
 
@@ -76,24 +78,35 @@ func NewMemoryCorsPolicyService(logger *slog.Logger, lookup storage.ClientOrigin
 	return &MemoryCorsPolicyService{logger: logger, lookup: lookup, accept: accept}
 }
 
-// IsOriginAllowed reports whether origin is allowed. A lookup failure denies
-// the origin.
+// IsOriginAllowed is IsOriginAllowedContext without a deadline or cancellation.
 func (s *MemoryCorsPolicyService) IsOriginAllowed(origin string) bool {
-	ctx := context.Background()
-	clients, err := s.lookup.FindClientsByAllowedOrigin(ctx, origin)
+	return s.IsOriginAllowedContext(context.Background(), origin)
+}
+
+// IsOriginAllowedContext reports whether origin is allowed. A lookup failure
+// denies the origin; it is logged unless ctx has ended.
+func (s *MemoryCorsPolicyService) IsOriginAllowedContext(ctx context.Context, origin string) bool {
+	// The origin is compared again: a database may match it loosely, for
+	// example without regard to case.
+	accept := func(client *models.Client) bool {
+		return client != nil && slices.Contains(client.AllowedCorsOrigins, origin) && (s.accept == nil || s.accept(ctx, client))
+	}
+	var allowed bool
+	var err error
+	// Only the store itself: a type of the host that embeds it may have a
+	// lookup of its own.
+	if registered, ok := s.lookup.(*storage_memory.MemoryClientRegistrationStore); ok {
+		allowed, err = registered.AnyClientAllowsOrigin(ctx, origin, accept)
+	} else {
+		var clients []*models.Client
+		clients, err = s.lookup.FindClientsByAllowedOrigin(ctx, origin)
+		allowed = err == nil && slices.ContainsFunc(clients, accept)
+	}
 	if err != nil {
-		if s.logger != nil {
+		if s.logger != nil && ctx.Err() == nil {
 			s.logger.Error("client origin lookup failed; origin denied", slog.String("origin", origin), storeerr.Attr(err))
 		}
 		return false
 	}
-	for _, client := range clients {
-		if client == nil {
-			continue
-		}
-		if s.accept == nil || s.accept(ctx, client) {
-			return true
-		}
-	}
-	return false
+	return allowed
 }

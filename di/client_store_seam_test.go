@@ -154,8 +154,8 @@ func TestInjectedClientStoreDrivesCors(t *testing.T) {
 	}
 }
 
-// Without an injected store the static list keeps its behavior: the client
-// store validates, and CORS matches origins without filtering.
+// Without an injected store the static list serves the client store, which
+// validates, and CORS counts enabled clients with a valid configuration only.
 func TestStaticClientsUnchangedWithoutInjectedStore(t *testing.T) {
 	t.Parallel()
 
@@ -180,8 +180,8 @@ func TestStaticClientsUnchangedWithoutInjectedStore(t *testing.T) {
 	cors := godi.GetRequired[services.CorsPolicyService](root)
 	for origin, want := range map[string]bool{
 		"https://good.example":     true,
-		"https://disabled.example": true,
-		"https://broken.example":   true,
+		"https://disabled.example": false,
+		"https://broken.example":   false,
 		"https://unknown.example":  false,
 	} {
 		if got := cors.IsOriginAllowed(origin); got != want {

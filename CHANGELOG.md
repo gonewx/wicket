@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking**: without an algorithm list, tokens are signed with the credential of the first store passed to `SetSigningCredentialStores`. It used to be the credential with the smallest key ID, so adding one could change the algorithm for every client. `Freeze` warns when the two differ and names both; the warning goes with the next major version. It also names the default algorithm when the credentials have several.
 - With automatic key management, a key of another algorithm no longer replaces the keys of `DefaultAlgorithm` for clients without an algorithm list, unless it has a higher `Priority`.
 - A warning is logged every hour while no key of `DefaultAlgorithm` can sign and a key of another algorithm does. A key of another algorithm that does not expire keeps signing; write a key of `DefaultAlgorithm` to end that.
+- **Breaking**: `services.CorsPolicyService` no longer allows an origin that only disabled or invalid clients of the static list name. When the static list changes while the server runs, the function given to `SetClientsProvider` has to return another slice, with new objects for the clients that changed; changing a slice or a client in use is not supported.
 
 ### Fixed
 

@@ -35,25 +35,25 @@ func staticClientStore(cfg *ServerConfig) *storage_memory.MemoryClientStore {
 }
 
 // newCorsPolicyService builds the CORS policy over the same client data the
-// client store serves. With an injected store, a client matching the origin
-// counts only when it is enabled and its configuration passes validation; the
-// static client list keeps its plain origin match.
+// client store serves. A client matching the origin counts only when it is
+// enabled and its configuration passes validation.
 func newCorsPolicyService(cfg *ServerConfig, validator validators.ClientConfigurationValidator, logger *slog.Logger) *services_memory.MemoryCorsPolicyService {
-	injected := cfg.ClientStore()
-	if injected == nil {
-		return services_memory.NewMemoryCorsPolicyService(logger, staticClientStore(cfg), nil)
-	}
-	lookup, ok := injected.(storage.ClientOriginLookup)
-	if !ok {
-		// Freeze rejects such a store; this guards an unfrozen configuration.
-		panic(fmt.Sprintf("client store injected by host (%T) does not implement storage.ClientOriginLookup", injected))
-	}
-	return services_memory.NewMemoryCorsPolicyService(logger, lookup, func(_ context.Context, client *storage_models.Client) bool {
+	accept := func(_ context.Context, client *storage_models.Client) bool {
 		if !client.Enabled {
 			return false
 		}
 		validation := validators_contexts.NewClientConfigurationValidationContext(client)
 		validator.Validate(validation)
 		return validation.IsValid
-	})
+	}
+	injected := cfg.ClientStore()
+	if injected == nil {
+		return services_memory.NewMemoryCorsPolicyService(logger, staticOriginLookup{cfg.staticClientOrigins(), accept}, nil)
+	}
+	lookup, ok := injected.(storage.ClientOriginLookup)
+	if !ok {
+		// Freeze rejects such a store; this guards an unfrozen configuration.
+		panic(fmt.Sprintf("client store injected by host (%T) does not implement storage.ClientOriginLookup", injected))
+	}
+	return services_memory.NewMemoryCorsPolicyService(logger, lookup, accept)
 }

@@ -40,6 +40,10 @@ type ServerConfig struct {
 	// token, see unscoped_token_claims.go.
 	unscopedTokenClaimsAllowed bool
 
+	// clientOrigins holds the origins of the static client list, see
+	// client_origins.go.
+	clientOrigins atomic.Pointer[clientOrigins]
+
 	// loginHintAsSubjectAllowed has the default CIBA user validator take the
 	// login_hint for the subject, see backchannel_authentication_users.go.
 	loginHintAsSubjectAllowed bool
