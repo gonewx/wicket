@@ -6,6 +6,7 @@ package oidcverify
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -119,11 +120,12 @@ func (v *verifier) resolveKeySet(ctx context.Context, kid string) (jwk.Set, erro
 }
 
 // refreshForMissingKid handles a kid absent from the cached key set. A forced
-// refresh bypasses the cache's minimum interval, so it is rate limited: a kid
+// refresh does not wait for the cache's interval, so it is rate limited: a kid
 // recently confirmed absent is rejected from the negative cache, and at most
-// one forced refresh per forcedRefreshCooldown is attempted. justRefreshed
-// reports that loadKeySet fetched the set during this call, which counts as
-// the forced refresh.
+// one forced refresh per forcedRefreshCooldown is attempted. Callers that arrive
+// while one is in flight share its result. justRefreshed reports that
+// loadKeySet fetched the set during this call, which counts as the forced
+// refresh.
 func (v *verifier) refreshForMissingKid(ctx context.Context, kid string, justRefreshed bool) (jwk.Set, error) {
 	now := v.clock.Now()
 
@@ -141,32 +143,83 @@ func (v *verifier) refreshForMissingKid(ctx context.Context, kid string, justRef
 		}
 		delete(v.missingKids, kid)
 	}
-	if !v.lastForcedRefresh.IsZero() && now.Before(v.lastForcedRefresh.Add(forcedRefreshCooldown)) {
-		v.refreshMu.Unlock()
-		return nil, fmt.Errorf("%w: kid %q (JWKS refresh cooling down)", ErrKeyNotFound, kid)
+	f := v.sharedFetch
+	if f == nil {
+		if v.coolingDownLocked(now) {
+			v.refreshMu.Unlock()
+			// A refresh may have ended since the caller read the set.
+			set := v.resource.Resource()
+			if _, found := set.LookupKeyID(kid); found {
+				return set, nil
+			}
+			return nil, fmt.Errorf("%w: kid %q (JWKS refresh cooling down)", ErrKeyNotFound, kid)
+		}
+		f = v.startSharedFetchLocked(ctx, kid, now)
 	}
-	// Claim the cooldown before fetching so concurrent misses do not fan out,
-	// and keep it even if the fetch fails so a failing IdP is not hammered.
-	v.lastForcedRefresh = now
 	v.refreshMu.Unlock()
 
-	refreshCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), forcedRefreshTimeout)
-	defer cancel()
-	defer context.AfterFunc(v.lifetime, cancel)()
-	set, err := v.cache.Refresh(refreshCtx, v.config.JWKSURI)
+	set, err := v.wait(ctx, f)
+	if errors.Is(err, ErrVerifierClosed) {
+		return nil, err
+	}
 	if err != nil {
-		if v.lifetime.Err() != nil {
-			return nil, ErrVerifierClosed
-		}
 		return nil, fmt.Errorf("%w: %w", ErrKeyNotFound, err)
 	}
 	if _, found := set.LookupKeyID(kid); !found {
-		v.refreshMu.Lock()
-		v.recordMissingKidLocked(kid, now)
-		v.refreshMu.Unlock()
 		return nil, fmt.Errorf("%w: kid %q", ErrKeyNotFound, kid)
 	}
 	return set, nil
+}
+
+// coolingDownLocked reports whether the last forced refresh was too recent for
+// another one. Callers must hold refreshMu.
+func (v *verifier) coolingDownLocked(now time.Time) bool {
+	return !v.lastForcedRefresh.IsZero() && now.Before(v.lastForcedRefresh.Add(forcedRefreshCooldown))
+}
+
+// startSharedFetchLocked starts the forced refresh that callers share, detached
+// from the cancellation of ctx. It claims the cooldown first and keeps it even
+// if the fetch fails, so a failing IdP is not hammered. missing is the kid the
+// refresh is made for; it is recorded as absent when the fetched set lacks it.
+// The kids of callers that join later are not: their key may have been published
+// after the response. Callers must hold refreshMu.
+func (v *verifier) startSharedFetchLocked(ctx context.Context, missing string, now time.Time) *inflight {
+	f := &inflight{done: make(chan struct{})}
+	v.sharedFetch = f
+	v.lastForcedRefresh = now
+	go func() {
+		fetchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), forcedRefreshTimeout)
+		defer cancel()
+		defer context.AfterFunc(v.lifetime, cancel)()
+		f.set, f.err = v.cache.Refresh(fetchCtx, v.config.JWKSURI)
+
+		v.refreshMu.Lock()
+		if f.err == nil {
+			if _, found := f.set.LookupKeyID(missing); !found {
+				v.recordMissingKidLocked(missing, now)
+			}
+		}
+		v.sharedFetch = nil
+		v.refreshMu.Unlock()
+		close(f.done)
+	}()
+	return f
+}
+
+// wait returns the result of f, or an error as soon as the caller's context ends
+// or the verifier is closed.
+func (v *verifier) wait(ctx context.Context, f *inflight) (jwk.Set, error) {
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-v.lifetime.Done():
+		return nil, ErrVerifierClosed
+	case <-f.done:
+		if f.err != nil && v.lifetime.Err() != nil {
+			return nil, ErrVerifierClosed
+		}
+		return f.set, f.err
+	}
 }
 
 // recordMissingKidLocked adds kid to the negative cache. Expired entries are
@@ -231,17 +284,8 @@ func (v *verifier) loadKeySet(ctx context.Context) (set jwk.Set, refreshed bool,
 	}
 	v.refreshMu.Unlock()
 
-	select {
-	case <-ctx.Done():
-		return nil, false, ctx.Err()
-	case <-v.lifetime.Done():
-		return nil, false, ErrVerifierClosed
-	case <-f.done:
-		if f.err != nil {
-			return nil, false, f.err
-		}
-		return f.set, true, nil
-	}
+	set, err = v.wait(ctx, f)
+	return set, err == nil, err
 }
 
 // runColdFetch performs the cold-start fetch f, detached from ctx's

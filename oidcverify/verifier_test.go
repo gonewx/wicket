@@ -1143,7 +1143,8 @@ func TestForcedRefreshIgnoresCancelledContext(t *testing.T) {
 		if !errors.Is(err, ErrKeyNotFound) {
 			t.Fatalf("expected ErrKeyNotFound, got: %v", err)
 		}
-		if got := jwks.requests() - base; got != 1 {
+		// The caller returns at once; the fetch goes on without it.
+		if got := jwks.settle(t) - base; got != 1 {
 			t.Fatalf("JWKS fetches for claimed slot with cancelled ctx = %d, want 1", got)
 		}
 	})

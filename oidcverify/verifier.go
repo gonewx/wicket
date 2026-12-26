@@ -84,7 +84,8 @@ func (c ProviderConfig) effectiveAudiences() []string {
 const (
 	// forcedRefreshCooldown is the minimum time between two forced refreshes of
 	// this verifier's JWKS URI. A kid that misses during the cooldown is
-	// rejected without fetching. After a failed cold-start fetch, no further
+	// rejected without fetching unless a forced refresh is still in flight,
+	// whose result it then shares. After a failed cold-start fetch, no further
 	// cold-start fetch is attempted for the same duration.
 	forcedRefreshCooldown = time.Minute
 	// missingKidTTL is how long a kid confirmed absent by a real fetch keeps
@@ -127,6 +128,9 @@ type verifier struct {
 	cache  *jwk.Cache
 	config ProviderConfig
 	clock  services.SystemClock
+	// resource is the JWKS in cache. Unlike the methods of cache, reading it
+	// neither waits nor fails once the cache is shut down.
+	resource *httprc.ResourceBase[jwk.Set]
 
 	// lifetime ends when Close is called.
 	lifetime  context.Context
@@ -134,11 +138,15 @@ type verifier struct {
 	closeOnce sync.Once
 	closeErr  error
 
-	// refreshMu guards lastForcedRefresh, missingKids, coldFetch and
-	// lastColdFailure. It is never held across network I/O.
+	// refreshMu guards lastForcedRefresh, missingKids, sharedFetch, coldFetch
+	// and lastColdFailure. It is never held across network I/O.
 	refreshMu         sync.Mutex
 	lastForcedRefresh time.Time
 	missingKids       map[string]time.Time
+	// sharedFetch is the forced refresh in flight, nil if there is none.
+	// Tokens whose kid is not in the cached key set wait for it instead of
+	// being rejected by the cooldown.
+	sharedFetch *inflight
 	// coldFetch is the cold-start fetch in flight or, once one has succeeded,
 	// that completed fetch; it is nil before the first cold start and after a
 	// failed one. Cold-start callers wait on it (or take its set at once if it
@@ -244,12 +252,19 @@ func newVerifier(ctx context.Context, cfg ProviderConfig, clock services.SystemC
 		return nil, err
 	}
 
+	resource, err := cache.LookupResource(ctx, cfg.JWKSURI)
+	if err != nil {
+		_ = shutdown(cache)
+		return nil, err
+	}
+
 	lifetime, end := context.WithCancel(context.Background())
 
 	return &verifier{
 		cache:       cache,
 		config:      cfg,
 		clock:       clock,
+		resource:    resource,
 		missingKids: make(map[string]time.Time),
 		lifetime:    lifetime,
 		end:         end,

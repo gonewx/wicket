@@ -8,8 +8,11 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -236,4 +239,321 @@ func TestCachedKeysOutliveAnOutage(t *testing.T) {
 			})
 		})
 	}
+}
+
+// verifyLater runs Verify in a goroutine and hands its result over.
+func verifyLater(ctx context.Context, v Verifier, token string) <-chan error {
+	res := make(chan error, 1)
+	go func() {
+		_, err := v.Verify(ctx, token)
+		res <- err
+	}()
+	return res
+}
+
+// returned lets everything under way in the bubble come to a halt and returns
+// the result of verifyLater, which must have arrived without time passing.
+func returned(t *testing.T, res <-chan error) error {
+	t.Helper()
+	synctest.Wait()
+	select {
+	case err := <-res:
+		return err
+	default:
+		t.Fatal("Verify has not returned")
+		return nil
+	}
+}
+
+func expectWaiting(t *testing.T, waiting ...<-chan error) {
+	t.Helper()
+	synctest.Wait()
+	for i, res := range waiting {
+		select {
+		case err := <-res:
+			t.Fatalf("Verify %d returned before the fetch ended: %v", i, err)
+		default:
+		}
+	}
+}
+
+// After a change of keys, all logins with the new key wait for the one refresh,
+// also when the caller that started it goes away.
+func TestConcurrentVerifiesShareARefresh(t *testing.T) {
+	inBubble(t, func(t *testing.T, env *testEnv) {
+		v, jwks := newScriptedVerifier(t, env)
+		rotated := rotatedEnv(t, env, "rotated-kid")
+		token := rotated.signToken(t, nil)
+		jwks.publish(publicSetFor(t, rotated.privKey, rotated.kid))
+		jwks.hold()
+
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		starter := verifyLater(ctx, v, token)
+		jwks.expectRequests(t, 2)
+		var waiting, unknown []<-chan error
+		for i := range 50 {
+			if i%5 == 0 {
+				random := rotated.signTokenWithKid(t, fmt.Sprintf("random-kid-%d", i), nil)
+				unknown = append(unknown, verifyLater(context.Background(), v, random))
+				continue
+			}
+			waiting = append(waiting, verifyLater(context.Background(), v, token))
+		}
+		expectWaiting(t, starter)
+		expectWaiting(t, waiting...)
+
+		cancel()
+		if err := returned(t, starter); !errors.Is(err, ErrKeyNotFound) || !errors.Is(err, context.Canceled) {
+			t.Errorf("Verify of the cancelled caller = %v, want ErrKeyNotFound and context.Canceled", err)
+		}
+		expectWaiting(t, waiting...)
+
+		jwks.release()
+		for i, res := range waiting {
+			if err := returned(t, res); err != nil {
+				t.Errorf("Verify %d with the new key: %v", i, err)
+			}
+		}
+		for i, res := range unknown {
+			if err := returned(t, res); !errors.Is(err, ErrKeyNotFound) {
+				t.Errorf("Verify %d with a random kid = %v, want ErrKeyNotFound", i, err)
+			}
+		}
+		if len(waiting) != 40 || len(unknown) != 10 {
+			t.Fatalf("%d and %d callers, want 40 and 10", len(waiting), len(unknown))
+		}
+		jwks.expectRequests(t, 2)
+	})
+}
+
+// A caller that gives up is let go at once, whether it started the refresh or
+// joined it.
+func TestCancelledCallersLeaveASharedRefresh(t *testing.T) {
+	inBubble(t, func(t *testing.T, env *testEnv) {
+		v, jwks := newScriptedVerifier(t, env)
+		rotated := rotatedEnv(t, env, "rotated-kid")
+		token := rotated.signToken(t, nil)
+		jwks.publish(publicSetFor(t, rotated.privKey, rotated.kid))
+		jwks.hold()
+
+		starter := verifyLater(context.Background(), v, token)
+		jwks.expectRequests(t, 2)
+		ctx, cancel := context.WithCancel(context.Background())
+		joined := verifyLater(ctx, v, token)
+		expectWaiting(t, starter, joined)
+		cancel()
+		if err := returned(t, joined); !errors.Is(err, ErrKeyNotFound) || !errors.Is(err, context.Canceled) {
+			t.Errorf("Verify of the cancelled caller = %v, want ErrKeyNotFound and context.Canceled", err)
+		}
+		expectWaiting(t, starter)
+		jwks.release()
+		if err := returned(t, starter); err != nil {
+			t.Errorf("Verify of the other caller: %v", err)
+		}
+		jwks.expectRequests(t, 2)
+	})
+}
+
+// The key of a caller that joined a refresh may have been published after the
+// response, so its kid does not count as confirmed absent.
+func TestJoiningARefreshDoesNotRecordTheKid(t *testing.T) {
+	inBubble(t, func(t *testing.T, env *testEnv) {
+		v, jwks := newScriptedVerifier(t, env)
+		rotated := rotatedEnv(t, env, "rotated-kid")
+		token := rotated.signToken(t, nil)
+		jwks.hold()
+		starter := verifyLater(context.Background(), v, env.signTokenWithKid(t, "unknown-kid", nil))
+		jwks.expectRequests(t, 2)
+		joined := verifyLater(context.Background(), v, token)
+		expectWaiting(t, starter, joined)
+		jwks.release()
+		for _, res := range []<-chan error{starter, joined} {
+			if err := returned(t, res); !errors.Is(err, ErrKeyNotFound) {
+				t.Errorf("Verify = %v, want ErrKeyNotFound", err)
+			}
+		}
+
+		jwks.publish(publicSetFor(t, rotated.privKey, rotated.kid))
+		env.clock.SetNow(env.fixedNow.Add(forcedRefreshCooldown))
+		expectVerified(t, v, token)
+		jwks.expectRequests(t, 3)
+	})
+}
+
+// A refresh made for an unknown kid holds up no token whose key is known.
+func TestKnownKeysDoNotWaitForAForcedRefresh(t *testing.T) {
+	inBubble(t, func(t *testing.T, env *testEnv) {
+		v, jwks := newScriptedVerifier(t, env)
+		token := env.signToken(t, nil)
+		jwks.hold()
+		unknown := verifyLater(context.Background(), v, env.signTokenWithKid(t, "unknown-kid", nil))
+		jwks.expectRequests(t, 2)
+
+		started := time.Now()
+		if err := returned(t, verifyLater(context.Background(), v, token)); err != nil {
+			t.Errorf("Verify with a known key: %v", err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		if err := returned(t, verifyLater(ctx, v, token)); err != nil {
+			t.Errorf("Verify with a known key and a deadline: %v", err)
+		}
+		if waited := time.Since(started); waited != 0 {
+			t.Errorf("tokens with a known key waited %v", waited)
+		}
+		expectWaiting(t, unknown)
+		jwks.expectRequests(t, 2)
+	})
+}
+
+func TestUnknownKidsFetchAtMostOncePerCooldown(t *testing.T) {
+	inBubble(t, func(t *testing.T, env *testEnv) {
+		v, jwks := newScriptedVerifier(t, env)
+		flood := func(name string, n int) {
+			t.Helper()
+			var waiting []<-chan error
+			for i := range n {
+				token := env.signTokenWithKid(t, fmt.Sprintf("%s-%d", name, i), nil)
+				waiting = append(waiting, verifyLater(context.Background(), v, token))
+			}
+			for _, res := range waiting {
+				if err := returned(t, res); !errors.Is(err, ErrKeyNotFound) {
+					t.Fatalf("Verify = %v, want ErrKeyNotFound", err)
+				}
+			}
+		}
+
+		flood("first", 1)
+		jwks.expectRequests(t, 2)
+		flood("cooldown", 200)
+		jwks.expectRequests(t, 2)
+		for period := range 10 {
+			env.clock.SetNow(env.fixedNow.Add(time.Duration(period+1) * forcedRefreshCooldown))
+			flood(fmt.Sprintf("period-%d", period), 20)
+			jwks.expectRequests(t, 3+period)
+		}
+	})
+}
+
+// A key that a background refresh brings during the cooldown is used, also by a
+// caller that read the key set just before.
+func TestVerifyFindsAKeyFetchedDuringTheCooldown(t *testing.T) {
+	inBubble(t, func(t *testing.T, env *testEnv) {
+		v, jwks := newScriptedVerifier(t, env)
+		expectKeyNotFound(t, v, env.signTokenWithKid(t, "unknown-kid", nil))
+		rotated := rotatedEnv(t, env, "rotated-kid")
+		token := rotated.signToken(t, nil)
+		jwks.publish(publicSetFor(t, rotated.privKey, rotated.kid))
+		expectKeyNotFound(t, v, token)
+		jwks.expectRequests(t, 2)
+
+		synctest.Sleep(withdrawnAfter)
+		jwks.expectRequests(t, 3)
+		expectVerified(t, v, token)
+		set, err := v.refreshForMissingKid(context.Background(), rotated.kid, false)
+		if err != nil {
+			t.Fatalf("a caller that read the key set before the refresh: %v", err)
+		}
+		if _, found := set.LookupKeyID(rotated.kid); !found {
+			t.Error("the key set lacks the new key")
+		}
+		jwks.expectRequests(t, 3)
+	})
+}
+
+// A provider that signs with a key before it publishes it has the kid recorded
+// as absent, for missingKidTTL.
+func TestNewKeySignedBeforeItIsPublished(t *testing.T) {
+	inBubble(t, func(t *testing.T, env *testEnv) {
+		v, jwks := newScriptedVerifier(t, env)
+		rotated := rotatedEnv(t, env, "rotated-kid")
+		token := rotated.signToken(t, nil)
+		expectKeyNotFound(t, v, token)
+		jwks.publish(publicSetFor(t, rotated.privKey, rotated.kid))
+
+		env.clock.SetNow(env.fixedNow.Add(119 * time.Second))
+		expectKeyNotFound(t, v, token)
+		jwks.expectRequests(t, 2)
+		env.clock.SetNow(env.fixedNow.Add(120 * time.Second))
+		expectVerified(t, v, token)
+		jwks.expectRequests(t, 3)
+	})
+}
+
+// Closing ends every wait for a shared refresh. The bubble fails the test when a
+// goroutine is left.
+func TestCloseEndsWaitingVerifies(t *testing.T) {
+	inBubble(t, func(t *testing.T, env *testEnv) {
+		v, jwks := newScriptedVerifier(t, env)
+		jwks.hold()
+		var waiting []<-chan error
+		for i := range 10 {
+			token := env.signTokenWithKid(t, fmt.Sprintf("unknown-kid-%d", i), nil)
+			waiting = append(waiting, verifyLater(context.Background(), v, token))
+		}
+		expectWaiting(t, waiting...)
+		jwks.expectRequests(t, 2)
+
+		if err := v.Close(); err != nil {
+			t.Fatalf("Close: %v", err)
+		}
+		for i, res := range waiting {
+			if err := returned(t, res); !errors.Is(err, ErrVerifierClosed) {
+				t.Errorf("Verify %d = %v, want ErrVerifierClosed", i, err)
+			}
+		}
+	})
+}
+
+// A verifier closed while Verify is between reading the key set and looking at
+// the cooldown must not leave it waiting: a closed cache answers nothing.
+func TestCloseBeforeTheCooldownIsCheckedDoesNotBlock(t *testing.T) {
+	inBubble(t, func(t *testing.T, env *testEnv) {
+		v, _ := newScriptedVerifier(t, env)
+		expectKeyNotFound(t, v, env.signTokenWithKid(t, "unknown-kid", nil))
+		if err := v.Close(); err != nil {
+			t.Fatalf("Close: %v", err)
+		}
+		res := make(chan error, 1)
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		go func() {
+			_, err := v.refreshForMissingKid(ctx, "other-kid", false)
+			res <- err
+		}()
+		synctest.Wait()
+		select {
+		case err := <-res:
+			if !errors.Is(err, ErrKeyNotFound) {
+				t.Errorf("error = %v, want ErrKeyNotFound", err)
+			}
+		default:
+			t.Error("the call waits for the closed cache")
+		}
+	})
+}
+
+// The goroutine of a refresh ends with it. The test counts all goroutines and so
+// does not run in parallel.
+func TestRefreshesLeaveNoGoroutineBehind(t *testing.T) {
+	env := newTestEnv(t)
+	synctest.Test(t, func(t *testing.T) {
+		v, jwks := newScriptedVerifier(t, env)
+		refresh := func(period int) {
+			t.Helper()
+			env.clock.SetNow(env.fixedNow.Add(time.Duration(period) * forcedRefreshCooldown))
+			expectKeyNotFound(t, v, env.signTokenWithKid(t, fmt.Sprintf("unknown-kid-%d", period), nil))
+			synctest.Sleep(time.Second)
+		}
+		refresh(0)
+		before := runtime.NumGoroutine()
+		for period := range 20 {
+			refresh(period + 1)
+		}
+		jwks.expectRequests(t, 22)
+		if after := runtime.NumGoroutine(); after > before {
+			t.Errorf("goroutines went from %d to %d in 20 refreshes", before, after)
+		}
+	})
 }
