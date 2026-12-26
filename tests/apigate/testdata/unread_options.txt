@@ -16,13 +16,10 @@ config/options.BackchannelAuthenticationOptions.Enabled
 config/options.InputLengthRestrictions.CspReport
 config/options.InputLengthRestrictions.ExternalError
 config/options.InputLengthRestrictions.IdentityProvider
-config/options.WicketOptions.EmitStaticAudienceClaim
 config/options.WicketOptions.LowerCaseIssuerUri
 config/options.WicketOptions.ValidateTenantOnAuthorization
 storage/models.Client.AlwaysIncludeUserClaimsInIdToken
-storage/models.Client.AlwaysSendClientClaims
 storage/models.Client.BackchannelUserCodeParameter
-storage/models.Client.ClientClaimsPrefix
 storage/models.Client.ClientNotificationToken
 storage/models.Client.CoordinateLifetimeWithUserSession
 storage/models.Client.PairWiseSubjectSalt

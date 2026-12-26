@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 
@@ -130,7 +131,8 @@ func (s *TokenService) claimsService() services.ClaimsService {
 // FilterSavedTokenClaims implements services.SavedTokenClaimsFilter. The
 // claims service is asked again with the saved claims as the subject, so a
 // claim it no longer releases is left out; what it returns beyond the saved
-// claims is not added.
+// claims is not added. Claims of the client stay as far as its configuration
+// still gives them.
 func (s *TokenService) FilterSavedTokenClaims(ctx context.Context, saved []*claims.Claim, request *responses_models.TokenCreationRequest) ([]*claims.Claim, error) {
 	if s.unscopedClaims {
 		return tokenclaims.WithoutNil(saved), nil
@@ -148,7 +150,8 @@ func (s *TokenService) FilterSavedTokenClaims(ctx context.Context, saved []*clai
 	if err != nil {
 		return nil, fmt.Errorf("filter saved token claims: select claims: %w", err)
 	}
-	return tokenclaims.Reissuable(saved, released), nil
+	ofClient := clientClaims(request.ValidatedRequest, savedForUser(saved, request.ValidatedRequest))
+	return tokenclaims.Reissuable(saved, slices.Concat(released, ofClient)), nil
 }
 
 // CreateAccessToken assembles an access token for request. It requires a
@@ -183,6 +186,12 @@ func (s *TokenService) CreateAccessToken(ctx context.Context, request *responses
 			return nil, fmt.Errorf("create access token: %w", err)
 		}
 	}
+	// A token for no API resource names the server itself as its audience when
+	// the option is set (RFC 9068 §2.2, §3).
+	if options := request.ValidatedRequest.Options; len(audiences) == 0 && options != nil && options.EmitStaticAudienceClaim && request.ValidatedRequest.IssuerName != "" {
+		audiences = []string{request.ValidatedRequest.IssuerName}
+	}
+	tokenClaims = withClientClaims(tokenClaims, request)
 	// A session-bound access token carries the session id so downstream
 	// validation can coordinate server-side session lifetime. Any session id
 	// carried in from the subject's claims is dropped first so the token never

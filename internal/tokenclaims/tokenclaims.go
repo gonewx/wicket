@@ -146,6 +146,19 @@ func Reissuable(saved, released []*claims.Claim) []*claims.Claim {
 	})
 }
 
+// introspectionMembers are the members of an introspection response that say
+// something about the token or its bearer (RFC 7662 section 2.2, RFC 8693
+// sections 4.1 and 4.4).
+var introspectionMembers = []string{"active", "username", "token_type", wicket.JwtClaimTypesActor, wicket.JwtClaimTypesMayAct}
+
+// ClientMayName reports whether a client may name a claim of its access tokens
+// claimType. The authentication claims, the claims the server writes, sid and
+// the members of an introspection response are not open to it.
+func ClientMayName(claimType string) bool {
+	return claimType != "" && claimType != wicket.JwtClaimTypesSessionId &&
+		!slices.Contains(authenticationClaims, claimType) && !slices.Contains(serverClaims, claimType) && !slices.Contains(introspectionMembers, claimType)
+}
+
 func where(list []*claims.Claim, keep func(*claims.Claim) bool) []*claims.Claim {
 	out := make([]*claims.Claim, 0, len(list))
 	for _, claim := range list {
