@@ -147,6 +147,16 @@ func successorOf(redeemed *storage_models.RefreshToken) *storage_models.RefreshT
 	return &successor
 }
 
+// revocationEnd is how the revocation of a replayed token's chain ended, as the
+// warning about the replay words it.
+type revocationEnd string
+
+const (
+	revocationRevoked  revocationEnd = "the refresh tokens issued after it are revoked"
+	revocationNotFound revocationEnd = "a refresh token issued after it was not found, so none was revoked"
+	revocationNoneLeft revocationEnd = "its links lead to no valid refresh token, so none was revoked"
+)
+
 // refuseConsumed answers the presentation of a consumed refresh token. When
 // the client it was issued to presents it, the token is taken as replayed and
 // the refresh tokens still valid down its link are revoked first. A token
@@ -159,7 +169,8 @@ func successorOf(redeemed *storage_models.RefreshToken) *storage_models.RefreshT
 func (s *RefreshTokenService) refuseConsumed(ctx context.Context, handle string, token *storage_models.RefreshToken, client *storage_models.Client) error {
 	if client != nil && client.ClientId == token.ClientId && token.RotatedTo != "" && s.clock != nil &&
 		(token.DPoPKeyThumbprint == "" || dpop.ProofThumbprint(ctx) == token.DPoPKeyThumbprint) {
-		if err := s.revokeFrom(ctx, handle, token.RotatedTo); err != nil {
+		end, err := s.revokeFrom(ctx, handle, token.RotatedTo)
+		if err != nil {
 			return s.storeFailure(storeerr.Fixed(refreshTokenRevokeFailureMessage, err), refreshTokenStoreCategoryRevoke, token.ClientId)
 		}
 		if s.logger != nil {
@@ -167,7 +178,7 @@ func (s *RefreshTokenService) refuseConsumed(ctx context.Context, handle string,
 			if token.SessionId != "" {
 				attributes = append(attributes, slog.String("sessionId", token.SessionId))
 			}
-			s.logger.Warn("Consumed refresh token presented again by its client; the refresh tokens issued after it are revoked", attributes...)
+			s.logger.Warn("Consumed refresh token presented again by its client; "+string(end), attributes...)
 		}
 		s.unlinkReplayed(ctx, handle, token)
 	}
@@ -196,9 +207,10 @@ func (s *RefreshTokenService) unlinkReplayed(ctx context.Context, handle string,
 // at link and marks the first refresh token still valid as consumed,
 // without a successor. Marking rather than removing goes through the version
 // check, so a redemption racing the revocation either loses or is seen and
-// walked past. A missing record ends the walk; any other store error is
-// returned redacted to its Go type, never as a missing record.
-func (s *RefreshTokenService) revokeFrom(ctx context.Context, replayed string, link string) error {
+// walked past. A missing record ends the walk, which the result tells apart
+// from a revocation; any other store error is returned redacted to its Go
+// type, never as a missing record.
+func (s *RefreshTokenService) revokeFrom(ctx context.Context, replayed string, link string) (revocationEnd, error) {
 	// The walk has no length limit, since a legitimate chain grows by one
 	// link per redemption for the whole lifetime of the token. Only a cycle,
 	// which a faulty store could hold, would make it endless; every record
@@ -213,14 +225,14 @@ func (s *RefreshTokenService) revokeFrom(ctx context.Context, replayed string, l
 			if s.logger != nil {
 				s.logger.Warn("Refresh token revocation stopped at a cycle in the rotation links")
 			}
-			return nil
+			return revocationNoneLeft, nil
 		}
 		token, err := linked.GetRefreshToken(ctx, link)
 		if errors.Is(err, storage.ErrNotFound) {
-			return nil
+			return revocationNotFound, nil
 		}
 		if err != nil {
-			return storeerr.Wrap("read refresh token", err)
+			return "", storeerr.Wrap("read refresh token", err)
 		}
 		if token.ConsumedTime != nil {
 			walked[handlekey.SameRefreshToken(link)] = struct{}{}
@@ -233,20 +245,22 @@ func (s *RefreshTokenService) revokeFrom(ctx context.Context, replayed string, l
 		token.RotatedTo = ""
 		err = linked.UpdateRefreshToken(ctx, link, token, token.Version)
 		switch {
-		case err == nil, errors.Is(err, storage.ErrNotFound):
-			return nil
+		case err == nil:
+			return revocationRevoked, nil
+		case errors.Is(err, storage.ErrNotFound):
+			return revocationNotFound, nil
 		case errors.Is(err, storage.ErrVersionConflict):
 			// Redeemed or revoked meanwhile: read the same record again.
 			conflicts++
 			if conflicts >= maxConflictRereads {
-				return fmt.Errorf("refresh token store kept reporting version conflicts after %d attempts", conflicts)
+				return "", fmt.Errorf("refresh token store kept reporting version conflicts after %d attempts", conflicts)
 			}
 			continue
 		default:
-			return storeerr.Wrap("revoke refresh token", err)
+			return "", storeerr.Wrap("revoke refresh token", err)
 		}
 	}
-	return nil
+	return revocationNoneLeft, nil
 }
 
 // removeQuietly removes the refresh token stored under handle; a failure is

@@ -883,6 +883,58 @@ func TestRefreshTokenConsumptionWarnings(t *testing.T) {
 		requireNoHandle(t, output, redeemed, r1, r2)
 	})
 
+	// The warning claims a revocation only when a token was revoked.
+	for name, tc := range map[string]struct {
+		before func(t *testing.T, store *rotationStore, r1, r2 string)
+		want   string
+	}{
+		"replay revokes": {func(*testing.T, *rotationStore, string, string) {}, "issued after it are revoked"},
+		"replay with a missing successor": {func(t *testing.T, store *rotationStore, r1, _ string) {
+			if err := store.RemoveRefreshToken(context.Background(), r1); err != nil {
+				t.Fatal(err)
+			}
+		}, "issued after it was not found, so none was revoked"},
+		"replay with the newest token missing": {func(t *testing.T, store *rotationStore, _, r2 string) {
+			if err := store.RemoveRefreshToken(context.Background(), r2); err != nil {
+				t.Fatal(err)
+			}
+		}, "issued after it was not found, so none was revoked"},
+		"replay losing the newest token to a removal": {func(t *testing.T, store *rotationStore, _, r2 string) {
+			store.setFault(func(s *rotationStore) {
+				s.beforeUpdate = func(string) {
+					if err := store.RemoveRefreshToken(context.Background(), r2); err != nil {
+						t.Error(err)
+					}
+				}
+			})
+		}, "issued after it was not found, so none was revoked"},
+		"replay of a chain already ended": {func(t *testing.T, store *rotationStore, _, r2 string) {
+			newest := getRefreshToken(t, store, r2)
+			consumed := consumptionNow
+			newest.ConsumedTime = &consumed
+			if err := store.UpdateRefreshToken(context.Background(), r2, newest, newest.Version); err != nil {
+				t.Fatal(err)
+			}
+		}, "links lead to no valid refresh token, so none was revoked"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			store, service, buffer := logged(t, services.RefreshTokenMarkedOnRedemption)
+			r1 := requireIssued(t, service, redeemed, client)
+			r2 := requireIssued(t, service, r1, client)
+			tc.before(t, store, r1, r2)
+
+			requireRefused(t, service, redeemed, client)
+			output := buffer.String()
+			if strings.Count(output, "\n") != 1 || !strings.Contains(output, "level=WARN") || !strings.Contains(output, tc.want) {
+				t.Fatalf("want one warning saying %q:\n%s", tc.want, output)
+			}
+			for _, handle := range []string{redeemed, r1, r2} {
+				requireNoHandle(t, output, handle, storage.HandleKey(storage.HandleKindRefreshToken, handle))
+			}
+		})
+	}
+
 	t.Run("failed removal", func(t *testing.T) {
 		t.Parallel()
 		store, service, buffer := logged(t, services.RefreshTokenRemovedOnRedemption)
