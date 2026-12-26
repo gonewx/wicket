@@ -4,6 +4,8 @@
 package keymgmt
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	mathrand "math/rand"
@@ -285,5 +287,219 @@ func TestTheNextKeysOfManyGroups(t *testing.T) {
 				t.Errorf("%d unexpired keys", got)
 			}
 		})
+	}
+}
+
+// refusingStore refuses updates while refuse is set.
+type refusingStore struct {
+	RecordStore
+	refuse bool
+}
+
+func (s *refusingStore) Update(ctx context.Context, r *Record, expected uint64) error {
+	if s.refuse {
+		return errors.New("read only")
+	}
+	return s.RecordStore.Update(ctx, r, expected)
+}
+
+// A next key that was published for the whole lead need not wait for the time
+// it was meant to take over when the key before it is gone earlier.
+func TestTheSuccessorStandsInForAKeyThatIsGoneEarly(t *testing.T) {
+	t.Parallel()
+
+	const (
+		step   = 5 * time.Minute
+		offset = 4 * time.Minute
+	)
+	withdraw := func(r *Record) { r.Phase = PhaseRetired }
+	unreadable := func(r *Record) { r.ProtectedPrivateMaterial = []byte("lost") }
+	for name, tc := range map[string]struct {
+		left time.Duration
+		// change is made to the first key; nil lets it end an hour later.
+		change   func(*Record)
+		foreign  bool
+		refusing bool
+		// without is how long tokens are not signed with a key of the default
+		// algorithm.
+		without time.Duration
+	}{
+		"withdrawn at 11 hours, another algorithm":                  {11 * time.Hour, withdraw, true, false, 0},
+		"withdrawn at 11 hours, updates refused":                    {11 * time.Hour, withdraw, false, true, 0},
+		"withdrawn at 11 hours, another algorithm, updates refused": {11 * time.Hour, withdraw, true, true, 0},
+		"withdrawn at 36 hours, another algorithm":                  {36 * time.Hour, withdraw, true, false, 23*time.Hour + 45*time.Minute},
+		"withdrawn at 36 hours, updates refused":                    {36 * time.Hour, withdraw, false, true, 23*time.Hour + 45*time.Minute},
+		"withdrawn at 36 hours, nothing else":                       {36 * time.Hour, withdraw, false, false, 0},
+		"private key lost at 11 hours, another algorithm":           {11 * time.Hour, unreadable, true, false, 0},
+		"end moved from 11 hours to one, another algorithm":         {11 * time.Hour, nil, true, false, 0},
+		"end moved from 36 hours to one, another algorithm":         {36 * time.Hour, nil, true, false, 23*time.Hour + 45*time.Minute},
+		"end moved from 30 hours to one, another algorithm":         {30 * time.Hour, nil, true, false, 17*time.Hour + 45*time.Minute},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			clock := newFakeClock()
+			store := &refusingStore{RecordStore: newSimStore(clock)}
+			logs := &logRecorder{}
+			cfg := openAlgorithms(AlgES256)
+			old := hostKey(t, store, clock, AlgES256, PhaseActive, 40*time.Hour, func(r *Record) {
+				r.CreatedAt = clock.Now().Add(-50 * day)
+				r.NotBefore = r.CreatedAt
+			})
+			if tc.foreign {
+				hostKey(t, store, clock, AlgRS256, PhaseActive, 0, func(r *Record) { r.CreatedAt = clock.Now().Add(-2 * day) })
+			}
+			// Restarted for the change, so that no private key is remembered.
+			start := func() []*Manager {
+				return []*Manager{managerWith(cfg, store, clock, logs), managerWith(cfg, store, skewedClock{clock, offset}, logs)}
+			}
+			managers := start()
+			for clock.Now().Before(old.NotAfter.Add(-tc.left)) {
+				for _, m := range managers {
+					signingKid(t, m)
+				}
+				clock.advance(step)
+			}
+			if tc.change == nil {
+				tc.change = func(r *Record) { r.NotAfter = clock.Now().Add(time.Hour) }
+			}
+			hostUpdate(t, store, old.PublicID, tc.change)
+			store.refuse = tc.refusing
+			managers = start()
+
+			begin := clock.Now()
+			var without time.Duration
+			for clock.Now().Before(old.NotAfter.Add(day)) {
+				for _, m := range managers {
+					candidates, err := m.SigningCandidates(context.Background())
+					m.settle()
+					if err != nil || candidates[0].Credential.Algorithm != AlgES256 {
+						if err != nil && tc.foreign {
+							t.Fatalf("signing failed: %v", err)
+						}
+						without = clock.Now().Sub(begin) + step
+						continue
+					}
+					kid := candidates[0].Credential.Kid
+					for i, other := range managers {
+						if !publishes(other, kid) {
+							t.Fatalf("instance %d does not publish the key in use after %v", i, clock.Now().Sub(begin))
+						}
+					}
+					r := recordByKid(t, store, kid)
+					if published := clock.Now().Add(offset).Sub(r.CreatedAt); kid != old.PublicID && published < day && (tc.foreign || tc.refusing) {
+						t.Fatalf("signing with a key published for %v", published)
+					}
+				}
+				clock.advance(step)
+			}
+			if d := without - tc.without; d.Abs() > 10*time.Minute || tc.without == 0 && without != 0 {
+				t.Errorf("without a key of the default algorithm for %v, want %v", without, tc.without)
+			}
+			if early := len(logs.messages(slog.LevelWarn, unripeText)); (early > 0) != (tc.left > day+15*time.Minute && !tc.foreign) {
+				t.Errorf("%d warnings about a key that was not published long enough", early)
+			}
+			const notStored = "signing with a key whose activation could not be stored"
+			if n := len(logs.messages(slog.LevelWarn, notStored)); (n > 0) != tc.refusing {
+				t.Errorf("%d warnings about an activation that could not be stored", n)
+			}
+			if got := createdOf(t, store, AlgES256); got != 2 {
+				t.Errorf("%d keys of the default algorithm, want 2", got)
+			}
+		})
+	}
+}
+
+// A host may plan a key for later. The one that was to sign first stands in,
+// and keys of other algorithms never start early.
+func TestOnlyTheNextKeyOfTheDefaultAlgorithmStartsEarly(t *testing.T) {
+	t.Parallel()
+
+	clock := newFakeClock()
+	store := newSimStore(clock)
+	plan := func(algorithm string, days int) *Record {
+		return hostKey(t, store, clock, algorithm, PhaseCandidate, 100*day, func(r *Record) {
+			r.CreatedAt = clock.Now().Add(-time.Duration(50-days) * day)
+			r.NotBefore = clock.Now().Add(time.Duration(days) * day)
+		})
+	}
+	hostKey(t, store, clock, AlgRS256, PhaseActive, 0, func(r *Record) { r.CreatedAt = clock.Now().Add(-9 * day) })
+	other := plan(AlgES384, 5)
+	next := plan(AlgES256, 10)
+	later := plan(AlgES256, 20)
+	m := managerWith(openAlgorithms(AlgES256), store, clock, &logRecorder{})
+	if got := signingKid(t, m); got != next.PublicID {
+		t.Fatalf("signing with a key of %s", recordByKid(t, store, got).Algorithm)
+	}
+	for _, r := range []*Record{other, later} {
+		if got := recordByKid(t, store, r.PublicID); got.Phase != PhaseCandidate || !got.NotBefore.Equal(r.NotBefore) {
+			t.Errorf("the key of %s planned for %v is %s from %v", r.Algorithm, r.NotBefore, got.Phase, got.NotBefore)
+		}
+	}
+}
+
+// Keys withdrawn at any time, requests at any interval and a clock set back
+// must not make an instance sign with a key another one does not publish.
+func TestKeysWithdrawnAtRandom(t *testing.T) {
+	t.Parallel()
+
+	for _, foreign := range []bool{false, true} {
+		for _, back := range []time.Duration{0, time.Hour, 3 * day} {
+			for _, seed := range simSeeds() {
+				t.Run(fmt.Sprintf("another algorithm %v, clock back %v, seed %d", foreign, back, seed), func(t *testing.T) {
+					t.Parallel()
+					rng := mathrand.New(mathrand.NewSource(seed))
+					clock := newFakeClock()
+					store := newSimStore(clock)
+					cfg := openAlgorithms(AlgES256)
+					managers := []*Manager{
+						managerWith(cfg, store, clock, &logRecorder{}),
+						managerWith(cfg, store, skewedClock{clock, 4 * time.Minute}, &logRecorder{}),
+					}
+					signingKid(t, managers[0])
+					clock.advance(2 * day)
+					if foreign {
+						hostKey(t, store, clock, AlgRS256, PhaseActive, 0, nil)
+					}
+					for range 8 {
+						var newest *Record
+						for _, r := range allRecords(t, store) {
+							if r.Phase == PhaseActive && r.Algorithm == AlgES256 && (newest == nil || r.NotAfter.After(newest.NotAfter)) {
+								newest = r
+							}
+						}
+						at := newest.NotAfter.Add(-time.Duration(rng.Int63n(int64(33 * time.Hour))))
+						end := newest.NotAfter.Add(3 * day)
+						withdrawn, returned := false, false
+						for clock.Now().Before(end) {
+							if !withdrawn && !clock.Now().Before(at) {
+								withdrawn = true
+								hostUpdate(t, store, newest.PublicID, func(r *Record) { r.Phase = PhaseRetired })
+							} else if withdrawn && !returned && clock.Now().After(at.Add(13*time.Hour)) {
+								returned = true
+								clock.advance(-back)
+							}
+							for _, i := range rng.Perm(2) {
+								kid := signingKid(t, managers[i])
+								// An instance may not have seen the change yet.
+								if kid != newest.PublicID && !publishes(managers[1-i], kid) {
+									t.Fatalf("instance %d signs with a key of %s the other does not publish, %v after the change", i, recordByKid(t, store, kid).Algorithm, clock.Now().Sub(at))
+								}
+							}
+							if clock.Now().Before(at.Add(-3 * day)) {
+								clock.advance(day)
+							} else {
+								clock.advance(time.Minute + time.Duration(rng.Int63n(int64(2*time.Hour))))
+							}
+						}
+						if got := signingAlgorithm(t, store, managers[0]); got != AlgES256 {
+							t.Fatalf("signing with %s three days after the rotation", got)
+						}
+					}
+					if got := createdOf(t, store, AlgES256); got > 12 {
+						t.Errorf("%d keys for eight withdrawn ones", got)
+					}
+				})
+			}
+		}
 	}
 }

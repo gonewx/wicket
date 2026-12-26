@@ -33,7 +33,8 @@ type KeyManagementOptions struct {
 	AutoCreate *bool
 	// RotationInterval is the signing lifetime of an active key.
 	RotationInterval time.Duration
-	// ActivationLeadTime is how long a new key is published before it signs.
+	// ActivationLeadTime is how long a new key is at least published before it
+	// signs, unless no other key can sign.
 	// Zero means 24 hours, or a quarter of RotationInterval when that is
 	// shorter. At least CacheTTL plus ClockSkew is applied. It also bounds how
 	// long signing and the key set go on while the key store cannot be read:

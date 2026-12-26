@@ -353,9 +353,33 @@ func superseded(r *Record, actives []*Record) bool {
 	return len(same) > 0 && !earlier(same[len(same)-1], r)
 }
 
-// ripe reports whether a key has been published long enough to sign.
+// published reports whether a key has been published long enough for every
+// instance and relying party to know it.
+func (p *pass) published(r *Record) bool {
+	return !p.now.Before(r.CreatedAt.Add(p.m.effectiveLead()))
+}
+
+// ripe reports whether a key has been published long enough and its time to
+// sign has come.
 func (p *pass) ripe(r *Record) bool {
-	return !p.now.Before(r.NotBefore) && !p.now.Before(r.CreatedAt.Add(p.m.effectiveLead()))
+	return !p.now.Before(r.NotBefore) && p.published(r)
+}
+
+// standIn returns the candidate to sign with now because the default algorithm
+// has no active key, for instance after the host withdrew it. It does not wait
+// for its NotBefore, which was chosen to follow that key, but has to be
+// published long enough. Of several the one meant to sign first is taken.
+func (p *pass) standIn(actives, candidates []*Record) *Record {
+	if slices.ContainsFunc(actives, p.ofDefaultAlgorithm) {
+		return nil
+	}
+	var first *Record
+	for _, c := range ofAlgorithm(candidates, p.m.cfg.DefaultAlgorithm) {
+		if p.published(c) && (first == nil || c.NotBefore.Before(first.NotBefore)) {
+			first = c
+		}
+	}
+	return first
 }
 
 // advance applies the transitions signing depends on, one at a time.
@@ -371,6 +395,10 @@ func (p *pass) advance() {
 // step applies the most urgent transition and reports whether to look again.
 func (p *pass) step() bool {
 	actives, candidates := p.usableKeys()
+
+	if c := p.standIn(actives, candidates); c != nil {
+		return p.activate(c)
+	}
 
 	// Nothing can sign: put the oldest candidate to use, or create one. A new
 	// key starts as a candidate, so that instances that create one at the same
@@ -437,7 +465,7 @@ func (p *pass) activate(r *Record) bool {
 	if start := p.now.Add(-p.m.cfg.ClockSkew); !p.ripe(r) && next.NotBefore.After(start) {
 		next.NotBefore = start
 	}
-	if !p.ripe(r) && r.Handle != p.created {
+	if !p.published(r) && r.Handle != p.created {
 		p.m.log(slog.LevelWarn, "activating a signing key before it was published long enough, because no other key can sign",
 			append(keyAttrs(r), "publishedFor", p.now.Sub(r.CreatedAt))...)
 	}
@@ -770,11 +798,14 @@ func (p *pass) reportSubstitute(signing []*Record) {
 
 // signingRecords picks the records to sign with, best first: the ripe active
 // ones by the selection rule. When none is ripe it is the oldest one, so that
-// instances that started together agree. A ripe candidate stands in when it
-// could not be activated for a failure of the store: it was published long
-// enough.
+// instances that started together agree. A candidate that was published long
+// enough stands in when it could not be activated for a failure of the store.
 func (p *pass) signingRecords(actives, candidates []*Record) []*Record {
 	var ripe []*Record
+	if c := p.standIn(actives, candidates); c != nil {
+		p.logNotActivated(c)
+		ripe = append(ripe, c)
+	}
 	for _, r := range actives {
 		if p.ripe(r) {
 			ripe = append(ripe, r)
@@ -797,12 +828,16 @@ func (p *pass) signingRecords(actives, candidates []*Record) []*Record {
 	}
 	for _, r := range candidates {
 		if p.ripe(r) {
-			p.m.log(slog.LevelWarn, "signing with a key whose activation could not be stored",
-				append(keyAttrs(r), "publishedFor", p.now.Sub(r.CreatedAt))...)
+			p.logNotActivated(r)
 			return []*Record{r}
 		}
 	}
 	return nil
+}
+
+func (p *pass) logNotActivated(r *Record) {
+	p.m.log(slog.LevelWarn, "signing with a key whose activation could not be stored",
+		append(keyAttrs(r), "publishedFor", p.now.Sub(r.CreatedAt))...)
 }
 
 // buildValidation produces JWKS-facing public key material for candidate,
