@@ -26,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking**, **Security**: every request object that cannot be fetched from its `request_uri`, or is not acceptable, is answered with `invalid_request_uri` and no description. A request object that was fetched but not valid used to be answered with `invalid_request_object`, as RFC 9101 sections 6.1 and 6.2 ask. This departs from the RFC on purpose: the answer no longer tells whether an address returned anything. Request objects passed by value or pushed are answered as before. The log entry `request_uri fetch failure` holds a fixed reason, the client and the host instead of the address and the network error.
 - **Breaking**: with `StrictJarValidation` the answer of a `request_uri` has to have the media type `application/oauth-authz-req+jwt`.
 - **Breaking**, **Security**: `services/impl.NewJwtRequestUriHttpClient` restricts addresses when it is given nil or `http.DefaultClient`. Pass a client of your own to avoid that. A `services.JwtRequestUriHttpClient` taken from the container is restricted too and does not use the client or the policy set on `ServerConfig`.
+- **Security**: `fmt`, `log/slog` and `encoding/json` no longer print the client secret of `oauthcore.Options`, `google.Options` and `facebook.Options`.
 
 ### Fixed
 
