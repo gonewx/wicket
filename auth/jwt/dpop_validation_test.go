@@ -382,7 +382,9 @@ func (s *dpopScene) get(t *testing.T, authorization string, proofs ...string) wi
 	for _, proof := range proofs {
 		request.Header.Add("DPoP", proof)
 	}
-	response, err := http.DefaultClient.Do(request)
+	// Closing any httptest server also closes the idle connections of
+	// http.DefaultTransport, which can break a request of a parallel test.
+	response, err := s.server.Client().Do(request)
 	require.NoError(t, err)
 	defer response.Body.Close()
 	body, err := io.ReadAll(response.Body)

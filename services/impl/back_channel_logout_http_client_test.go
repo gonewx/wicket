@@ -21,6 +21,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/gonewx/wicket/internal/refusedaddr"
 	"github.com/gonewx/wicket/services"
 )
 
@@ -326,9 +327,7 @@ func TestBackChannelLogoutHttpClientHonorsAShorterClientTimeout(t *testing.T) {
 }
 
 func TestBackChannelLogoutHttpClientReportsTransportErrors(t *testing.T) {
-	srv := httptest.NewServer(http.NotFoundHandler())
-	target := srv.URL
-	srv.Close()
+	target := "http://" + refusedaddr.New(t)
 	client, logs := newTestLogoutHttpClient(&http.Client{})
 
 	err := client.Post(target, url.Values{"logout_token": {"token-value"}})
@@ -486,9 +485,7 @@ func TestBackchannelLogoutDeliveryOverHttpDoesNotFollowRedirects(t *testing.T) {
 }
 
 func TestBackchannelLogoutDeliveryOverHttpLogsARefusedConnectionOnce(t *testing.T) {
-	srv := httptest.NewServer(http.NotFoundHandler())
-	logoutUri := srv.URL + "/bc"
-	srv.Close()
+	logoutUri := "http://" + refusedaddr.New(t) + "/bc"
 	f := newDeliveryFixture(&services.BackchannelLogoutRequest{ClientId: "rp", LogoutUri: logoutUri, SubjectId: "bob"})
 	useRealLogoutHttpClient(f, &http.Client{})
 

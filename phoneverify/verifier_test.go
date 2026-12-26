@@ -21,6 +21,8 @@ import (
 
 	sdkerrors "github.com/aliyun/alibaba-cloud-sdk-go/sdk/errors"
 	"github.com/stretchr/testify/require"
+
+	"github.com/gonewx/wicket/internal/refusedaddr"
 )
 
 // Fixed response payloads. They are held in source so the suite carries no
@@ -380,13 +382,10 @@ func TestVerifySendsTheExpectedRequest(t *testing.T) {
 func TestVerifyTreatsTransportFailureAsRetryable(t *testing.T) {
 	t.Parallel()
 
-	srv, _ := newStubServer(t, http.StatusOK, fixtureSuccess)
-	verifier, err := NewVerifier(testConfig(srv.URL))
+	// A refused connection makes the exchange fail at the transport, which is
+	// the path whose error text embeds the full request URL.
+	verifier, err := NewVerifier(testConfig("http://" + refusedaddr.New(t)))
 	require.NoError(t, err)
-
-	// Closing the server first makes the exchange fail at the transport,
-	// which is the path whose error text embeds the full request URL.
-	srv.Close()
 
 	phone, err := verifier.Verify(context.Background(), testToken)
 	require.Error(t, err)

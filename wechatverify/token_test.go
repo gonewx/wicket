@@ -17,6 +17,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/gonewx/wicket/internal/refusedaddr"
 )
 
 const (
@@ -468,9 +470,8 @@ func TestTokenCallsClassifyTransportAndStatus(t *testing.T) {
 		t.Run(callName+"/transport failure", func(t *testing.T) {
 			t.Parallel()
 
-			srv, _ := newStubServer(t, http.StatusOK, "{}")
-			c := clientFor(t, srv)
-			srv.Close()
+			base := "http://" + refusedaddr.New(t)
+			c := newTestClient(t, base+exchangePath, base+refreshPath, base+userInfoPath)
 
 			err := call.run(c)
 			if !errors.Is(err, ErrRetryable) {

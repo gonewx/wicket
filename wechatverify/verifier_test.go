@@ -18,6 +18,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/gonewx/wicket/internal/refusedaddr"
 )
 
 const (
@@ -345,11 +347,9 @@ func TestVerifyExchangeOutcomes(t *testing.T) {
 func TestVerifyTransportFailureIsRetryableAndRedacted(t *testing.T) {
 	t.Parallel()
 
-	// A server that is shut down before use gives a deterministic transport
-	// failure without depending on the outside network.
-	srv, _ := newStubServer(t, http.StatusOK, fixtureSuccessWithUnionID)
-	endpoint := srv.URL + exchangePath
-	srv.Close()
+	// A refused connection gives a deterministic transport failure without
+	// depending on the outside network.
+	endpoint := "http://" + refusedaddr.New(t) + exchangePath
 
 	v := newTestVerifier(t, endpoint)
 
@@ -432,11 +432,9 @@ func TestVerifyRedactsQueryEncodedSecret(t *testing.T) {
 
 	const awkwardSecret = "ab+cd/ef=gh&ij kl"
 
-	srv, _ := newStubServer(t, http.StatusOK, fixtureSuccessWithUnionID)
-	endpoint := srv.URL + exchangePath
-	// Closing the server makes the exchange fail at the transport, which is
+	// A refused connection makes the exchange fail at the transport, which is
 	// the path whose *url.Error embeds the full URL.
-	srv.Close()
+	endpoint := "http://" + refusedaddr.New(t) + exchangePath
 
 	v, err := NewVerifier(Config{AppID: testAppID, AppSecret: awkwardSecret, Endpoint: endpoint})
 	if err != nil {
@@ -1134,11 +1132,7 @@ func TestVerifyTransportFailureRedactsCode(t *testing.T) {
 
 	const awkwardCode = "co+de/val=ue &more-code"
 
-	srv, _ := newStubServer(t, http.StatusOK, fixtureSuccessWithUnionID)
-	endpoint := srv.URL + exchangePath
-	srv.Close()
-
-	v := newTestVerifier(t, endpoint)
+	v := newTestVerifier(t, "http://"+refusedaddr.New(t)+exchangePath)
 
 	_, err := v.Verify(context.Background(), awkwardCode)
 	if !errors.Is(err, ErrRetryable) {
@@ -1306,11 +1300,7 @@ func TestVerifyRedactsCodeOverlappingSecretOrPlaceholder(t *testing.T) {
 			t.Run("transport failure", func(t *testing.T) {
 				t.Parallel()
 
-				srv, _ := newStubServer(t, http.StatusOK, fixtureSuccessWithUnionID)
-				endpoint := srv.URL + exchangePath
-				srv.Close()
-
-				v := newTestVerifier(t, endpoint)
+				v := newTestVerifier(t, "http://"+refusedaddr.New(t)+exchangePath)
 				_, err := v.Verify(context.Background(), code)
 				if !errors.Is(err, ErrRetryable) {
 					t.Fatalf("Verify error = %v, want category %v", err, ErrRetryable)
@@ -1414,10 +1404,7 @@ func TestVerifyIsNotAGuessingOracle(t *testing.T) {
 	t.Run("transport failure", func(t *testing.T) {
 		t.Parallel()
 
-		srv, _ := newStubServer(t, http.StatusOK, fixtureSuccessWithUnionID)
-		endpoint := srv.URL + exchangePath
-		srv.Close()
-		v := newTestVerifier(t, endpoint)
+		v := newTestVerifier(t, "http://"+refusedaddr.New(t)+exchangePath)
 
 		// The secret is the last query parameter, so the URL's closing
 		// quote follows it in the transport error.
@@ -1429,7 +1416,7 @@ func TestVerifyIsNotAGuessingOracle(t *testing.T) {
 			_, right := v.Verify(context.Background(), pair[0])
 			_, wrong := v.Verify(context.Background(), pair[1])
 			if right == nil || wrong == nil {
-				t.Fatalf("%s: Verify succeeded against a closed server", name)
+				t.Fatalf("%s: Verify succeeded against an address that refuses connections", name)
 			}
 			if right.Error() != wrong.Error() {
 				t.Errorf("%s: error reveals the guess:\n right guess %q -> %q\n wrong guess %q -> %q",
