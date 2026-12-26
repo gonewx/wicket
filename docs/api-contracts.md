@@ -697,7 +697,7 @@ cfg.Freeze()
 |------|------|
 | `RefreshTokenKeptOnRedemption`（零值，默认） | 原地更新，返回原句柄 |
 | `RefreshTokenRemovedOnRedemption` | 签发新句柄，删除旧记录 |
-| `RefreshTokenMarkedOnRedemption` | 签发新句柄，旧记录保留、标记为已消费（`RefreshToken.ConsumedTime`）并记下新句柄（`RefreshToken.RotatedTo`，内嵌 `models.RefreshTokenRotation`） |
+| `RefreshTokenMarkedOnRedemption` | 签发新句柄，旧记录保留、标记为已消费（`RefreshToken.ConsumedTime`）并记下新句柄的存储键（`RefreshToken.RotatedTo`，内嵌 `models.RefreshTokenRotation`） |
 
 - `SetRefreshTokenConsumption` 须在 `Freeze()` 之前调用，之后调用或传入上表之外的值都会 panic，消息点名该方法。`RefreshTokenConsumption()` 查询当前声明。宿主级开关，没有 client 级设置，没有 discovery 键与之对应。
 - 只作用于 `OneTimeOnly` 的 client；`TokenUsageReUse` 的 client 在任何取值下都原地更新、返回原句柄。
@@ -2330,6 +2330,33 @@ func logout(w http.ResponseWriter, r *http.Request) {
 存储缝分类：`AuthorizationParametersMessageStore` 与 `ClientStore` 为可选缝（未注入时 `Freeze()` 记 WARN、不失败），其余十条为必需缝。
 
 client 读路径哨兵：`storage.ErrNotFound`（client 不存在）、`storage.ErrInvalidClientConfiguration`（记录存在但配置校验失败）；判定函数 `extensions.IsClientRejected(err)` 对二者返回 true。存在性闸门：token 端点客户端认证（含 device authorization、CIBA、revocation 共用的认证器）对被拒 client 答 `invalid_client`，内省答 `{"active":false}`，userinfo / end_session 走既有无效令牌处置；client store 其他错误一律 5xx（认证路径为 500 固定体 `Internal Server Error`）。外部资源服务器离线验签 JWT 不经 wicket，接受到 `exp` 为止。reference token 读路径哨兵：`GetReferenceToken` 返回 `storage.ErrNotFound`（可 `%w` 包装）或 `nil, nil` 走无效令牌处置（内省 `{"active":false}`，userinfo 401 `invalid_token`），其他错误一律 500 固定体。详见 [存储持久化接入指南](./storage-persistence-guide.md)。
+
+### 句柄的存储键
+
+授权码、refresh token、reference token、设备码与 user code 在交给存储之前可以换成存储键。键以 `wicketh1_` 开头，共 52 个字符。需要按句柄查自己的存储时，用 `storage.HandleKey` 计算。
+
+注入了授权码、refresh token、reference token 或设备流存储的宿主，必须用 `SetHandleStorage` 选择一档，否则 `Freeze` 失败。只用内存存储时默认为 `HandleStorageHashed`。
+
+| 值 | 新记录 | 能找到 | 什么时候用 |
+|---|---|---|---|
+| `HandleStorageRaw` | 原文键 | 两种 | 滚动升级的第一步，旧版实例还在运行 |
+| `HandleStorageHashed` | 散列键 | 两种 | 旧版实例都已停止 |
+| `HandleStorageHashedOnly` | 散列键 | 只有散列键 | 全新部署，或存储中已没有原文 |
+
+升级顺序、回退与迁移旧记录见[存储持久化接入指南 · 升级到散列存储键](./storage-persistence-guide.md#升级到散列存储键)。
+
+**没有覆盖的：**
+
+- 升级前写入的记录在到期、撤销或迁移之前仍是原文；升级前的备份一直是原文。
+- CIBA 的请求编号与通知令牌仍以原文保存。
+- user code 默认只有 9 位数字。没有设置共享密钥时，拿到存储的人能立即还原它，启动时会记 WARN。要用密钥保护，须**同时**调用 `EnableDataProtection` 与 `SetDataProtectionKey`；只调用后者，`Freeze` 会失败。各实例的密钥须相同。首次设置或更换密钥时，滚动期间部分设备登录要重来。
+- 不经 `di` 组合根、自行拼装服务的宿主，存储仍收到原文。
+- `PersistentGrantOptions.DataProtectData` 不起作用。
+- 记录中的用户标识、声明等仍是明文。
+
+含非 ASCII 或控制字符的句柄，以及去掉标点、忽略大小写后含 `wicketh1` 的句柄，任何一档都只按散列键存取。选 `HandleStorageRaw` 时也是如此，旧版实例查不到它们。
+
+自定义字母型 user code 时，验证页须先把用户输入统一成生成器的大小写与分隔符。不要在日志中记录存储键。
 
 ### session 族（`session/session.go`）
 

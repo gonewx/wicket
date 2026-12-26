@@ -71,7 +71,10 @@ cfg.SetBackchannelAuthenticationRequestStore(pgadapter.NewBackchannelAuthenticat
 cfg.SetSessionStore(pgadapter.NewSessionStore(pool))
 cfg.SetRecordStore(pgadapter.NewKeyRecordStore(pool)) // 签名密钥记录，仅启用自动密钥管理时使用
 cfg.SetDistributedCache(cache)                        // 设备码轮询节流用，见下
+cfg.SetHandleStorage(storage.HandleStorageHashedOnly) // 全新部署；已有部署见下
 ```
+
+注入了授权码、refresh token、reference token 或设备流存储的宿主必须用 `SetHandleStorage` 选档，否则 `Freeze()` 失败。`HandleStorageHashedOnly` 只适用于存储中没有任何授权记录的全新部署；已有部署按[升级到散列存储键](#升级到散列存储键)选档。
 
 `SetDistributedCache` 也是必需缝：设备授权流用它记录每个设备码的上次轮询时刻，以判定 `slow_down`。它接受实现 `services.DistributedCache`（`Get` / `Set` / `Remove`）的共享缓存，如 Redis 的薄封装；PostgreSQL 适配器不提供它，由宿主注入。漏掉它时，即使其余 store 都已注入，`Freeze()` 也会以 `store seam "distributed cache" not injected by host …` panic。单实例部署可显式注入 `services/memory.NewMemoryDistributedCache()`。
 
@@ -419,6 +422,7 @@ import (
 	"log/slog"
 
 	"github.com/gonewx/wicket/di"
+	"github.com/gonewx/wicket/storage"
 	"github.com/gonewx/wicket-pg/store"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -437,6 +441,7 @@ cfg.SetDeviceFlowStore(store.NewDeviceFlowStore(pool, logger))
 cfg.SetBackchannelAuthenticationRequestStore(store.NewBackchannelAuthenticationRequestStore(pool, logger))
 cfg.SetSessionStore(store.NewSessionStore(pool, logger))
 cfg.SetRecordStore(store.NewKeyRecordStore(pool, logger))
+cfg.SetHandleStorage(storage.HandleStorageHashedOnly) // 全新部署；已有部署见「升级到散列存储键」
 ```
 
 另须注入 `SetDistributedCache`（适配器不提供，见上文[注入 store](#注入-store)），否则 `Freeze()` panic。
@@ -466,6 +471,8 @@ PAR 存储的契约套件入口为 `storagetest.RunPushedAuthorizationRequestSto
 宿主一般不需要关心这些细节，但理解它们有助于判断适配器质量、以及排查换介质后的行为差异。完整定义见 AD-3。
 
 **"不存在"与"故障"必须可区分。** store 在记录不存在时返回 `ErrNotFound` 哨兵，绝不返回 `(nil, nil)`。这条很要紧：若二者混为一谈，一次数据库网络抖动会被当成"凭证无效"，用户看到登录失败而日志里没有任何告警。client 读路径据此做存在性闸门，见上文「client 存在性闸门」。
+
+**键列。** 至少容纳 64 个字符，按字节比较、区分大小写。不要假定键就是客户端持有的句柄，也不要从键推断内容。
 
 **写入默认 insert-only。** 句柄碰撞返回 `ErrDuplicateHandle`。refresh token 轮换的重放防线依赖这个语义——若某个适配器实现成 upsert（如 Redis 的 `SET` 天然覆盖），防线会静默失效。
 
@@ -515,6 +522,91 @@ PAR 存储的契约套件入口为 `storagetest.RunPushedAuthorizationRequestSto
 **按用户删除 refresh token 应与续期可串行化（SHOULD）。** `RemoveRefreshTokensBySubject` 与 `RemoveRefreshTokensBySubjectAndClient` 应与同一用户的 `StoreRefreshToken`、`UpdateRefreshToken`、`RemoveRefreshToken` 可串行化，即效果等同于逐个执行。轮换先写入后继、再更新旧记录；只看得到语句开始时数据的删除，可能漏掉执行期间写入的后继。核心会重复删除，直到连续两轮为 0（最多 8 轮），但这只缩小窗口。契约套件无法对任意介质验证这一条，不满足的适配器须在自己的文档写明后果，见「升级到契约套件 7.0.0（v0.18.0）」第 6 项。
 
 撤销一个用户的授权时（`services.PersistedGrantService.RemoveAllGrantsAsync`，见 [API 契约 · 按用户撤销授权](./api-contracts.md#按用户撤销授权)），核心依次调用上表按用户或按用户加 client 的方法与 `PersistedGrantStore.RemoveAll`。
+
+## 升级到散列存储键
+
+授权码、refresh token、reference token、设备码与 user code 交给存储的是[句柄的存储键](./api-contracts.md#句柄的存储键)，不再是句柄本身。端口与契约套件不变，适配器无须改动，只需键列满足「存储契约要点」的要求。v0.25.0 及更早的版本只认原文键，所以已有部署要按下面的顺序选档。
+
+### 升级顺序
+
+| 部署情况 | 做法 |
+|---|---|
+| 全新部署，存储中没有任何授权记录 | 直接 `HandleStorageHashedOnly` |
+| 已有部署，滚动升级，**包括只有一个副本的滚动发布** | 先全部设为 `HandleStorageRaw` 发布；没有旧版实例后改为 `HandleStorageHashed` 再发布一次 |
+| 已有部署，能先停掉全部旧实例再启动新版 | 直接 `HandleStorageHashed` |
+| 以上完成且满足「改为只认散列」的四条 | 可改为 `HandleStorageHashedOnly` |
+
+单副本的滚动发布也会让新旧实例短暂并存，不能跳过第一步。`HandleStorageRaw` 不得与 `HandleStorageHashedOnly` 同时在线：后者找不到前者写入的记录。
+
+旧版实例不得与 `HandleStorageHashed` 同时在线。除了用户掉线，还有三个安全后果：
+
+- **撤销会漏。** 旧版查不到散列键的 token，撤销请求照样答 200，而 token 仍然有效，事后也不会自动补上。
+- **存储里的键变成凭据。** 旧版把提交的值直接当键查，散列键对它就等于有效句柄。
+- **重用检测会漏。** 旧版找不到散列键的旧记录，已消费的 refresh token 再次出示时只被拒绝，后继不会被撤销。
+
+设备码轮询节流的缓存键也变了，新旧版本各记各的：两者并存期间可能不答 `slow_down`，旧版下线后恢复。
+
+### 回退
+
+- 从 `HandleStorageHashed` 退回 `HandleStorageRaw` 是安全的，两种记录都能用。
+- 退回 v0.25.0 或更早：先切到 `HandleStorageRaw`，再删除键以 `wicketh1_` 开头的全部记录，然后才启动旧版。受影响的用户须重新登录。不删就会出现上面三个后果。
+
+### 改为只认散列
+
+`HandleStorageHashed` 可以一直用下去。满足以下各条后，可以改为 `HandleStorageHashedOnly`，省去对原文键的查找：
+
+1. 没有任何实例还在写原文：旧版与设为 `HandleStorageRaw` 的实例都已下线。
+2. 从最后一个写原文的实例下线算起，已过各 client 中最长的 `AuthorizationCodeLifetime` 与 `DeviceCodeLifetime`（只为缩短等待，仍以第 3 条的计数为准）。
+3. 四种存储中，键不以 `wicketh1_` 开头的记录数为 0。先调用各存储的 `RemoveExpired`，或只数未过期的记录，否则过期未清的旧行会让计数一直不为 0。
+4. 未过期的 refresh token 中，不再有原文形式的 `RotatedTo`。只看键不够：旧句柄的键已是散列、链接仍是原文时，重用检测找得到旧记录，却走不到后继。
+
+按原文键找到旧记录时，每个容器对每种句柄每小时至多记一条 INFO `Grant stored under its unhashed handle was used`。没有这条日志只作旁证：长期不用的 token 不会产生日志。寿命不限的 refresh token 不会自己消失，须迁移或撤销。
+
+### 迁移旧记录（可选）
+
+**迁移前先确认三件事。**
+
+1. **没有旧版实例在运行。**
+2. **每条记录的改键是一个原子操作**，如下面的单条 `UPDATE`。先删后插、先插后删，或读出后再写入都不行：句柄会短暂不可用，此时的撤销会漏，同一个授权码可能兑换两次。介质做不到时，停止全部请求再迁移。
+3. **按用户、会话、client 撤销时，适配器用单条语句直接按这些字段删除**，如 `DELETE FROM refresh_tokens WHERE subject_id = $1`。先选出键或行再删的写法（包括带 `LIMIT` 或 `FOR UPDATE` 的子查询、按 `ctid` 分批、逐条按句柄删）会漏掉正在迁移的记录：撤销不报错，token 却仍有效。适配器做不到或不清楚时，迁移期间暂停这类撤销，或迁移结束后重做一次。
+
+三条都满足时可以不停请求。
+
+表名、列名、过期列按各适配器调整。需要 PostgreSQL 11 或更高（内置 `sha256`）。先改键：
+
+```sql
+UPDATE refresh_tokens
+SET handle = 'wicketh1_' || translate(rtrim(encode(sha256(convert_to(
+    'wicket.handle.v1:refresh_token:' || handle, 'UTF8')), 'base64'), '='), '+/', '-_')
+WHERE handle NOT LIKE 'wicketh1\_%';
+```
+
+- 授权码与 reference token 把 `refresh_token` 换成 `authorization_code` 与 `reference_token`。设备流记录几分钟就过期，不迁移；user code 可能带密钥，SQL 也算不出。
+- 可重复执行。版本列不得改动。
+- 大表分批：在 `WHERE` 中再加主键范围，或用带 `LIMIT` 的子查询选出一批，每批单独提交，直到影响 0 行。
+- 其他数据库用程序计算（`storage.HandleKey`），但每条改键必须是单个原子操作。
+
+**键全部改完之后，才改已消费记录的 `RotatedTo`**：没有实例还在写原文，且下面的统计中 `keys` 为 0。散列形式的链接找不到仍以原文为键的后继，顺序反了，这段时间内的重用检测会漏。只改键、不改链接时，`HandleStorageHashed` 与 `HandleStorageRaw` 都仍能沿链撤销，所以这一步可以推迟到改为只认散列之前。记录存在 `jsonb` 列里时：
+
+```sql
+UPDATE refresh_tokens
+SET data = jsonb_set(data, '{RotatedTo}', to_jsonb('wicketh1_' || translate(rtrim(encode(sha256(convert_to(
+    'wicket.handle.v1:refresh_token:' || (data->>'RotatedTo'), 'UTF8')), 'base64'), '='), '+/', '-_')))
+WHERE data->>'RotatedTo' <> '' AND data->>'RotatedTo' NOT LIKE 'wicketh1\_%';
+```
+
+序列化数据是不透明的字节或已加密时，SQL 改不了，须写程序：读出、改链接、以版本号为条件写回，冲突则重读。
+
+统计剩余的原文：
+
+```sql
+SELECT count(*) FILTER (WHERE handle NOT LIKE 'wicketh1\_%') AS keys,
+       count(*) FILTER (WHERE data->>'RotatedTo' <> '' AND data->>'RotatedTo' NOT LIKE 'wicketh1\_%') AS links
+FROM refresh_tokens
+WHERE expires_at IS NULL OR expires_at > now();
+```
+
+升级前的备份仍含原文，应按其中 token 的最长寿命保管或销毁。
 
 ## 升级到契约套件 7.0.0（v0.18.0）
 

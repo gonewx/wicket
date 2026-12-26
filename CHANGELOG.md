@@ -7,6 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `ServerConfig.SetHandleStorage` decides which keys handles are stored under and found by. `storage.HandleKey` returns the key of a handle.
+
+### Changed
+
+- **Breaking**, **Security**: Newly issued authorization codes, refresh tokens, reference tokens, device codes and user codes are no longer passed to the stores as they are once `HandleStorageHashed` or `HandleStorageHashedOnly` is chosen; the stores receive a hash. The link from a redeemed refresh token to its successor is hashed with them, and the cache key of device flow throttling always is. A host that injects an authorization code, refresh token, reference token or device flow store has to choose with `SetHandleStorage`; otherwise `Freeze` fails and explains the choices. Hosts on in-memory stores get `HandleStorageHashed`. The storage ports and the conformance suites are unchanged.
+
+  Not covered:
+  - records and backups written before the upgrade still hold usable handles;
+  - CIBA request IDs and client notification tokens are still stored as they are;
+  - user codes are short: without a data protection key shared by all instances they can be recovered from their hash at once, and `Freeze` logs a warning;
+  - hosts that build the services without the `di` package.
+
+### Upgrading
+
+1. Choose a value for `SetHandleStorage`:
+   - New deployment whose stores hold no grants: `HandleStorageHashedOnly`.
+   - Every instance of the earlier version is stopped before the new one starts: `HandleStorageHashed`.
+   - Rolling update, also with a single replica: deploy with `HandleStorageRaw` first. Once no instance of an earlier version is left, change to `HandleStorageHashed` and deploy again.
+2. Do not run an earlier version next to `HandleStorageHashed`, or on a store that holds hashed keys. It answers a revocation with 200 without revoking the token, does not revoke the successors when a redeemed refresh token is presented again, and accepts a key read from the store as a handle. Before a downgrade, set `HandleStorageRaw` and delete the records whose key starts with `wicketh1_`. Their users have to sign in again.
+3. If your code reads or writes your store by handle, pass the result of `storage.HandleKey`, or use the store resolved from the container. A `RefreshTokenService` of your own that sets `RotatedTo` should store the key as well.
+4. To protect user codes, call both `EnableDataProtection` and `SetDataProtectionKey` with the same key on every instance. While a first or changed key is being rolled out, some device sign-ins have to be repeated. If your user codes contain letters, normalize the case and separators of what the user types.
+5. Records of earlier versions stay usable, and readable, until they expire: 30 days for refresh tokens by default. Refresh tokens without a limit have to be migrated or revoked. Set `HandleStorageHashedOnly` only when no instance writes unhashed handles any more and no unexpired record has an unhashed key or an unhashed `RotatedTo`. The storage guide has a migration script and a query to check. Migrate all keys before any `RotatedTo`. Before you run the script while requests are served, make sure that your adapter revokes by user, session and client with a single statement that filters on those fields; one that selects keys first and deletes by key can miss a record being migrated, without an error. Otherwise pause these revocations during the migration, or repeat them afterwards.
+6. Existing handles written by your own code that contain non-ASCII or control characters, or `wicketh1` ignoring case and punctuation, stop working. New ones, such as user codes of your own generator, are stored under a hash with `HandleStorageRaw` too, so instances of an earlier version do not find them during the first step.
+
 ## [0.25.0] - 2026-12-26
 
 ### Changed
