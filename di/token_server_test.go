@@ -33,7 +33,7 @@ type setup struct {
 	resource *models.ApiResource
 }
 
-func tokenServer(t *testing.T, configure func(*setup)) http.Handler {
+func tokenServer(t testing.TB, configure func(*setup)) http.Handler {
 	t.Helper()
 	root, err := di.NewRoot()
 	if err != nil {

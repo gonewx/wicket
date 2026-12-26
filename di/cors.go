@@ -26,8 +26,8 @@ import (
 // names a path that cannot be opened, such as the authorization endpoint, and
 // when PreflightCacheDuration is negative. EnableCors panics after Freeze.
 //
-// The clients of SetClients and SetClientsProvider are indexed by origin once
-// per slice. When anything changes while the server runs, the provider has to
+// The clients of SetClients and SetClientsProvider are indexed once per
+// slice. When anything changes while the server runs, the provider has to
 // return another slice, with new objects for the clients that changed. Changing
 // a slice or a client in use is not supported. A provider should return the
 // same slice until something changes, since every other one is indexed anew.

@@ -22,7 +22,7 @@ type clientOrigins struct {
 // provider that returns another list is followed.
 func (c *ServerConfig) staticClientOrigins() *clientOrigins {
 	clients := c.Clients()
-	if known := c.clientOrigins.Load(); known != nil && len(known.clients) == len(clients) && (len(clients) == 0 || &known.clients[0] == &clients[0]) {
+	if known := c.clientOrigins.Load(); known != nil && sameClientList(known.clients, clients) {
 		return known
 	}
 	built := &clientOrigins{clients: clients, byOrigin: map[string][]int{}}

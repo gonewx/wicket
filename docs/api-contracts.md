@@ -1328,7 +1328,7 @@ RP 从授权响应（成功或错误）取得 `session_state`，其页面的 ori
 
 来源获准的条件是有一个启用且配置有效的 client 登记了它。响应从不允许携带凭据，脚本不要使用 `credentials: "include"`。允许的请求头为 `Authorization`、`Content-Type`、`DPoP`，可读的响应头另有 `DPoP-Nonce` 与 `WWW-Authenticate`。
 
-`SetClients` 与 `SetClientsProvider` 的列表按来源建一次索引。运行时列表有任何变化，都由 `SetClientsProvider` 返回新的切片，其中改动过的 client 用新的对象；不支持就地修改正在使用的切片或 client。内容没有变化时请返回同一个切片，否则每个请求都要重建索引。
+`SetClients` 与 `SetClientsProvider` 的列表按 client id 与来源各建一次索引，之后的请求复用。运行时列表有任何变化，都由 `SetClientsProvider` 返回新的切片，其中改动过的 client 用新的对象；不支持就地修改正在使用的切片或 client。内容没有变化时请返回同一个切片，否则每个请求都要重建索引。
 
 CORS 只决定浏览器脚本能否读取响应，不代替客户端认证，也不阻止其他程序访问。
 

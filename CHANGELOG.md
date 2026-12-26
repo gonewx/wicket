@@ -10,6 +10,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **Security**: `netguard` refuses 168.63.129.16, the public address at which Microsoft Azure offers platform services to its virtual machines, also when it is written as an IPv4-mapped or NAT64 IPv6 address. This covers every outbound request that is restricted to public addresses. The neighbouring addresses are not affected.
+- The clients of `SetClients` and `SetClientsProvider` are indexed once per slice instead of several times per request, so the time of a request no longer grows with their number. As before, a provider has to return another slice when anything changes; a client put into the slice in use is no longer found.
+
+### Fixed
+
+- Requests are given their own copy of a client set with `SetClients` or `SetClientsProvider`. Device authorization requests without a `scope` could write to the `AllowedScopes` slice of the host at the same time.
 
 ## [0.24.0] - 2026-12-25
 

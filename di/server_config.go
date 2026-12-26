@@ -49,6 +49,9 @@ type ServerConfig struct {
 	// clientOrigins holds the origins of the static client list, see
 	// client_origins.go.
 	clientOrigins atomic.Pointer[clientOrigins]
+	// staticClients is the store of the static client list, see
+	// client_store.go.
+	staticClients atomic.Pointer[staticClients]
 	// extensions are the instances of the host that take part in requests,
 	// see request_extensions.go.
 	extensions requestExtensions
@@ -515,11 +518,19 @@ func (c *ServerConfig) ValidationKeysStores() []storage.ValidationKeysStore {
 	return c.validationKeysStoresProvider()
 }
 
+// SetClientsProvider sets the function that returns the static client list. It
+// is called several times per request, from concurrent requests. The list is
+// indexed once per slice: when anything changes while the server runs, return
+// another slice, with new objects for the clients that changed. Changing a
+// slice or a client in use is not supported. Return the same slice until
+// something changes, since every other one is indexed anew.
 func (c *ServerConfig) SetClientsProvider(provider func() []*storage_models.Client) {
 	c.mustBeMutable("SetClientsProvider")
 	c.clientsProvider = provider
 }
 
+// SetClients sets the static client list. Neither the slice nor its clients may
+// be changed afterwards; see SetClientsProvider for a list that changes.
 func (c *ServerConfig) SetClients(clients []*storage_models.Client) {
 	c.mustBeMutable("SetClients")
 	c.SetClientsProvider(func() []*storage_models.Client { return clients })
