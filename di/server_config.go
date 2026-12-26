@@ -167,7 +167,8 @@ type ServerConfig struct {
 
 	// handleStorage chooses the keys handles are stored under, see
 	// handle_storage.go.
-	handleStorage storage.HandleStorage
+	handleStorage       storage.HandleStorage
+	handleStorageChosen bool
 
 	// sessionGrantRevocation revokes the grants of a browser session once
 	// another subject signs in on it, see session_grant_revocation.go.
@@ -423,6 +424,9 @@ func (c *ServerConfig) mustBeMutable(name string) {
 func (c *ServerConfig) Freeze() {
 	c.frozen = true
 	c.requireUserInteractionUrls()
+	// Before the other store checks: a host that updates has to see this
+	// one first.
+	c.requireHandleStorage()
 	// Data protection resolves before the seam checks: they accept the
 	// container binding only once its AEAD provider is published.
 	c.resolveDataProtection()
@@ -447,6 +451,7 @@ func (c *ServerConfig) Freeze() {
 	validateStoreSeams(c.storeSeams(), c.allowInMemoryFallback, logger)
 	c.requireExternalLogins(logger)
 	c.warnIncompleteAssembly(logger, keyManagement.config.Enabled)
+	c.warnHandleStorage(logger)
 	c.warnKeyManagement(keyManagement, logger)
 	c.warnSigningAlgorithms(logger, keyManagement.config)
 	c.warnClientAuthentication(logger)

@@ -97,6 +97,7 @@ func newDecisionRoot(t *testing.T, configure ...func(*di.ServerConfig)) *decisio
 	cfg.SetBackchannelAuthenticationRequestStore(r.store)
 	cfg.SetBackchannelAuthenticationNotificationHttpClient(&http.Client{Transport: r.transport})
 	cfg.AllowInMemoryFallback()
+	cfg.SetHandleStorage(storage.HandleStorageHashed)
 	for _, apply := range configure {
 		apply(cfg)
 	}

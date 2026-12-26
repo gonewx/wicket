@@ -6,6 +6,7 @@ package di
 import (
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 
@@ -25,14 +26,17 @@ import (
 //     until no instance of v0.25.0 or earlier is running, then
 //     storage.HandleStorageHashed in a second deployment.
 //
-// The default is storage.HandleStorageHashed. It must be called before Freeze
-// and panics on an undeclared value.
+// A host that injects an authorization code, refresh token, reference token or
+// device flow store has to choose, or Freeze fails; otherwise the default is
+// storage.HandleStorageHashed. It must be called before Freeze and panics on
+// an undeclared value.
 func (c *ServerConfig) SetHandleStorage(value storage.HandleStorage) {
 	c.mustBeMutable("SetHandleStorage")
 	if !value.Valid() {
 		panic(fmt.Sprintf("SetHandleStorage: undeclared value %d", int(value)))
 	}
 	c.handleStorage = value
+	c.handleStorageChosen = true
 }
 
 // HandleStorage reports the chosen handle storage.
@@ -41,6 +45,48 @@ func (c *ServerConfig) HandleStorage() storage.HandleStorage {
 		return storage.HandleStorageHashed
 	}
 	return c.handleStorage
+}
+
+// requireHandleStorage panics when the host injected a store of handles and did
+// not choose. The store may hold records of an earlier version, or serve an
+// instance of one that runs next to this server, and nothing else would tell
+// the host that such an instance does not find what this one stores.
+func (c *ServerConfig) requireHandleStorage() {
+	if c.handleStorageChosen {
+		return
+	}
+	var injected []string
+	for _, store := range []struct {
+		name     string
+		injected bool
+	}{
+		{"authorization code store", c.authorizationCodeStoreProvider != nil},
+		{"refresh token store", c.refreshTokenStoreProvider != nil},
+		{"reference token store", c.referenceTokenStoreProvider != nil},
+		{"device flow store", c.deviceFlowStoreProvider != nil},
+	} {
+		if store.injected {
+			injected = append(injected, store.name)
+		}
+	}
+	if len(injected) == 0 {
+		return
+	}
+	panic("handle storage not chosen, but the host injected: " + strings.Join(injected, ", ") + `.
+Call ServerConfig.SetHandleStorage before Freeze:
+- new deployment, the stores hold no grants: storage.HandleStorageHashedOnly
+- existing deployment, every instance of v0.25.0 or earlier is stopped before this one starts: storage.HandleStorageHashed
+- existing deployment, rolling update (also with a single replica), two steps:
+  1. deploy this version with storage.HandleStorageRaw to every instance
+  2. once no instance of v0.25.0 or earlier is running, change to storage.HandleStorageHashed and deploy again
+While v0.25.0 or earlier runs next to HandleStorageHashed it misses revocations and refresh token reuse.`)
+}
+
+// warnHandleStorage logs what leaves handles recoverable from the stores.
+func (c *ServerConfig) warnHandleStorage(logger *slog.Logger) {
+	if c.handleStorage == storage.HandleStorageRaw {
+		logger.Warn("new grants are stored under their handles, which whoever reads the stores can use; once no instance of v0.25.0 or earlier is running, call SetHandleStorage with storage.HandleStorageHashed")
+	}
 }
 
 // handleKeys tells a store decorator how to derive the keys of handles. The

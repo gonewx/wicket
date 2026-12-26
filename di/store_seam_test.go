@@ -464,6 +464,7 @@ func TestServerConfigFreezeRequiresInjectedStores(t *testing.T) {
 		cfg.SetAuthorizationCodeStore(storage_impl.NewAuthorizationCodeStore())
 		cfg.SetRefreshTokenStore(storage_impl.NewRefreshTokenStore())
 		cfg.SetReferenceTokenStore(storage_impl.NewReferenceTokenStore())
+		cfg.SetHandleStorage(storage.HandleStorageHashed)
 		cfg.SetUserConsentStore(storage_impl.NewUserConsentStore())
 		cfg.SetSessionStore(sessionpkg.NewMemoryStore(clock))
 		cfg.SetDistributedCache(services_memory.NewMemoryDistributedCache())
@@ -536,6 +537,7 @@ func TestServerConfigFreezeRequiresInjectedStores(t *testing.T) {
 		t.Parallel()
 		cfg := NewServerConfig()
 		cfg.SetAuthorizationCodeStore(storage_impl.NewAuthorizationCodeStore())
+		cfg.SetHandleStorage(storage.HandleStorageHashed)
 		cfg.SetDistributedCache(services_memory.NewMemoryDistributedCache())
 		defer func() {
 			r := recover()

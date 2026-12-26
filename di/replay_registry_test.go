@@ -84,6 +84,7 @@ func replayFirstRequiredSeam() string {
 // the ones named, and with the given replay dependent features enabled.
 func replayConfig(features []string, without ...string) *ServerConfig {
 	cfg := NewServerConfig()
+	cfg.SetHandleStorage(storage.HandleStorageHashed)
 	for _, seam := range replayOtherSeams {
 		if !slices.Contains(without, seam.name) {
 			seam.inject(cfg)
@@ -768,5 +769,6 @@ func replayConfigFrom(cfg *ServerConfig) *ServerConfig {
 	for _, seam := range replayOtherSeams {
 		seam.inject(cfg)
 	}
+	cfg.SetHandleStorage(storage.HandleStorageHashed)
 	return cfg
 }

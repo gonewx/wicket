@@ -415,6 +415,7 @@ func closuresByRequestScopes(t *testing.T, inject func(*ServerConfig, *closeCoun
 	t.Cleanup(func() { _ = root.Close() })
 	config := root.ServerConfig()
 	config.AllowInMemoryFallback()
+	config.SetHandleStorage(storage.HandleStorageHashed)
 	var counter closeCounter
 	inject(config, &counter)
 	config.Freeze()
