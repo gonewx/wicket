@@ -522,8 +522,9 @@ func (c *ServerConfig) ValidationKeysStores() []storage.ValidationKeysStore {
 // is called several times per request, from concurrent requests. The list is
 // indexed once per slice: when anything changes while the server runs, return
 // another slice, with new objects for the clients that changed. Changing a
-// slice or a client in use is not supported. Return the same slice until
-// something changes, since every other one is indexed anew.
+// slice or a client in use is not supported: a client put into the slice, moved
+// within it or given another id in place is not found. Return the same slice
+// until something changes, since every other one is indexed anew.
 func (c *ServerConfig) SetClientsProvider(provider func() []*storage_models.Client) {
 	c.mustBeMutable("SetClientsProvider")
 	c.clientsProvider = provider

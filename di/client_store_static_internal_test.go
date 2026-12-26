@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -62,6 +63,36 @@ func TestResolvedClientStoresShareTheIndex(t *testing.T) {
 	// The client that is gone is refused all the same.
 	if err := find("b"); !errors.Is(err, storage.ErrNotFound) {
 		t.Errorf("a client no longer in the list is found: %v", err)
+	}
+}
+
+// Clients moved or given another id in the slice in use are refused, and served
+// again from another slice.
+func TestStaticClientsChangedInPlaceAreRefused(t *testing.T) {
+	for name, change := range map[string]func([]*storage_models.Client){
+		"moved":      func(c []*storage_models.Client) { c[0], c[1] = c[1], c[0] },
+		"another id": func(c []*storage_models.Client) { c[0].ClientId, c[1].ClientId = "c", "d" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			current := []*storage_models.Client{seamTestClient("a", true, "", ""), seamTestClient("b", true, "", "")}
+			cfg := &ServerConfig{}
+			cfg.SetClientsProvider(func() []*storage_models.Client { return current })
+			if findStatic(t, cfg, "a") == nil || findStatic(t, cfg, "b") == nil {
+				t.Fatal("a client of the list is not found")
+			}
+			change(current)
+			for _, id := range []string{"a", "b", "c", "d"} {
+				if findStatic(t, cfg, id) != nil {
+					t.Errorf("%s is found after the change in place", id)
+				}
+			}
+			current = slices.Clone(current)
+			for _, client := range current {
+				if findStatic(t, cfg, client.ClientId) == nil {
+					t.Errorf("%s is not found in another slice", client.ClientId)
+				}
+			}
+		})
 	}
 }
 
