@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/lestrrat-go/jwx/v3/jwt"
@@ -75,28 +76,28 @@ func TestVerifyFailsAfterClose(t *testing.T) {
 
 // Closing also ends a Verify that is waiting for the JWKS endpoint.
 func TestCloseEndsAVerifyUnderWay(t *testing.T) {
-	t.Parallel()
+	inBubble(t, func(t *testing.T, env *testEnv) {
+		jwks := newGatedJWKS(t, publicSetFor(t, env.privKey, env.kid))
+		v := env.newVerifierTo(t, jwks.srv, "", jwksHTTPTimeout)
+		base := settleAfterRegistration(t, jwks.requests)
+		jwks.open()
 
-	env := newTestEnv(t)
-	jwks := newGatedJWKS(t, publicSetFor(t, env.privKey, env.kid))
-	v := env.newVerifier(t, ProviderConfig{JWKSURI: jwks.srv.URL})
-	base := settleAfterRegistration(t, jwks.requests, jwks.settle)
-	jwks.open()
+		res, cancel := startCancellableVerify(v, env.signToken(t, nil))
+		defer cancel()
+		jwks.waitRequests(t, base+1)
+		go func() { _ = v.(io.Closer).Close() }()
+		synctest.Wait()
 
-	res, cancel := startCancellableVerify(v, env.signToken(t, nil))
-	defer cancel()
-	jwks.waitRequests(t, base+1, time.Now().Add(coldStartHoldBudget))
-	go func() { _ = v.(io.Closer).Close() }()
-
-	select {
-	case err := <-res:
-		if !errors.Is(err, ErrVerifierClosed) {
-			t.Fatalf("Verify = %v, want ErrVerifierClosed", err)
+		select {
+		case err := <-res:
+			if !errors.Is(err, ErrVerifierClosed) {
+				t.Fatalf("Verify = %v, want ErrVerifierClosed", err)
+			}
+		default:
+			t.Fatal("Verify hangs although the verifier was closed")
 		}
-	case <-time.After(hardeningTimeout):
-		t.Fatal("Verify hangs although the verifier was closed")
-	}
-	jwks.release()
+		jwks.release()
+	})
 }
 
 // RFC 7517 section 5: a key of an unknown type does not spoil the key set.
