@@ -48,6 +48,7 @@ var serverConfigMutators = []serverConfigMutator{
 		c.EnableClientRegistration(func(ClientRegistrationServices) (hosting.EndpointHandler, error) { return nil, nil })
 	}},
 	{"EnableDPoP", func(c *ServerConfig) { c.EnableDPoP(dpop.Options{}) }},
+	{"EnableCors", (*ServerConfig).EnableCors},
 	{"EnableDataProtection", (*ServerConfig).EnableDataProtection},
 	{"EnableHighSecurityProfile", (*ServerConfig).EnableHighSecurityProfile},
 	{"EnablePrivateKeyJwt", func(c *ServerConfig) { c.EnablePrivateKeyJwt(clientassertion.Options{}) }},

@@ -17,6 +17,7 @@ import (
 	config_options "github.com/gonewx/wicket/config/options"
 	"github.com/gonewx/wicket/dp"
 	"github.com/gonewx/wicket/dpop"
+	"github.com/gonewx/wicket/hosting"
 	"github.com/gonewx/wicket/keymgmt"
 	"github.com/gonewx/wicket/netguard"
 	"github.com/gonewx/wicket/pushedauth"
@@ -40,6 +41,10 @@ type ServerConfig struct {
 	// token, see unscoped_token_claims.go.
 	unscopedTokenClaimsAllowed bool
 
+	// corsEnabled turns on cross-origin access; crossOriginAccess is what
+	// Freeze builds for it, see cors.go.
+	corsEnabled       bool
+	crossOriginAccess *hosting.CrossOriginAccess
 	// clientOrigins holds the origins of the static client list, see
 	// client_origins.go.
 	clientOrigins atomic.Pointer[clientOrigins]
@@ -411,6 +416,7 @@ func (c *ServerConfig) Freeze() {
 	c.requireClientInitiateLoginUris()
 	c.requirePushedAuthorizationDataProtectionSeam()
 	c.requireSessionCookieDataProtectionSeam()
+	c.buildCrossOriginAccess()
 	logger := c.Logger()
 	if logger == nil {
 		logger = defaultLogger()
@@ -422,6 +428,7 @@ func (c *ServerConfig) Freeze() {
 	c.warnClientAuthentication(logger)
 	c.warnUnscopedTokenClaims(logger)
 	c.warnCheckSessionState(logger)
+	c.warnCorsOrigins(logger)
 	c.warnBackchannelAuthenticationUsers(logger)
 	c.warnBackchannelAuthenticationDelivery(logger)
 	c.publishKeyManagement(keyManagement)

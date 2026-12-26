@@ -142,7 +142,7 @@ cfg.SetClientStore(pgadapter.NewClientStore(pool))
 约束：
 
 - **与 `SetClients` / `SetClientsProvider` 互斥。** 同时设置时 `Freeze()` panic，信息点名 client store 与 `SetClients`；不设静默优先级。
-- **注入值须同时实现 `storage.ClientOriginLookup`**（`FindClientsByAllowedOrigin(ctx, origin)`：按 origin 精确匹配 `AllowedCorsOrigins`，不过滤 `Enabled`、不做配置校验，无命中返回空切片与 nil）。CORS 判定经它查询，与 client 读路径同源；未实现时 `Freeze()` panic。命中的 client 须 `Enabled` 且通过配置校验才放行 origin，注入值与静态列表规则相同；查询出错则拒绝该 origin 并记日志。
+- **注入值须同时实现 `storage.ClientOriginLookup`**（`FindClientsByAllowedOrigin(ctx, origin)`：按 origin 精确匹配 `AllowedCorsOrigins`，不过滤 `Enabled`、不做配置校验，无命中返回空切片与 nil）。CORS 判定经它查询，与 client 读路径同源；未实现时 `Freeze()` panic。命中的 client 须 `Enabled` 且通过配置校验才放行 origin，注入值与静态列表规则相同；查询出错则拒绝该 origin 并记日志。调用 `EnableCors` 后，每个带 `Origin` 的跨源请求都在认证 client 之前查询一次：须为来源建索引，开放动态注册并打开 `PublicClientCors` 时还须限制注册数量，见[浏览器跨源访问](./api-contracts.md#浏览器跨源访问cors)。
 - **读路径恒包 `ValidatingClientStore`。** 容器解析 `storage.ClientStore` 得到包着注入值的配置校验装饰器，注入值与静态列表两条路径一致。
 - 注入值的生命周期归宿主：容器不关闭它。
 

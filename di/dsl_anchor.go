@@ -17,4 +17,5 @@ var (
 	_ = registerPhoneAuthVerify
 	_ = registerAdditional
 	_ = registerBackchannelAuthenticationDecision
+	_ = registerCrossOriginAccess
 )

@@ -280,7 +280,7 @@ cfg.Freeze()
 - **响应头**：`RequireNonce` 开启时，凡 token 或 PAR 请求带 `DPoP` 头，响应（成功、`use_dpop_nonce`、`invalid_dpop_proof`、客户端认证失败的 401 及其他 400）都带新的 `DPoP-Nonce`（`wicket.DPoPNonceHeaderName`）；请求不带 `DPoP` 头时与既有行为一致，不发该头。**userinfo 不同**：nonce 惰性签发，`DPoP-Nonce` 只随 401 `use_dpop_nonce` 质询下发，成功响应、其他 4xx（含 `invalid_dpop_proof`、`invalid_token`、`invalid_request`）与 500 都不带；Bearer 路径（含绑定 token 以 Bearer 出示、未绑定 Bearer 带多余 `DPoP` 头）不做 nonce 处理。nonce 签发或校验所需的密钥源读取失败、返回不合法密钥，或 issuer 无法确定 → 固定 500（同重放登记故障），不带 nonce，日志只记错误类型。
 - **手工装配**：`TokenHandler`、`PushedAuthorizationRequestHandler`、`UserInfoHandler` 的 `SetDPoPNonces(*dpop.NonceSealer)` 须在 `SetDPoP` 之后调用，且 `SetDPoP` 传入的 `options.RequireNonce` 须为 true（verifier 只在 `RequireNonce` 时读取 proof 的 `nonce`），否则 panic（文本含 `SetDPoP` 或 `RequireNonce`）。经容器装配时由组合根按 `RequireNonce` 接线，三个端点共用同一密钥源与签发面。
 - **多副本与轮换**：所有副本注入同一密钥源；密钥源在每次签发与校验时重新读取，动态实现可热轮换。轮换三步：① 新密钥先作为 previous 部署到全部副本；② 再切为 current；③ 旧密钥在 previous 中保留至少 `NonceLifetime` + `ClockSkew` 后移除。
-- **浏览器客户端**：wicket 不设 CORS 暴露头；浏览器端 JavaScript 要读取 `DPoP-Nonce`，宿主须在自己的 CORS 层加 `Access-Control-Expose-Headers: DPoP-Nonce`。
+- **浏览器客户端**：调用 `EnableCors` 后 wicket 会暴露 `DPoP-Nonce`（见[浏览器跨源访问](#浏览器跨源访问cors)）；由宿主处理 CORS 时，须在自己的 CORS 层加 `Access-Control-Expose-Headers: DPoP-Nonce`。
 - nonce 模式下仍判 `iat` 新鲜度。RFC 9449 没有宣告 nonce 的 discovery 元数据，discovery 不变。
 
 ### 错误码
@@ -969,7 +969,7 @@ cfg.Freeze()
 | `Admission` | 准入策略，必填，无默认值 |
 | `AllowedScopes` | client 可注册的 scope 上限；注册请求的 `scope` 含其他值即拒绝 |
 | `DefaultScopes` | 注册请求未带 `scope` 时取的值 |
-| `PublicClientCors` | 默认 false。为 true 时，`token_endpoint_auth_method` 为 `none` 的 client 以其 http/https `redirect_uris` 的 origin 通过 CORS 检查（见下文 **CORS**）；开放注册下打开即让任何注册方能使任意 origin 通过 CORS。只在注册与更新时生效：改变开关不影响已存储 client 的 `AllowedCorsOrigins`，直到该 client 下一次 PUT 或宿主在库内改记录 |
+| `PublicClientCors` | 默认 false。为 true 时，`token_endpoint_auth_method` 为 `none` 的 client 以其 http/https `redirect_uris` 的 origin 通过 CORS 检查（见下文 **CORS**），须同时调用 `EnableCors` 才起作用；开放注册下打开即让任何注册方能使任意 origin 通过 CORS。只在注册与更新时生效：改变开关不影响已存储 client 的 `AllowedCorsOrigins`，直到该 client 下一次 PUT 或宿主在库内改记录 |
 | `RefusePrivateNetworkUris` | 默认 false。为 true 时注册与更新（PUT）检查 `jwks_uri`、`backchannel_logout_uri`、`client_uri`、`logo_uri`，并对 wicket 自建的外呼 client 开启地址过滤（见下文 **外呼地址过滤**）。高安全档位开启时不论本开关均生效 |
 
 **准入策略**（`clientregistration.Admission`）：handler 从 `Authorization: Bearer <token>` 取初始访问令牌（无该头或不是 Bearer 方案时为空串）交给策略。
@@ -1036,7 +1036,7 @@ cfg.Freeze()
 - `https` 地址的主机可以是 IP 地址。其他 scheme（如 `com.example.app:/cb`、`myapp://cb`）不检查主机。
 - 已经登记的 client 不重新检查，原地址继续可用。下次更新须提交合格的地址，否则更新被拒，原登记不变。
 
-**CORS**：默认不为任何注册的 client 设 CORS origin。宿主设 `Options.PublicClientCors: true` 时，`token_endpoint_auth_method` 为 `none` 的 client 的 `AllowedCorsOrigins` 取其 http/https `redirect_uris` 的 origin（小写 scheme 与主机，省略默认端口，去重保序），经注入 store 的 origin 查询通过 CORS 检查。该字段不是协议元数据，不接受、不回显。其他认证方式的 client 不设 CORS origin。开关只在注册与更新（PUT）时起作用：宿主改变开关后，已存储 client 的 `AllowedCorsOrigins` 保持原样，直到该 client 下一次 PUT 或宿主在库内改记录。
+**CORS**：默认不为任何注册的 client 设 CORS origin。宿主设 `Options.PublicClientCors: true` 时，`token_endpoint_auth_method` 为 `none` 的 client 的 `AllowedCorsOrigins` 取其 http/https `redirect_uris` 的 origin（小写 scheme 与主机，省略默认端口，去重保序），经注入 store 的 origin 查询通过 CORS 检查；须同时调用 `EnableCors`，见[浏览器跨源访问](#浏览器跨源访问cors)。该字段不是协议元数据，不接受、不回显。其他认证方式的 client 不设 CORS origin。开关只在注册与更新（PUT）时起作用：宿主改变开关后，已存储 client 的 `AllowedCorsOrigins` 保持原样，直到该 client 下一次 PUT 或宿主在库内改记录。
 
 ### 客户端配置的读取、更新与删除（RFC 7592）
 
@@ -1232,7 +1232,38 @@ RP 从授权响应（成功或错误）取得 `session_state`，其页面的 ori
 - **开关与检查顺序**：沿用 `Endpoints.EnableDiscoveryEndpoint`，无独立开关。先检查方法，再检查开关：非 GET 请求一律 405（开关关闭时也是 405），GET 请求在开关关闭时 404。
 - **404**：GET 请求在开关关闭时、或前缀下的路径与服务路径不符（例如 issuer 含路径时访问裸路径，或 issuer 无路径时访问 `…/oauth-authorization-server/x`、`…/oauth-authorization-server/`）时返回 404（空响应体），不落到宿主的下一个 handler。
 - **路由行为变化**：`/.well-known/oauth-authorization-server/` 下任何未被其他路由命中的请求现在都由 wicket 应答（路径不符时 404），不再到达宿主的下一个 handler；宿主在该前缀下自行挂载的路由会被遮盖。
-- **CORS**：路由未加入 `CorsPaths`。
+- **CORS**：跟随 discovery 开放，见[浏览器跨源访问](#浏览器跨源访问cors)。
+
+## 浏览器跨源访问（CORS）
+
+默认关闭：协议端点不返回 CORS 头，预检答 405。浏览器中的单页应用要跨源调用时：
+
+1. 在 `Freeze` 之前调用 `cfg.EnableCors()`。
+2. 在 client 的 `AllowedCorsOrigins` 登记页面的来源，写成浏览器发送的形式：小写的 scheme 与主机，非默认端口才写端口，没有路径和末尾斜杠，例如 `https://app.example`、`http://localhost:3000`。不支持通配，`null` 不会获准。
+3. 需要时设 `WicketOptions.Cors.PreflightCacheDuration`，减少预检。
+
+默认开放 discovery、AS 元数据、JWKS、token、userinfo、revocation。`WicketOptions.Cors.CorsPaths` 可以再加 `/connect/pushedauthorization`、`/connect/deviceauthorization`、`/connect/register`；写入其他路径时 `Freeze` 失败。授权端点与登出端点由浏览器导航访问，永远不开放（RFC 9700 §2.6）。
+
+来源获准的条件是有一个启用且配置有效的 client 登记了它。响应从不允许携带凭据，脚本不要使用 `credentials: "include"`。允许的请求头为 `Authorization`、`Content-Type`、`DPoP`，可读的响应头另有 `DPoP-Nonce` 与 `WWW-Authenticate`。
+
+`SetClients` 与 `SetClientsProvider` 的列表按来源建一次索引。运行时列表有任何变化，都由 `SetClientsProvider` 返回新的切片，其中改动过的 client 用新的对象；不支持就地修改正在使用的切片或 client。内容没有变化时请返回同一个切片，否则每个请求都要重建索引。
+
+CORS 只决定浏览器脚本能否读取响应，不代替客户端认证，也不阻止其他程序访问。
+
+**只在一处处理 CORS。** 宿主的中间件或反向代理已经处理时，不要调用 `EnableCors`，否则响应可能带两个 `Access-Control-Allow-Origin`，浏览器会拒绝。
+
+外层自己处理时，`Access-Control-Expose-Headers` 也由外层负责：须包含 `DPoP-Nonce` 与 `WWW-Authenticate`，否则脚本读不到。
+
+宿主把服务器挂载在 `POST /connect/token` 这类带方法的路由下时，预检到不了 wicket。请用不带方法的路由。
+
+**查询开销。** 每个带 `Origin` 的跨源请求与预检各查询一次 client 存储，预检不需要任何凭据。自己实现 client 存储时：
+
+- 为 `FindClientsByAllowedOrigin` 的来源建索引，否则任何人都能让服务器反复扫描全部 client；
+- 开放动态注册并打开 `PublicClientCors` 时，限制注册数量，例如按地址限流并设总数上限，因为登记同一来源的 client 越多，每次查询取回的就越多；
+- 清理滥用的注册时删除 client，不要只停用：停用的 client 仍会被查到并逐个排除；
+- 对带 `Origin` 的匿名请求限流。
+
+查询失败时该来源不获准，请求本身照常处理。
 
 ## 客户端认证方式
 
@@ -1362,7 +1393,8 @@ client 的 `AllowedIdentityTokenSigningAlgorithms` 或 API 资源的 `AllowedAcc
 | `RequireRequestedAcr()` | FAPI 2.0 未要求 |
 | refresh token 轮换的消费处置（`SetRefreshTokenConsumption`） | FAPI 2.0 要求除特殊情况外不使用 refresh token 轮换（shall not … except in extraordinary circumstances）；档位不开启它，也不拒绝宿主单独开启，开启档位时宿主不应同时开启轮换 |
 | 按会话撤销授权（`SetRevokeGrantsOnSessionSubjectChange`） | 非 FAPI 2.0 要求 |
-| TLS、HSTS、授权端点不支持 CORS | 属宿主网络层 |
+| TLS、HSTS | 属宿主网络层 |
+| 授权端点不支持 CORS | 不需要开关：wicket 从不为授权端点返回 CORS 头，宿主的外层也不得添加 |
 | EdDSA | FAPI 2.0 SP §5.4.1 要求在 PS256、ES256、EdDSA（Ed25519）中取用，只用前两者即为合规子集；`keymgmt` 不能生成 Ed25519 密钥，`wicket.SupportedSigningAlgorithms` 与 `clientassertion` 都不含 EdDSA，纳入只会宣告无法端到端服务的算法 |
 | client 的 `AllowedIdentityTokenSigningAlgorithms` | 只记 WARN：列出 RS256 等集外算法的 client 在签发 ID token 时找不到匹配凭据而失败（安全侧失败） |
 | API 资源的 `AllowedAccessTokenSigningAlgorithms` | 只记 WARN：列出 RS256 等集外算法的资源在签发 JWT access token 时找不到匹配凭据而失败（安全侧失败）；只影响 JWT access token，reference token 不受影响 |

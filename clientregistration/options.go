@@ -37,7 +37,8 @@ type Options struct {
 	// origins of its http and https redirection URIs. It is off by default:
 	// such a client then has no allowed cross-origin origin. Under open
 	// registration, turning it on lets anyone who registers a client make
-	// any origin pass the cross-origin checks.
+	// any origin pass the cross-origin checks. The checks take place once
+	// di.ServerConfig.EnableCors is called.
 	PublicClientCors bool
 	// RefusePrivateNetworkUris refuses, with invalid_client_metadata, a
 	// registration or update whose jwks_uri, backchannel_logout_uri,
