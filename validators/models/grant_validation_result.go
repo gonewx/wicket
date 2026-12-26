@@ -19,7 +19,10 @@ type GrantValidationResult struct {
 	/// Gets or sets the principal which represents the result of the validation.
 	Subject *claims.ClaimsPrincipal
 
-	/// Custom fields for the token response
+	// CustomResponse has no effect.
+	//
+	// Deprecated: Set TokenRequestValidationResult.CustomResponse in a
+	// validator set with di.ServerConfig.SetCustomTokenRequestValidator.
 	CustomResponse map[string]any
 }
 

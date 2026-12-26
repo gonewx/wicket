@@ -41,7 +41,6 @@ type Client struct {
 	BackChannelLogoutSessionRequired      bool
 	AllowOfflineAccess                    bool
 	AllowedScopes                         []string
-	AlwaysIncludeUserClaimsInIdToken      bool
 	IdentityTokenLifetime                 int
 	AllowedIdentityTokenSigningAlgorithms []string
 	AccessTokenLifetime                   int
@@ -56,10 +55,9 @@ type Client struct {
 	EnableLocalLogin                      bool
 	IdentityProviderRestrictions          []string
 	IncludeJwtId                          bool
-	Claims                                []*ClientClaim
-	AlwaysSendClientClaims                bool
+	Claims                                []*ClientClaim // added to access tokens, see AlwaysSendClientClaims
+	AlwaysSendClientClaims                bool           // adds Claims to the tokens of users too, unless ClientClaimsPrefix is empty
 	ClientClaimsPrefix                    string
-	PairWiseSubjectSalt                   string
 	UserSsoLifetime                       int
 	UserCodeType                          string
 	DeviceCodeLifetime                    int
@@ -67,9 +65,7 @@ type Client struct {
 	PollingInterval                       *int
 	BackchannelTokenDeliveryMode          string
 	ClientNotificationEndpoint            string
-	ClientNotificationToken               string
-	BackchannelUserCodeParameter          bool
-	CoordinateLifetimeWithUserSession     *bool
+	BackchannelUserCodeParameter          bool // for the CIBA user validator of the host; the server does not act on it
 	AllowedCorsOrigins                    []string
 	Properties                            map[string]string
 	ClientAuthenticationMetadata
@@ -78,6 +74,24 @@ type Client struct {
 	ClientThirdPartyLoginMetadata
 	// CIBA Core 1.0 section 4 backchannel_authentication_request_signing_alg; empty means none is registered.
 	BackchannelAuthenticationRequestSigningAlgorithm string
+
+	// AlwaysIncludeUserClaimsInIdToken has no effect: an identity token always
+	// carries the claims the granted identity resources register.
+	//
+	// Deprecated: Remove it.
+	AlwaysIncludeUserClaimsInIdToken bool
+	// PairWiseSubjectSalt has no effect: every client receives the same sub.
+	//
+	// Deprecated: The server issues public subject identifiers only.
+	PairWiseSubjectSalt string
+	// ClientNotificationToken has no effect: each CIBA request brings its own.
+	//
+	// Deprecated: Remove it.
+	ClientNotificationToken string
+	// CoordinateLifetimeWithUserSession has no effect on any token.
+	//
+	// Deprecated: Use di.ServerConfig.SetRevokeOnlineRefreshTokensOnLogout.
+	CoordinateLifetimeWithUserSession *bool
 }
 
 func NewClient() *Client {

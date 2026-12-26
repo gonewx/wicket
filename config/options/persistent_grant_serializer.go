@@ -8,6 +8,10 @@ package options
 
 // PersistentGrantOptions Options for how persisted grants are persisted.
 type PersistentGrantOptions struct {
+	// DataProtectData has no effect: grants reach the stores unprotected,
+	// whatever it holds.
+	//
+	// Deprecated: Protect the stores, or encrypt in the store adapter.
 	DataProtectData bool
 }
 

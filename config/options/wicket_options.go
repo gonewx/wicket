@@ -13,9 +13,15 @@ import (
 var _ optspkg.Entity[*WicketOptions] = (*WicketOptions)(nil)
 
 type WicketOptions struct {
-	IssuerUri                                 string
-	LowerCaseIssuerUri                        bool
-	AccessTokenJwtType                        string
+	IssuerUri string
+	// LowerCaseIssuerUri has no effect: the issuer is used as it is written.
+	//
+	// Deprecated: Write IssuerUri the way clients shall see it.
+	LowerCaseIssuerUri bool
+	AccessTokenJwtType string
+	// EmitStaticAudienceClaim gives an access token that is for no API resource
+	// the issuer as its audience (RFC 9068, sections 2.2 and 3). Such a token
+	// carries no aud claim otherwise. Defaults to false.
 	EmitStaticAudienceClaim                   bool
 	EmitScopesAsSpaceDelimitedStringInJwt     bool
 	EmitIssuerIdentificationResponseParameter bool
@@ -32,7 +38,11 @@ type WicketOptions struct {
 	// user agent replay a POST body (which may carry credentials or authorization
 	// parameters) to the redirect target; RFC 9700 §4.12 and FAPI 2.0 Security
 	// Profile §5.3.2.2 recommend 303. Defaults to false, which keeps 302.
-	UseSeeOtherRedirects          bool
+	UseSeeOtherRedirects bool
+	// ValidateTenantOnAuthorization has no effect: no tenant is checked.
+	//
+	// Deprecated: Check the tenant in a validator set with
+	// di.ServerConfig.SetCustomAuthorizeRequestValidator.
 	ValidateTenantOnAuthorization bool
 	Endpoints                     *EndpointsOptions
 	Discovery                     *DiscoveryOptions

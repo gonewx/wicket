@@ -19,7 +19,6 @@ config/options.InputLengthRestrictions.IdentityProvider
 config/options.WicketOptions.LowerCaseIssuerUri
 config/options.WicketOptions.ValidateTenantOnAuthorization
 storage/models.Client.AlwaysIncludeUserClaimsInIdToken
-storage/models.Client.BackchannelUserCodeParameter
 storage/models.Client.ClientNotificationToken
 storage/models.Client.CoordinateLifetimeWithUserSession
 storage/models.Client.PairWiseSubjectSalt

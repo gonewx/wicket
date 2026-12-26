@@ -44,7 +44,10 @@ type AuthenticationOptions struct {
 	//  Gets or sets the name of the cookie used for the check session endpoint.
 	CheckSessionCookieName string
 
-	//  Gets or sets the domain of the cookie used for the check session endpoint. Defaults to null.
+	// CheckSessionCookieDomain has no effect: the cookie never carries a Domain
+	// attribute.
+	//
+	// Deprecated: Remove it.
 	CheckSessionCookieDomain string
 
 	//  Gets or sets the SameSite mode of the cookie used for the check session endpoint. Defaults to SameSiteMode.None.
@@ -53,10 +56,11 @@ type AuthenticationOptions struct {
 	//  If set, will require frame-src CSP headers being emitting on the end session callback endpoint which renders iframes to clients for front-channel sign out notification.
 	RequireCspFrameSrcForSignout bool
 
-	//  When enabled, all clients' token lifetimes (e.g. refresh tokens) will be tied to the user's session lifetime.
-	//  This means when the user logs out, any revokable tokens will be removed.
-	//  If using server-side sessions, expired sessions will also remove any revokable tokens, and backchannel logout will be triggered.
-	//  An individual client can override this setting with its own CoordinateLifetimeWithUserSession configuration setting.
+	// CoordinateClientLifetimesWithUserSession has no effect: neither a logout
+	// nor the end of a session removes tokens because of it.
+	//
+	// Deprecated: Use di.ServerConfig.SetRevokeOnlineRefreshTokensOnLogout, or
+	// revoke the grants of the user in the logout page.
 	CoordinateClientLifetimesWithUserSession bool
 }
 

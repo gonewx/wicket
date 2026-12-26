@@ -24,5 +24,7 @@ type RefreshTokenUpdateRequest struct {
 	RefreshToken         *storage_models.RefreshToken
 	AccessToken          *storage_models.Token
 	RequestedResourceGap string
-	MustUpdate           bool
+	// MustUpdate tells that the saved access token changed. The refresh token
+	// service of the server writes the record in any case and does not read it.
+	MustUpdate bool
 }
