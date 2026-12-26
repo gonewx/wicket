@@ -33,6 +33,7 @@ import (
 type steppedTokenStore struct {
 	*storage_impl.RefreshTokenStore
 	beforeGet    func(ctx context.Context, key string) error
+	afterGet     func(key string)
 	beforeUpdate func(ctx context.Context, key string, token *models.RefreshToken) error
 	afterUpdate  func(ctx context.Context, key string, err error) error
 
@@ -46,7 +47,11 @@ func (s *steppedTokenStore) GetRefreshToken(ctx context.Context, key string) (*m
 			return nil, err
 		}
 	}
-	return s.RefreshTokenStore.GetRefreshToken(ctx, key)
+	token, err := s.RefreshTokenStore.GetRefreshToken(ctx, key)
+	if s.afterGet != nil {
+		s.afterGet(key)
+	}
+	return token, err
 }
 
 func (s *steppedTokenStore) UpdateRefreshToken(ctx context.Context, key string, token *models.RefreshToken, expectedVersion int) error {

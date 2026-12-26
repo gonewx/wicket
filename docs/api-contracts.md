@@ -721,11 +721,12 @@ cfg.Freeze()
 
 ### 已消费 token 再次出示（RFC 9700 §4.14.2）
 
-- `ConsumedTime` 非空的记录在任何声明下（含切回默认后）出示，都返回 `invalid_grant`；例外是下文的沿链撤销遇到存储故障时返回 5xx。
-- 出示方 client 与记录的 `ClientId` 相同时视为重放：沿 `RotatedTo` 链找到第一个仍有效的 refresh token，将其标记为已消费（不写 `RotatedTo`），迫使合法 client 重新授权。绑定了 DPoP 密钥（`DPoPKeyThumbprint` 非空）的记录，只有在请求带该密钥的 proof 时才触发撤销，否则只得 `invalid_grant`。每次撤销记一条 Warn 日志（client id，有会话时含 session id，不含句柄）。链上已签发的 access token（含 reference token）不撤销，也不按 subject 或 client 批量撤销。链遍历不限长度，遇到链接成环即停止；同一句柄连续 8 次版本冲突视为存储故障，返回 5xx。撤销完成后，被重放的记录清空 `RotatedTo`，同一句柄再出示只得 `invalid_grant`，不再遍历，也不再记 Warn。
+- `ConsumedTime` 非空的记录在任何声明下（含切回默认后）出示，都返回 `invalid_grant`；例外是下文的沿链撤销遇到存储故障或没有走完时返回 5xx。
+- 出示方 client 与记录的 `ClientId` 相同时视为重放：沿 `RotatedTo` 链找到第一个仍有效的 refresh token，将其标记为已消费（不写 `RotatedTo`），迫使合法 client 重新授权。绑定了 DPoP 密钥（`DPoPKeyThumbprint` 非空）的记录，只有在请求带该密钥的 proof 时才触发撤销，否则只得 `invalid_grant`。每次撤销记一条 Warn 日志（client id，有会话时含 session id，不含句柄）。链上已签发的 access token（含 reference token）不撤销，也不按 subject 或 client 批量撤销。链遍历不限长度，遇到链接成环即停止；同一条记录的版本没有变化却连续 8 次报告版本冲突，视为存储故障，返回 5xx；版本有变化说明正被并发更新，会继续重试到 10 秒上限。撤销完成后，被重放的记录清空 `RotatedTo`，同一句柄再出示只得 `invalid_grant`，不再遍历，也不再记 Warn。
 - 其他 client 出示只得 `invalid_grant`，不触发撤销。
 - 删除模式下旧记录已不存在，重放只得 `invalid_grant`，无法沿链撤销。
 - 撤销时遇到存储故障（缺失与版本冲突之外的错误）以 5xx 返回，不伪装成 `invalid_grant`。
+- 撤销不随请求结束：对方断开或请求超时后仍继续，一次最多 10 秒。链尾正被并发刷新时一直重试到上限。没有走完时答 5xx，并记住走到的位置（被重放记录的 `RotatedTo` 改指链中更后的 token），client 以同一 token 重试时接着走，完成后答 `invalid_grant`。关闭服务器时请留出 12 秒以上的宽限期，`http.Server.Shutdown` 会等待进行中的撤销。例外：处理函数套了 `http.TimeoutHandler` 且已超时的，撤销仍在后台继续，但 `Shutdown` 不等它；进程退出时没有完成的，要等该 token 再次出示才继续。
 
 ## refresh token 寿命
 

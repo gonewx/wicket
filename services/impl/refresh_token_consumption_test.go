@@ -915,7 +915,7 @@ func TestRefreshTokenConsumptionWarnings(t *testing.T) {
 			if err := store.UpdateRefreshToken(context.Background(), r2, newest, newest.Version); err != nil {
 				t.Fatal(err)
 			}
-		}, "links lead to no valid refresh token, so none was revoked"},
+		}, "links lead to no valid refresh token\""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

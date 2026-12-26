@@ -10,7 +10,9 @@ type RefreshTokenRotation struct {
 	// redeemed is stored under (see storage.HandleKey); with HandleStorageRaw
 	// it is the handle itself, as in records of earlier versions. It is written only when the host keeps redeemed refresh
 	// tokens marked as consumed (ConsumedTime set) and is "" otherwise,
-	// including on a token that was revoked rather than redeemed. A
+	// including on a token that was revoked rather than redeemed. Once a
+	// replay of the token has been answered without revoking the tokens
+	// issued after it completely, it can lead to a later one of them. A
 	// persistence adapter has to keep this field; losing it keeps a replay
 	// from revoking the tokens issued after the replayed one.
 	RotatedTo string
