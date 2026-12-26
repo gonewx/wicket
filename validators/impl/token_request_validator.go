@@ -180,6 +180,7 @@ func (s *TokenRequestValidator) runValidation(ctx context.Context, validationFun
 			s.Logger.Error("Custom token request validator", slog.String("error", customValidationContext.Result.Error.Error()))
 		} else {
 			s.Logger.Error("Custom token request validator error")
+			customValidationContext.Result.Error = wicket.TokenErrorsInvalidRequest
 		}
 
 		return customValidationContext.Result, nil
