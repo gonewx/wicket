@@ -146,12 +146,16 @@ func accountCreationRoot(t *testing.T, declare func(*ServerConfig)) *Root {
 }
 
 // createPromptDecorator returns the create prompt decorator within validator,
-// whose outermost decorator reads the login evidence.
+// which the request_uri error and the login evidence decorators wrap.
 func createPromptDecorator(t *testing.T, validator validators.AuthorizeRequestValidator) *validators_impl.AuthorizePromptCreateValidator {
 	t.Helper()
-	outer, ok := validator.(*validators_impl.AuthorizeLoginEvidenceValidator)
+	outermost, ok := validator.(*validators_impl.AuthorizeRequestUriErrorValidator)
 	if !ok {
-		t.Fatalf("authorize request validator is %T, want the login evidence decorator", validator)
+		t.Fatalf("authorize request validator is %T, want the request_uri error decorator", validator)
+	}
+	outer, ok := outermost.Inner().(*validators_impl.AuthorizeLoginEvidenceValidator)
+	if !ok {
+		t.Fatalf("request_uri error decorator wraps %T, want the login evidence decorator", outermost.Inner())
 	}
 	decorator, ok := outer.Inner().(*validators_impl.AuthorizePromptCreateValidator)
 	if !ok {

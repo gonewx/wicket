@@ -81,6 +81,9 @@ func (s *loginScene) requireRefused(result step, want error, description string)
 	} else {
 		s.requirePage(result, "error")
 	}
+	if s.form == formReference && want == wicket.AuthorizeErrorsInvalidRequestObject {
+		want, description = wicket.AuthorizeErrorsInvalidRequestUri, ""
+	}
 	s.requireError(result, want)
 	require.Equal(s.t, description, result.description)
 }

@@ -76,9 +76,10 @@ func accountCreationUrlFromProvider(p godi.Provider) string {
 }
 
 // authorizeRequestValidatorFromProvider yields the authorize request
-// validator wrapped by the create prompt decorator and, outermost, by the login
-// evidence decorator. Both are always in place: without an account creation
-// page the first refuses prompt=create.
+// validator wrapped by the create prompt decorator, by the login evidence
+// decorator and, outermost, by the decorator that gives every request_uri
+// without an acceptable request object the same answer. All are always in
+// place: without an account creation page the first refuses prompt=create.
 //
 // The wrapped validator is built exactly as the core registration builds it;
 // a setter added there must be added here as well.
@@ -118,7 +119,7 @@ func authorizeRequestValidatorFromProvider(p godi.Provider) validators.Authorize
 	if godi.GetRequired[*ServerConfig](p).verifiesWithoutKey() {
 		evidence.ServeWithoutValidationKeySource()
 	}
-	return evidence
+	return validators_impl.NewAuthorizeRequestUriErrorValidator(evidence)
 }
 
 // authorizeInteractionResponseGeneratorFromProvider yields the interaction

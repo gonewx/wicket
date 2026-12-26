@@ -497,9 +497,9 @@ func (s *scene) mustReachLogin(name string, clientId string, requestObject strin
 
 func (s *scene) mustRefuseRequestObject(name string, clientId string, requestObject string) {
 	s.t.Helper()
-	for _, byUri := range []bool{false, true} {
-		if reached, code := s.authorize(clientId, requestObject, byUri); reached || code != invalidRequestObjectCode {
-			s.t.Fatalf("%s (request_uri %v): login reached %v, error %q; want %s", name, byUri, reached, code, invalidRequestObjectCode)
+	for byUri, want := range map[bool]string{false: invalidRequestObjectCode, true: "invalid_request_uri"} {
+		if reached, code := s.authorize(clientId, requestObject, byUri); reached || code != want {
+			s.t.Fatalf("%s (request_uri %v): login reached %v, error %q; want %s", name, byUri, reached, code, want)
 		}
 	}
 }

@@ -316,8 +316,7 @@ func TestClientSuppliedReturnParameters(t *testing.T) {
 				inBubble(t, sceneOptions{form: form}, func(t *testing.T, s *loginScene) {
 					s.authenticate("alice")
 					refused := s.start(url.Values{promptParameter: {"login"}, name: {"login"}})
-					s.requirePage(refused, "error")
-					s.requireError(refused, wicket.AuthorizeErrorsInvalidRequestObject)
+					s.requireRefused(refused, wicket.AuthorizeErrorsInvalidRequestObject, "Invalid JWT request")
 				})
 			})
 		}
