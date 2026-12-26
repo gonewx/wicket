@@ -4,9 +4,6 @@
 package impl
 
 import (
-	"context"
-	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -17,7 +14,6 @@ import (
 	config_options "github.com/gonewx/wicket/config/options"
 	"github.com/gonewx/wicket/internal/tokenclaims"
 	"github.com/gonewx/wicket/models/contexts"
-	storage_models "github.com/gonewx/wicket/storage/models"
 	"github.com/gonewx/wicket/trustedproxy"
 	"github.com/gonewx/wicket/utils"
 	validators_models "github.com/gonewx/wicket/validators/models"
@@ -126,55 +122,6 @@ func (s *IssuerNameService) GetCurrent() string {
 	}
 	return NewServerUrlsWithOptions(s.request, s.options).Origin()
 }
-
-type JwtRequestUriHttpClient struct {
-	client  *http.Client
-	options *config_options.WicketOptions
-}
-
-func NewJwtRequestUriHttpClient(client *http.Client, options *config_options.WicketOptions) *JwtRequestUriHttpClient {
-	if client == nil {
-		client = http.DefaultClient
-	}
-	return &JwtRequestUriHttpClient{client: client, options: options}
-}
-
-// GetJwt fetches a request object from the given request_uri. The response
-// body is bounded by the configured JWT input length so a misbehaving server
-// cannot amplify memory, and every failure (transport, non-2xx, oversized
-// body) surfaces as an error for the caller to classify as invalid_request_uri.
-func (c *JwtRequestUriHttpClient) GetJwt(uri string, client *storage_models.Client) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), jwtRequestUriFetchTimeout)
-	defer cancel()
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, uri, nil)
-	if err != nil {
-		return "", fmt.Errorf("build request object fetch: %w", err)
-	}
-
-	resp, err := c.client.Do(req)
-	if err != nil {
-		return "", fmt.Errorf("fetch request object: %w", err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-
-	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return "", fmt.Errorf("request object fetch returned status %d", resp.StatusCode)
-	}
-
-	limit := c.options.InputLengthRestrictions.Jwt
-	body, err := io.ReadAll(io.LimitReader(resp.Body, int64(limit)+1))
-	if err != nil {
-		return "", fmt.Errorf("read request object body: %w", err)
-	}
-	if len(body) > limit {
-		return "", fmt.Errorf("request object body exceeds the %d byte limit", limit)
-	}
-
-	return string(body), nil
-}
-
-const jwtRequestUriFetchTimeout = 10 * time.Second
 
 type ProfileService struct {
 	logger *slog.Logger

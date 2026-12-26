@@ -30,12 +30,13 @@ func (c *countingTransport) RoundTrip(*http.Request) (*http.Response, error) {
 	return nil, errors.New("no outbound request expected")
 }
 
-// TestNotEnabledAssemblyServesNoPushedAuthorization is not parallel: it
-// replaces the transport of http.DefaultClient, which fetches request
-// objects by request_uri, to prove a pushed handle is never fetched.
+// TestNotEnabledAssemblyServesNoPushedAuthorization proves that a pushed
+// handle is never fetched.
 func TestNotEnabledAssemblyServesNoPushedAuthorization(t *testing.T) {
+	transport := &countingTransport{}
 	s := newScene(t, sceneOptions{disabled: true, configure: func(p *integration_common.WicketPipeline) {
 		godi.GetRequired[*config_options.WicketOptions](p.Root).Endpoints.EnableJwtRequestUri = true
+		p.Root.ServerConfig().SetJwtRequestUriHttpClient(&http.Client{Transport: transport})
 	}})
 
 	for _, path := range []string{wicket.ProtocolRoutePathsPushedAuthorization, wicket.ProtocolRoutePathsMtlsPushedAuthorization} {
@@ -50,11 +51,6 @@ func TestNotEnabledAssemblyServesNoPushedAuthorization(t *testing.T) {
 			t.Fatalf("discovery advertises %s", key)
 		}
 	}
-
-	transport := &countingTransport{}
-	previous := http.DefaultClient.Transport
-	http.DefaultClient.Transport = transport
-	t.Cleanup(func() { http.DefaultClient.Transport = previous })
 
 	s.login()
 	o := s.authorize(s.authorizeUrl(parClient, storage.PushedAuthorizationRequestURIPrefix+"never-pushed"))

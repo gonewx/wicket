@@ -250,6 +250,8 @@ var noHostInstance = map[string]string{
 	"SetApiScopesProvider":                               "configuration data",
 	"SetBackChannelLogoutHttpClient":                     "an *http.Client, which has no Close",
 	"SetBackchannelAuthenticationNotificationHttpClient": "an *http.Client, which has no Close",
+	"SetJwtRequestUriHttpClient":                         "an *http.Client, which has no Close",
+	"SetJwtRequestUriPolicy":                             "a function",
 	"SetClients":                                         "configuration data",
 	"SetClientsProvider":                                 "configuration data",
 	"SetDPoPExternalBaseUrl":                             "a string",

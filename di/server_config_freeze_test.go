@@ -79,6 +79,8 @@ var serverConfigMutators = []serverConfigMutator{
 	{"SetBackchannelAuthenticationNotificationHttpClient", func(c *ServerConfig) {
 		c.SetBackchannelAuthenticationNotificationHttpClient(&http.Client{})
 	}},
+	{"SetJwtRequestUriHttpClient", func(c *ServerConfig) { c.SetJwtRequestUriHttpClient(&http.Client{}) }},
+	{"SetJwtRequestUriPolicy", func(c *ServerConfig) { c.SetJwtRequestUriPolicy(nil) }},
 	{"SetBackchannelAuthenticationRequestStore", func(c *ServerConfig) { c.SetBackchannelAuthenticationRequestStore(nil) }},
 	{"SetBackchannelAuthenticationRequestStoreProvider", func(c *ServerConfig) {
 		c.SetBackchannelAuthenticationRequestStoreProvider(func() storage.BackchannelAuthenticationRequestStore { return nil })

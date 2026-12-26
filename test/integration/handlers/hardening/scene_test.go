@@ -12,6 +12,7 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
+	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/base64"
@@ -45,6 +46,9 @@ import (
 	"github.com/gonewx/wicket/utils"
 	validators_models "github.com/gonewx/wicket/validators/models"
 )
+
+// objectServerTransport accepts the certificates of the test servers.
+var objectServerTransport = &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}
 
 const (
 	requestObjectClientId    = "ro-client"
@@ -360,6 +364,7 @@ func newScene(t *testing.T, o options) *scene {
 	// which the pipeline calls while it initializes.
 	cfg := s.pipeline.Root.ServerConfig()
 	cfg.SetReplayRegistry(s.registry)
+	cfg.SetJwtRequestUriHttpClient(&http.Client{Transport: objectServerTransport})
 	cfg.EnablePrivateKeyJwt(clientassertion.Options{SigningAlgorithms: []string{"RS256", "ES256"}})
 	cfg.EnableClientCertificateAuthentication(clientcert.Options{})
 	cfg.SetClientCertificateSource(headerSource{})
@@ -458,7 +463,7 @@ func (s *scene) authorize(clientId string, requestObject string, byUri bool) (bo
 	s.t.Helper()
 	extra := url.Values{}
 	if byUri {
-		objectServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		objectServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			_, _ = w.Write([]byte(requestObject))
 		}))
 		defer objectServer.Close()

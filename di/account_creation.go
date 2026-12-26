@@ -81,7 +81,8 @@ func accountCreationUrlFromProvider(p godi.Provider) string {
 // without an acceptable request object the same answer. All are always in
 // place: without an account creation page the first refuses prompt=create.
 //
-// The wrapped validator is built exactly as the core registration builds it;
+// The wrapped validator is built exactly as the core registration builds it,
+// except that request objects are fetched with the settings of the host;
 // a setter added there must be added here as well.
 // TestAccountCreationFactorySettersMatchCoreSource and
 // TestAccountCreationFactoryFingerprintsMatchCore guard this.
@@ -91,7 +92,7 @@ func authorizeRequestValidatorFromProvider(p godi.Provider) validators.Authorize
 		godi.GetRequired[*config_options.WicketOptions](p),
 		godi.GetRequired[services.IssuerNameService](p),
 		godi.GetRequired[storage.ClientStore](p),
-		godi.GetRequired[services.JwtRequestUriHttpClient](p),
+		jwtRequestUriHttpClientFromProvider(p),
 		godi.GetRequired[validators.JwtRequestValidator](p),
 		godi.GetRequired[validators.RedirectUriValidator](p),
 		godi.GetRequired[validators.ResourceValidator](p),

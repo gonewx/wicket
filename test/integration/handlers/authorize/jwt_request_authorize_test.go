@@ -19,6 +19,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/gonewx/wicket"
+	"github.com/gonewx/wicket/di"
 	storage_models "github.com/gonewx/wicket/storage/models"
 	"github.com/gonewx/wicket/test"
 	integration_common "github.com/gonewx/wicket/test/integration/common"
@@ -33,10 +34,13 @@ type requestObjectFixture struct {
 	rsaJwk   jwk.Key
 }
 
-func newRequestObjectFixture(t *testing.T) *requestObjectFixture {
+func newRequestObjectFixture(t *testing.T, configure ...func(*di.ServerConfig)) *requestObjectFixture {
 	t.Helper()
 
 	pipeline := integration_common.NewWicketPipeline()
+	for _, apply := range configure {
+		apply(pipeline.Root.ServerConfig())
+	}
 
 	testcert := integration_common.NewTestCert()
 	certKeyDer, err := testcert.Load()
@@ -414,12 +418,12 @@ func TestRequestObjectRejections(t *testing.T) {
 func TestRequestUriFetchesTheRequestObject(t *testing.T) {
 	a := require.New(t)
 
-	fixture := newRequestObjectFixture(t)
+	fixture := newRequestObjectFixture(t, inject)
 	fixture.pipeline.Options.Endpoints.EnableJwtRequestUri = true
 
 	requestJwt := signRequestObject(t, fixture.client.ClientId, fixture.pipeline.TestServer.URL, fixture.certSigningKey(t), jwa.RS256(), fixture.requestClaims(), "JWT")
 
-	objectServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	objectServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(requestJwt))
 	}))
 	t.Cleanup(objectServer.Close)
@@ -440,10 +444,10 @@ func TestRequestUriFetchesTheRequestObject(t *testing.T) {
 func TestRequestUriFetchFailureIsRejected(t *testing.T) {
 	a := require.New(t)
 
-	fixture := newRequestObjectFixture(t)
+	fixture := newRequestObjectFixture(t, inject)
 	fixture.pipeline.Options.Endpoints.EnableJwtRequestUri = true
 
-	objectServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	objectServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotFound)
 	}))
 	t.Cleanup(objectServer.Close)

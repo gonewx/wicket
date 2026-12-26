@@ -109,6 +109,10 @@ type ServerConfig struct {
 	profileProvider                                 func() services.ProfileService
 	backChannelLogoutHttpClient                     *http.Client
 	backchannelAuthenticationNotificationHttpClient *http.Client
+	// jwtRequestUriHttpClient and jwtRequestUriPolicy fetch request objects
+	// passed by reference, see request_uri.go.
+	jwtRequestUriHttpClient *http.Client
+	jwtRequestUriPolicy     services_impl.JwtRequestUriPolicy
 
 	externalFailurePath string
 
@@ -431,6 +435,7 @@ func (c *ServerConfig) Freeze() {
 	c.warnCorsOrigins(logger)
 	c.warnBackchannelAuthenticationUsers(logger)
 	c.warnBackchannelAuthenticationDelivery(logger)
+	c.warnJwtRequestUriClient(logger)
 	c.publishKeyManagement(keyManagement)
 }
 

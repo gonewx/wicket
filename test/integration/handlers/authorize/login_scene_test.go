@@ -93,8 +93,6 @@ type objectHost struct{ objects sync.Map }
 
 var requestObjects = &objectHost{}
 
-func init() { http.DefaultClient.Transport = requestObjects }
-
 func (h *objectHost) RoundTrip(r *http.Request) (*http.Response, error) {
 	if r.URL.Host != sceneObjectHost {
 		return http.DefaultTransport.RoundTrip(r)
@@ -441,6 +439,7 @@ func newLoginScene(t *testing.T, o sceneOptions) *loginScene {
 	if !o.noAccountCreation {
 		cfg.SetAccountCreationUrl(sceneRegisterPath)
 	}
+	cfg.SetJwtRequestUriHttpClient(&http.Client{Transport: requestObjects})
 	cfg.SetPushedAuthorizationRequestStore(s.pushed)
 	cfg.SetPushedAuthorizationDataProtectionProvider(integration_common.NewPushedAuthorizationProtection())
 	if s.form == formStored {
