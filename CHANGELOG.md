@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - CIBA request IDs and client notification tokens are still stored as they are;
   - user codes are short: without a data protection key shared by all instances they can be recovered from their hash at once, and `Freeze` logs a warning;
   - hosts that build the services without the `di` package.
+- **Breaking**, **Security**: `UserCode` and `RequestObject` of `models.BackchannelAuthenticationRequest` are no longer stored and are always empty; both fields are deprecated. wicket never read them back, while a CIBA user code is a long-lived secret of the user and a request object can contain it. The user validator still receives the user code. Hosts that read the raw `request` from the record should call `RequireAsymmetricRequestObjects()` to have it verified; note that this also restricts the request objects of the authorize and pushed authorization request endpoints to asymmetric signatures. Records and backups written before the upgrade may still hold both.
 
 ### Upgrading
 

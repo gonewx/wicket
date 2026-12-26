@@ -70,8 +70,8 @@ func checkCibaRequestObjectsOff(t *testing.T, s *scene) {
 	t.Helper()
 	hs256 := s.signedCibaRequest(jwa.HS256(), s.keys.symmetricJwk(t), "sym")
 	stored := s.cibaStored("HS256", s.ciba(hs256))
-	if stored.RequestObject != hs256 || stored.SubjectId != "form-user" || stored.BindingMessage != "from-form" {
-		t.Fatalf("HS256: stored %#v; want the form parameters and the raw object", stored)
+	if stored.RequestObject != "" || stored.SubjectId != "form-user" || stored.BindingMessage != "from-form" {
+		t.Fatalf("HS256: stored %#v; want the form parameters without the raw object", stored)
 	}
 	s.cibaStored("garbage", s.ciba("garbage"))
 	if value, present := s.discovery()[cibaAlgorithms]; present {
@@ -92,7 +92,7 @@ func checkCibaRequestObjectsOn(t *testing.T, s *scene) {
 	t.Helper()
 	rs256 := s.signedCibaRequest(jwa.RS256(), s.keys.rsa, "rsa")
 	stored := s.cibaStored("RS256", s.ciba(rs256))
-	if stored.RequestObject != rs256 || stored.SubjectId != "object-user" || stored.BindingMessage != "from-object" ||
+	if stored.RequestObject != "" || stored.SubjectId != "object-user" || stored.BindingMessage != "from-object" ||
 		!slices.Equal(stored.RequestedScopes, []string{"openid", "profile"}) {
 		t.Fatalf("RS256: stored %#v; want the object's parameters", stored)
 	}

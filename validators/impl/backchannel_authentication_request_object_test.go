@@ -254,7 +254,7 @@ func TestBackchannelAuthenticationRequestObjectOffCharacterization(t *testing.T)
 				"request":    {requestObject},
 			}, s.client(false))
 			stored := s.stored(result)
-			if stored.RequestObject != requestObject {
+			if stored.RequestObject != "" {
 				t.Fatalf("stored request object = %q", stored.RequestObject)
 			}
 			if !slices.Equal(stored.RequestedScopes, []string{"openid", "api"}) || stored.SubjectId != "bob" {
@@ -301,16 +301,51 @@ func TestBackchannelAuthenticationRequestObjectAccepted(t *testing.T) {
 		"request":    {requestObject},
 	}, s.client(false)))
 	if !slices.Equal(stored.RequestedScopes, []string{"openid", "other"}) || stored.SubjectId != "carol" ||
-		stored.BindingMessage != "from-object" || stored.UserCode != "1234" {
+		stored.BindingMessage != "from-object" || stored.UserCode != "" {
 		t.Fatalf("stored = %#v; want the object's parameters", stored)
 	}
-	if stored.RequestObject != requestObject {
+	if stored.RequestObject != "" {
 		t.Fatalf("stored request object = %q", stored.RequestObject)
 	}
 	for _, name := range []string{"iss", "aud", "exp", "iat", "nbf", "jti"} {
 		if s.counting.values.Has(name) {
 			t.Fatalf("inner received %s", name)
 		}
+	}
+}
+
+// The user code and the request object, which can carry it, are secrets nothing
+// reads back from the record: the user validator is asked with the request, and
+// the store receives neither.
+func TestBackchannelRequestKeepsNoUserCodeOrRequestObject(t *testing.T) {
+	t.Parallel()
+	const userCode = "long-lived-user-code"
+	for name, signed := range map[string]bool{"parameters of the form": false, "signed request object": true} {
+		t.Run(name, func(t *testing.T) {
+			s := newCIBAObjectScene(t)
+			users := &recordingUsers{}
+			s.inner.users = users
+			values, client := url.Values{"scope": {"openid api"}, "login_hint": {"bob"}, "user_code": {userCode}}, s.client(false)
+			if signed {
+				values = url.Values{"request": {s.signed(s.claims(map[string]any{"user_code": userCode}))}}
+			}
+			stored := s.stored(s.decorated.Validate(context.Background(), values, client))
+			if users.userCode != userCode {
+				t.Fatalf("the user validator received the user code %q", users.userCode)
+			}
+			if stored.UserCode != "" || stored.RequestObject != "" {
+				t.Fatalf("stored user code %q, request object %q", stored.UserCode, stored.RequestObject)
+			}
+			record, err := json.Marshal(stored)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, secret := range []string{userCode, values.Get("request")} {
+				if secret != "" && strings.Contains(string(record), secret) {
+					t.Fatalf("the record holds %q: %s", secret, record)
+				}
+			}
+		})
 	}
 }
 

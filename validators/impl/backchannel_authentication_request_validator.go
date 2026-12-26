@@ -190,8 +190,6 @@ func (v *BackchannelAuthenticationRequestValidator) Validate(ctx context.Context
 		RequestedResourceGaps:      resources,
 		DeliveryMode:               mode,
 		BindingMessage:             values.Get(wicket.BackchannelAuthenticationRequestBindingMessage),
-		UserCode:                   values.Get(wicket.BackchannelAuthenticationRequestUserCode),
-		RequestObject:              values.Get(wicket.BackchannelAuthenticationRequestRequest),
 		Status:                     storage_models.BackchannelAuthenticationRequestStatusPending,
 		CreationTime:               now,
 		ExpirationTime:             now.Add(time.Duration(lifetime) * time.Second),

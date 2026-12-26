@@ -94,7 +94,7 @@ func TestCIBABackchannelAuthenticationPollRequestE2E(t *testing.T) {
 	if !reflect.DeepEqual(stored.RequestedResourceGaps, []string{"https://resources.example.com/api"}) {
 		t.Fatalf("stored resource gaps = %#v", stored.RequestedResourceGaps)
 	}
-	if stored.BindingMessage != "Transfer 100 USD" || stored.UserCode != "123456" {
+	if stored.BindingMessage != "Transfer 100 USD" || stored.UserCode != "" {
 		t.Fatalf("stored binding/user code = (%q, %q)", stored.BindingMessage, stored.UserCode)
 	}
 	if stored.Status != storage_models.BackchannelAuthenticationRequestStatusPending {

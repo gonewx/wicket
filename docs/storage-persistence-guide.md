@@ -481,7 +481,7 @@ PAR 存储的契约套件入口为 `storagetest.RunPushedAuthorizationRequestSto
 **CIBA 请求。** 与 `BackchannelAuthenticationRequestStore` 有关的几点：
 
 - **从主库读。** ping 模式的 client 收到通知后立即请求令牌。从落后的副本读取时，它可能短暂得到 `authorization_pending`，决定服务也可能读到旧状态。
-- **通知令牌是凭据。** 记录中的 `ClientNotificationToken` 是明文，因为发送通知时需要原文；使用签名 request object 时，`RequestObject` 里也有一份。按凭据保护这张表及其备份，不要把记录写入日志，过期后及时用 `RemoveExpired` 清理。
+- **通知令牌是凭据。** 记录中的 `ClientNotificationToken` 是明文，因为发送通知时需要原文。请求编号也是原文。按凭据保护这张表及其备份，不要把记录写入日志，过期后及时用 `RemoveExpired` 清理。`UserCode` 与 `RequestObject` 不再写入，始终为空；升级前的记录与备份中可能仍有。
 - **收窄资源。** 直接写入部分同意的宿主须同时收窄 `RequestedResourceGaps`。空列表在兑换时表示不限定资源：资源全部失去 scope，而批准的 scope 中有属于其他 API 资源的，不得写入空列表，应拒绝该请求。决定服务会代为处理，见 [API 契约 · CIBA 决定与 ping 通知](./api-contracts.md#ciba-决定与-ping-通知)。
 
 **超时由调用方决定。** 每个 store 方法首参为 `context.Context`，适配器不得自设超时覆盖。你在 HTTP handler 里设的 deadline 会一路传到数据库查询。
