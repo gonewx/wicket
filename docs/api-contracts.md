@@ -1774,7 +1774,7 @@ client 用 `resource` 参数指明令牌要面向的 API 资源（其 `Name`，�
 
 ### 访问令牌的受众与 client 声明
 
-**缺省受众。** 访问令牌只含不属于任何 API 资源的 scope 时没有 `aud`，资源服务器无从判断令牌是不是发给自己的（RFC 9068 §2.2 要求 `aud`）。请把 scope 登记到 `ApiResource`，或设 `EmitStaticAudienceClaim`，令牌的 `aud` 便是签发者标识。多个资源服务器都接受签发者为受众时，这个 `aud` 分不清令牌是给谁的，各资源服务器须再核对 `scope`。面向 API 资源的令牌不受该选项影响。刷新沿用首次签发时的受众，除非 client 开启了 `UpdateAccessTokenClaimsOnRefresh`。静态配置中有这样的 scope 时，启动记一条 WARN。
+**缺省受众。** 访问令牌只含不属于任何 API 资源的 scope 时没有 `aud`，资源服务器无从判断令牌是不是发给自己的（RFC 9068 §2.2 要求 `aud`）。请把 scope 登记到 `ApiResource`，或设 `EmitStaticAudienceClaim`，令牌的 `aud` 便是签发者标识。API 资源不要以签发者标识命名：否则不带 API 资源的令牌首次签发时用缺省签名凭据，刷新时却按该资源的算法列表选择。多个资源服务器都接受签发者为受众时，这个 `aud` 分不清令牌是给谁的，各资源服务器须再核对 `scope`。面向 API 资源的令牌不受该选项影响。刷新沿用首次签发时的受众，除非 client 开启了 `UpdateAccessTokenClaimsOnRefresh`。静态配置中有这样的 scope 时，启动记一条 WARN。
 
 **client 的声明。** `Client.Claims` 以 `ClientClaimsPrefix`（默认 `client_`）加名称写进访问令牌，值为字符串；ID Token 与 userinfo 不含它们。
 
