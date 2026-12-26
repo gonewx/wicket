@@ -4,8 +4,10 @@
 package di_test
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
@@ -34,6 +36,62 @@ func TestAccessTokenAudience(t *testing.T) {
 		code, body := post(h, "/connect/token", "grant_type", "client_credentials", "scope", tc.scope)
 		if got := fmt.Sprint(jwtPart(t, body["access_token"], 1)["aud"]); code != 200 || got != tc.want {
 			t.Errorf("%+v: %d aud %s", tc, code, got)
+		}
+	}
+}
+
+// A client with an empty entry in Claims is not served, whether it comes from
+// the configuration or from a store of the host.
+func TestClientWithAnEmptyClaimIsRefused(t *testing.T) {
+	for name, configure := range map[string]func(*setup){
+		"static": func(*setup) {},
+		"store":  func(s *setup) { s.config.SetClientStore(&changingClient{client: s.client}) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			logs := &bytes.Buffer{}
+			h := tokenServer(t, func(s *setup) {
+				s.config.SetLogger(slog.New(slog.NewTextHandler(logs, nil)))
+				s.client.Claims = []*models.ClientClaim{{Type: "tier", Value: "gold"}, nil}
+				configure(s)
+			})
+			defer func() {
+				if r := recover(); r != nil {
+					t.Errorf("panic: %v", r)
+				}
+			}()
+			code, body := post(h, "/connect/token", "grant_type", "client_credentials", "scope", "api.read")
+			if code != 400 || body["error"] != "invalid_client" || body["access_token"] != nil {
+				t.Errorf("%d %v", code, body)
+			}
+			if !strings.Contains(logs.String(), "client has a nil element in Claims") {
+				t.Errorf("no reason logged: %s", logs)
+			}
+		})
+	}
+}
+
+// Readers that ignore the case of a name take Sub for sub.
+func TestClientClaimsAreReservedInAnyCase(t *testing.T) {
+	names := []string{"Sub", "AUD", "Client_Id", "SID", "Acr", "Active", "UserName", "Token_Type", "ACT"}
+	for _, kind := range []wicket.AccessTokenType{wicket.AccessTokenTypeJwt, wicket.AccessTokenTypeReference} {
+		h := tokenServer(t, func(s *setup) {
+			s.client.AccessTokenType, s.client.ClientClaimsPrefix = kind, ""
+			s.client.Claims = []*models.ClientClaim{{Type: "Tier", Value: "gold"}}
+			for _, name := range names {
+				s.client.Claims = append(s.client.Claims, &models.ClientClaim{Type: name, Value: "forged"})
+			}
+			s.resource.ApiSecrets = []*models.Secret{{Value: utils.Sha256("api"), Type: "SharedSecret"}}
+		})
+		_, body := post(h, "/connect/token", "grant_type", "client_credentials", "scope", "api.read")
+		_, answer := post(h, "/connect/introspect", "client_id", "orders", "client_secret", "api", "token", fmt.Sprint(body["access_token"]))
+		documents := []map[string]any{answer}
+		if kind == wicket.AccessTokenTypeJwt {
+			documents = append(documents, jwtPart(t, body["access_token"], 1))
+		}
+		for _, document := range documents {
+			if document["Tier"] != "gold" || strings.Contains(fmt.Sprint(document), "forged") {
+				t.Errorf("%v: %v", kind, document)
+			}
 		}
 	}
 }
@@ -276,11 +334,11 @@ func TestClientClaimYieldsToTheUser(t *testing.T) {
 	h := tokenServer(t, func(s *setup) {
 		s.resource.UserClaims = []string{"role"}
 		s.client.AlwaysSendClientClaims, s.client.ClientClaimsPrefix = true, "ro"
-		s.client.Claims = []*models.ClientClaim{{Type: "le", Value: "admin"}, {Type: "ute", Value: "north"}}
+		s.client.Claims = []*models.ClientClaim{{Type: "le", Value: "admin"}, {Type: "LE", Value: "admin"}, {Type: "ute", Value: "north"}}
 		s.config.SetResourceOwnerValidator(personPassword{role: "reader"})
 	})
 	_, body := post(h, "/connect/token", "grant_type", "password", "username", "a", "password", "b", "scope", "api.read")
-	if token := jwtPart(t, body["access_token"], 1); token["role"] != "reader" || token["route"] != "north" {
+	if token := jwtPart(t, body["access_token"], 1); token["role"] != "reader" || token["roLE"] != nil || token["route"] != "north" {
 		t.Errorf("%v", token)
 	}
 }

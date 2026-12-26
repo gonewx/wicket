@@ -6,6 +6,7 @@ package impl
 import (
 	"context"
 	"errors"
+	"slices"
 
 	"github.com/gonewx/wicket"
 	"github.com/gonewx/wicket/internal/storeerr"
@@ -92,6 +93,10 @@ func (v ClientConfigurationValidator) Validate(context *validators_contexts.Clie
 	}
 	if message := validateThirdPartyLoginMetadata(context.Client); message != "" {
 		context.SetError(message)
+		return
+	}
+	if slices.Contains(context.Client.Claims, nil) {
+		context.SetError("client has a nil element in Claims")
 		return
 	}
 	if message := validateHighSecurityProfile(v.features, context.Client); message != "" {

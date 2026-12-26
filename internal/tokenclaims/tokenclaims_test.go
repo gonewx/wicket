@@ -6,6 +6,7 @@ package tokenclaims
 import (
 	"encoding/json"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -232,4 +233,21 @@ func TestReissuable(t *testing.T) {
 		"client_id", "web", "scope", "a", "scope", "b", "role", "reader", "act", map[string]any{"sub": "service"},
 	}, values(Reissuable(saved, released)))
 	require.Equal(t, before, saved)
+}
+
+func TestClientMayName(t *testing.T) {
+	t.Parallel()
+
+	reserved := append([]string{"sub", "auth_time", "acr", "amr", "sid", "active", "username", "token_type", "act", "may_act"}, serverNames...)
+	for _, name := range reserved {
+		for _, written := range []string{name, strings.ToUpper(name), strings.ToUpper(name[:1]) + name[1:]} {
+			require.False(t, ClientMayName(written), written)
+		}
+	}
+	// The long s is another case of s to encoding/json.
+	require.False(t, ClientMayName(string(rune(0x17f))+"ub"))
+	require.False(t, ClientMayName(""))
+	for _, name := range []string{"tier", "Role", "client_sub", "subject", "actor"} {
+		require.True(t, ClientMayName(name), name)
+	}
 }

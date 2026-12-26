@@ -16,6 +16,7 @@ package tokenclaims
 
 import (
 	"slices"
+	"strings"
 
 	"github.com/gonewx/wicket"
 	"github.com/gonewx/wicket/claims"
@@ -153,10 +154,14 @@ var introspectionMembers = []string{"active", "username", "token_type", wicket.J
 
 // ClientMayName reports whether a client may name a claim of its access tokens
 // claimType. The authentication claims, the claims the server writes, sid and
-// the members of an introspection response are not open to it.
+// the members of an introspection response are not open to it, in upper or lower
+// case: encoding/json and others that read a token take Sub for sub.
 func ClientMayName(claimType string) bool {
-	return claimType != "" && claimType != wicket.JwtClaimTypesSessionId &&
-		!slices.Contains(authenticationClaims, claimType) && !slices.Contains(serverClaims, claimType) && !slices.Contains(introspectionMembers, claimType)
+	reserves := func(names []string) bool {
+		return slices.ContainsFunc(names, func(name string) bool { return strings.EqualFold(name, claimType) })
+	}
+	return claimType != "" && !strings.EqualFold(claimType, wicket.JwtClaimTypesSessionId) &&
+		!reserves(authenticationClaims) && !reserves(serverClaims) && !reserves(introspectionMembers)
 }
 
 func where(list []*claims.Claim, keep func(*claims.Claim) bool) []*claims.Claim {

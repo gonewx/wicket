@@ -380,3 +380,31 @@ func TestFilterSavedTokenClaims(t *testing.T) {
 	_, err := claimsTokenService(nil).FilterSavedTokenClaims(context.Background(), saved, nil)
 	require.Error(t, err)
 }
+
+// Saved claims belong to a user when they name one, and also when only the
+// request does: without a prefix they then hold no claim of the client.
+func TestFilterSavedTokenClaimsOfAUserWithoutPrefix(t *testing.T) {
+	tier := newClaim("tier", "gold")
+	for name, tc := range map[string]struct {
+		subject *claims.ClaimsPrincipal
+		saved   []*claims.Claim
+		kept    bool
+	}{
+		"no user":                 {nil, []*claims.Claim{tier}, true},
+		"named by the claims":     {nil, []*claims.Claim{newClaim("sub", "alice"), tier}, false},
+		"named by the request":    {principal(newClaim("name", "Alice")), []*claims.Claim{tier}, false},
+		"named by both":           {principal(newClaim("sub", "alice")), []*claims.Claim{newClaim("sub", "alice"), tier}, false},
+		"no user, an empty claim": {nil, []*claims.Claim{nil, tier}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			request := scopedRequest(tc.subject, scopedResources(nil, nil, nil), "")
+			request.ValidatedRequest.Subject = tc.subject
+			request.ValidatedRequest.Client.AlwaysSendClientClaims = true
+			request.ValidatedRequest.Client.ClientClaimsPrefix = ""
+			request.ValidatedRequest.ClientClaims = []*claims.Claim{tier}
+			filtered, err := claimsTokenService(nil).FilterSavedTokenClaims(context.Background(), tc.saved, request)
+			require.NoError(t, err)
+			require.Equal(t, tc.kept, slices.ContainsFunc(filtered, func(c *claims.Claim) bool { return c.Type == "tier" }))
+		})
+	}
+}
