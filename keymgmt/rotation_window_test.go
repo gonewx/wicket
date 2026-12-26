@@ -410,30 +410,43 @@ func TestTheSuccessorStandsInForAKeyThatIsGoneEarly(t *testing.T) {
 }
 
 // A host may plan a key for later. The one that was to sign first stands in,
-// and keys of other algorithms never start early.
+// whichever was created first, and keys of other algorithms never start early.
 func TestOnlyTheNextKeyOfTheDefaultAlgorithmStartsEarly(t *testing.T) {
 	t.Parallel()
 
-	clock := newFakeClock()
-	store := newSimStore(clock)
-	plan := func(algorithm string, days int) *Record {
-		return hostKey(t, store, clock, algorithm, PhaseCandidate, 100*day, func(r *Record) {
-			r.CreatedAt = clock.Now().Add(-time.Duration(50-days) * day)
-			r.NotBefore = clock.Now().Add(time.Duration(days) * day)
+	for name, tc := range map[string]struct {
+		laterCreated int // days ago; the next key was created 40 days ago
+		laterPhase   Phase
+	}{
+		"created in the order they are to sign": {30, PhaseCandidate},
+		// A key older than the active one of its algorithm is retired.
+		"created in the opposite order": {50, PhaseRetired},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			clock := newFakeClock()
+			store := newSimStore(clock)
+			plan := func(algorithm string, created, starts int) *Record {
+				return hostKey(t, store, clock, algorithm, PhaseCandidate, 100*day, func(r *Record) {
+					r.CreatedAt = clock.Now().Add(-time.Duration(created) * day)
+					r.NotBefore = clock.Now().Add(time.Duration(starts) * day)
+				})
+			}
+			hostKey(t, store, clock, AlgRS256, PhaseActive, 0, func(r *Record) { r.CreatedAt = clock.Now().Add(-9 * day) })
+			other := plan(AlgES384, 45, 5)
+			next := plan(AlgES256, 40, 10)
+			later := plan(AlgES256, tc.laterCreated, 20)
+			m := managerWith(openAlgorithms(AlgES256), store, clock, &logRecorder{})
+			if got := signingKid(t, m); got != next.PublicID {
+				r := recordByKid(t, store, got)
+				t.Fatalf("signing with the key of %s created on %v", r.Algorithm, r.CreatedAt)
+			}
+			for r, phase := range map[*Record]Phase{other: PhaseCandidate, later: tc.laterPhase} {
+				if got := recordByKid(t, store, r.PublicID); got.Phase != phase || !got.NotBefore.Equal(r.NotBefore) {
+					t.Errorf("the key of %s planned for %v is %s from %v", r.Algorithm, r.NotBefore, got.Phase, got.NotBefore)
+				}
+			}
 		})
-	}
-	hostKey(t, store, clock, AlgRS256, PhaseActive, 0, func(r *Record) { r.CreatedAt = clock.Now().Add(-9 * day) })
-	other := plan(AlgES384, 5)
-	next := plan(AlgES256, 10)
-	later := plan(AlgES256, 20)
-	m := managerWith(openAlgorithms(AlgES256), store, clock, &logRecorder{})
-	if got := signingKid(t, m); got != next.PublicID {
-		t.Fatalf("signing with a key of %s", recordByKid(t, store, got).Algorithm)
-	}
-	for _, r := range []*Record{other, later} {
-		if got := recordByKid(t, store, r.PublicID); got.Phase != PhaseCandidate || !got.NotBefore.Equal(r.NotBefore) {
-			t.Errorf("the key of %s planned for %v is %s from %v", r.Algorithm, r.NotBefore, got.Phase, got.NotBefore)
-		}
 	}
 }
 
