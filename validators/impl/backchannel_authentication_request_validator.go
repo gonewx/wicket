@@ -143,9 +143,11 @@ func (v *BackchannelAuthenticationRequestValidator) Validate(ctx context.Context
 		LoginHint:      values.Get(wicket.BackchannelAuthenticationRequestLoginHint),
 		IdTokenHint:    values.Get(wicket.BackchannelAuthenticationRequestIdTokenHint),
 		LoginHintToken: values.Get(wicket.BackchannelAuthenticationRequestLoginHintToken),
+		UserCode:       values.Get(wicket.BackchannelAuthenticationRequestUserCode),
 		Client:         client,
 	}
 	if tooLong(userCtx.LoginHint, v.options.InputLengthRestrictions.LoginHint) ||
+		tooLong(userCtx.UserCode, v.options.InputLengthRestrictions.UserCode) ||
 		tooLong(userCtx.IdTokenHint, v.options.InputLengthRestrictions.IdTokenHint) ||
 		tooLong(userCtx.LoginHintToken, v.options.InputLengthRestrictions.LoginHintToken) {
 		return validators_models.NewBackchannelAuthenticationRequestValidationError(wicket.TokenErrorsInvalidRequest, "")
@@ -153,8 +155,7 @@ func (v *BackchannelAuthenticationRequestValidator) Validate(ctx context.Context
 	if err := v.users.Validate(ctx, userCtx); err != nil {
 		return validators_models.NewBackchannelAuthenticationRequestValidationError(v.userValidationAnswer(client.ClientId, err), "")
 	}
-	if tooLong(values.Get(wicket.BackchannelAuthenticationRequestBindingMessage), v.options.InputLengthRestrictions.BindingMessage) ||
-		tooLong(values.Get(wicket.BackchannelAuthenticationRequestUserCode), v.options.InputLengthRestrictions.UserCode) {
+	if tooLong(values.Get(wicket.BackchannelAuthenticationRequestBindingMessage), v.options.InputLengthRestrictions.BindingMessage) {
 		return validators_models.NewBackchannelAuthenticationRequestValidationError(wicket.TokenErrorsInvalidRequest, "")
 	}
 	lifetime := v.options.BackchannelAuthentication.DefaultRequestLifetime
@@ -256,6 +257,8 @@ func (v *BackchannelAuthenticationRequestValidator) userValidationAnswer(clientI
 	for _, answer := range []error{
 		wicket.BackchannelAuthenticationErrorsUnknownUserId,
 		wicket.BackchannelAuthenticationErrorsExpiredLoginHintToken,
+		wicket.BackchannelAuthenticationErrorsMissingUserCode,
+		wicket.BackchannelAuthenticationErrorsInvalidUserCode,
 		wicket.TokenErrorsInvalidRequest,
 	} {
 		if errors.Is(err, answer) {

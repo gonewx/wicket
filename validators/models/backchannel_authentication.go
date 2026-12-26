@@ -37,8 +37,11 @@ type BackchannelAuthenticationUserValidationContext struct {
 	LoginHint      string
 	IdTokenHint    string
 	LoginHintToken string
-	Client         *storage_models.Client
-	Subject        *claims.ClaimsPrincipal
+	// UserCode is the user_code of the request, empty when it carries none. Only
+	// the host knows the code of a user, so only its validator can check it.
+	UserCode string
+	Client   *storage_models.Client
+	Subject  *claims.ClaimsPrincipal
 }
 
 func NewBackchannelAuthenticationRequestIdValidationError(request *ValidatedTokenRequest, err error, description string) *TokenRequestValidationResult {

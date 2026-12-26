@@ -314,6 +314,40 @@ func TestBackchannelAuthenticationRequestObjectAccepted(t *testing.T) {
 	}
 }
 
+// The user validator receives the user_code of the object, not of the form.
+func TestBackchannelAuthenticationRequestObjectUserCode(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		object any
+		want   string
+	}{"in the object": {"1234", "1234"}, "in the form only": {nil, ""}} {
+		t.Run(name, func(t *testing.T) {
+			s := newCIBAObjectScene(t)
+			users := &recordingUsers{}
+			s.inner.users = users
+			s.stored(s.decorated.Validate(context.Background(), url.Values{
+				"user_code": {"9999"},
+				"request":   {s.signed(s.claims(map[string]any{"user_code": tc.object}))},
+			}, s.client(false)))
+			if users.calls != 1 || users.userCode != tc.want {
+				t.Fatalf("%d calls, user_code %q; want %q", users.calls, users.userCode, tc.want)
+			}
+		})
+	}
+}
+
+type recordingUsers struct {
+	loginHintUsers
+	calls    int
+	userCode string
+}
+
+func (u *recordingUsers) Validate(ctx context.Context, validation *validators_models.BackchannelAuthenticationUserValidationContext) error {
+	u.calls++
+	u.userCode = validation.UserCode
+	return u.loginHintUsers.Validate(ctx, validation)
+}
+
 func TestBackchannelAuthenticationRequestObjectIgnoresForm(t *testing.T) {
 	t.Parallel()
 	s := newCIBAObjectScene(t)

@@ -41,6 +41,7 @@ func TestBackchannelAuthenticationDiscoveryMetadata(t *testing.T) {
 		t.Fatalf("resource store: %v", err)
 	}
 	options := newDiscoveryTestOptions()
+	options.BackchannelAuthentication.UserCodeParameterSupported = true
 	generator := NewDiscoveryResponseGenerator(
 		options,
 		validators_impl.NewExtensionGrantValidator(nil, slog.Default()),

@@ -71,7 +71,9 @@ type BackchannelAuthenticationRequestIdValidator interface {
 // approving it, since a request without a user is never redeemed.
 // These errors, wrapped or not, are answered to the client as they are:
 // wicket.BackchannelAuthenticationErrorsUnknownUserId,
-// wicket.BackchannelAuthenticationErrorsExpiredLoginHintToken and
+// wicket.BackchannelAuthenticationErrorsExpiredLoginHintToken,
+// wicket.BackchannelAuthenticationErrorsMissingUserCode,
+// wicket.BackchannelAuthenticationErrorsInvalidUserCode and
 // wicket.TokenErrorsInvalidRequest. wicket.AuthorizeErrorsServerError is
 // answered with a 500, any other error as invalid_request; both are logged by
 // their Go type only, because their text may repeat the hint.

@@ -21,21 +21,24 @@ type BackchannelAuthenticationOptions struct {
 	// AllowedDeliveryModes lists the token delivery modes clients may use. The
 	// supported values are "poll" and "ping"; any other value, "push" included,
 	// has no effect. See EffectiveDeliveryModes.
-	AllowedDeliveryModes       []string
-	DefaultRequestLifetime     int
-	DefaultPollingInterval     int
-	SlowDownIntervalIncrement  int
+	AllowedDeliveryModes      []string
+	DefaultRequestLifetime    int
+	DefaultPollingInterval    int
+	SlowDownIntervalIncrement int
+	// UserCodeParameterSupported has discovery advertise the user_code
+	// parameter. The server does not know the codes of the users: set it only
+	// with a user validator of the host that checks
+	// BackchannelAuthenticationUserValidationContext.UserCode.
 	UserCodeParameterSupported bool
 }
 
 func NewBackchannelAuthenticationOptions() *BackchannelAuthenticationOptions {
 	return &BackchannelAuthenticationOptions{
-		Enabled:                    true,
-		AllowedDeliveryModes:       []string{"poll"},
-		DefaultRequestLifetime:     300,
-		DefaultPollingInterval:     5,
-		SlowDownIntervalIncrement:  5,
-		UserCodeParameterSupported: true,
+		Enabled:                   true,
+		AllowedDeliveryModes:      []string{"poll"},
+		DefaultRequestLifetime:    300,
+		DefaultPollingInterval:    5,
+		SlowDownIntervalIncrement: 5,
 	}
 }
 
