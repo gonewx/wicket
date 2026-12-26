@@ -964,7 +964,7 @@ if err := grants.RemoveAllGrantsAsync(ctx, subjectId, "", ""); err != nil {
 | `client_credentials` | 客户端凭据 |
 | `urn:ietf:params:oauth:grant-type:device_code` | 设备授权流（RFC 8628），设备码先经设备授权端点获取，见下文"设备授权" |
 | `urn:openid:params:grant-type:ciba` | CIBA 后端通道 |
-| 扩展授权 | 实现 `ExtensionGrantValidator` 接口，经 `ServerConfig.SetExtensionGrantValidators` 注入，client 须在 `AllowedGrantTypes` 列出该类型，见「[自定义校验与扩展](#自定义校验与扩展)」。结果带主体时，以该主体调用 `ProfileService.IsActive`（caller 为 `ExtensionGrantValidation`），用户停用答 `invalid_grant` |
+| 扩展授权 | 实现 `ExtensionGrantValidator` 接口，经 `ServerConfig.SetExtensionGrantValidators` 注入，client 须在 `AllowedGrantTypes` 列出该类型，见「[自定义校验与扩展](#自定义校验与扩展)」。拒绝时的错误码见该节。结果带主体时，以该主体调用 `ProfileService.IsActive`（caller 为 `ExtensionGrantValidation`），用户停用答 `invalid_grant` |
 
 > `password`（资源所有者密码）**默认不支持**：默认实现 `NotSupportedResourceOwnerPasswordValidator` 直接拒绝，宿主需注入 `ResourceOwnerPasswordValidator` 方可启用。
 
@@ -975,13 +975,16 @@ if err := grants.RemoveAllGrantsAsync(ctx, subjectId, "", ""); err != nil {
 | `ServerConfig` 的方法 | 用途 |
 |------|------|
 | `SetCustomTokenRequestValidator` | 令牌请求通过内建检查后再作判断，可用 `Result.CustomResponse` 给响应加字段 |
-| `SetCustomAuthorizeRequestValidator` | 授权请求通过内建检查后再作判断，例如检查租户。登录或同意返回后会再次调用 |
+| `SetCustomAuthorizeRequestValidator` | 授权请求通过内建检查后再作判断，例如检查租户。登录或同意返回后会再次调用；使用推送授权请求（PAR）时，推送阶段也调用。设备授权与 CIBA 端点不经过它 |
 | `SetCustomTokenValidator` | 服务器接受访问令牌或 ID Token 之前再作判断。设 `Error` 或返回 nil 都表示拒绝 |
 | `SetExtensionGrantValidators` | 增加授权类型。discovery 的 `grant_types_supported` 列出全部已注册的类型。含 nil，或类型名称为空、重复、由服务器自带时 panic |
 | `SetUserCodeGenerators` | 按类型提供设备流的 user code，见「[设备授权](#设备授权device-authorization-endpointrfc-8628)」。含 nil 时 panic |
 
-- 两个请求校验器返回协议错误（`wicket.TokenErrors…`、`wicket.AuthorizeErrors…`，可包装）时，client 收到对应的错误码；其他错误按 `invalid_request` 处理，日志只记其 Go 类型。有些授权错误由错误页显示，不发给 client。
-- 令牌请求校验器返回错误一定会拒绝请求，不必另设 `Result.Error`；把 `Result` 置空也算拒绝。自己构造 `TokenRequestValidator` 的宿主，校验器返回错误而没有设 `Result.Error` 时答 `invalid_request`。
+- 拒绝时用协议错误（`wicket.TokenErrors…`、`wicket.AuthorizeErrors…`，可包装），client 收到对应的错误码。其他错误，两个请求校验器答 `invalid_request`，扩展授权答 `invalid_grant`。有些授权错误由错误页显示，不发给 client。
+- 错误的文字既不发给 client，也不写入日志；日志只记协议错误之外的错误的 Go 类型。排错需要的原因请在校验器里自己记录。`Result.Description` 则原样作为 `error_description` 发给 client，不要放内部信息。
+- 令牌请求校验器与扩展授权都可以返回错误，也可以设 `Result.Error`，两种方式都拒绝请求，规则相同；把 `Result` 置空也算拒绝。两者都用时，令牌请求校验器以 `Result.Error` 为准，扩展授权以返回的错误为准。
+- 推送授权请求时还没有登录用户；校验器这时返回错误，推送就被拒绝。依赖用户的检查（例如用户所属的租户）须在没有用户时放行，等用户登录后授权端点再次调用时再作判断。
+- 自己构造 `TokenRequestValidator` 的宿主，校验器返回错误而没有设 `Result.Error` 时答 `invalid_request`。
 - 令牌请求校验器运行时，授权码或设备码已被取用。拒绝之后 client 须重新授权，不能用同一个码重试。
 - `ClaimsService`、`ClientConfigurationValidator`、`RedirectUriValidator`、`ScopeParser` 由 wicket 提供，不能替换。需要检查 client 配置的宿主，可在自己的 store 中先行检查。
 
@@ -991,7 +994,7 @@ if err := grants.RemoveAllGrantsAsync(ctx, subjectId, "", ""); err != nil {
 
 | 字段 | 状态 | 说明与替代 |
 |------|------|------|
-| `WicketOptions.ValidateTenantOnAuthorization` | 弃用，启动告警 | 不检查租户。在 `SetCustomAuthorizeRequestValidator` 注入的校验器里检查 |
+| `WicketOptions.ValidateTenantOnAuthorization` | 弃用，启动告警 | 不检查租户。授权请求可在 `SetCustomAuthorizeRequestValidator` 注入的校验器里检查。它不能完全替代：设备授权与 CIBA 不经过它，须在宿主的设备确认页与 `SetBackchannelAuthenticationUserValidator` 注入的校验器里另行检查 |
 | `WicketOptions.LowerCaseIssuerUri` | 弃用 | 签发者按 `IssuerUri` 的写法使用，请直接写成 client 应看到的样子 |
 | `Authentication.CheckSessionCookieDomain` | 弃用，启动告警 | 该 cookie 从不带 `Domain` |
 | `Authentication.CoordinateClientLifetimesWithUserSession`、`Client.CoordinateLifetimeWithUserSession` | 弃用，启动告警 | 登出不因它们撤销令牌。用 `SetRevokeOnlineRefreshTokensOnLogout`，或在登出页[按用户撤销授权](#按用户撤销授权) |
@@ -1770,13 +1773,15 @@ client 用 `resource` 参数指明令牌要面向的 API 资源（其 `Name`，�
 
 ### 访问令牌的受众与 client 声明
 
-**缺省受众。** 访问令牌只含不属于任何 API 资源的 scope 时没有 `aud`，资源服务器无从判断令牌是不是发给自己的（RFC 9068 §2.2 要求 `aud`）。请把 scope 登记到 `ApiResource`，或设 `EmitStaticAudienceClaim`，令牌的 `aud` 便是签发者标识。面向 API 资源的令牌不受该选项影响。刷新沿用首次签发时的受众，除非 client 开启了 `UpdateAccessTokenClaimsOnRefresh`。静态配置中有这样的 scope 时，启动记一条 WARN。
+**缺省受众。** 访问令牌只含不属于任何 API 资源的 scope 时没有 `aud`，资源服务器无从判断令牌是不是发给自己的（RFC 9068 §2.2 要求 `aud`）。请把 scope 登记到 `ApiResource`，或设 `EmitStaticAudienceClaim`，令牌的 `aud` 便是签发者标识。多个资源服务器都接受签发者为受众时，这个 `aud` 分不清令牌是给谁的，各资源服务器须再核对 `scope`。面向 API 资源的令牌不受该选项影响。刷新沿用首次签发时的受众，除非 client 开启了 `UpdateAccessTokenClaimsOnRefresh`。静态配置中有这样的 scope 时，启动记一条 WARN。
 
 **client 的声明。** `Client.Claims` 以 `ClientClaimsPrefix`（默认 `client_`）加名称写进访问令牌，值为字符串；ID Token 与 userinfo 不含它们。
 
-- 令牌属于用户时，只有设了 `AlwaysSendClientClaims` 且前缀不为空才写入，因为没有前缀就分不清 `role=admin` 说的是 client 还是用户。用户已有同名声明时，以用户的为准。
-- 加前缀后与协议声明或内省响应成员同名的不写入，例如默认前缀加 `id` 就是 `client_id`。
-- 刷新时按 client 当前的配置判断：已删除或改值的不再写入。新增的要等重新授权，或 client 开启了 `UpdateAccessTokenClaimsOnRefresh`。声明了 `AllowUnscopedTokenClaims()` 时，刷新保留全部已保存的声明，其中包括 client 的声明。
+- 令牌属于用户时，只有设了 `AlwaysSendClientClaims` 且前缀不为空才写入，因为没有前缀就分不清 `role=admin` 说的是 client 还是用户。用户已有同名声明时，以用户的为准，比较时不区分大小写。
+- 前缀与名称拼起来可能正好是用户声明的名称，例如前缀 `r` 加 `ole`；用户没有 `role` 时，令牌里的 `role` 就是 client 的值。选前缀时要避开这种情况，默认的 `client_` 一般不会遇到。
+- 加前缀后与协议声明或内省响应成员同名的不写入，例如默认前缀加 `id` 就是 `client_id`。比较时不区分大小写，因为有的 JSON 解析器（如 Go 的 `encoding/json`）会把 `Sub` 读成 `sub`。
+- `Claims` 不能含 nil 元素，否则这个 client 的配置无效，请求答 `invalid_client`，日志写明原因。
+- 刷新时按 client 当前的配置判断：已删除或改值的不再写入。但名称登记在 API 资源（或其 scope）的 `UserClaims` 里的，删除后刷新仍会保留，因为已保存的声明分不清是用户的还是 client 的；不要把 client 声明的名称登记进 `UserClaims`。新增的要等重新授权，或 client 开启了 `UpdateAccessTokenClaimsOnRefresh`。声明了 `AllowUnscopedTokenClaims()` 时，刷新保留全部已保存的声明，其中包括 client 的声明。
 - JWT 访问令牌的内容 client 自己能读到，不要放机密。
 - 静态 client 设了 `Claims` 时，启动各记一条 INFO，列出写入（`claims`）与没有写入（`leftOut`）的声明名，不含值。设了 `AlwaysSendClientClaims` 而前缀为空时，另记一条 WARN。
 
