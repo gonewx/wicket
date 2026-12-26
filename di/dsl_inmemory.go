@@ -37,8 +37,8 @@ func registerInMemory() {
 	// Additional.cs#L124-L131 AddClientStore<InMemoryClientStore>() (Add):
 	// TryAddTransient<InMemoryClientStore>（inner）并入工厂体内联构造；
 	// AddTransient<IClientStore, ValidatingClientStore<InMemoryClientStore>> 为
-	// IClientStore 真身。Transient：每次解析重建（含 NewMemoryClientStore 的
-	// 重复 id 校验与索引构建），缝数据只读，与 dotnet Transient 行为一致。
+	// IClientStore 真身。Transient：每次解析只重建外层包装；静态列表的索引在
+	// 列表不变时复用，每次查询返回独立副本，见 di/client_store.go。
 	// 宿主经 SetClientStore 注入时 inner 为注入值（与 SetClients 互斥，Freeze
 	// 校验），两条路径都包 ValidatingClientStore，见 di/client_store.go。
 	godi.AddTransientFactory[storage.ClientStore](&r, func(p godi.Provider) storage.ClientStore {
@@ -55,7 +55,7 @@ func registerInMemory() {
 	// 产品组合恒用 in-memory clients，最终注册即 InMemory 版。godi 无覆盖语义，
 	// Core.cs#L191 Default 版注册行已删除（REGISTRATION_MAP closed(3.5)）。
 	// 与 ClientStore 同源：经 storage.ClientOriginLookup 按 origin 查询（注入
-	// 值或静态列表的 MemoryClientStore），见 di/client_store.go。
+	// 值或静态列表的 staticOriginLookup），见 di/client_origins.go。
 	godi.AddTransientFactory[services.CorsPolicyService](&r, func(p godi.Provider) services.CorsPolicyService {
 		return newCorsPolicyService(
 			godi.GetRequired[*ServerConfig](p),
