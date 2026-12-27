@@ -8,7 +8,6 @@ import (
 	"context"
 	"log/slog"
 	urlpkg "net/url"
-	"strings"
 
 	"github.com/gonewx/wicket"
 
@@ -20,7 +19,6 @@ import (
 	sessionpkg "github.com/gonewx/wicket/session"
 	storage "github.com/gonewx/wicket/storage"
 	storage_models "github.com/gonewx/wicket/storage/models"
-	"github.com/gonewx/wicket/utils"
 )
 
 // LogoutNotificationService Default implementation of logout notification service.
@@ -114,8 +112,7 @@ func (s *LogoutNotificationService) GetFrontChannelLogoutNotificationsUrls(ctx c
 	}
 
 	if len(frontChannelUrls) > 0 {
-		msg := strings.Join(frontChannelUrls, ", ")
-		s.log().Debug("Client front-channel logout URLs", slog.String("msg", msg))
+		s.log().Debug("Client front-channel logout URLs", slog.Int("count", len(frontChannelUrls)))
 	} else {
 		s.log().Debug("No client front-channel logout URLs")
 
@@ -149,8 +146,7 @@ func (s *LogoutNotificationService) GetBackchannelLogoutNotifications(ctx contex
 	}
 
 	if len(backChannelLogouts) > 0 {
-		msg := strings.Join(utils.Select(backChannelLogouts, func(x *services.BackchannelLogoutRequest) string { return x.LogoutUri }), ", ")
-		s.log().Debug("Client back-channel logout URLs", slog.String("msg", msg))
+		s.log().Debug("Client back-channel logout URLs", slog.Int("count", len(backChannelLogouts)))
 	} else {
 		s.log().Debug("No Client back-channel logout URLs")
 
