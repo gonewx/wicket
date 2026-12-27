@@ -21,8 +21,15 @@ func HttpRespSetNoCache(w http.ResponseWriter) {
 	w.Header().Set("Pragma", "no-cache")
 }
 
+// HttpRespSetCache lets the response be cached for maxAge seconds. Zero
+// forbids caching.
 func HttpRespSetCache(w http.ResponseWriter, maxAge int, vary string) {
-	w.Header().Set("Cache-Control", fmt.Sprintf("max-age=%d", maxAge))
+	if maxAge == 0 {
+		w.Header().Del("Cache-Control")
+		HttpRespSetNoCache(w)
+	} else {
+		w.Header().Set("Cache-Control", fmt.Sprintf("max-age=%d", maxAge))
+	}
 	if vary != "" {
 		utils.AddVary(w.Header(), vary)
 	}

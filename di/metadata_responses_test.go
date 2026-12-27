@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/gonewx/wicket/clientassertion"
@@ -150,4 +151,16 @@ func TestMetadataResponses(t *testing.T) {
 			})
 		}
 	})
+}
+
+func TestMetadataIsNotCachedWithAnIntervalOfZero(t *testing.T) {
+	h := tokenServer(t, func(s *setup) { s.options.Discovery.ResponseCacheInterval = new(int) })
+	for _, path := range append([]string{"/.well-known/openid-configuration/jwks"}, metadataPaths...) {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("GET", "https://issuer.example"+path, nil))
+		control := strings.Join(w.Header().Values("Cache-Control"), ", ")
+		if w.Code != 200 || !strings.Contains(control, "no-store") || !strings.Contains(control, "no-cache") {
+			t.Errorf("%s: %d, Cache-Control %q", path, w.Code, control)
+		}
+	}
 }
