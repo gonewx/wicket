@@ -3630,7 +3630,7 @@ func (r *Root) NewStrictRedirectUriValidator() validators.RedirectUriValidator {
 	return impl2.NewStrictRedirectUriValidator()
 }
 
-func (r *Root) NewTokenValidator() validators.TokenValidator {
+func (r *Root) newTokenValidator() validators.TokenValidator {
 	if r.guard.Closed() {
 		panic(godi.ProviderClosedError())
 	}
@@ -3641,7 +3641,7 @@ func (r *Root) NewIntrospectionRequestValidator() validators.IntrospectionReques
 	if r.guard.Closed() {
 		panic(godi.ProviderClosedError())
 	}
-	return impl2.NewIntrospectionRequestValidator(r.NewTokenValidator(), r.get_Ptr_Logger())
+	return impl2.NewIntrospectionRequestValidator(r.newTokenValidator__2(), r.get_Ptr_Logger())
 }
 
 func (r *Root) NewResourceOwnerPasswordValidator() validators.ResourceOwnerPasswordValidator {
@@ -3671,7 +3671,7 @@ func (r *Root) NewUserInfoRequestValidator() validators.UserInfoRequestValidator
 	if r.guard.Closed() {
 		panic(godi.ProviderClosedError())
 	}
-	return impl2.NewUserInfoRequestValidator(r.NewTokenValidator(), r.NewProfileService(), r.get_Ptr_Logger())
+	return impl2.NewUserInfoRequestValidator(r.newTokenValidator__2(), r.NewProfileService(), r.get_Ptr_Logger())
 }
 
 func (r *Root) NewClientConfigurationValidator() validators.ClientConfigurationValidator {
@@ -3821,6 +3821,15 @@ func (r *Root) newSecretsListValidator__2() validators.SecretsListValidator {
 			godi.GetRequired[*slog.Logger](p),
 		))
 	})(r)
+	r.disp.TrackAny(v)
+	return v
+}
+
+func (r *Root) newTokenValidator__2() validators.TokenValidator {
+	if r.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
+	v := (tokenValidatorFromProvider)(r)
 	r.disp.TrackAny(v)
 	return v
 }
@@ -4619,7 +4628,7 @@ func (r *Root) GetService(t reflect.Type) any {
 	case 153: // validators.RedirectUriValidator
 		return r.NewRedirectUriValidator()
 	case 154: // validators.TokenValidator
-		return r.NewTokenValidator()
+		return r.newTokenValidator__2()
 	case 155: // validators.IntrospectionRequestValidator
 		return r.NewIntrospectionRequestValidator()
 	case 156: // validators.ResourceOwnerPasswordValidator
@@ -5364,7 +5373,7 @@ func (r *Root) GetKeyedServices(t reflect.Type, key any) []any {
 		case reflect.TypeFor[validators.RedirectUriValidator]():
 			return []any{r.NewStrictRedirectUriValidator(), r.NewRedirectUriValidator()}
 		case reflect.TypeFor[validators.TokenValidator]():
-			return []any{r.NewTokenValidator()}
+			return []any{r.newTokenValidator(), r.newTokenValidator__2()}
 		case reflect.TypeFor[validators.IntrospectionRequestValidator]():
 			return []any{r.NewIntrospectionRequestValidator()}
 		case reflect.TypeFor[validators.ResourceOwnerPasswordValidator]():
@@ -5772,7 +5781,7 @@ func (s *RootScope) GetService(t reflect.Type) any {
 	case 153: // validators.RedirectUriValidator
 		return s.NewRedirectUriValidator()
 	case 154: // validators.TokenValidator
-		return s.NewTokenValidator()
+		return s.newTokenValidator__2()
 	case 155: // validators.IntrospectionRequestValidator
 		return s.NewIntrospectionRequestValidator()
 	case 156: // validators.ResourceOwnerPasswordValidator
@@ -6496,7 +6505,7 @@ func (s *RootScope) GetKeyedServices(t reflect.Type, key any) []any {
 		case reflect.TypeFor[validators.RedirectUriValidator]():
 			return []any{s.NewStrictRedirectUriValidator(), s.NewRedirectUriValidator()}
 		case reflect.TypeFor[validators.TokenValidator]():
-			return []any{s.NewTokenValidator()}
+			return []any{s.newTokenValidator(), s.newTokenValidator__2()}
 		case reflect.TypeFor[validators.IntrospectionRequestValidator]():
 			return []any{s.NewIntrospectionRequestValidator()}
 		case reflect.TypeFor[validators.ResourceOwnerPasswordValidator]():
@@ -7777,7 +7786,7 @@ func (s *RootScope) NewStrictRedirectUriValidator() validators.RedirectUriValida
 	return impl2.NewStrictRedirectUriValidator()
 }
 
-func (s *RootScope) NewTokenValidator() validators.TokenValidator {
+func (s *RootScope) newTokenValidator() validators.TokenValidator {
 	if s.guard.Closed() || s.root.guard.Closed() {
 		panic(godi.ProviderClosedError())
 	}
@@ -7788,7 +7797,7 @@ func (s *RootScope) NewIntrospectionRequestValidator() validators.IntrospectionR
 	if s.guard.Closed() || s.root.guard.Closed() {
 		panic(godi.ProviderClosedError())
 	}
-	return impl2.NewIntrospectionRequestValidator(s.NewTokenValidator(), s.root.get_Ptr_Logger())
+	return impl2.NewIntrospectionRequestValidator(s.newTokenValidator__2(), s.root.get_Ptr_Logger())
 }
 
 func (s *RootScope) NewResourceOwnerPasswordValidator() validators.ResourceOwnerPasswordValidator {
@@ -7818,7 +7827,7 @@ func (s *RootScope) NewUserInfoRequestValidator() validators.UserInfoRequestVali
 	if s.guard.Closed() || s.root.guard.Closed() {
 		panic(godi.ProviderClosedError())
 	}
-	return impl2.NewUserInfoRequestValidator(s.NewTokenValidator(), s.NewProfileService(), s.root.get_Ptr_Logger())
+	return impl2.NewUserInfoRequestValidator(s.newTokenValidator__2(), s.NewProfileService(), s.root.get_Ptr_Logger())
 }
 
 func (s *RootScope) NewClientConfigurationValidator() validators.ClientConfigurationValidator {
@@ -7968,6 +7977,15 @@ func (s *RootScope) newSecretsListValidator__2() validators.SecretsListValidator
 			godi.GetRequired[*slog.Logger](p),
 		))
 	})(s)
+	s.disp.TrackAny(v)
+	return v
+}
+
+func (s *RootScope) newTokenValidator__2() validators.TokenValidator {
+	if s.guard.Closed() || s.root.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
+	v := (tokenValidatorFromProvider)(s)
 	s.disp.TrackAny(v)
 	return v
 }

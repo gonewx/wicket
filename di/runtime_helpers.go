@@ -176,7 +176,7 @@ func newAuthorizeCallbackHandlerFromProvider(p godi.Provider) *handlers.Authoriz
 func newTokenHandlerFromProvider(p godi.Provider) *handlers.TokenHandler {
 	handler := handlers.NewTokenHandlerWithOptions(
 		withClientCredentialsAuthentication(p, withCertificateBoundAccessTokens(p, clientAuthenticatorFromProvider(p))),
-		godi.GetRequired[validators.TokenRequestValidator](p),
+		unavailableTokenRequestValidator{godi.GetRequired[validators.TokenRequestValidator](p)},
 		godi.GetRequired[responses.TokenResponseGenerator](p),
 		godi.GetRequired[*config_options.WicketOptions](p),
 		godi.GetRequired[*slog.Logger](p),

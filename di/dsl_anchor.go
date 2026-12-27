@@ -21,4 +21,5 @@ var (
 	_ = registerExternalLogins
 	_ = registerRequestLimits
 	_ = registerSecretValidation
+	_ = registerTokenValidator
 )

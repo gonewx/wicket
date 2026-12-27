@@ -70,6 +70,12 @@ func (h *EndSessionHandler) Process(w http.ResponseWriter, r *http.Request) erro
 	hint := parameters.Get(wicket.EndSessionRequestIdTokenHint)
 	clientIds := slices.Clone(parameters["client_id"])
 	validationResult, err := h.requestValidator.Validate(r.Context(), parameters, user)
+	if errors.Is(err, validators.ErrUnavailable) {
+		// The token validator of the host could not judge the hint. That must
+		// not keep the user from signing out, so the hint counts as invalid.
+		validationResult, err = validators_models.NewEndSessionValidationResult(), nil
+		validationResult.Error = errors.New("id_token_hint cannot be validated")
+	}
 	if err != nil {
 		return fmt.Errorf("validate end-session request: %w", err)
 	}

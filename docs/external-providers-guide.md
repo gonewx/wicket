@@ -452,7 +452,7 @@ func useBearerOptions(cfg *di.ServerConfig, options optspkg.OptionsMonitor[*jwt.
 
 JWT Handler 支持事件回调（通过 `jwt.Events`）：
 - `OnMessageReceived` — 令牌提取前
-- `OnTokenValidated` — 验证成功后
+- `OnTokenValidated` — 验证成功后。返回的错误留在认证结果的 `Failure`。事件里访问数据库失败时，请返回可识别的错误，由自己的中间件用 `errors.Is` 判断并答 500，而不是 401。
 - `OnAuthenticationFailed` — 验证失败
 - `OnForbidden` — 403 响应前触发（任何配置，含 DPoP）；调用 `ctx.HandleResponse()`（置 `ForbiddenContext.Handled`）后 handler 不再写响应，由应用自行写出
 - `OnChallenge` — 401 质询前触发（任何配置）；调用 `ctx.HandleResponse()` 后 handler 不再写响应。`ctx.Error` 为本请求的认证错误或失败（仅在 handler 为质询查询认证结果时设置，见下文"Bearer 质询"；`Options.DPoP` 设置时恒查询）；Bearer 质询开启时可改写 `ctx.ErrorDescription` / `ctx.ErrorUri`。`Options.DPoP` 设置时这些描述字段不影响 DPoP 质询

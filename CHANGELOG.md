@@ -10,9 +10,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - An authorization request refused for its parameters is logged once at INFO as "authorization request refused", with the client id, the error and its description. Most of these refusals, such as an unregistered `redirect_uri`, a missing code challenge or an invalid scope, used to be logged at DEBUG or not at all. A pushed request that was already used or removed, or whose client is no longer accepted, when the response is about to be issued is logged the same way.
+- `validators.ErrUnavailable` lets a validator of your own say that it cannot decide, for example because its database is down. Return it, or an error that wraps it, from the validators set with `SetCustomTokenValidator`, `SetCustomTokenRequestValidator`, `SetExtensionGrantValidators`, `SetResourceOwnerValidator`, `SetCustomAuthorizeRequestValidator` and `SetBackchannelAuthenticationUserValidator`. The endpoints answer 500, so a client no longer takes a valid token, or a correct password, for an invalid one. A logout request whose `id_token_hint` cannot be judged still goes on to the logout page. Any other error, and a missing result, still refuse the request. Do not use the value for an error that the content of the request brings about, such as a user name the database rejects: anyone could then cause server errors.
 
 ### Changed
 
+- **Breaking**: `wicket.AuthorizeErrorsServerError` means the same in all of these validators. The first four used to treat it as a refusal. A validator that gives both this value and a refusal, in one error or in `Result.Error` and the returned error, has failed and no longer refuses.
+- **Breaking**: `validators.TokenValidator` from the container is no longer a `*validators_impl.TokenValidator`. It returns an error when your token validator is unavailable. `godi.GetServices` lists two of them; use `godi.GetRequired`.
+- A failure of the validator set with `SetBackchannelAuthenticationUserValidator` is logged at INFO or WARN instead of ERROR when the caller has left and the error itself is a cancellation, that is, it wraps `context.Canceled`. Any other failure is still logged at ERROR. The record now has `elapsedMs`.
 - Issuing a JWT longer than `InputLengthRestrictions.Jwt` is logged at WARN: `issued a JWT longer than this server accepts`, with the type of the token, the client, the length and the limit. The token is still issued, but the userinfo and introspection endpoints take such an access token for invalid, and such an ID token cannot be used as `id_token_hint`. Issue fewer claims, use reference tokens, or raise the limit. At the authorization and CIBA endpoints an `id_token_hint` is also limited by `InputLengthRestrictions.IdTokenHint`. Logout tokens are not reported.
 - The end session callback sends its page before it delivers back-channel logout tokens, so one relying party that does not answer no longer keeps the front-channel logout of the others waiting for up to five seconds. Online refresh tokens are still revoked first, and the response still ends only after the delivery. The page arrives as late as before when a middleware wraps the `http.ResponseWriter` without `Flush` or `Unwrap`, as `http.TimeoutHandler` does.
 - Signing on to a client the session already holds no longer calls `session.Store.AddClientID`.
@@ -31,6 +35,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 1. If you supply your own `session.Store`, make sure that `GetSession` reads the latest committed record, from the primary and not from a cache or a lagging replica. Otherwise a deleted session may be accepted for up to a minute, so an access token still passes userinfo and introspection after the user signed out.
 
 2. If you delete a session and create it again with the same identifier, a cache or a lagging replica behind `GetSession` may leave a client out of the new session, which is then not notified at logout.
+3. If resource servers use your introspection endpoint, make sure they take a 500 for "not known now": neither let the request in nor drop the token.
 
 #### Code and configuration to change with the upgrade
 
@@ -40,6 +45,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 4. If you count sign-ons by the calls of `AddClientID` in your session store, count them elsewhere: a sign-on to a client the session already holds no longer calls it.
 
 5. If you remove idle sessions by `Renewed`, allow one more minute.
+6. If a validator of yours reads a database or a remote service, return `validators.ErrUnavailable`, or an error that wraps it, when that fails: `fmt.Errorf("load user: %w", errors.Join(validators.ErrUnavailable, err))`. A token validator sets it as `Error`. Without this change everything works as before, and a failure still looks like an invalid token, request or password to the client.
+7. Look for validators that return or wrap `wicket.AuthorizeErrorsServerError`. The endpoints now answer 500, even when the error wraps a refusal as well. Use a `wicket.TokenErrors…`, `wicket.AuthorizeErrors…` or `wicket.ProtectedResourceErrors…` value alone to refuse a request.
+8. If you take `validators.TokenValidator` out of the container, check the error first, do not assert it to `*validators_impl.TokenValidator`, and use `godi.GetRequired` instead of `godi.GetServices`.
+9. If you take `validators.TokenRequestValidator` out of the container, or build it or `TokenValidator` yourself, a failure is not turned into an error for you. `Result.Error` may then hold `validators.ErrUnavailable`: answer it with a server error.
 
 #### Logs and monitoring
 

@@ -894,8 +894,10 @@ func (c *ServerConfig) BackchannelAuthenticationUserValidator() validators.Backc
 // refusal the result starts with, by setting Result.Error, or by returning an
 // error, which counts before the result. The client receives the
 // wicket.TokenErrors value the error is or wraps, and invalid_grant for any
-// other error, whose type is logged. The text of the error is neither sent nor
-// logged; Result.Description is both, as it is.
+// other error, whose type is logged. A validators.ErrUnavailable in either place
+// is no refusal: the endpoint answers 500, and Result.Description is dropped. The
+// text of the error is neither sent nor logged; the Result.Description of a
+// refusal is both, as it is.
 //
 // The validator is used by concurrent requests and is never closed by the
 // server. It panics after Freeze.

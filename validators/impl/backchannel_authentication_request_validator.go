@@ -41,8 +41,8 @@ const (
 	// Error record written when no request id can be generated.
 	backchannelAuthenticationRequestIDFailureMessage = "Backchannel authentication request id generation failed"
 	// backchannelAuthenticationUserValidationFailureMessage is the message of
-	// the Error record written when the user validator fails with an error
-	// that is no answer to the client.
+	// the record written when the user validator fails with an error that is
+	// no answer to the client. Its level is that of storeerr.Level.
 	backchannelAuthenticationUserValidationFailureMessage = "Backchannel authentication user validation failed"
 )
 
@@ -176,7 +176,7 @@ func (v *BackchannelAuthenticationRequestValidator) Validate(ctx context.Context
 		return validators_models.NewBackchannelAuthenticationRequestValidationError(wicket.TokenErrorsInvalidRequest, "")
 	}
 	if err := v.users.Validate(ctx, userCtx); err != nil {
-		return validators_models.NewBackchannelAuthenticationRequestValidationError(v.userValidationAnswer(client.ClientId, err), "")
+		return validators_models.NewBackchannelAuthenticationRequestValidationError(v.userValidationAnswer(ctx, client.ClientId, err), "")
 	}
 	if tooLong(values.Get(wicket.BackchannelAuthenticationRequestBindingMessage), v.options.InputLengthRestrictions.BindingMessage) {
 		return validators_models.NewBackchannelAuthenticationRequestValidationError(wicket.TokenErrorsInvalidRequest, "")
@@ -276,8 +276,10 @@ func carriesExactlyOneHint(values url.Values) bool {
 // userValidationAnswer returns the protocol error for an error of the user
 // validator, see validators.BackchannelAuthenticationUserValidator. An error
 // that is no protocol error is logged by its type, or by that of the store
-// error it holds: its text may repeat the hint.
-func (v *BackchannelAuthenticationRequestValidator) userValidationAnswer(clientId string, err error) error {
+// error it holds: its text may repeat the hint. A validator that could not
+// decide has not refused the request, whatever else its error wraps.
+func (v *BackchannelAuthenticationRequestValidator) userValidationAnswer(ctx context.Context, clientId string, err error) error {
+	unavailable := errors.Is(err, wicket.AuthorizeErrorsServerError)
 	for _, answer := range []error{
 		wicket.BackchannelAuthenticationErrorsUnknownUserId,
 		wicket.BackchannelAuthenticationErrorsExpiredLoginHintToken,
@@ -285,12 +287,15 @@ func (v *BackchannelAuthenticationRequestValidator) userValidationAnswer(clientI
 		wicket.BackchannelAuthenticationErrorsInvalidUserCode,
 		wicket.TokenErrorsInvalidRequest,
 	} {
-		if errors.Is(err, answer) {
+		if !unavailable && errors.Is(err, answer) {
 			return answer
 		}
 	}
-	logBackchannelAuthenticationRequestFailure(v.logger, backchannelAuthenticationUserValidationFailureMessage, clientId, storeerr.Attr(redactedCause(err)))
-	if errors.Is(err, wicket.AuthorizeErrorsServerError) {
+	if v.logger != nil {
+		v.logger.Log(ctx, storeerr.Level(ctx, err), backchannelAuthenticationUserValidationFailureMessage,
+			slog.String("clientId", clientId), storeerr.Attr(redactedCause(err)), storeerr.Elapsed(ctx))
+	}
+	if unavailable {
 		return wicket.AuthorizeErrorsServerError
 	}
 	return wicket.TokenErrorsInvalidRequest

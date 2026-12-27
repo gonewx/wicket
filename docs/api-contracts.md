@@ -1066,20 +1066,32 @@ if err := grants.RemoveAllGrantsAsync(ctx, subjectId, "", ""); err != nil {
 | `SetResourceOwnerValidator` | 密码授权：核对用户名与密码。见「[支持的授权类型](#支持的授权类型grant-types)」 |
 | `SetCustomTokenRequestValidator` | 令牌请求通过内建检查后再作判断，可用 `Result.CustomResponse` 给响应加字段 |
 | `SetCustomAuthorizeRequestValidator` | 授权请求通过内建检查后再作判断，例如检查租户。登录或同意返回后会再次调用；使用推送授权请求（PAR）时，推送阶段也调用。设备授权与 CIBA 端点不经过它 |
-| `SetCustomTokenValidator` | 服务器接受访问令牌或 ID Token 之前再作判断。设 `Error` 或返回 nil 都表示拒绝，错误值见下文 |
+| `SetCustomTokenValidator` | 服务器接受访问令牌或 ID Token 之前再作判断。设 `Error` 或返回 nil 都表示拒绝；无法判断时设 `validators.ErrUnavailable`，见下文 |
 | `SetExtensionGrantValidators` | 增加授权类型。discovery 的 `grant_types_supported` 列出全部已注册的类型。含 nil，或类型名称为空、重复、由服务器自带时 panic |
 | `SetUserCodeGenerators` | 按类型提供设备流的 user code，见「[设备授权](#设备授权device-authorization-endpointrfc-8628)」。含 nil 时 panic |
 
 - 拒绝时用协议错误（`wicket.TokenErrors…`、`wicket.AuthorizeErrors…`，可包装），client 收到对应的错误码。其他错误，两个请求校验器答 `invalid_request`，扩展授权与密码授权答 `invalid_grant`。有些授权错误由错误页显示，不发给 client。
 - 错误的文字既不发给 client，也不写入日志；日志只记协议错误之外的错误的 Go 类型，级别为 ERROR，并写明是哪种校验器（`custom request validator failed`、`extension grant validator failed`、`resource owner password validator failed`）。没有返回错误而把 `Result` 置空时，日志以 `left no result` 代替 `failed`。排错需要的原因请在校验器里自己记录。`Result.Description` 则原样作为 `error_description` 发给 client，密码授权还会把它写入日志，不要放内部信息；密码授权没有给出时为 `invalid_username_or_password`。
-- 授权请求校验器返回 `wicket.AuthorizeErrorsServerError`（可包装）表示校验器自己出错，例如数据库故障：授权端点与 PAR 答 500，并同样记 ERROR `custom request validator failed` 与错误的 Go 类型。
-- `SetCustomTokenValidator` 的校验器用 `wicket.ProtectedResourceErrors…` 拒绝（可包装），userinfo 按那个错误回答。其他 `Error` 或返回 nil 算校验器自己出错，记 ERROR `custom token validator failed` 或 `custom token validator left no result`，前者只含错误的 Go 类型，错误文本不进日志。校验器出错时（例如数据库故障），client 得到的也是“令牌无效”：userinfo 答 401 `invalid_token`，内省答 `active: false`。
-- 令牌请求校验器、扩展授权与密码授权都可以返回错误，也可以设 `Result.Error`，两种方式都拒绝请求，规则相同；把 `Result` 置空也算拒绝。两者都用时，令牌请求校验器以 `Result.Error` 为准，扩展授权与密码授权以返回的错误为准。
+- **校验器自己出故障**（例如数据库断开）时，返回 `validators.ErrUnavailable` 或包装它的错误：`fmt.Errorf("load user: %w", errors.Join(validators.ErrUnavailable, err))`。令牌校验器设在 `Error` 上。端点答 500，client 不会误以为令牌、密码或请求无效；日志记 ERROR 与错误的 Go 类型，不含文本。上表除 `SetUserCodeGenerators` 以外的校验器，以及 `SetBackchannelAuthenticationUserValidator`，都适用。`wicket.AuthorizeErrorsServerError` 的作用相同。同时给出某个拒绝值时按故障处理，这时 `Result.Description` 不发给 client，也不写入日志。
+- 只在连不上、超时等情形使用它，不要在普通的拒绝里用。用户名、`login_hint`、授权请求的参数由外人填写，**数据库因为内容不合法而报的错误**（例如编码不对、超长）也不要包装成它，否则外人能反复造成 500 与告警。请先检查输入，不合法就拒绝。
+- 令牌请求校验器出故障时，授权码与设备码已经用掉，client 须重新授权；refresh token 与 CIBA 的 `auth_req_id` 仍然有效。client 重试时，client assertion、DPoP proof 与 CIBA 签名请求对象都要换新的 `jti`，原样重发会被当作重放。
+- 登出请求带 `id_token_hint` 而令牌校验器出故障时，不答 500：用户仍到登出页，要确认，也不跳回 client；日志照记 ERROR。
+- `validators.ErrUnavailable` 只供校验器使用。**存储适配器不要返回它**，也不要包装它，否则登出会把存储故障当作 hint 无效，而不是答 500。
+- 内省答 500 表示暂时不知道：资源服务器既不要放行，也不要当作令牌失效。
+- `SetCustomTokenValidator` 的校验器用 `wicket.ProtectedResourceErrors…` 拒绝（可包装），userinfo 按那个错误回答。其他 `Error` 或返回 nil 算校验器自己出错，记 ERROR `custom token validator failed` 或 `custom token validator left no result`，前者只含错误的 Go 类型，错误文本不进日志。这些情形 client 得到的都是“令牌无效”：userinfo 答 401 `invalid_token`，内省答 `active: false`。校验器无法判断时请用 `validators.ErrUnavailable`，client 才不会丢弃仍有效的令牌。
+- 令牌请求校验器、扩展授权与密码授权都可以返回错误，也可以设 `Result.Error`，两种方式都拒绝请求，规则相同；把 `Result` 置空也算拒绝。两者都用时，令牌请求校验器以 `Result.Error` 为准，扩展授权与密码授权以返回的错误为准。例外：任何一处是 `validators.ErrUnavailable`，都按故障处理。
 - 推送授权请求时还没有登录用户；校验器这时返回错误，推送就被拒绝。依赖用户的检查（例如用户所属的租户）须在没有用户时放行，等用户登录后授权端点再次调用时再作判断。
 - 自己构造 `TokenRequestValidator` 的宿主，令牌请求校验器返回错误而没有设 `Result.Error` 时答 `invalid_request`。上面关于错误码、错误文字与空结果的处理由 `ServerConfig` 提供，不适用于直接传给它的校验器：这些校验器须自己只用协议错误，并总是留下结果。
 - 令牌请求校验器运行时，授权码或设备码已被取用。拒绝之后 client 须重新授权，不能用同一个码重试。
 - 用 `di.NewRoot` 装配的宿主只能替换 `ServerConfig` 有对应 `Set…` 方法的接口，其余由 wicket 提供，例如 `ClaimsService`、`TokenService`、`UserSession`、`ClientConfigurationValidator`、`RedirectUriValidator`、`ScopeParser`。本文提到宿主自己实现、包装或替换它们时，指不经 `di` 组合根、自行拼装服务的宿主。
 - 要在令牌里增加用户声明，在登录时写入主体，再登记到 API 资源或身份资源的 `UserClaims`，见「[令牌里的用户声明](#令牌里的用户声明)」；要增加 userinfo 的声明，用 `SetProfileProvider` 注入 `ProfileService`。需要检查 client 配置的宿主，可在自己的 store 中先行检查。
+
+### 从 v0.28.0 升级
+
+- 宿主的校验器访问数据库或远程服务的，请在访问失败时返回 `validators.ErrUnavailable`（可包装）。不改也能运行，但故障仍会被说成令牌无效、请求无效或密码错误。
+- 令牌校验器、令牌请求校验器、扩展授权或密码授权的校验器已经返回或包装 `wicket.AuthorizeErrorsServerError` 的，答复由 401、`active: false` 或 400 变为 500；令牌校验器在登出时除外。任何一种校验器把它与拒绝值一起给出的，也由拒绝变为 500。
+- 从容器取 `validators.TokenValidator` 自用的宿主，请先检查返回的错误，此时结果为 nil。它不再是 `*validators_impl.TokenValidator`。`godi.GetServices` 会得到两个，请用 `godi.GetRequired`。
+- 从容器取 `validators.TokenRequestValidator` 自用，或自己构造它与 `TokenValidator` 的宿主，会在 `Result.Error` 里看到 `validators.ErrUnavailable`，须自己答 500。
 
 ## 不起作用的选项
 
@@ -2048,10 +2060,12 @@ orders.UserClaims = []string{"role"} // 授权了 orders 的 access token 带 ro
 | `wicket.BackchannelAuthenticationErrorsMissingUserCode` | 400 `missing_user_code` |
 | `wicket.BackchannelAuthenticationErrorsInvalidUserCode` | 400 `invalid_user_code` |
 | `wicket.TokenErrorsInvalidRequest` | 400 `invalid_request` |
-| `wicket.AuthorizeErrorsServerError` | 500 固定体，记 ERROR |
+| `validators.ErrUnavailable` 或 `wicket.AuthorizeErrorsServerError` | 500 固定体，记 ERROR；与上面的拒绝值一起包装时也是如此 |
 | 其他错误 | 400 `invalid_request`，记 ERROR |
 
-ERROR 只含 `clientId` 与错误的 Go 类型 `errorType`，不含错误文本，因为文本里可能有提示。
+日志只含 `clientId`、错误的 Go 类型 `errorType` 与 `elapsedMs`，不含错误文本，因为文本里可能有提示。client 已离开、错误也是取消时，按等待时长记 INFO 或 WARN，见「[日志级别](#日志级别)」。
+
+请求对象签名的 client 收到 500 后重试，须换新的 `jti` 重新签名。`login_hint` 的内容使查询报错时请答 `wicket.BackchannelAuthenticationErrorsUnknownUserId`，不要用 `ErrUnavailable`。
 
 **过渡开关**：`ServerConfig.AllowLoginHintAsSubject()` 让默认校验器把 `login_hint` 原文当作 `sub`，除 `IsActive` 外不作验证；查询用 `LoginHintAsSubjectAllowed()`。默认关闭，须在 `Freeze()` 之前调用（之后调用会 panic），声明后 `Freeze` 记一条 WARN。
 

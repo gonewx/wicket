@@ -37,7 +37,8 @@ type requestExtensions struct {
 // The validator refuses the request by setting Result.Error or by returning an
 // error; Result.Error counts when it does both. The client receives the
 // wicket.TokenErrors value the error is or wraps, and invalid_request for any
-// other error, whose type is logged. The text of the error is neither sent nor
+// other error, whose type is logged. A validators.ErrUnavailable in either place
+// is no refusal: the endpoint answers 500. The text of the error is neither sent nor
 // logged, so log what an operator needs; Result.Description is sent as it is.
 // Result.CustomResponse adds members to the response. The validator is used by
 // concurrent requests and is never closed by the server. It panics after Freeze.
@@ -54,8 +55,8 @@ func (c *ServerConfig) SetCustomTokenRequestValidator(validator validators.Custo
 //
 // An error refuses the request: as one of the wicket.AuthorizeErrors values
 // when it is or wraps one, otherwise as invalid_request, and its type is logged.
-// wicket.AuthorizeErrorsServerError stands for a failure of the validator: the
-// endpoints answer 500, and the type of the error is logged at ERROR as well.
+// validators.ErrUnavailable stands for a failure of the validator: the endpoints
+// answer 500, and the type of the error is logged at ERROR as well.
 // The validator is used by concurrent requests and is never closed by the
 // server. It panics after Freeze.
 func (c *ServerConfig) SetCustomAuthorizeRequestValidator(validator validators.CustomAuthorizeRequestValidator) {
@@ -69,8 +70,10 @@ func (c *ServerConfig) SetCustomAuthorizeRequestValidator(validator validators.C
 // an error that wraps one; the user info endpoint answers with that value. Any
 // other error, or a nil result, also refuses the token, as invalid_token, but
 // counts as a failure of the validator: it is logged at ERROR, an error by its
-// type only. The validator is used by concurrent requests and is never closed
-// by the server. It panics after Freeze.
+// type only. A validator that cannot decide sets validators.ErrUnavailable: the
+// endpoints answer 500, except that a logout request goes on as with an invalid
+// hint. The validator is used by concurrent requests and is never closed by the
+// server. It panics after Freeze.
 func (c *ServerConfig) SetCustomTokenValidator(validator validators.CustomTokenValidator) {
 	c.mustBeMutable("SetCustomTokenValidator")
 	c.extensions.token = validator
@@ -83,8 +86,9 @@ func (c *ServerConfig) SetCustomTokenValidator(validator validators.CustomTokenV
 // A validator refuses the request by setting Result.Error or by returning an
 // error, which counts when it does both. The client receives the
 // wicket.TokenErrors value the error is or wraps, and invalid_grant for any
-// other error, whose type is logged. The text of the error is neither sent nor
-// logged; Result.Description is sent with Result.Error as it is.
+// other error, whose type is logged. A validators.ErrUnavailable in either place
+// is no refusal: the endpoint answers 500. The text of the error is neither sent
+// nor logged; Result.Description is sent with Result.Error as it is.
 //
 // The validators are used by concurrent requests and are never closed by the
 // server. It panics after Freeze, for a nil validator, and for a grant type that
@@ -220,6 +224,24 @@ func protocolError(err error, known []error, other error, validator string, logg
 	return other
 }
 
+// decision returns what the error err of validator stands for:
+// validators.ErrUnavailable when the validator could not decide, even if err
+// wraps a refusal as well, and the answer of protocolError otherwise. A failure
+// is logged by its type.
+func decision(err error, known []error, other error, validator string, logger *slog.Logger) error {
+	if unavailable(err) {
+		logFailure(validator, err, logger)
+		return validators.ErrUnavailable
+	}
+	return protocolError(err, known, other, validator, logger)
+}
+
+// unavailable reports whether err says that a validator could not decide.
+// validators.ErrUnavailable wraps wicket.AuthorizeErrorsServerError.
+func unavailable(err error) bool {
+	return errors.Is(err, wicket.AuthorizeErrorsServerError)
+}
+
 // logFailure records that validator could not decide, by the type of err alone.
 func logFailure(validator string, err error, logger *slog.Logger) {
 	logger.Error(validator+" failed", slog.String("errorType", fmt.Sprintf("%T", err)))
@@ -257,11 +279,11 @@ func (v hostTokenRequestValidator) Validate(validation *validators_contexts.Cust
 	if validation.Result.ValidatedRequest == nil {
 		validation.Result.ValidatedRequest = accepted.ValidatedRequest
 	}
-	if validation.Result.Error != nil {
+	if validation.Result.Error != nil && !unavailable(err) {
 		err = validation.Result.Error
 	}
 	if err != nil {
-		validation.Result.Error = protocolError(err, tokenErrors, wicket.TokenErrorsInvalidRequest, customRequestValidator, v.logger)
+		validation.Result.Error = decision(err, tokenErrors, wicket.TokenErrorsInvalidRequest, customRequestValidator, v.logger)
 	}
 	return nil
 }
@@ -272,18 +294,14 @@ type hostAuthorizeRequestValidator struct {
 }
 
 // Validate returns the protocol error the host refuses the request with. For
-// server_error the endpoints answer 500 and rely on the validator to have
-// recorded the reason, so it is logged as a failure of the host.
+// validators.ErrUnavailable the endpoints answer 500 and rely on the validator to
+// have recorded the reason, which decision does.
 func (v hostAuthorizeRequestValidator) Validate(validation *validators_contexts.CustomAuthorizeRequestValidationContext) error {
 	err := v.host.Validate(validation)
 	if err == nil {
 		return nil
 	}
-	refusal := protocolError(err, authorizeErrors, wicket.AuthorizeErrorsInvalidRequest, customRequestValidator, v.logger)
-	if errors.Is(refusal, wicket.AuthorizeErrorsServerError) {
-		logFailure(customRequestValidator, err, v.logger)
-	}
-	return refusal
+	return decision(err, authorizeErrors, wicket.AuthorizeErrorsInvalidRequest, customRequestValidator, v.logger)
 }
 
 type hostExtensionGrantValidator struct {
@@ -304,8 +322,12 @@ func (v hostExtensionGrantValidator) Validate(validation *validators_contexts.Ex
 // checkedGrant returns what validator, which left result and returned err, has
 // decided: result itself, with an error of the protocol in place of its own, or
 // a refusal. The result a validator starts with is a refusal already, so an
-// error it returns counts before what the result says.
+// error it returns counts before what the result says. A failure counts before
+// either, wherever it is given, and takes nothing over from the result.
 func checkedGrant(result *validators_models.GrantValidationResult, err error, validator string, logger *slog.Logger) *validators_models.GrantValidationResult {
+	if result != nil && result.ValidationResult != nil && unavailable(result.Error) {
+		err = result.Error
+	}
 	switch {
 	case err != nil:
 		result = validators_models.NewGrantValidationResult()
@@ -317,7 +339,7 @@ func checkedGrant(result *validators_models.GrantValidationResult, err error, va
 		err = result.Error
 	}
 	if err != nil {
-		result.Error = protocolError(err, tokenErrors, wicket.TokenErrorsInvalidGrant, validator, logger)
+		result.Error = decision(err, tokenErrors, wicket.TokenErrorsInvalidGrant, validator, logger)
 	}
 	return result
 }
@@ -343,14 +365,14 @@ func (v hostTokenValidator) ValidateIdentityToken(result *validators_models.Toke
 // orRefused returns answer, or a refusal when the host gave no usable one. The
 // error of a refusal is replaced by the protocol error it is or wraps, so that
 // what handles it later needs no other; any other error is a failure of the
-// host.
+// host, which decision tells apart from one that kept the host from deciding.
 func (v hostTokenValidator) orRefused(answer *validators_models.TokenValidationResult) *validators_models.TokenValidationResult {
 	if answer == nil || answer.ValidationResult == nil {
 		logNoResult(customTokenValidator, v.logger)
 		answer = validators_models.NewTokenValidationResult()
 		answer.Error = wicket.ProtectedResourceErrorsInvalidToken
 	} else if answer.Error != nil {
-		answer.Error = protocolError(answer.Error, protectedResourceErrors, wicket.ProtectedResourceErrorsInvalidToken, customTokenValidator, v.logger)
+		answer.Error = decision(answer.Error, protectedResourceErrors, wicket.ProtectedResourceErrorsInvalidToken, customTokenValidator, v.logger)
 	}
 	return answer
 }

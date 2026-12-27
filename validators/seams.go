@@ -74,9 +74,10 @@ type BackchannelAuthenticationRequestIdValidator interface {
 // wicket.BackchannelAuthenticationErrorsExpiredLoginHintToken,
 // wicket.BackchannelAuthenticationErrorsMissingUserCode,
 // wicket.BackchannelAuthenticationErrorsInvalidUserCode and
-// wicket.TokenErrorsInvalidRequest. wicket.AuthorizeErrorsServerError is
-// answered with a 500, any other error as invalid_request; both are logged by
-// their Go type only, because their text may repeat the hint.
+// wicket.TokenErrorsInvalidRequest. ErrUnavailable, or the
+// wicket.AuthorizeErrorsServerError it wraps, is answered with a 500, even next to
+// one of these, and any other error as invalid_request; both are logged by their
+// Go type only, because their text may repeat the hint.
 type BackchannelAuthenticationUserValidator interface {
 	Validate(ctx context.Context, validation *validators_models.BackchannelAuthenticationUserValidationContext) error
 }
