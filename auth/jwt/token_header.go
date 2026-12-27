@@ -142,9 +142,11 @@ func (h *Handler) Authenticate() (*auth.Result, error) {
 }
 
 // loadedOptions returns the options loaded for the scheme, also when
-// InitializeHandler replaced them by a copy for the request.
+// InitializeHandler replaced them by a copy for the request. It does so only
+// for ValidateOptions. Without them the options are shared, and an event of
+// another request may be replacing the parameters, so they are not read.
 func (h *Handler) loadedOptions() *Options {
-	if h.Options != nil && h.Options.TokenValidationParameters != nil && h.Options.TokenValidationParameters.loaded != nil {
+	if h.Options != nil && len(h.Options.ValidateOptions) > 0 && h.Options.TokenValidationParameters != nil && h.Options.TokenValidationParameters.loaded != nil {
 		return h.Options.TokenValidationParameters.loaded
 	}
 	return h.Options

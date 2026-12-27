@@ -122,6 +122,7 @@ func TestKeysFitTokens(t *testing.T) {
 		"several keys share a kid":             {jwa.RS256(), rsaKey, named, []jwk.Key{keyWith(t, &otherRSA.PublicKey, kid, "k1", alg, "RS256"), keyWith(t, &rsaKey.PublicKey, kid, "k1", alg, "RS256")}, nil, nil},
 		"keys of two types share a kid":        {jwa.ES256(), p256, named, []jwk.Key{keyWith(t, &rsaKey.PublicKey, kid, "k1"), keyWith(t, &p256.PublicKey, kid, "k1")}, nil, nil},
 		"use is sig":                           {jwa.RS256(), rsaKey, named, []jwk.Key{keyWith(t, &rsaKey.PublicKey, kid, "k1", use, "sig")}, nil, nil},
+		"use is empty":                         {jwa.RS256(), rsaKey, named, []jwk.Key{keyWith(t, &rsaKey.PublicKey, kid, "k1", use, "")}, nil, nil},
 		"use is enc":                           {jwa.RS256(), rsaKey, named, []jwk.Key{keyWith(t, &rsaKey.PublicKey, kid, "k1", use, "enc")}, nil, jwt.ErrNoVerificationKey},
 		"use is enc although alg fits":         {jwa.RS256(), rsaKey, named, []jwk.Key{keyWith(t, &rsaKey.PublicKey, kid, "k1", use, "enc", alg, "RS256")}, nil, jwt.ErrNoVerificationKey},
 		"key_ops with verify":                  {jwa.RS256(), rsaKey, named, []jwk.Key{keyWith(t, &rsaKey.PublicKey, kid, "k1", ops, []string{"encrypt", "verify"})}, nil, nil},

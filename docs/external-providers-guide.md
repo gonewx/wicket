@@ -285,7 +285,7 @@ opts.SetAppSecret("your-facebook-app-secret")
 |------|------|------|------|
 | `Authority` | `string` | — | **已弃用，不起作用**，设置时记一条警告，见表后说明 |
 | `MetadataAddress` | `string` | — | **已弃用，不起作用**，设置时记一条警告，见表后说明 |
-| `Audience` | `string` | — | 有效受众值；`TokenValidationParameters.ValidAudience` 为空时生效，非空时以后者为准。二者都为空则**不检查受众**，并且只接受 `at+jwt` 类型的令牌，会接受同一签发者发给其他 API 的 token，资源服务器应设置其一 |
+| `Audience` | `string` | — | 有效受众值；`TokenValidationParameters.ValidAudience` 为空时生效，非空时以后者为准。二者都为空则**不检查受众**，会接受同一签发者发给其他 API 的 token；此时默认只接受 `at+jwt` 类型（见表后）。资源服务器应设置其一 |
 | `RequireHttpsMetadata` | `bool` | — | **已弃用，不起作用**，设置时记一条警告，见表后说明 |
 | `Challenge` | `string` | 空（即 `Bearer`） | Bearer 质询的方案部分；空或全空白即 `Bearer`，可带参数（如 `Bearer realm="api"`，此时 error 等参数以 `, ` 追加）；仅 `IncludeBearerChallenge` 开启且 `DPoP` 为 nil 时使用 |
 | `SaveToken` | `bool` | — | 验证后是否存储令牌到 Properties |

@@ -430,6 +430,57 @@ func TestKeysLoadedOnceByAnEvent(t *testing.T) {
 	}
 }
 
+// Requests that arrive while an event replaces the parameters of the shared
+// options do not race with it. It takes -race to see that.
+func TestParametersReplacedOnceByAnEvent(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		audience string
+		warnings int
+	}{
+		"with an audience":    {testAudience, 0},
+		"without an audience": {"", 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var replace sync.Once
+			keys := keySet(t, bearerKey(t))
+			events := jwt.NewEvents()
+			events.OnMessageReceived = func(ctx *jwt.MessageReceivedContext) error {
+				replace.Do(func() {
+					parameters := jwt.NewTokenValidationParameters()
+					parameters.ValidIssuer = testIssuer
+					parameters.ValidAudience = tc.audience
+					parameters.Keys = keys
+					ctx.Options.TokenValidationParameters = parameters
+				})
+				return nil
+			}
+			opts := jwt.NewOptions()
+			opts.SetEvents(events)
+			logs, scheme, token := &logRecords{}, uniqueScheme(t), typedToken(t, "JWT", nil)
+			start := make(chan struct{})
+			var group sync.WaitGroup
+			for range 60 {
+				group.Go(func() {
+					<-start
+					result := authenticateLogged(t, opts, logs, scheme, token)
+					if tc.audience != "" && !result.Succeeded() {
+						t.Errorf("refused: %v", result.Failure)
+					}
+					if tc.audience == "" && !errors.Is(result.Failure, jwt.ErrTokenTypeNotAccepted) {
+						t.Errorf("failure = %v", result.Failure)
+					}
+				})
+			}
+			close(start)
+			group.Wait()
+			require.Equal(t, tc.warnings, logs.count(missingAudienceWarning))
+			require.Len(t, logs.all(), tc.warnings)
+		})
+	}
+}
+
 // embeddingHandler is a handler of a host that wraps the bearer handler.
 type embeddingHandler struct {
 	*jwt.Handler
