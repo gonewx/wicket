@@ -5,6 +5,7 @@ package clientcert
 
 import (
 	"bytes"
+	"context"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/asn1"
@@ -438,5 +439,41 @@ func TestMethodParsers(t *testing.T) {
 	}
 	if !IsCertificateMethod("tls_client_auth") || !IsCertificateMethod("self_signed_tls_client_auth") || IsCertificateMethod("private_key_jwt") || IsCertificateMethod("") {
 		t.Fatalf("IsCertificateMethod misclassifies")
+	}
+}
+
+// countingClients counts the lookups of a client store.
+type countingClients struct {
+	mapClients
+	lookups int
+}
+
+func (c *countingClients) FindClientById(ctx context.Context, id string) (*storage_models.Client, error) {
+	c.lookups++
+	return c.mapClients.FindClientById(ctx, id)
+}
+
+func TestOverlongClientIdIsNotLookedUp(t *testing.T) {
+	f := newFixture(t)
+	pki := *f.clients[pkiClientId]
+	pki.ClientId = strings.Repeat("a", 100)
+	f.clients[pki.ClientId] = &pki
+	clients := &countingClients{mapClients: f.clients}
+	authenticator := f.authenticator(nil, bothMethods...)
+	authenticator.clients = clients
+	authenticator.SetMaxClientIdLength(100)
+
+	mustSucceed(t, authenticator.Validate(tlsRequest(url.Values{"client_id": {pki.ClientId}}, f.leaf.cert, f.intermediate.cert)), pki.ClientId)
+	if clients.lookups != 1 || f.inner.calls.Load() != 0 {
+		t.Fatalf("%d lookups, %d inner calls at the limit", clients.lookups, f.inner.calls.Load())
+	}
+	for _, length := range []int{101, 100_000} {
+		result := authenticator.Validate(tlsRequest(url.Values{"client_id": {strings.Repeat("a", length)}}, f.leaf.cert, f.intermediate.cert))
+		if result == nil || result.Error != errInner {
+			t.Fatalf("%d bytes: result = %+v, want the answer of the wrapped validator", length, result)
+		}
+	}
+	if clients.lookups != 1 || f.inner.calls.Load() != 2 {
+		t.Fatalf("%d lookups, %d inner calls after overlong ones, want 1 and 2", clients.lookups, f.inner.calls.Load())
 	}
 }

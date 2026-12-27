@@ -9,6 +9,7 @@ import (
 	"github.com/gonewx/godi"
 	"github.com/gonewx/wicket"
 	"github.com/gonewx/wicket/clientcert"
+	config_options "github.com/gonewx/wicket/config/options"
 	"github.com/gonewx/wicket/dpop"
 	"github.com/gonewx/wicket/hosting"
 	"github.com/gonewx/wicket/services"
@@ -115,7 +116,7 @@ func withClientCertificateAuthentication(p godi.Provider, inner validators.Clien
 	if !cfg.ClientCertificateAuthenticationEnabled() {
 		return inner
 	}
-	return clientcert.NewClientAuthenticator(
+	authenticator := clientcert.NewClientAuthenticator(
 		inner,
 		godi.GetRequired[storage.ClientStore](p),
 		cfg.ClientCertificateSource(),
@@ -124,6 +125,8 @@ func withClientCertificateAuthentication(p godi.Provider, inner validators.Clien
 		godi.GetRequired[services.SystemClock](p),
 		godi.GetRequired[*slog.Logger](p),
 	)
+	authenticator.SetMaxClientIdLength(godi.GetRequired[*config_options.WicketOptions](p).InputLengthRestrictions.ClientId)
+	return authenticator
 }
 
 // accessTokenConfirmationFromProvider yields the access token binder of each

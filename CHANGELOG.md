@@ -53,6 +53,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An access token is accepted by an instance whose clock is up to 60 seconds behind the one that issued it. Expiration is still checked without tolerance.
 - A stored secret that is malformed or nil no longer keeps the other secrets of a client or an API resource from working.
 - The warning about a JWK Set that could not be fetched no longer names client assertions, because request objects use it too.
+- With mutual TLS client authentication, a `client_id` above the length limit no longer reaches the client store.
 
 ### Upgrading
 

@@ -33,6 +33,8 @@ type ClientAuthenticator struct {
 	methodEnabled func(string) bool
 	clock         services.SystemClock
 	logger        *slog.Logger
+	// maxClientIdLength is set by SetMaxClientIdLength; 0 sets no limit.
+	maxClientIdLength int
 }
 
 var _ validators.ClientSecretValidator = (*ClientAuthenticator)(nil)
@@ -63,12 +65,17 @@ func NewClientAuthenticator(
 	}
 }
 
+// SetMaxClientIdLength leaves a request whose client_id is longer than length
+// to the wrapped validator, without a query of the client store. It must be
+// called before the authenticator is used.
+func (a *ClientAuthenticator) SetMaxClientIdLength(length int) { a.maxClientIdLength = length }
+
 // Validate authenticates the client of the request. Every failure has the
 // same shape: invalid_client without a description.
 func (a *ClientAuthenticator) Validate(request *http.Request) *validators_models.ClientSecretValidationResult {
 	form := formValues(request)
 	clientId := form.Get("client_id")
-	if clientId == "" {
+	if clientId == "" || a.maxClientIdLength > 0 && len(clientId) > a.maxClientIdLength {
 		return a.delegate(request)
 	}
 	client, err := extensions.FindEnabledClientById(request.Context(), a.clients, clientId)
