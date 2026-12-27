@@ -354,6 +354,10 @@ WWW-Authenticate: DPoP algs="<配置的算法，空格分隔>"
 
 DPoP 启用时 discovery 文档写入 `dpop_signing_alg_values_supported`（配置的算法列表）；未启用时不宣告。该键只由 discovery handler 写入，宿主自定义的同名条目被删除并记录告警。
 
+## 自签令牌的头部与内容
+
+内省、userinfo 以及接受 `id_token_hint` 的端点，拒绝头部有 `crit` 的令牌，以及内容不是恰好一个 JSON 对象的令牌，包括令牌里再套令牌。wicket 签发的令牌不受影响；用服务端的签名密钥自行签发令牌的宿主须遵守同样的要求。被拒时按无效令牌回答，记 INFO `JWT token validation error`，不会调用 `SetCustomTokenValidator` 设置的校验器。没有设置它时检查同样生效。自行用 `NewTokenValidator` 构造校验器的宿主得不到这项检查。
+
 ## 授权与同意（consent 答案）
 
 同意页经 `InteractionService.GrantConsent`（或拒绝时 `DenyAuthorization`）记录用户对一次授权请求的答案，答案以消息形式存进 `storage.ConsentMessageStore`（默认实现为消息 cookie），由授权回调（`/connect/authorize/callback`）读取、应用后删除。
@@ -1116,6 +1120,8 @@ if err := grants.RemoveAllGrantsAsync(ctx, subjectId, "", ""); err != nil {
 
 ### 从 v0.28.0 升级
 
+- client 的 request object 头部带 `crit`、把令牌套在令牌里，或在 JSON 对象之后另有内容的，升级后被拒，没有开关，请在升级前让 client 改正。见「[request object 与外层参数](#request-object-与外层参数)」中的“头部与内容”。
+- 宿主用服务端的签名密钥自行签发令牌的，令牌须没有 `crit` 头部，内容须是一个 JSON 对象，否则升级后失效。
 - 宿主的校验器访问数据库或远程服务的，请在访问失败时返回 `validators.ErrUnavailable`（可包装）。不改也能运行，但故障仍会被说成令牌无效、请求无效或密码错误。
 - 令牌校验器、令牌请求校验器、扩展授权或密码授权的校验器已经返回或包装 `wicket.AuthorizeErrorsServerError` 的，答复由 401、`active: false` 或 400 变为 500；令牌校验器在登出时除外。任何一种校验器把它与拒绝值一起给出的，也由拒绝变为 500。
 - 从容器取 `validators.TokenValidator` 自用的宿主，请先检查返回的错误，此时结果为 nil。它不再是 `*validators_impl.TokenValidator`。`godi.GetServices` 会得到两个，请用 `godi.GetRequired`。

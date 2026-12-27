@@ -11,6 +11,7 @@ import (
 
 	"github.com/gonewx/godi"
 	"github.com/gonewx/wicket"
+	"github.com/gonewx/wicket/internal/joseheader"
 	"github.com/gonewx/wicket/internal/tokenclaims"
 	"github.com/gonewx/wicket/services"
 	services_impl "github.com/gonewx/wicket/services/impl"
@@ -346,20 +347,43 @@ func checkedGrant(result *validators_models.GrantValidationResult, err error, va
 
 // hostTokenValidator hands an accepted token to host. It is the one place that
 // every accepted token passes before its claims are used, so the integers that
-// decoding a JWT has rounded are restored here, before host sees them.
+// decoding a JWT has rounded are restored here, before host sees them, and a JWT
+// with a crit header or with content that is not one JSON object is refused.
 type hostTokenValidator struct {
 	host   validators.CustomTokenValidator
 	logger *slog.Logger
 }
 
 func (v hostTokenValidator) ValidateAccessToken(result *validators_models.TokenValidationResult) *validators_models.TokenValidationResult {
+	if refused := v.refusedForm(result.Jwt); refused != nil {
+		return refused
+	}
 	result.Claims = tokenclaims.RestoreIntegers(result.Claims, result.Jwt)
 	return v.orRefused(v.host.ValidateAccessToken(result))
 }
 
 func (v hostTokenValidator) ValidateIdentityToken(result *validators_models.TokenValidationResult) *validators_models.TokenValidationResult {
+	if refused := v.refusedForm(result.Jwt); refused != nil {
+		return refused
+	}
 	result.Claims = tokenclaims.RestoreIntegers(result.Claims, result.Jwt)
 	return v.orRefused(v.host.ValidateIdentityToken(result))
+}
+
+// refusedForm returns the refusal of a JWT whose form is not accepted, or nil.
+// A reference token has no JWT.
+func (v hostTokenValidator) refusedForm(token string) *validators_models.TokenValidationResult {
+	if token == "" {
+		return nil
+	}
+	err := joseheader.CheckForm(token)
+	if err == nil {
+		return nil
+	}
+	v.logger.Info("JWT token validation error", slog.String("error", err.Error()))
+	refused := validators_models.NewTokenValidationResult()
+	refused.Error = wicket.ProtectedResourceErrorsInvalidToken
+	return refused
 }
 
 // orRefused returns answer, or a refusal when the host gave no usable one. The

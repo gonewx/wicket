@@ -15,11 +15,14 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"log/slog"
+	"maps"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 
+	"github.com/gonewx/wicket/validators"
 	validators_models "github.com/gonewx/wicket/validators/models"
 )
 
@@ -124,6 +127,24 @@ func (k TokenKey) Sign(header, content string) string {
 		panic(fmt.Sprintf("no signature with %T", private))
 	}
 	return input + "." + encodeSegment(string(signature))
+}
+
+// SignWith returns token with changes applied to its claims, signed anew under
+// the same header.
+func (k TokenKey) SignWith(token string, changes map[string]any) string {
+	segments := strings.Split(token, ".")
+	claims := map[string]any{}
+	decoder := json.NewDecoder(strings.NewReader(decodeSegment(segments[1])))
+	decoder.UseNumber()
+	if err := decoder.Decode(&claims); err != nil {
+		panic(err)
+	}
+	maps.Copy(claims, changes)
+	content, err := json.Marshal(claims)
+	if err != nil {
+		panic(err)
+	}
+	return k.Sign(decodeSegment(segments[0]), string(content))
 }
 
 // strangers are keys nobody has registered.
@@ -268,6 +289,53 @@ func (v *HostTokenValidator) ValidateAccessToken(result *validators_models.Token
 
 func (v *HostTokenValidator) ValidateIdentityToken(result *validators_models.TokenValidationResult) *validators_models.TokenValidationResult {
 	return v.ValidateAccessToken(result)
+}
+
+// HostTokenValidatorCase is what the host does about tokens.
+type HostTokenValidatorCase struct {
+	Name string
+	// Validator is nil when the host sets none.
+	Validator *HostTokenValidator
+	// Fails says that the validator cannot decide.
+	Fails bool
+}
+
+// HostTokenValidatorCases are the cases in which a token has to be refused for
+// its form alike.
+func HostTokenValidatorCases() []HostTokenValidatorCase {
+	return []HostTokenValidatorCase{
+		{Name: "no host validator"},
+		{Name: "a host validator", Validator: &HostTokenValidator{}},
+		{Name: "a host validator that fails", Validator: &HostTokenValidator{Err: validators.ErrUnavailable}, Fails: true},
+	}
+}
+
+// Configure sets the validator and a log. It must be called before the
+// pipeline is initialized.
+func (c HostTokenValidatorCase) Configure(p *WicketPipeline) *LogText {
+	log := &LogText{}
+	cfg := p.Root.ServerConfig()
+	cfg.SetLogger(slog.New(slog.NewTextHandler(log, nil)))
+	if c.Validator != nil {
+		cfg.SetCustomTokenValidator(c.Validator)
+	}
+	return log
+}
+
+// RequireCalls checks how often the validator was asked about one token: once
+// about one that is accepted without it, and never about another.
+func (c HostTokenValidatorCase) RequireCalls(t testing.TB, name string, accepted bool) {
+	t.Helper()
+	if c.Validator == nil {
+		return
+	}
+	want := int64(0)
+	if accepted {
+		want = 1
+	}
+	if calls := c.Validator.Calls(); calls != want {
+		t.Errorf("%s: the host was asked %d times, want %d", name, calls, want)
+	}
 }
 
 // LogText collects the log of a server while it runs.
