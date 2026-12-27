@@ -4,6 +4,7 @@
 package jwt
 
 import (
+	"strings"
 	"time"
 
 	"github.com/gonewx/wicket/claims"
@@ -51,10 +52,11 @@ func (h *SecurityTokenHandler) CanReadToken(token string) bool {
 	return dots == 2
 }
 
-// ValidateToken verifies the token signature, the token type and the standard
-// claims against the supplied parameters, in this order, then projects the
-// token claims onto a ClaimsPrincipal. A token whose type is not accepted fails
-// with ErrTokenTypeNotAccepted.
+// ValidateToken verifies the token signature, the crit header, the token type
+// and the standard claims against the supplied parameters, in this order, then
+// projects the token claims onto a ClaimsPrincipal. A token with a crit header
+// fails with ErrTokenCriticalHeader, one whose type is not accepted with
+// ErrTokenTypeNotAccepted. A token inside a token is not accepted.
 // While parameters.RequireExpirationTime is set a token without exp fails
 // with ErrTokenExpirationRequired.
 func (h *SecurityTokenHandler) ValidateToken(
@@ -65,20 +67,8 @@ func (h *SecurityTokenHandler) ValidateToken(
 		parameters = NewTokenValidationParameters()
 	}
 
-	parseOpts := make([]jwxjwt.ParseOption, 0, 4)
-	if parameters.RequireSignedTokens {
-		if err := checkValidAlgorithms(parameters.ValidAlgorithms); err != nil {
-			return nil, nil, err
-		}
-		parseOpts = append(parseOpts, jwxjwt.WithKeyProvider(verificationKeys(parameters)))
-	} else {
-		parseOpts = append(parseOpts, jwxjwt.WithVerify(false))
-	}
-	// Claim validation is driven explicitly below so the lifetime toggle is
-	// honored; keep it off during the parse itself.
-	parseOpts = append(parseOpts, jwxjwt.WithValidate(false))
-
-	parsed, err := jwxjwt.Parse([]byte(token), parseOpts...)
+	token = strings.TrimSpace(token)
+	parsed, err := readToken(token, parameters)
 	if err != nil {
 		return nil, nil, err
 	}

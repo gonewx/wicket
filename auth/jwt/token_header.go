@@ -4,7 +4,9 @@
 package jwt
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -15,9 +17,11 @@ import (
 	"github.com/lestrrat-go/jwx/v3/jwa"
 	"github.com/lestrrat-go/jwx/v3/jwk"
 	"github.com/lestrrat-go/jwx/v3/jws"
+	jwxjwt "github.com/lestrrat-go/jwx/v3/jwt"
 
 	"github.com/gonewx/wicket"
 	"github.com/gonewx/wicket/auth"
+	"github.com/gonewx/wicket/internal/joseheader"
 )
 
 // ErrTokenTypeNotAccepted reports a token whose typ header is not accepted,
@@ -26,6 +30,10 @@ import (
 var ErrTokenTypeNotAccepted = errors.New("jwt: the token type is not accepted")
 
 var (
+	// ErrTokenCriticalHeader reports a token with a crit header. It names
+	// extensions that must be understood to use the token (RFC 7515 section
+	// 4.1.11), and none is supported.
+	ErrTokenCriticalHeader = errors.New("jwt: the token has a crit header")
 	// ErrTokenAlgorithmNotAccepted reports a token whose alg header is missing,
 	// not supported or not listed in TokenValidationParameters.ValidAlgorithms.
 	ErrTokenAlgorithmNotAccepted = errors.New("jwt: the signing algorithm of the token is not accepted")
@@ -40,6 +48,51 @@ var (
 	// TokenValidationParameters.ValidAlgorithms that is not supported.
 	ErrInvalidValidAlgorithms = errors.New("jwt: ValidAlgorithms holds an unsupported algorithm")
 )
+
+// errTokenContent reports a token that does not hold a JSON object. This
+// includes a token inside a token.
+var errTokenContent = errors.New("jwt: the content of the token is not a JSON object; a token inside a token is not supported")
+
+// readToken returns the claims of a token in the compact serialization, after
+// it has verified the signature unless RequireSignedTokens is off. It removes
+// one signature only, so the header that is checked is always the one of the
+// claims.
+func readToken(token string, parameters *TokenValidationParameters) (jwxjwt.Token, error) {
+	var payload []byte
+	if parameters.RequireSignedTokens {
+		if err := checkValidAlgorithms(parameters.ValidAlgorithms); err != nil {
+			return nil, err
+		}
+		verified, err := jws.Verify([]byte(token), jws.WithCompact(), jws.WithKeyProvider(verificationKeys(parameters)))
+		if err != nil {
+			return nil, err
+		}
+		payload = verified
+	} else {
+		message, err := jws.Parse([]byte(token), jws.WithCompact())
+		if err != nil {
+			return nil, err
+		}
+		payload = message.Payload()
+	}
+
+	critical, err := joseheader.HasCrit(token)
+	if err != nil {
+		return nil, err
+	}
+	if critical {
+		return nil, ErrTokenCriticalHeader
+	}
+
+	if !bytes.HasPrefix(bytes.TrimLeft(payload, " \t\r\n"), []byte("{")) {
+		return nil, errTokenContent
+	}
+	claims := jwxjwt.New()
+	if err := json.Unmarshal(payload, claims); err != nil {
+		return nil, fmt.Errorf("jwt: read the claims of the token: %w", err)
+	}
+	return claims, nil
+}
 
 // plainTokenType is the typ of a JWT that does not say what it is for.
 const plainTokenType = "JWT"
@@ -68,7 +121,7 @@ func (e *tokenTypeError) Unwrap() error { return ErrTokenTypeNotAccepted }
 // the header with the parser that verifies the signature, so both see the same
 // type.
 func checkTokenType(token string, parameters *TokenValidationParameters) error {
-	message, err := jws.Parse([]byte(strings.TrimSpace(token)), jws.WithCompact())
+	message, err := jws.Parse([]byte(token), jws.WithCompact())
 	if err != nil {
 		return err
 	}

@@ -312,6 +312,8 @@ opts.SetAppSecret("your-facebook-app-secret")
 
 **密钥与算法**：接受 RSA、EC（P-256、P-384、P-521）、Ed25519 密钥与对称密钥，`none` 一律拒绝。算法须与密钥类型相配，密钥写了 `alg` 时还须与之相同。非对称密钥没写 `alg` 时按类型推定；对称密钥必须写明 `HS256`、`HS384` 或 `HS512`，否则不使用。写了 `alg` 的对称密钥一旦公开（例如出现在公开的 JWKS 里），任何人都能伪造令牌。`ValidAlgorithms` 可以进一步收窄，从远程 JWKS 取密钥时建议只列签发者使用的非对称算法。令牌带 `kid` 时只用同名密钥；没写时逐把尝试相容的密钥，超过 10 把则拒绝。
 
+**`crit` 与嵌套令牌**：令牌的头里有 `crit` 时一律拒绝（RFC 7515 §4.1.11），错误为 `jwt.ErrTokenCriticalHeader`，因为处理器不支持任何扩展。内容是另一个令牌的嵌套令牌也拒绝。自定义 `SecurityTokenValidator` 须自行检查。
+
 **用户标识**：principal 的 `claims.NameIdentifier` 只来自令牌的 `sub`；同名的私有声明会被丢弃，没有 `sub` 时也不例外。
 
 ### 集成示例
