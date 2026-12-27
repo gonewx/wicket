@@ -516,6 +516,109 @@ func TestReplayRevocationAppliedDespiteAnError(t *testing.T) {
 	c.requireNoKeyLogged(t)
 }
 
+// The newest token was revoked although the store reported a failure, and its
+// record has been removed since: the warning speaks of this attempt only.
+func TestReplayRevocationAppliedDespiteAnErrorThenRemoved(t *testing.T) {
+	t.Parallel()
+	const records = 4
+	c := newTokenChain(t, records, chainForms(records)["hashes"])
+	service := c.marking()
+	c.store.afterUpdate = func(_ context.Context, key string, err error) error {
+		if key == c.key(records-1) {
+			return &echoingStoreError{handle: key}
+		}
+		return err
+	}
+	outcome, err := c.replay(t, holderContext, service)
+	require.Equal(t, outcomeServerError, outcome, "%v", err)
+	require.True(t, c.newestRevoked(t))
+	require.NoError(t, c.store.RemoveRefreshToken(context.Background(), c.key(records-1)))
+
+	outcome, err = c.replay(t, holderContext, service)
+
+	require.Equal(t, outcomeInvalidGrant, outcome, "%v", err)
+	logs := c.logs.String()
+	require.Contains(t, logs, "issued after it was not found, so this attempt revoked none")
+	require.NotContains(t, logs, "none was revoked")
+	c.requireNoKeyLogged(t)
+}
+
+// The replayed record is removed before its link is written: it stays
+// removed, and neither the answer nor the log changes.
+func TestReplayRevocationOfARecordRemovedMeanwhile(t *testing.T) {
+	t.Parallel()
+	const records = 6
+	for name, failing := range map[string]bool{"after a revocation": false, "after a failure": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			c := newTokenChain(t, records, chainForms(records)["hashes"])
+			cause := &echoingStoreError{handle: chainHandle(3)}
+			c.store.beforeGet = func(_ context.Context, key string) error {
+				if failing && key == c.key(3) {
+					return cause
+				}
+				return nil
+			}
+			removed := false
+			c.store.beforeUpdate = func(ctx context.Context, key string, _ *models.RefreshToken) error {
+				if key != c.key(0) {
+					return nil
+				}
+				removed = true
+				return c.store.RefreshTokenStore.RemoveRefreshToken(ctx, key)
+			}
+
+			outcome, err := c.replay(t, holderContext, c.marking())
+
+			want := outcomeInvalidGrant
+			if failing {
+				want = outcomeServerError
+				require.ErrorIs(t, err, cause)
+			}
+			require.Equal(t, want, outcome, "%v", err)
+			require.True(t, removed, "the link was not written")
+			_, err = c.store.RefreshTokenStore.GetRefreshToken(context.Background(), c.key(0))
+			require.ErrorIs(t, err, storage.ErrNotFound, "the removed record was written back")
+			require.Equal(t, !failing, c.newestRevoked(t))
+			logs := c.logs.String()
+			require.Equal(t, 1, strings.Count(logs, "\n"), logs)
+		})
+	}
+}
+
+// Against a store without any latency the walk pauses before it tries a record
+// again, and the pause ends with the time of the walk.
+func TestReplayRevocationPausesBetweenConflicts(t *testing.T) {
+	t.Parallel()
+	const records = 2
+	synctest.Test(t, func(t *testing.T) {
+		c := newTokenChain(t, records, chainForms(records)["hashes"])
+		// No more attempts than pauses of the shortest length allow.
+		most := int(replayRevocationTimeout / time.Millisecond)
+		attempts := 0
+		c.store.beforeUpdate = func(ctx context.Context, key string, _ *models.RefreshToken) error {
+			if key != c.key(records-1) {
+				return nil
+			}
+			attempts++
+			if attempts > most {
+				return &echoingStoreError{handle: key}
+			}
+			newest := c.record(t, records-1)
+			return c.store.RefreshTokenStore.UpdateRefreshToken(ctx, key, newest, newest.Version)
+		}
+		started := time.Now()
+
+		outcome, err := c.replay(t, holderContext, c.marking())
+
+		require.LessOrEqual(t, attempts, most, "the walk does not pause")
+		require.GreaterOrEqual(t, attempts, most/5, "the walk pauses too long")
+		require.Equal(t, outcomeServerError, outcome)
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		require.Equal(t, replayRevocationTimeout, time.Since(started))
+	})
+}
+
 // migrate moves every record of the chain to its hashed key, then rewrites
 // the links, as the upgrade to hashed keys describes. The versions stay.
 func (c *tokenChain) migrate(t *testing.T) {

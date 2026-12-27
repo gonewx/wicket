@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"math/rand/v2"
 	"slices"
 	"time"
 
@@ -38,6 +39,24 @@ const (
 	// replayRecordTimeout bounds the write to the replayed record after it.
 	replayRecordTimeout = 2 * time.Second
 )
+
+// Before the walk tries a record again after a version conflict it pauses for
+// a random time between these two, so that it does not spin on a store that
+// answers at once.
+const (
+	minConflictPause = time.Millisecond
+	maxConflictPause = 5 * time.Millisecond
+)
+
+// pauseAfterConflict waits before another attempt, or until ctx is done.
+func pauseAfterConflict(ctx context.Context) {
+	timer := time.NewTimer(minConflictPause + rand.N(maxConflictPause-minConflictPause+1))
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+	case <-ctx.Done():
+	}
+}
 
 // SetConsumption declares what happens to a one-time refresh token once it
 // has been redeemed, together with the clock that stamps the consumption and
@@ -164,7 +183,7 @@ type revocationEnd string
 
 const (
 	revocationRevoked  revocationEnd = "the refresh tokens issued after it are revoked"
-	revocationNotFound revocationEnd = "a refresh token issued after it was not found, so none was revoked"
+	revocationNotFound revocationEnd = "a refresh token issued after it was not found, so this attempt revoked none"
 	revocationNoneLeft revocationEnd = "its links lead to no valid refresh token"
 )
 
@@ -308,6 +327,7 @@ func (s *RefreshTokenService) revokeFrom(ctx context.Context, replayed string, l
 			if conflicts >= maxConflictRereads {
 				return "", link, fmt.Errorf("refresh token store kept reporting version conflicts after %d attempts", conflicts)
 			}
+			pauseAfterConflict(ctx)
 			continue
 		default:
 			return "", link, storeerr.Wrap("revoke refresh token", err)

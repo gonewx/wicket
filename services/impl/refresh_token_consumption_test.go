@@ -893,12 +893,12 @@ func TestRefreshTokenConsumptionWarnings(t *testing.T) {
 			if err := store.RemoveRefreshToken(context.Background(), r1); err != nil {
 				t.Fatal(err)
 			}
-		}, "issued after it was not found, so none was revoked"},
+		}, "issued after it was not found, so this attempt revoked none"},
 		"replay with the newest token missing": {func(t *testing.T, store *rotationStore, _, r2 string) {
 			if err := store.RemoveRefreshToken(context.Background(), r2); err != nil {
 				t.Fatal(err)
 			}
-		}, "issued after it was not found, so none was revoked"},
+		}, "issued after it was not found, so this attempt revoked none"},
 		"replay losing the newest token to a removal": {func(t *testing.T, store *rotationStore, _, r2 string) {
 			store.setFault(func(s *rotationStore) {
 				s.beforeUpdate = func(string) {
@@ -907,7 +907,7 @@ func TestRefreshTokenConsumptionWarnings(t *testing.T) {
 					}
 				}
 			})
-		}, "issued after it was not found, so none was revoked"},
+		}, "issued after it was not found, so this attempt revoked none"},
 		"replay of a chain already ended": {func(t *testing.T, store *rotationStore, _, r2 string) {
 			newest := getRefreshToken(t, store, r2)
 			consumed := consumptionNow
