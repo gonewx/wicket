@@ -6,6 +6,8 @@ package impl
 import (
 	"context"
 	"crypto/rand"
+	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
@@ -143,4 +145,56 @@ func TestCreateTokenTypHeaderPerTokenType(t *testing.T) {
 			}
 		})
 	}
+}
+
+// levelledLog keeps the records of WARN and above.
+type levelledLog struct {
+	slog.Handler
+	records []slog.Record
+}
+
+func (l *levelledLog) Enabled(context.Context, slog.Level) bool { return true }
+
+func (l *levelledLog) Handle(_ context.Context, r slog.Record) error {
+	if r.Level >= slog.LevelWarn {
+		l.records = append(l.records, r)
+	}
+	return nil
+}
+
+// A JWT longer than the server accepts is issued, but reported, without its
+// content. Clients verify logout tokens, so their length does not matter here.
+func TestCreateTokenReportsJwtTheServerRefuses(t *testing.T) {
+	keys := NewKeyMaterialService(nil, nil, rs256Manager(), nil)
+	create := func(tokenType string, limit int) (string, []slog.Record) {
+		options := config_options.NewWicketOptions()
+		options.InputLengthRestrictions.Jwt = limit
+		log := &levelledLog{Handler: slog.DiscardHandler}
+		signed, err := NewTokenCreationService(keys, test_common.NewStubClock(), options, slog.New(log)).CreateToken(context.Background(), &storage_models.Token{
+			Type: tokenType, Issuer: "https://issuer.wicket.test", ClientId: "app", Lifetime: 600,
+			Claims: []*claimspkg.Claim{claimspkg.NewClaim(claimspkg.WithClaimType(wicket.JwtClaimTypesSubject), claimspkg.WithClaimValue("alice"))},
+		})
+		require.NoError(t, err)
+		return signed, log.records
+	}
+	for _, tokenType := range []string{wicket.TokenTypesAccessToken, wicket.TokenTypesIdentityToken} {
+		signed, _ := create(tokenType, 51200)
+		_, records := create(tokenType, len(signed))
+		require.Empty(t, records, "%s of the longest accepted length", tokenType)
+
+		signed, records = create(tokenType, len(signed)-1)
+		require.Len(t, records, 1, tokenType)
+		require.Equal(t, slog.LevelWarn, records[0].Level)
+		attrs := map[string]any{}
+		records[0].Attrs(func(a slog.Attr) bool {
+			attrs[a.Key] = a.Value.Any()
+			return true
+		})
+		require.Equal(t, map[string]any{"tokenType": tokenType, "clientId": "app", "length": int64(len(signed)), "limit": int64(len(signed) - 1)}, attrs)
+		for _, part := range strings.Split(signed, ".") {
+			require.NotContains(t, records[0].Message, part)
+		}
+	}
+	_, records := create(TokenTypesLogoutToken, 1)
+	require.Empty(t, records, "a logout token")
 }

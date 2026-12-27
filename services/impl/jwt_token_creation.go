@@ -81,6 +81,13 @@ func (s *TokenCreationService) CreateToken(ctx context.Context, token *storage_m
 	if err != nil {
 		return "", fmt.Errorf("create token: sign jwt: %w", err)
 	}
+	// The server refuses a longer JWT when it comes back, so the host has to
+	// know. Logout tokens are left out: only clients verify them.
+	if limit := s.options.InputLengthRestrictions.Jwt; len(signed) > limit && token.Type != TokenTypesLogoutToken && s.logger != nil {
+		s.logger.WarnContext(ctx, "issued a JWT longer than this server accepts",
+			slog.String("tokenType", token.Type), slog.String("clientId", token.ClientId),
+			slog.Int("length", len(signed)), slog.Int("limit", limit))
+	}
 	return string(signed), nil
 }
 

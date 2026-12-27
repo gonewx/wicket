@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Issuing a JWT longer than `InputLengthRestrictions.Jwt` is logged at WARN: `issued a JWT longer than this server accepts`, with the type of the token, the client, the length and the limit. The token is still issued, but the userinfo and introspection endpoints take such an access token for invalid, and such an ID token cannot be used as `id_token_hint`. Issue fewer claims, use reference tokens, or raise the limit. Logout tokens are not reported.
+
 ### Fixed
 
 - `Discovery.ResponseCacheInterval` set to 0 forbids caching, as its comment says: discovery, the authorization server metadata and the key set are sent with `no-store` and `no-cache`. They used to be sent with `max-age=0` only.
