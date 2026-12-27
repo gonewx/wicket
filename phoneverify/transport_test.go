@@ -236,3 +236,34 @@ func TestVerifyBoundsTheResponseBody(t *testing.T) {
 		require.Equal(t, []string{"identity"}, encodings)
 	})
 }
+
+// closeRecorder is a response body that remembers being closed.
+type closeRecorder struct {
+	io.Reader
+	closed bool
+}
+
+func (c *closeRecorder) Close() error {
+	c.closed = true
+	return nil
+}
+
+// A refused redirect must not keep its connection. The test replaces a global
+// variable and so does not run in parallel.
+func TestVerifyClosesTheBodyOfARedirect(t *testing.T) {
+	body := &closeRecorder{Reader: strings.NewReader("moved")}
+	replaceDefaultTransport(t, roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusFound,
+			Header:     http.Header{"Location": {"http://elsewhere.example.com"}},
+			Body:       body,
+		}, nil
+	}))
+	verifier, err := NewVerifier(testConfig("http://phone.example.com"))
+	require.NoError(t, err)
+
+	_, err = verifier.Verify(context.Background(), testToken)
+
+	require.ErrorIs(t, err, ErrMalformedResponse)
+	require.True(t, body.closed, "the body of the redirect must be closed")
+}
