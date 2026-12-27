@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - `Discovery.ResponseCacheInterval` set to 0 forbids caching, as its comment says: discovery, the authorization server metadata and the key set are sent with `no-store` and `no-cache`. They used to be sent with `max-age=0` only.
+- The library packages no longer depend on the package `test/common`.
 
 ### Upgrading
 

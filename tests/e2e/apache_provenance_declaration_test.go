@@ -336,6 +336,8 @@ func currentApachePath(ledgerPath string) string {
 		return "di/dsl_additional.go"
 	case "di/message_cookie.go":
 		return "di/dsl_message_cookie.go"
+	case "validators/impl/client_validation_test_clients.go":
+		return "validators/impl/client_validation_test_clients_test.go"
 	default:
 		return ledgerPath
 	}
