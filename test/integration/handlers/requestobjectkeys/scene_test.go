@@ -210,8 +210,7 @@ func newScene(t *testing.T, r registration, asymmetric bool) *scene {
 	if r.configure != nil {
 		r.configure(s.pipeline)
 	}
-	s.pipeline.Initialize()
-	t.Cleanup(s.pipeline.TestServer.Close)
+	s.pipeline.Start(t)
 	return s
 }
 

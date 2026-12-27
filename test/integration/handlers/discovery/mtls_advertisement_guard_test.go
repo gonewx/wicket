@@ -66,8 +66,7 @@ func TestMutualTlsAdvertisementMatchesAnEnabledAssembly(t *testing.T) {
 			options.MutualTls.DomainName = assembly.domainName
 			// An empty pool is enough to make tls_client_auth available.
 			pipeline.Root.ServerConfig().EnableClientCertificateAuthentication(clientcert.Options{TrustedAuthorities: x509.NewCertPool()})
-			pipeline.Initialize()
-			t.Cleanup(pipeline.TestServer.Close)
+			pipeline.Start(t)
 			scope := pipeline.Root.CreateScope()
 			t.Cleanup(func() { _ = scope.Close() })
 

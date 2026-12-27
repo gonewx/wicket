@@ -258,8 +258,7 @@ func newScene(t *testing.T, configure func(*scene), credentials ...*tokens.Signi
 			client.AllowedScopes = append(client.AllowedScopes, scope.Name)
 		}
 	}
-	f.Initialize()
-	t.Cleanup(f.TestServer.Close)
+	f.Start(t)
 	f.Options.EmitStateHash = true
 	if len(f.endpoints) > 0 {
 		own := hosting.NewMiddleware(slog.New(slog.DiscardHandler), f.endpoints).Use(f.TestServer.Config.Handler)

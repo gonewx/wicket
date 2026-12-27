@@ -211,7 +211,7 @@ func newIssuanceFixture(t *testing.T) *issuanceFixture {
 	alice.Password = "alice"
 	pipeline.Users = append(pipeline.Users, bob, alice)
 
-	pipeline.Initialize()
+	pipeline.Start(t)
 	return &issuanceFixture{
 		revocationFixture: &revocationFixture{WicketPipeline: pipeline, referenceTokens: inner},
 		store:             observed,

@@ -37,7 +37,7 @@ func TestFormsOfALogoutHint(t *testing.T) {
 		t.Run(host.Name, func(t *testing.T) {
 			pipeline := integration_common.NewWicketPipeline()
 			log := host.Configure(pipeline)
-			configureEndSessionPipeline(pipeline)
+			configureEndSessionPipeline(t, pipeline)
 			t.Cleanup(pipeline.TestServer.Close)
 			require.NoError(t, pipeline.Login("bob"))
 			issued, key := issueIdentityToken(t, pipeline, "client1"), pipeline.ServerTokenKey(t)
@@ -63,7 +63,7 @@ func TestFormsOfALogoutHint(t *testing.T) {
 // This endpoint ignores white space around a hint, which must not hide a crit
 // header.
 func TestWhiteSpaceAroundALogoutHint(t *testing.T) {
-	pipeline := newEndSessionPipeline()
+	pipeline := newEndSessionPipeline(t)
 	t.Cleanup(pipeline.TestServer.Close)
 	require.NoError(t, pipeline.Login("bob"))
 	issued, key := issueIdentityToken(t, pipeline, "client1"), pipeline.ServerTokenKey(t)

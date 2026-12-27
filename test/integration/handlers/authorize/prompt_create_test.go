@@ -50,8 +50,7 @@ func newPromptCreatePipeline(t *testing.T, configured bool) *integration_common.
 	if configured {
 		p.Root.ServerConfig().SetAccountCreationUrl(accountCreation)
 	}
-	p.Initialize()
-	t.Cleanup(p.TestServer.Close)
+	p.Start(t)
 	p.BrowserClient.AllowAutoRedirect = false
 	return p
 }

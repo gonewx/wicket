@@ -50,9 +50,9 @@ func (s *faultyReferenceTokenStore) GetReferenceToken(ctx context.Context, handl
 
 // newReferenceIntrospectionPipeline issues reference tokens to client1 and
 // keeps them in a faultyReferenceTokenStore.
-func newReferenceIntrospectionPipeline() (*integration_common.WicketPipeline, *faultyReferenceTokenStore) {
+func newReferenceIntrospectionPipeline(t testing.TB) (*integration_common.WicketPipeline, *faultyReferenceTokenStore) {
 	store := &faultyReferenceTokenStore{ReferenceTokenStore: storage_impl.NewReferenceTokenStore()}
-	pipeline := newIntrospectionPipelineWith(func(p *integration_common.WicketPipeline) {
+	pipeline := newIntrospectionPipelineWith(t, func(p *integration_common.WicketPipeline) {
 		for _, client := range p.Clients {
 			if client.ClientId == "client1" {
 				client.AccessTokenType = wicket.AccessTokenTypeReference
@@ -72,7 +72,7 @@ func requireFixedServerError(t *testing.T, response *http.Response, body string)
 }
 
 func TestIntrospectionReferenceStoreFailureIsServerError(t *testing.T) {
-	pipeline, store := newReferenceIntrospectionPipeline()
+	pipeline, store := newReferenceIntrospectionPipeline(t)
 	token := clientCredentialsToken(t, pipeline, "client1", "api1")
 	require.NotContains(t, token, ".", "client1 must receive a reference token")
 
@@ -92,7 +92,7 @@ func TestIntrospectionReferenceStoreFailureIsServerError(t *testing.T) {
 }
 
 func TestIntrospectionUnknownReferenceHandleIsInactive(t *testing.T) {
-	pipeline, _ := newReferenceIntrospectionPipeline()
+	pipeline, _ := newReferenceIntrospectionPipeline(t)
 
 	response, body := introspect(t, pipeline, "api1", "secret", url.Values{"token": {"no-such-handle"}})
 	require.Equal(t, http.StatusOK, response.StatusCode, "body: %s", body)
@@ -100,7 +100,7 @@ func TestIntrospectionUnknownReferenceHandleIsInactive(t *testing.T) {
 }
 
 func TestIntrospectionValidationKeySetupErrorIsServerError(t *testing.T) {
-	pipeline := newIntrospectionPipeline()
+	pipeline := newIntrospectionPipeline(t)
 	token := clientCredentialsToken(t, pipeline, "client1", "api1")
 	require.Equal(t, 2, strings.Count(token, "."), "client1 must receive a JWT")
 

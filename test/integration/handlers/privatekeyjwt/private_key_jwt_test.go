@@ -212,8 +212,7 @@ func newScene(t *testing.T, o sceneOptions) *scene {
 	if o.configure != nil {
 		o.configure(s.pipeline)
 	}
-	s.pipeline.Initialize()
-	t.Cleanup(s.pipeline.TestServer.Close)
+	s.pipeline.Start(t)
 
 	s.issuer, _ = s.discovery()["issuer"].(string)
 	if s.issuer == "" {

@@ -44,13 +44,13 @@ func implicitClient(id string) *storage_models.Client {
 
 // newEndSessionPipeline assembles the host of these tests. Data protection is
 // on: without it the logout page always asks the user.
-func newEndSessionPipeline() *integration_common.WicketPipeline {
+func newEndSessionPipeline(t testing.TB) *integration_common.WicketPipeline {
 	pipeline := integration_common.NewWicketPipeline()
-	configureEndSessionPipeline(pipeline)
+	configureEndSessionPipeline(t, pipeline)
 	return pipeline
 }
 
-func configureEndSessionPipeline(pipeline *integration_common.WicketPipeline) {
+func configureEndSessionPipeline(t testing.TB, pipeline *integration_common.WicketPipeline) {
 	pipeline.Root.ServerConfig().EnableDataProtection()
 	pipeline.Root.ServerConfig().SetDataProtectionKey(bytes.Repeat([]byte{7}, 32))
 
@@ -80,7 +80,7 @@ func configureEndSessionPipeline(pipeline *integration_common.WicketPipeline) {
 
 	pipeline.IdentityScopes = append(pipeline.IdentityScopes, storage_models.IdentityResourcesOpenId())
 
-	pipeline.Initialize()
+	pipeline.Start(t)
 
 	// Host wiring the cookie-options post-configuration would normally apply:
 	// the logout page path defaults to the host logout route, and server-side
@@ -133,7 +133,7 @@ func endSessionUrl(t *testing.T, pipeline *integration_common.WicketPipeline, qu
 func TestEndSessionEndpointResponds(t *testing.T) {
 	a := require.New(t)
 
-	pipeline := newEndSessionPipeline()
+	pipeline := newEndSessionPipeline(t)
 
 	response, err := pipeline.BackChannelClient.Get(endSessionUrl(t, pipeline, ""))
 
@@ -144,7 +144,7 @@ func TestEndSessionEndpointResponds(t *testing.T) {
 func TestAnonymousSignoutReachesTheLogoutPage(t *testing.T) {
 	a := require.New(t)
 
-	pipeline := newEndSessionPipeline()
+	pipeline := newEndSessionPipeline(t)
 
 	_, err := pipeline.BrowserClient.Get(endSessionUrl(t, pipeline, ""))
 
@@ -155,7 +155,7 @@ func TestAnonymousSignoutReachesTheLogoutPage(t *testing.T) {
 func TestSignoutRedirectsToTheConfiguredLogoutPath(t *testing.T) {
 	a := require.New(t)
 
-	pipeline := newEndSessionPipeline()
+	pipeline := newEndSessionPipeline(t)
 	pipeline.Options.UserInteraction.LogoutUrl = "/logout"
 	pipeline.Options.UserInteraction.LogoutIdParameter = "id"
 
@@ -174,7 +174,7 @@ func TestSignoutRedirectsToTheConfiguredLogoutPath(t *testing.T) {
 func TestLogoutContextCarriesTheRequestParameters(t *testing.T) {
 	a := require.New(t)
 
-	pipeline := newEndSessionPipeline()
+	pipeline := newEndSessionPipeline(t)
 
 	a.NoError(pipeline.Login("bob"))
 	idToken := issueIdentityToken(t, pipeline, "client2")
@@ -193,7 +193,7 @@ func TestLogoutContextCarriesTheRequestParameters(t *testing.T) {
 func TestOverlongUiLocalesAreIgnored(t *testing.T) {
 	a := require.New(t)
 
-	pipeline := newEndSessionPipeline()
+	pipeline := newEndSessionPipeline(t)
 
 	a.NoError(pipeline.Login("bob"))
 	idToken := issueIdentityToken(t, pipeline, "client2")
@@ -212,7 +212,7 @@ func TestOverlongUiLocalesAreIgnored(t *testing.T) {
 func TestSignedOutUserStillPassesRedirectInformation(t *testing.T) {
 	a := require.New(t)
 
-	pipeline := newEndSessionPipeline()
+	pipeline := newEndSessionPipeline(t)
 
 	a.NoError(pipeline.Login("bob"))
 	idToken := issueIdentityToken(t, pipeline, "client2")
@@ -236,7 +236,7 @@ func TestSignedOutUserStillPassesRedirectInformation(t *testing.T) {
 func TestUnauthenticatedSignoutKeepsTheSessionCookie(t *testing.T) {
 	a := require.New(t)
 
-	pipeline := newEndSessionPipeline()
+	pipeline := newEndSessionPipeline(t)
 
 	a.NoError(pipeline.Login("bob"))
 	sessionCookie := pipeline.BrowserClient.GetCookie(pipeline.TestServer.URL, "wicket.session")
@@ -261,7 +261,7 @@ func TestUnauthenticatedSignoutKeepsTheSessionCookie(t *testing.T) {
 func TestSignoutSupportsPost(t *testing.T) {
 	a := require.New(t)
 
-	pipeline := newEndSessionPipeline()
+	pipeline := newEndSessionPipeline(t)
 
 	a.NoError(pipeline.Login("bob"))
 	idToken := issueIdentityToken(t, pipeline, "client1")
@@ -291,7 +291,7 @@ func TestIdTokenHintAloneSelectsNoPostLogoutRedirectUri(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			a := require.New(t)
 
-			pipeline := newEndSessionPipeline()
+			pipeline := newEndSessionPipeline(t)
 
 			a.NoError(pipeline.Login("bob"))
 			idToken := issueIdentityToken(t, pipeline, clientId)
@@ -308,7 +308,7 @@ func TestIdTokenHintAloneSelectsNoPostLogoutRedirectUri(t *testing.T) {
 func TestMismatchedPostLogoutRedirectUriIsDropped(t *testing.T) {
 	a := require.New(t)
 
-	pipeline := newEndSessionPipeline()
+	pipeline := newEndSessionPipeline(t)
 
 	a.NoError(pipeline.Login("bob"))
 	idToken := issueIdentityToken(t, pipeline, "client1")
@@ -325,7 +325,7 @@ func TestMismatchedPostLogoutRedirectUriIsDropped(t *testing.T) {
 func TestMismatchedIdTokenHintDropsTheClientInformation(t *testing.T) {
 	a := require.New(t)
 
-	pipeline := newEndSessionPipeline()
+	pipeline := newEndSessionPipeline(t)
 	pipeline.Users = append(pipeline.Users, func() *test.TestUser {
 		user := test.NewTestUser()
 		user.SubjectId = "alice"
@@ -350,7 +350,7 @@ func TestMismatchedIdTokenHintDropsTheClientInformation(t *testing.T) {
 func TestSignoutCallbackWithoutParametersIsBadRequest(t *testing.T) {
 	a := require.New(t)
 
-	pipeline := newEndSessionPipeline()
+	pipeline := newEndSessionPipeline(t)
 
 	callbackUrl, err := urlpkg.JoinPath(pipeline.TestServer.URL, integration_common.EndSessionCallbackEndpoint)
 	a.NoError(err)
@@ -416,7 +416,7 @@ func signoutFrame(t *testing.T, pipeline *integration_common.WicketPipeline, fra
 func TestValidSignoutCallbackReturnsHtml(t *testing.T) {
 	a := require.New(t)
 
-	pipeline := newEndSessionPipeline()
+	pipeline := newEndSessionPipeline(t)
 
 	response, err := pipeline.BrowserClient.Get(signoutFrameUrl(t, pipeline, "session-1", "client1"))
 	a.NoError(err)
@@ -429,7 +429,7 @@ func TestValidSignoutCallbackReturnsHtml(t *testing.T) {
 func TestValidSignoutCallbackRendersIframesWithSessionParameters(t *testing.T) {
 	a := require.New(t)
 
-	pipeline := newEndSessionPipeline()
+	pipeline := newEndSessionPipeline(t)
 
 	sid := "session-1"
 	response, err := pipeline.BrowserClient.Get(signoutFrameUrl(t, pipeline, sid, "client1", "client2"))
@@ -445,7 +445,7 @@ func TestValidSignoutCallbackRendersIframesWithSessionParameters(t *testing.T) {
 func TestSignoutCallbackUsesCleanupParameterForNonOidcClient(t *testing.T) {
 	a := require.New(t)
 
-	pipeline := newEndSessionPipeline()
+	pipeline := newEndSessionPipeline(t)
 
 	frameUrl := signoutFrameUrl(t, pipeline, "session-1", "client4")
 
@@ -468,7 +468,7 @@ func TestSignoutCallbackUsesCleanupParameterForNonOidcClient(t *testing.T) {
 func TestSignoutCallbackRendersOnlyClientsRecordedForTheSession(t *testing.T) {
 	a := require.New(t)
 
-	pipeline := newEndSessionPipeline()
+	pipeline := newEndSessionPipeline(t)
 
 	sid := "session-1"
 	signoutFrameUrl(t, pipeline, sid, "client1")
@@ -510,7 +510,7 @@ func TestSignoutCallbackWithoutAVerifiedSessionRendersNoFrontChannelIframe(t *te
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			pipeline := newEndSessionPipeline()
+			pipeline := newEndSessionPipeline(t)
 
 			html := signoutFrame(t, pipeline, frameUrl(t, pipeline))
 
@@ -521,7 +521,7 @@ func TestSignoutCallbackWithoutAVerifiedSessionRendersNoFrontChannelIframe(t *te
 }
 
 func TestSignoutCallbackWithoutServerSideSessionsRendersNoFrontChannelIframe(t *testing.T) {
-	pipeline := newEndSessionPipeline()
+	pipeline := newEndSessionPipeline(t)
 	frameUrl := signoutFrameUrl(t, pipeline, "session-1", "client1", "client2")
 	pipeline.Options.ServerSideSessions.Enabled = false
 

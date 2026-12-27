@@ -27,13 +27,13 @@ import (
 // newOnlineRevokingSessionPipeline is newSessionPipeline with the online
 // refresh tokens of a browser session revoked at logout. Nothing else is
 // declared: the revocation needs no session cookie data protection.
-func newOnlineRevokingSessionPipeline(clients ...*storage_models.Client) *integration_common.WicketPipeline {
+func newOnlineRevokingSessionPipeline(t testing.TB, clients ...*storage_models.Client) *integration_common.WicketPipeline {
 	pipeline := integration_common.NewWicketPipeline()
 	pipeline.Root.ServerConfig().SetRevokeOnlineRefreshTokensOnLogout(true)
 	pipeline.Clients = clients
 	pipeline.IdentityScopes = append(pipeline.IdentityScopes, storage_models.IdentityResourcesOpenId())
 	pipeline.BackChannelLogoutHttpClient = &http.Client{Timeout: 5 * time.Second}
-	pipeline.Initialize()
+	pipeline.Start(t)
 
 	pipeline.Options.UserInteraction.LogoutUrl = wicket.UIConstantsDefaultRoutePathsLogout
 	pipeline.Options.ServerSideSessions.Enabled = true
@@ -108,7 +108,7 @@ func signInAndOut(t *testing.T, pipeline *integration_common.WicketPipeline) {
 
 func TestLogoutRevokesTheOnlineRefreshTokensOfTheSession(t *testing.T) {
 	rp := newRelyingParty(t, http.StatusOK)
-	pipeline := newOnlineRevokingSessionPipeline(relyingPartyClient("rp1", rp))
+	pipeline := newOnlineRevokingSessionPipeline(t, relyingPartyClient("rp1", rp))
 
 	signInAndOut(t, pipeline)
 
@@ -118,7 +118,7 @@ func TestLogoutRevokesTheOnlineRefreshTokensOfTheSession(t *testing.T) {
 
 func TestLogoutKeepsRefreshTokensWhileTheRevocationIsOff(t *testing.T) {
 	rp := newRelyingParty(t, http.StatusOK)
-	pipeline := newSessionPipeline(relyingPartyClient("rp1", rp))
+	pipeline := newSessionPipeline(t, relyingPartyClient("rp1", rp))
 
 	signInAndOut(t, pipeline)
 
@@ -127,7 +127,7 @@ func TestLogoutKeepsRefreshTokensWhileTheRevocationIsOff(t *testing.T) {
 }
 
 func TestForgedLogoutContextRevokesNoRefreshToken(t *testing.T) {
-	pipeline := newOnlineRevokingSessionPipeline(relyingPartyClient("rp1", nil))
+	pipeline := newOnlineRevokingSessionPipeline(t, relyingPartyClient("rp1", nil))
 	seedRefreshTokens(t, pipeline, "forged-session")
 
 	loadCallback(t, pipeline, publishLogoutContext(t, pipeline, now(pipeline), "forged-session", "rp1"))
@@ -136,7 +136,7 @@ func TestForgedLogoutContextRevokesNoRefreshToken(t *testing.T) {
 }
 
 func TestLogoutContextOfAnotherSubjectRevokesNoRefreshToken(t *testing.T) {
-	pipeline := newOnlineRevokingSessionPipeline(relyingPartyClient("rp1", nil))
+	pipeline := newOnlineRevokingSessionPipeline(t, relyingPartyClient("rp1", nil))
 	seedSession(t, pipeline, "session-1", "bob", "rp1")
 	seedRefreshTokens(t, pipeline, "session-1")
 
@@ -153,7 +153,7 @@ func TestLogoutContextOfAnotherSubjectRevokesNoRefreshToken(t *testing.T) {
 }
 
 func TestStaleLogoutContextRevokesNoRefreshToken(t *testing.T) {
-	pipeline := newOnlineRevokingSessionPipeline(relyingPartyClient("rp1", nil))
+	pipeline := newOnlineRevokingSessionPipeline(t, relyingPartyClient("rp1", nil))
 	seedSession(t, pipeline, "session-1", "bob", "rp1")
 	seedRefreshTokens(t, pipeline, "session-1")
 
@@ -163,7 +163,7 @@ func TestStaleLogoutContextRevokesNoRefreshToken(t *testing.T) {
 }
 
 func TestFreshLogoutContextOfASeededSessionRevokesItsOnlineRefreshTokens(t *testing.T) {
-	pipeline := newOnlineRevokingSessionPipeline(relyingPartyClient("rp1", nil))
+	pipeline := newOnlineRevokingSessionPipeline(t, relyingPartyClient("rp1", nil))
 	seedSession(t, pipeline, "session-1", "bob", "rp1")
 	seedRefreshTokens(t, pipeline, "session-1")
 
@@ -192,7 +192,7 @@ func createRefreshToken(t *testing.T, pipeline *integration_common.WicketPipelin
 
 func TestRefreshTokensCreatedInTheSessionAreBoundAndRevokedAtLogout(t *testing.T) {
 	rp := newRelyingParty(t, http.StatusOK)
-	pipeline := newOnlineRevokingSessionPipeline(relyingPartyClient("rp1", rp))
+	pipeline := newOnlineRevokingSessionPipeline(t, relyingPartyClient("rp1", rp))
 	require.NoError(t, pipeline.Login("bob"))
 	idToken := issueIdentityToken(t, pipeline, "rp1")
 	_, idClaims := unverifiedClaims(t, idToken)

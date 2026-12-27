@@ -137,8 +137,7 @@ func newRedemptionFixture(t *testing.T, codes *barrierCodeStore) *redemptionFixt
 	user.Password = "bob"
 	pipeline.Users = append(pipeline.Users, user)
 
-	pipeline.Initialize()
-	t.Cleanup(pipeline.TestServer.Close)
+	pipeline.Start(t)
 	return &redemptionFixture{WicketPipeline: pipeline}
 }
 

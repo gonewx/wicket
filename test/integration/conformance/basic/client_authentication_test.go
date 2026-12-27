@@ -33,7 +33,7 @@ func addConformanceUser(pipeline *integration_common.WicketPipeline) {
 	pipeline.Users = append(pipeline.Users, user)
 }
 
-func newClientAuthenticationPipeline() *integration_common.WicketPipeline {
+func newClientAuthenticationPipeline(t testing.TB) *integration_common.WicketPipeline {
 	pipeline := integration_common.NewWicketPipeline()
 
 	pipeline.IdentityScopes = append(pipeline.IdentityScopes, storage_models.IdentityResourcesOpenId())
@@ -61,7 +61,7 @@ func newClientAuthenticationPipeline() *integration_common.WicketPipeline {
 
 	addConformanceUser(pipeline)
 
-	pipeline.Initialize()
+	pipeline.Start(t)
 	return pipeline
 }
 
@@ -126,7 +126,7 @@ func assertSuccessfulTokenResponse(t *testing.T, status int, body string) {
 func TestTokenEndpointSupportsBasicAuthentication(t *testing.T) {
 	a := require.New(t)
 
-	pipeline := newClientAuthenticationPipeline()
+	pipeline := newClientAuthenticationPipeline(t)
 	a.NoError(pipeline.Login("bob"))
 
 	redirectUri := "https://code_pipeline.Client/callback?foo=bar&baz=quux"
@@ -143,7 +143,7 @@ func TestTokenEndpointSupportsBasicAuthentication(t *testing.T) {
 func TestTokenEndpointSupportsFormEncodedAuthentication(t *testing.T) {
 	a := require.New(t)
 
-	pipeline := newClientAuthenticationPipeline()
+	pipeline := newClientAuthenticationPipeline(t)
 	a.NoError(pipeline.Login("bob"))
 
 	redirectUri := "https://code_pipeline.Client/callback?foo=bar&baz=quux"

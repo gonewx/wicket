@@ -15,7 +15,7 @@ import (
 	"github.com/gonewx/wicket/utils"
 )
 
-func newResponseTypePipeline() *integration_common.WicketPipeline {
+func newResponseTypePipeline(t testing.TB) *integration_common.WicketPipeline {
 	pipeline := integration_common.NewWicketPipeline()
 
 	client := storage_models.NewClient()
@@ -39,7 +39,7 @@ func newResponseTypePipeline() *integration_common.WicketPipeline {
 
 	addConformanceUser(pipeline)
 
-	pipeline.Initialize()
+	pipeline.Start(t)
 	pipeline.BrowserClient.AllowAutoRedirect = false
 	return pipeline
 }
@@ -47,7 +47,7 @@ func newResponseTypePipeline() *integration_common.WicketPipeline {
 func TestResponseTypeCodeIsSupported(t *testing.T) {
 	a := require.New(t)
 
-	pipeline := newResponseTypePipeline()
+	pipeline := newResponseTypePipeline(t)
 	a.NoError(pipeline.Login("bob"))
 
 	metadata, err := pipeline.BackChannelClient.Get(pipeline.TestServer.URL + integration_common.DiscoveryEndpoint)
@@ -81,7 +81,7 @@ func TestResponseTypeCodeIsSupported(t *testing.T) {
 func TestMissingResponseTypeIsRejected(t *testing.T) {
 	a := require.New(t)
 
-	pipeline := newResponseTypePipeline()
+	pipeline := newResponseTypePipeline(t)
 	a.NoError(pipeline.Login("bob"))
 
 	routePath, err := pipeline.CreateAuthorizeUrl(&integration_common.AuthorizeUrl{

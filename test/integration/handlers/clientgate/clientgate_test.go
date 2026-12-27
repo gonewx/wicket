@@ -141,7 +141,7 @@ func newFixture(t *testing.T) *fixture {
 	bob.Password = "bob"
 	pipeline.Users = append(pipeline.Users, bob)
 
-	pipeline.Initialize()
+	pipeline.Start(t)
 	return &fixture{WicketPipeline: pipeline, clients: clients}
 }
 

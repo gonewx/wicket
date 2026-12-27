@@ -40,8 +40,7 @@ func TestClientIdNextToAnIdTokenHint(t *testing.T) {
 		for _, method := range []string{http.MethodGet, http.MethodPost} {
 			t.Run(name+"/"+method, func(t *testing.T) {
 				a := require.New(t)
-				pipeline := newEndSessionPipeline()
-				t.Cleanup(pipeline.TestServer.Close)
+				pipeline := newEndSessionPipeline(t)
 				a.NoError(pipeline.Login("bob"))
 				values := urlpkg.Values{"id_token_hint": {issueIdentityToken(t, pipeline, "client1")},
 					"post_logout_redirect_uri": {signoutCallback}, "state": {"foo"}}
@@ -79,7 +78,7 @@ func TestClientIdNextToAnIdTokenHint(t *testing.T) {
 
 func TestClientIdWithoutAnIdTokenHint(t *testing.T) {
 	a := require.New(t)
-	pipeline := newEndSessionPipeline()
+	pipeline := newEndSessionPipeline(t)
 	a.NoError(pipeline.Login("bob"))
 	_, err := pipeline.BrowserClient.Get(endSessionUrl(t, pipeline, "client_id=client1&post_logout_redirect_uri="+signoutCallback))
 	a.NoError(err)
@@ -93,7 +92,7 @@ func TestLogOfAMismatchedClientId(t *testing.T) {
 	var logs bytes.Buffer
 	pipeline := integration_common.NewWicketPipeline()
 	pipeline.Root.ServerConfig().SetLogger(slog.New(slog.NewTextHandler(&logs, nil)))
-	configureEndSessionPipeline(pipeline)
+	configureEndSessionPipeline(t, pipeline)
 	a.NoError(pipeline.Login("bob"))
 	hint := issueIdentityToken(t, pipeline, "client1")
 	_, err := pipeline.BrowserClient.Get(endSessionUrl(t, pipeline, "client_id=private-7f3a&id_token_hint="+hint))

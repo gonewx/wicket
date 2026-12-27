@@ -40,8 +40,7 @@ func TestCheckSessionIframeIsAdvertisedOnlyWhenUsable(t *testing.T) {
 			t.Run(name+", "+entry, func(t *testing.T) {
 				t.Parallel()
 				pipeline := integration_common.NewWicketPipeline()
-				pipeline.Initialize()
-				t.Cleanup(pipeline.TestServer.Close)
+				pipeline.Start(t)
 				tc.configure(pipeline.Options)
 				if value != nil {
 					pipeline.Options.Discovery.CustomEntries[wicket.DiscoveryCheckSessionIframe] = value

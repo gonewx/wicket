@@ -61,7 +61,7 @@ type revocationFixture struct {
 	handles         int
 }
 
-func newRevocationPipeline() *revocationFixture {
+func newRevocationPipeline(t testing.TB) *revocationFixture {
 	pipeline := integration_common.NewWicketPipeline()
 	referenceTokens := storage_impl.NewReferenceTokenStore()
 	pipeline.Root.ServerConfig().SetReferenceTokenStore(referenceTokens)
@@ -88,7 +88,7 @@ func newRevocationPipeline() *revocationFixture {
 	user.Password = "bob"
 	pipeline.Users = append(pipeline.Users, user)
 
-	pipeline.Initialize()
+	pipeline.Start(t)
 	return &revocationFixture{WicketPipeline: pipeline, referenceTokens: referenceTokens, refreshTokens: refreshTokens}
 }
 
@@ -289,7 +289,7 @@ func requireRevocationError(t *testing.T, answer revocationAnswer, status int, e
 }
 
 func TestRevocationRequestShape(t *testing.T) {
-	pipeline := newRevocationPipeline()
+	pipeline := newRevocationPipeline(t)
 
 	t.Run("GET is not allowed", func(t *testing.T) {
 		response, err := pipeline.BackChannelClient.Get(pipeline.TestServer.URL + integration_common.RevocationEndpoint)
@@ -320,7 +320,7 @@ func TestRevocationRequestShape(t *testing.T) {
 }
 
 func TestRevocationClientAuthentication(t *testing.T) {
-	pipeline := newRevocationPipeline()
+	pipeline := newRevocationPipeline(t)
 
 	t.Run("wrong secret in Basic header is 401 with a challenge", func(t *testing.T) {
 		answer := revoke(t, pipeline, revocationCall{form: url.Values{"token": {"anything"}}, basicClient: clientA, basicSecret: "wrong"})
@@ -354,7 +354,7 @@ func TestRevocationClientAuthentication(t *testing.T) {
 }
 
 func TestRevocationUnknownTokenIsOk(t *testing.T) {
-	pipeline := newRevocationPipeline()
+	pipeline := newRevocationPipeline(t)
 
 	for _, hint := range []string{"", wicket.TokenTypeHintsAccessToken, wicket.TokenTypeHintsRefreshToken} {
 		t.Run("hint "+hint, func(t *testing.T) {
@@ -369,7 +369,7 @@ func TestRevocationUnknownTokenIsOk(t *testing.T) {
 }
 
 func TestRevocationOfRefreshToken(t *testing.T) {
-	pipeline := newRevocationPipeline()
+	pipeline := newRevocationPipeline(t)
 
 	for name, hint := range map[string]string{
 		"without hint":            "",
@@ -387,7 +387,7 @@ func TestRevocationOfRefreshToken(t *testing.T) {
 }
 
 func TestRevocationOfReferenceToken(t *testing.T) {
-	pipeline := newRevocationPipeline()
+	pipeline := newRevocationPipeline(t)
 
 	for name, hint := range map[string]string{
 		"without hint":           "",
@@ -404,7 +404,7 @@ func TestRevocationOfReferenceToken(t *testing.T) {
 }
 
 func TestRevocationAcrossClientsIsSilent(t *testing.T) {
-	pipeline := newRevocationPipeline()
+	pipeline := newRevocationPipeline(t)
 
 	for name, tt := range map[string]struct {
 		refresh bool
@@ -435,7 +435,7 @@ func TestRevocationAcrossClientsIsSilent(t *testing.T) {
 // unsupported_token_type and the token stays valid until it expires. Update
 // this test together with that behavior.
 func TestRevocationKnownLimitationJwtAccessTokenStaysActive(t *testing.T) {
-	pipeline := newRevocationPipeline()
+	pipeline := newRevocationPipeline(t)
 	tokens := issueTokens(t, pipeline, clientA)
 	require.Contains(t, tokens.jwt, ".", "token endpoint must issue a JWT access token")
 	require.True(t, introspectActive(t, pipeline, tokens.jwt))
@@ -450,7 +450,7 @@ func TestRevocationKnownLimitationJwtAccessTokenStaysActive(t *testing.T) {
 // hint naming a refresh token (which only adds a refresh token store lookup
 // that misses), the answer is the same.
 func TestRevocationRejectsJwtAccessTokenWhateverTheHint(t *testing.T) {
-	pipeline := newRevocationPipeline()
+	pipeline := newRevocationPipeline(t)
 
 	for name, hint := range map[string]string{
 		"without hint":            "",
@@ -472,7 +472,7 @@ func TestRevocationRejectsJwtAccessTokenWhateverTheHint(t *testing.T) {
 // Another client's JWT access token gets the same answer as the client's own:
 // the answer does not tell whose token it is.
 func TestRevocationRejectsAnotherClientsJwtAccessToken(t *testing.T) {
-	pipeline := newRevocationPipeline()
+	pipeline := newRevocationPipeline(t)
 
 	for name, hint := range map[string]string{
 		"with access_token hint": wicket.TokenTypeHintsAccessToken,
@@ -493,7 +493,7 @@ func TestRevocationRejectsAnotherClientsJwtAccessToken(t *testing.T) {
 // A dotted value that is not a valid JWT access token is refused like a valid
 // one: the endpoint does not verify what it is handed.
 func TestRevocationRejectsInvalidJwtShapedTokens(t *testing.T) {
-	pipeline := newRevocationPipeline()
+	pipeline := newRevocationPipeline(t)
 
 	t.Run("JWT with a broken signature", func(t *testing.T) {
 		tokens := issueTokens(t, pipeline, clientA)
@@ -522,7 +522,7 @@ func TestRevocationRejectsInvalidJwtShapedTokens(t *testing.T) {
 }
 
 func TestRevocationJwtAccessTokenWithUnsupportedHint(t *testing.T) {
-	pipeline := newRevocationPipeline()
+	pipeline := newRevocationPipeline(t)
 	tokens := issueTokens(t, pipeline, clientA)
 	require.Contains(t, tokens.jwt, ".", "token endpoint must issue a JWT access token")
 
@@ -535,7 +535,7 @@ func TestRevocationJwtAccessTokenWithUnsupportedHint(t *testing.T) {
 // A refused JWT access token and an unsupported hint share an error code, and
 // a client must not be able to tell which of the two it ran into.
 func TestRevocationJwtRejectionMatchesUnsupportedHintAnswer(t *testing.T) {
-	pipeline := newRevocationPipeline()
+	pipeline := newRevocationPipeline(t)
 	tokens := issueTokens(t, pipeline, clientA)
 	require.Contains(t, tokens.jwt, ".", "token endpoint must issue a JWT access token")
 
@@ -552,7 +552,7 @@ func TestRevocationJwtRejectionMatchesUnsupportedHintAnswer(t *testing.T) {
 }
 
 func TestRevocationJwtAccessTokenWithHeaderCredentials(t *testing.T) {
-	pipeline := newRevocationPipeline()
+	pipeline := newRevocationPipeline(t)
 	tokens := issueTokens(t, pipeline, clientA)
 	require.Contains(t, tokens.jwt, ".", "token endpoint must issue a JWT access token")
 
@@ -566,7 +566,7 @@ func TestRevocationJwtAccessTokenWithHeaderCredentials(t *testing.T) {
 // whatever the form of its token, so the endpoint cannot be probed without
 // credentials.
 func TestRevocationClientAuthenticationPrecedesJwtRejection(t *testing.T) {
-	pipeline := newRevocationPipeline()
+	pipeline := newRevocationPipeline(t)
 	tokens := issueTokens(t, pipeline, clientA)
 	require.Contains(t, tokens.jwt, ".", "token endpoint must issue a JWT access token")
 
@@ -583,7 +583,7 @@ func TestRevocationClientAuthenticationPrecedesJwtRejection(t *testing.T) {
 }
 
 func TestRevocationJwtRejectionHasNoSideEffects(t *testing.T) {
-	pipeline := newRevocationPipeline()
+	pipeline := newRevocationPipeline(t)
 	tokens := issueTokens(t, pipeline, clientA)
 	require.Contains(t, tokens.jwt, ".", "token endpoint must issue a JWT access token")
 
@@ -603,7 +603,7 @@ func TestRevocationJwtRejectionHasNoSideEffects(t *testing.T) {
 // given, and revokes the requesting client's own refresh token together with
 // the reference tokens of the same subject and client.
 func TestRevocationOfDottedRefreshHandle(t *testing.T) {
-	pipeline := newRevocationPipeline()
+	pipeline := newRevocationPipeline(t)
 
 	for name, hint := range map[string]string{
 		"without hint":            "",
@@ -627,7 +627,7 @@ func TestRevocationOfDottedRefreshHandle(t *testing.T) {
 // With the access_token hint a handle with a dot is not looked up as a
 // refresh token: it is refused as a JWT and the refresh token stays valid.
 func TestRevocationDottedRefreshHandleWithAccessTokenHintIsRefused(t *testing.T) {
-	pipeline := newRevocationPipeline()
+	pipeline := newRevocationPipeline(t)
 	tokens := issueTokens(t, pipeline, clientA)
 	handle := pipeline.storeRefreshTokenUnder(t, tokens.refresh, "host.written.refresh")
 
@@ -643,7 +643,7 @@ func TestRevocationDottedRefreshHandleWithAccessTokenHintIsRefused(t *testing.T)
 // as a dotted value no store holds, so the answer does not reveal that the
 // handle exists, and the token stays valid.
 func TestRevocationAnotherClientsDottedRefreshHandleIsRefused(t *testing.T) {
-	pipeline := newRevocationPipeline()
+	pipeline := newRevocationPipeline(t)
 	tokens := issueTokens(t, pipeline, clientA)
 	handle := pipeline.storeRefreshTokenUnder(t, tokens.refresh, "host.written.refresh")
 
@@ -667,7 +667,7 @@ func TestRevocationAnotherClientsDottedRefreshHandleIsRefused(t *testing.T) {
 // remove it from the store directly. Update this test together with that
 // behavior.
 func TestRevocationKnownLimitationDottedReferenceHandleIsRefused(t *testing.T) {
-	pipeline := newRevocationPipeline()
+	pipeline := newRevocationPipeline(t)
 	handle := "host.written.handle"
 	require.Contains(t, handle, ".")
 	pipeline.storeReferenceTokenUnder(t, clientA, handle)
@@ -689,7 +689,7 @@ func TestRevocationKnownLimitationDottedReferenceHandleIsRefused(t *testing.T) {
 // RFC 7009 §2.1: when the hint names the wrong token type, the other type is
 // searched as well.
 func TestRevocationMismatchedHintStillRevokes(t *testing.T) {
-	pipeline := newRevocationPipeline()
+	pipeline := newRevocationPipeline(t)
 
 	t.Run("refresh token with access_token hint", func(t *testing.T) {
 		tokens := issueTokens(t, pipeline, clientA)
@@ -711,7 +711,7 @@ func TestRevocationMismatchedHintStillRevokes(t *testing.T) {
 }
 
 func TestRevocationIgnoresQueryStringToken(t *testing.T) {
-	pipeline := newRevocationPipeline()
+	pipeline := newRevocationPipeline(t)
 	tokens := issueTokens(t, pipeline, clientA)
 
 	answer := revoke(t, pipeline, revocationCall{
@@ -726,7 +726,7 @@ func TestRevocationIgnoresQueryStringToken(t *testing.T) {
 
 func TestDiscoveryAdvertisesRevocationEndpoint(t *testing.T) {
 	pipeline := integration_common.NewWicketPipeline()
-	pipeline.Initialize()
+	pipeline.Start(t)
 
 	response, err := pipeline.BackChannelClient.Get(pipeline.TestServer.URL + integration_common.DiscoveryEndpoint)
 	require.NoError(t, err)
@@ -757,7 +757,7 @@ func requireRevocationNotFound(t *testing.T, answer revocationAnswer) {
 }
 
 func TestRevocationSwitchedOff(t *testing.T) {
-	pipeline := newRevocationPipeline()
+	pipeline := newRevocationPipeline(t)
 	pipeline.Options.Endpoints.EnableTokenRevocationEndpoint = false
 
 	t.Run("a valid request is not found and revokes nothing", func(t *testing.T) {
@@ -814,7 +814,7 @@ func TestRevocationSwitchedOffCustomEntryIsNotAdvertised(t *testing.T) {
 		"external absolute": func(*revocationFixture) string { return "https://elsewhere.example/connect/revocation" },
 	} {
 		t.Run(name, func(t *testing.T) {
-			pipeline := newRevocationPipeline()
+			pipeline := newRevocationPipeline(t)
 			pipeline.Options.Endpoints.EnableTokenRevocationEndpoint = false
 			pipeline.Options.Discovery.CustomEntries["revocation_endpoint"] = entry(pipeline)
 

@@ -99,7 +99,7 @@ func newReuseFixture(t *testing.T) *reuseFixture {
 	bob.Password = "bob"
 	pipeline.Users = append(pipeline.Users, bob)
 
-	pipeline.Initialize()
+	pipeline.Start(t)
 	return &reuseFixture{
 		revocationFixture: &revocationFixture{WicketPipeline: pipeline, referenceTokens: referenceTokens, refreshTokens: refreshTokens},
 		clients:           clients,

@@ -75,7 +75,7 @@ func newJwtIdPipeline(t *testing.T) *revocationFixture {
 	bob.Password = "bob"
 	pipeline.Users = append(pipeline.Users, bob)
 
-	pipeline.Initialize()
+	pipeline.Start(t)
 	return &revocationFixture{WicketPipeline: pipeline}
 }
 

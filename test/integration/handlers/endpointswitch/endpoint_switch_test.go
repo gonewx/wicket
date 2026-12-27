@@ -99,7 +99,7 @@ func implicitClient(id string, redirect string, requireConsent bool) *storage_mo
 
 // newSwitchPipeline assembles the real composition root with one client per
 // flow this file drives. Every switch is left at its default.
-func newSwitchPipeline() *switchFixture {
+func newSwitchPipeline(t testing.TB) *switchFixture {
 	users := &countingUserValidator{}
 	pipeline := integration_common.NewWicketPipeline()
 	pipeline.BackchannelAuthenticationUserValidator = users
@@ -149,7 +149,7 @@ func newSwitchPipeline() *switchFixture {
 	user.Password = "bob"
 	pipeline.Users = append(pipeline.Users, user)
 
-	pipeline.Initialize()
+	pipeline.Start(t)
 	return &switchFixture{WicketPipeline: pipeline, users: users}
 }
 
@@ -337,7 +337,7 @@ func malformedBasicProbe(path string, name string, authorization string) probe {
 }
 
 func TestTokenEndpointSwitch(t *testing.T) {
-	fixture := newSwitchPipeline()
+	fixture := newSwitchPipeline(t)
 	enabled := &fixture.Options.Endpoints.EnableTokenEndpoint
 	path := integration_common.TokenEndpoint
 
@@ -379,7 +379,7 @@ func TestTokenEndpointSwitch(t *testing.T) {
 }
 
 func TestIntrospectionEndpointSwitch(t *testing.T) {
-	fixture := newSwitchPipeline()
+	fixture := newSwitchPipeline(t)
 	enabled := &fixture.Options.Endpoints.EnableIntrospectionEndpoint
 	path := integration_common.IntrospectionEndpoint
 
@@ -415,7 +415,7 @@ func TestIntrospectionEndpointSwitch(t *testing.T) {
 }
 
 func TestBackchannelAuthenticationEndpointSwitch(t *testing.T) {
-	fixture := newSwitchPipeline()
+	fixture := newSwitchPipeline(t)
 	enabled := &fixture.Options.Endpoints.EnableBackchannelAuthenticationEndpoint
 	path := integration_common.BackchannelAuthenticationEndpoint
 
@@ -461,7 +461,7 @@ func TestBackchannelAuthenticationEndpointSwitch(t *testing.T) {
 // One switch governs both the authorize route and its callback route: every
 // 404 below comes from setting EnableAuthorizeEndpoint alone.
 func TestAuthorizeEndpointSwitchGovernsBothRoutes(t *testing.T) {
-	fixture := newSwitchPipeline()
+	fixture := newSwitchPipeline(t)
 	enabled := &fixture.Options.Endpoints.EnableAuthorizeEndpoint
 	require.NoError(t, fixture.Login("bob"))
 
@@ -495,7 +495,7 @@ func TestAuthorizeEndpointSwitchGovernsBothRoutes(t *testing.T) {
 // With redirects followed, an anonymous user's authorize request ends on the
 // host's login page; a switched-off endpoint never sends the browser there.
 func TestAuthorizeEndpointSwitchKeepsAnonymousUserFromLoginPage(t *testing.T) {
-	fixture := newSwitchPipeline()
+	fixture := newSwitchPipeline(t)
 	enabled := &fixture.Options.Endpoints.EnableAuthorizeEndpoint
 	target := fixture.TestServer.URL + integration_common.AuthorizeEndpoint + "?" + fixture.authorizeQuery(t, browserClient, browserRedirect)
 
@@ -520,7 +520,7 @@ func TestAuthorizeEndpointSwitchDiscovery(t *testing.T) {
 	keys := []string{"authorization_endpoint", "request_parameter_supported", "request_object_signing_alg_values_supported"}
 
 	t.Run("default request object settings", func(t *testing.T) {
-		fixture := newSwitchPipeline()
+		fixture := newSwitchPipeline(t)
 		enabled := &fixture.Options.Endpoints.EnableAuthorizeEndpoint
 
 		document := fixture.discovery(t)
@@ -542,7 +542,7 @@ func TestAuthorizeEndpointSwitchDiscovery(t *testing.T) {
 	})
 
 	t.Run("with request_uri enabled", func(t *testing.T) {
-		fixture := newSwitchPipeline()
+		fixture := newSwitchPipeline(t)
 		fixture.Options.Endpoints.EnableJwtRequestUri = true
 		enabled := &fixture.Options.Endpoints.EnableAuthorizeEndpoint
 
@@ -581,7 +581,7 @@ func setCookieNamed(header http.Header, name string) []string {
 // cookie alone: the observable difference is whether the response carries a
 // Set-Cookie that expires it.
 func TestAuthorizeCallbackSwitchedOffLeavesConsentMessageInPlace(t *testing.T) {
-	fixture := newSwitchPipeline()
+	fixture := newSwitchPipeline(t)
 	enabled := &fixture.Options.Endpoints.EnableAuthorizeEndpoint
 	require.NoError(t, fixture.Login("bob"))
 
@@ -689,7 +689,7 @@ func TestSwitchingOneEndpointOffLeavesTheOthersServing(t *testing.T) {
 	groups := switchedGroups()
 	for _, off := range groups {
 		t.Run("only "+off.name+" off", func(t *testing.T) {
-			fixture := newSwitchPipeline()
+			fixture := newSwitchPipeline(t)
 			off.toggle(fixture.Options.Endpoints, false)
 			document := fixture.discovery(t)
 
@@ -733,7 +733,7 @@ func TestEndpointSwitchSwitchedOffCustomEndpointEntryIsNotAdvertised(t *testing.
 			"external absolute": func(*switchFixture) string { return "https://elsewhere.example" + group.keyPath },
 		} {
 			t.Run(group.key+"/"+name, func(t *testing.T) {
-				fixture := newSwitchPipeline()
+				fixture := newSwitchPipeline(t)
 				request := call{method: http.MethodPost, path: fixture.TestServer.URL + group.keyPath, contentType: formType}
 
 				// Switch on: the route serves, and the document carries the
@@ -812,7 +812,7 @@ func TestEndpointSwitchSwitchedOffCustomCapabilityEntriesAreNotAdvertised(t *tes
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			fixture := newSwitchPipeline()
+			fixture := newSwitchPipeline(t)
 			if tt.setup != nil {
 				tt.setup(fixture.Options)
 			}

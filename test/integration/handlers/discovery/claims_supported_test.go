@@ -24,7 +24,7 @@ func TestClaimsSupportedKey(t *testing.T) {
 		storage_models.IdentityResourcesOpenId(),
 		storage_models.IdentityResourcesProfile(),
 	)
-	pipeline.Initialize()
+	pipeline.Start(t)
 
 	data := getBody(t, pipeline, integration_common.DiscoveryEndpoint)
 

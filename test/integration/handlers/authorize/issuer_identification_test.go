@@ -72,8 +72,7 @@ func newIssuerIdentificationPipeline(t *testing.T, emit bool) *integration_commo
 	)
 
 	godi.GetRequired[*config_options.WicketOptions](p.Root).EmitIssuerIdentificationResponseParameter = emit
-	p.Initialize()
-	t.Cleanup(p.TestServer.Close)
+	p.Start(t)
 	return p
 }
 

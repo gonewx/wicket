@@ -78,7 +78,7 @@ func signOutWithHangingParty(t *testing.T) (*integration_common.WicketPipeline, 
 	hanging.BackChannelLogoutUri = party.server.URL
 	front := relyingPartyClient("rp2", nil)
 	front.FrontChannelLogoutUri = "https://rp2/signout"
-	pipeline := newSessionPipeline([]*storage_models.Client{hanging, front}...)
+	pipeline := newSessionPipeline(t, []*storage_models.Client{hanging, front}...)
 	t.Cleanup(pipeline.TestServer.Close)
 
 	require.NoError(t, pipeline.Login("bob"))

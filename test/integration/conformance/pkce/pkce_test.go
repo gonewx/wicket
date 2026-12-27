@@ -49,7 +49,7 @@ func pkceClient(id string, requirePkce bool, allowPlain bool) *storage_models.Cl
 	return client
 }
 
-func newPkcePipeline() *integration_common.WicketPipeline {
+func newPkcePipeline(t testing.TB) *integration_common.WicketPipeline {
 	pipeline := integration_common.NewWicketPipeline()
 
 	user := test.NewTestUser()
@@ -68,7 +68,7 @@ func newPkcePipeline() *integration_common.WicketPipeline {
 		pkceClient("code_plain_client", true, true),
 	)
 
-	pipeline.Initialize()
+	pipeline.Start(t)
 	return pipeline
 }
 
@@ -123,7 +123,7 @@ func TestPlainChallengeMethodRequiresOptIn(t *testing.T) {
 	t.Run("client without plain opt-in is rejected", func(t *testing.T) {
 		a := require.New(t)
 
-		pipeline := newPkcePipeline()
+		pipeline := newPkcePipeline(t)
 		a.NoError(pipeline.Login("bob"))
 
 		requestAuthorization(t, pipeline, "code_client", codeVerifier, "plain")
@@ -135,7 +135,7 @@ func TestPlainChallengeMethodRequiresOptIn(t *testing.T) {
 	t.Run("client with plain opt-in completes the flow", func(t *testing.T) {
 		a := require.New(t)
 
-		pipeline := newPkcePipeline()
+		pipeline := newPkcePipeline(t)
 		a.NoError(pipeline.Login("bob"))
 
 		code := requestAuthorization(t, pipeline, "code_plain_client", codeVerifier, "plain")
@@ -152,7 +152,7 @@ func TestPlainChallengeMethodRequiresOptIn(t *testing.T) {
 func TestSha256ChallengeMethodCompletesTheFlow(t *testing.T) {
 	a := require.New(t)
 
-	pipeline := newPkcePipeline()
+	pipeline := newPkcePipeline(t)
 	a.NoError(pipeline.Login("bob"))
 
 	code := requestAuthorization(t, pipeline, "code_client", sha256Challenge(codeVerifier), "S256")
@@ -178,7 +178,7 @@ func TestAuthorizeRequestChallengeGuards(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			a := require.New(t)
 
-			pipeline := newPkcePipeline()
+			pipeline := newPkcePipeline(t)
 			a.NoError(pipeline.Login("bob"))
 
 			requestAuthorization(t, pipeline, "code_client", tc.challenge, tc.method)
@@ -197,7 +197,7 @@ func TestChallengeLengthBoundariesAreAccepted(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			a := require.New(t)
 
-			pipeline := newPkcePipeline()
+			pipeline := newPkcePipeline(t)
 			a.NoError(pipeline.Login("bob"))
 
 			code := requestAuthorization(t, pipeline, "code_plain_client", verifier, "plain")
@@ -222,7 +222,7 @@ func TestTokenRequestVerifierGuards(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			a := require.New(t)
 
-			pipeline := newPkcePipeline()
+			pipeline := newPkcePipeline(t)
 			a.NoError(pipeline.Login("bob"))
 
 			code := requestAuthorization(t, pipeline, "code_client", sha256Challenge(codeVerifier), "S256")
@@ -238,7 +238,7 @@ func TestTokenRequestVerifierGuards(t *testing.T) {
 func TestVerifierWithoutChallengeIsRejected(t *testing.T) {
 	a := require.New(t)
 
-	pipeline := newPkcePipeline()
+	pipeline := newPkcePipeline(t)
 	a.NoError(pipeline.Login("bob"))
 
 	code := requestAuthorization(t, pipeline, "code_client_optional", "", "")

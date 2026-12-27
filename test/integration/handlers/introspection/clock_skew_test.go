@@ -18,7 +18,7 @@ import (
 
 func TestIntrospectionToleratesTheClockOfTheIssuer(t *testing.T) {
 	var signer *integration_common.TokenSigner
-	pipeline := newIntrospectionPipelineWith(func(p *integration_common.WicketPipeline) {
+	pipeline := newIntrospectionPipelineWith(t, func(p *integration_common.WicketPipeline) {
 		signer = p.AddTokenSigner(t, jwa.RS256())
 	})
 	issued := clientCredentialsToken(t, pipeline, "client1", "api1")

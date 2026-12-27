@@ -134,8 +134,7 @@ func newScene(t *testing.T, s setup) *scene {
 	scope.Name = "api1"
 	pipeline.ApiScopes = append(pipeline.ApiScopes, scope)
 
-	pipeline.Initialize()
-	t.Cleanup(pipeline.TestServer.Close)
+	pipeline.Start(t)
 	pipeline.BrowserClient.AllowAutoRedirect = false
 	return &scene{
 		WicketPipeline: pipeline,

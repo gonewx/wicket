@@ -188,8 +188,7 @@ func newScene(t *testing.T, s setup) *scene {
 	if s.configure != nil {
 		s.configure(f)
 	}
-	f.Initialize()
-	t.Cleanup(f.TestServer.Close)
+	f.Start(t)
 	f.Profile = f.profile
 	f.Options.EmitStateHash = true
 	f.serveHostGrants()

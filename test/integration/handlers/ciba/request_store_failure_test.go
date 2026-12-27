@@ -71,8 +71,7 @@ func (failingStoreWriteRouter) Find(r *http.Request) (hosting.EndpointHandler, e
 func TestBackchannelAuthenticationRequestStoreFailureIsServerError(t *testing.T) {
 	t.Parallel()
 
-	p := newCibaPipeline(&capturingUserValidator{subject: "123"})
-	t.Cleanup(p.TestServer.Close)
+	p := newCibaPipeline(t, &capturingUserValidator{subject: "123"})
 	var logs bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	p.Root.ServerConfig().SetLogger(logger)

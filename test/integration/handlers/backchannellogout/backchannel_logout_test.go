@@ -112,20 +112,20 @@ func relyingPartyClient(id string, rp *relyingParty) *storage_models.Client {
 // and the host wiring an end-session flow needs. The host injects an HTTP
 // client that reaches the local receivers. Server-side sessions stay off, as
 // in the default assembly.
-func newPipeline(clients ...*storage_models.Client) *integration_common.WicketPipeline {
-	return newPipelineWithBackChannelTimeout(5*time.Second, clients...)
+func newPipeline(t testing.TB, clients ...*storage_models.Client) *integration_common.WicketPipeline {
+	return newPipelineWithBackChannelTimeout(t, 5*time.Second, clients...)
 }
 
 // newPipelineWithBackChannelTimeout is newPipeline with the given timeout on
 // the injected back-channel logout client. Data protection is on: without it
 // the logout page always asks the user.
-func newPipelineWithBackChannelTimeout(timeout time.Duration, clients ...*storage_models.Client) *integration_common.WicketPipeline {
+func newPipelineWithBackChannelTimeout(t testing.TB, timeout time.Duration, clients ...*storage_models.Client) *integration_common.WicketPipeline {
 	pipeline := integration_common.NewWicketPipeline()
 	protectMessages(pipeline)
 	pipeline.Clients = clients
 	pipeline.IdentityScopes = append(pipeline.IdentityScopes, storage_models.IdentityResourcesOpenId())
 	pipeline.BackChannelLogoutHttpClient = &http.Client{Timeout: timeout}
-	pipeline.Initialize()
+	pipeline.Start(t)
 
 	pipeline.Options.UserInteraction.LogoutUrl = wicket.UIConstantsDefaultRoutePathsLogout
 	return pipeline
@@ -140,12 +140,12 @@ func protectMessages(pipeline *integration_common.WicketPipeline) {
 
 // newUnprotectedSessionPipeline is newSessionPipeline without data
 // protection, the default of a host that does not turn it on.
-func newUnprotectedSessionPipeline(clients ...*storage_models.Client) *integration_common.WicketPipeline {
+func newUnprotectedSessionPipeline(t testing.TB, clients ...*storage_models.Client) *integration_common.WicketPipeline {
 	pipeline := integration_common.NewWicketPipeline()
 	pipeline.Clients = clients
 	pipeline.IdentityScopes = append(pipeline.IdentityScopes, storage_models.IdentityResourcesOpenId())
 	pipeline.BackChannelLogoutHttpClient = &http.Client{Timeout: 5 * time.Second}
-	pipeline.Initialize()
+	pipeline.Start(t)
 
 	pipeline.Options.UserInteraction.LogoutUrl = wicket.UIConstantsDefaultRoutePathsLogout
 	pipeline.Options.ServerSideSessions.Enabled = true
@@ -156,14 +156,14 @@ func newUnprotectedSessionPipeline(clients ...*storage_models.Client) *integrati
 // newSessionPipeline is newPipeline with server-side sessions enabled, the
 // assembly in which back-channel logout is delivered. The test server speaks
 // plain HTTP, so the session cookie must not be marked Secure.
-func newSessionPipeline(clients ...*storage_models.Client) *integration_common.WicketPipeline {
-	return newSessionPipelineWithBackChannelTimeout(5*time.Second, clients...)
+func newSessionPipeline(t testing.TB, clients ...*storage_models.Client) *integration_common.WicketPipeline {
+	return newSessionPipelineWithBackChannelTimeout(t, 5*time.Second, clients...)
 }
 
 // newSessionPipelineWithBackChannelTimeout is newSessionPipeline with the
 // given timeout on the injected back-channel logout client.
-func newSessionPipelineWithBackChannelTimeout(timeout time.Duration, clients ...*storage_models.Client) *integration_common.WicketPipeline {
-	pipeline := newPipelineWithBackChannelTimeout(timeout, clients...)
+func newSessionPipelineWithBackChannelTimeout(t testing.TB, timeout time.Duration, clients ...*storage_models.Client) *integration_common.WicketPipeline {
+	pipeline := newPipelineWithBackChannelTimeout(t, timeout, clients...)
 	pipeline.Options.ServerSideSessions.Enabled = true
 	pipeline.Options.ServerSideSessions.CookieSecure = false
 	return pipeline
@@ -315,14 +315,14 @@ func TestDiscoveryAdvertisesBackChannelLogoutOnlyWithSessions(t *testing.T) {
 		pipeline func() *integration_common.WicketPipeline
 		want     bool
 	}{
-		"default assembly": {pipeline: func() *integration_common.WicketPipeline { return newPipeline() }},
+		"default assembly": {pipeline: func() *integration_common.WicketPipeline { return newPipeline(t) }},
 		"server-side sessions": {
-			pipeline: func() *integration_common.WicketPipeline { return newSessionPipeline() },
+			pipeline: func() *integration_common.WicketPipeline { return newSessionPipeline(t) },
 			want:     true,
 		},
 		"server-side sessions without check-session": {
 			pipeline: func() *integration_common.WicketPipeline {
-				pipeline := newSessionPipeline()
+				pipeline := newSessionPipeline(t)
 				pipeline.Options.Endpoints.EnableCheckSessionEndpoint = false
 				return pipeline
 			},
@@ -344,7 +344,7 @@ func TestDiscoveryAdvertisesBackChannelLogoutOnlyWithSessions(t *testing.T) {
 
 func TestFullSignOutDeliversAVerifiableLogoutToken(t *testing.T) {
 	rp := newRelyingParty(t, http.StatusOK)
-	pipeline := newSessionPipeline(relyingPartyClient("rp1", rp))
+	pipeline := newSessionPipeline(t, relyingPartyClient("rp1", rp))
 
 	require.NoError(t, pipeline.Login("bob"))
 	idToken := issueIdentityToken(t, pipeline, "rp1")
@@ -390,7 +390,7 @@ func TestFullSignOutDeliversAVerifiableLogoutToken(t *testing.T) {
 
 func TestFullSignOutInTheDefaultAssemblyDeliversNothing(t *testing.T) {
 	rp := newRelyingParty(t, http.StatusOK)
-	pipeline := newPipeline(relyingPartyClient("rp1", rp))
+	pipeline := newPipeline(t, relyingPartyClient("rp1", rp))
 
 	require.NoError(t, pipeline.Login("bob"))
 	idToken := issueIdentityToken(t, pipeline, "rp1")
@@ -404,7 +404,7 @@ func TestFullSignOutInTheDefaultAssemblyDeliversNothing(t *testing.T) {
 
 func TestFullSignOutWithoutCheckSessionDeliversNothing(t *testing.T) {
 	rp := newRelyingParty(t, http.StatusOK)
-	pipeline := newSessionPipeline(relyingPartyClient("rp1", rp))
+	pipeline := newSessionPipeline(t, relyingPartyClient("rp1", rp))
 	pipeline.Options.Endpoints.EnableCheckSessionEndpoint = false
 
 	require.NoError(t, pipeline.Login("bob"))
@@ -418,7 +418,7 @@ func TestFullSignOutWithoutCheckSessionDeliversNothing(t *testing.T) {
 
 func TestAnonymousSignOutAfterLogoutDeliversNoMore(t *testing.T) {
 	rp := newRelyingParty(t, http.StatusOK)
-	pipeline := newSessionPipeline(relyingPartyClient("rp1", rp))
+	pipeline := newSessionPipeline(t, relyingPartyClient("rp1", rp))
 
 	require.NoError(t, pipeline.Login("bob"))
 	idToken := issueIdentityToken(t, pipeline, "rp1")
@@ -432,7 +432,7 @@ func TestAnonymousSignOutAfterLogoutDeliversNoMore(t *testing.T) {
 }
 
 func TestAnotherUsersSessionIsNotAdopted(t *testing.T) {
-	pipeline := newSessionPipeline(relyingPartyClient("rp1", nil))
+	pipeline := newSessionPipeline(t, relyingPartyClient("rp1", nil))
 	cookieName := sessionCookieName(pipeline)
 
 	require.NoError(t, pipeline.Login("bob"))
@@ -450,7 +450,7 @@ func TestAnotherUsersSessionIsNotAdopted(t *testing.T) {
 }
 
 func TestSigningOutOfAnotherSchemeKeepsTheSession(t *testing.T) {
-	pipeline := newSessionPipeline(relyingPartyClient("rp1", nil))
+	pipeline := newSessionPipeline(t, relyingPartyClient("rp1", nil))
 	cookieName := sessionCookieName(pipeline)
 
 	// A host page signing out of a temporary external scheme, served from the
@@ -482,13 +482,13 @@ func TestSigningOutOfAnotherSchemeKeepsTheSession(t *testing.T) {
 }
 
 func TestForgedLogoutContextDeliversNothing(t *testing.T) {
-	for name, newAssembly := range map[string]func(...*storage_models.Client) *integration_common.WicketPipeline{
+	for name, newAssembly := range map[string]func(testing.TB, ...*storage_models.Client) *integration_common.WicketPipeline{
 		"default assembly":     newPipeline,
 		"server-side sessions": newSessionPipeline,
 	} {
 		t.Run(name, func(t *testing.T) {
 			rp := newRelyingParty(t, http.StatusOK)
-			pipeline := newAssembly(relyingPartyClient("rp1", rp))
+			pipeline := newAssembly(t, relyingPartyClient("rp1", rp))
 
 			loadCallback(t, pipeline, publishLogoutContext(t, pipeline, now(pipeline), "forged-session", "rp1"))
 
@@ -499,7 +499,7 @@ func TestForgedLogoutContextDeliversNothing(t *testing.T) {
 
 func TestLogoutContextWithoutSessionDeliversNothing(t *testing.T) {
 	rp := newRelyingParty(t, http.StatusOK)
-	pipeline := newSessionPipeline(relyingPartyClient("rp1", rp))
+	pipeline := newSessionPipeline(t, relyingPartyClient("rp1", rp))
 
 	loadCallback(t, pipeline, publishLogoutContext(t, pipeline, now(pipeline), "", "rp1"))
 
@@ -509,7 +509,7 @@ func TestLogoutContextWithoutSessionDeliversNothing(t *testing.T) {
 func TestOnlyClientsRecordedForTheSessionAreNotified(t *testing.T) {
 	recorded := newRelyingParty(t, http.StatusOK)
 	unrecorded := newRelyingParty(t, http.StatusOK)
-	pipeline := newSessionPipeline(relyingPartyClient("recorded", recorded), relyingPartyClient("unrecorded", unrecorded))
+	pipeline := newSessionPipeline(t, relyingPartyClient("recorded", recorded), relyingPartyClient("unrecorded", unrecorded))
 	seedSession(t, pipeline, "session-1", "bob", "recorded")
 
 	loadCallback(t, pipeline, publishLogoutContext(t, pipeline, now(pipeline), "session-1", "recorded", "unrecorded"))
@@ -521,7 +521,7 @@ func TestOnlyClientsRecordedForTheSessionAreNotified(t *testing.T) {
 func TestFailingRelyingPartyDoesNotBlockOthers(t *testing.T) {
 	failing := newRelyingParty(t, http.StatusInternalServerError)
 	healthy := newRelyingParty(t, http.StatusOK)
-	pipeline := newSessionPipeline(relyingPartyClient("failing", failing), relyingPartyClient("healthy", healthy))
+	pipeline := newSessionPipeline(t, relyingPartyClient("failing", failing), relyingPartyClient("healthy", healthy))
 	seedSession(t, pipeline, "session-1", "bob", "failing", "healthy")
 
 	loadCallback(t, pipeline, publishLogoutContext(t, pipeline, now(pipeline), "session-1", "failing", "healthy"))
@@ -534,7 +534,7 @@ func TestUnresponsiveRelyingPartyIsBoundedByTheHostClientTimeout(t *testing.T) {
 	stuck := newRelyingParty(t, http.StatusOK)
 	stuck.blocking(t)
 	healthy := newRelyingParty(t, http.StatusOK)
-	pipeline := newSessionPipelineWithBackChannelTimeout(300*time.Millisecond, relyingPartyClient("stuck", stuck), relyingPartyClient("healthy", healthy))
+	pipeline := newSessionPipelineWithBackChannelTimeout(t, 300*time.Millisecond, relyingPartyClient("stuck", stuck), relyingPartyClient("healthy", healthy))
 	seedSession(t, pipeline, "session-1", "bob", "stuck", "healthy")
 	frameUrl := publishLogoutContext(t, pipeline, now(pipeline), "session-1", "stuck", "healthy")
 
@@ -550,7 +550,7 @@ func TestSessionRequiredClientReceivesSid(t *testing.T) {
 	rp := newRelyingParty(t, http.StatusOK)
 	client := relyingPartyClient("rp1", rp)
 	client.BackChannelLogoutSessionRequired = true
-	pipeline := newSessionPipeline(client)
+	pipeline := newSessionPipeline(t, client)
 	seedSession(t, pipeline, "session-1", "bob", "rp1")
 
 	loadCallback(t, pipeline, publishLogoutContext(t, pipeline, now(pipeline), "session-1", "rp1"))
@@ -563,7 +563,7 @@ func TestSessionRequiredClientReceivesSid(t *testing.T) {
 
 func TestClientWithoutBackChannelLogoutUriIsNotNotified(t *testing.T) {
 	rp := newRelyingParty(t, http.StatusOK)
-	pipeline := newSessionPipeline(relyingPartyClient("registered", rp), relyingPartyClient("unregistered", nil))
+	pipeline := newSessionPipeline(t, relyingPartyClient("registered", rp), relyingPartyClient("unregistered", nil))
 	seedSession(t, pipeline, "session-1", "bob", "unregistered", "registered")
 
 	loadCallback(t, pipeline, publishLogoutContext(t, pipeline, now(pipeline), "session-1", "unregistered", "registered"))
@@ -579,7 +579,7 @@ func TestDisabledClientIsNotNotified(t *testing.T) {
 	enabled := newRelyingParty(t, http.StatusOK)
 	client := relyingPartyClient("disabled", disabled)
 	client.Enabled = false
-	pipeline := newSessionPipeline(client, relyingPartyClient("enabled", enabled))
+	pipeline := newSessionPipeline(t, client, relyingPartyClient("enabled", enabled))
 	seedSession(t, pipeline, "session-1", "bob", "disabled", "enabled")
 
 	loadCallback(t, pipeline, publishLogoutContext(t, pipeline, now(pipeline), "session-1", "disabled", "enabled"))
@@ -590,7 +590,7 @@ func TestDisabledClientIsNotNotified(t *testing.T) {
 
 func TestStaleLogoutContextRendersWithoutDelivery(t *testing.T) {
 	rp := newRelyingParty(t, http.StatusOK)
-	pipeline := newSessionPipeline(relyingPartyClient("rp1", rp))
+	pipeline := newSessionPipeline(t, relyingPartyClient("rp1", rp))
 	seedSession(t, pipeline, "session-1", "bob", "rp1")
 
 	loadCallback(t, pipeline, publishLogoutContext(t, pipeline, now(pipeline).Add(-301*time.Second), "session-1", "rp1"))
@@ -600,7 +600,7 @@ func TestStaleLogoutContextRendersWithoutDelivery(t *testing.T) {
 
 func TestInvalidCallbackDeliversNothing(t *testing.T) {
 	rp := newRelyingParty(t, http.StatusOK)
-	pipeline := newSessionPipeline(relyingPartyClient("rp1", rp))
+	pipeline := newSessionPipeline(t, relyingPartyClient("rp1", rp))
 	seedSession(t, pipeline, "session-1", "bob", "rp1")
 	frameUrl := publishLogoutContext(t, pipeline, now(pipeline), "session-1", "rp1")
 
@@ -616,14 +616,14 @@ func TestInvalidCallbackDeliversNothing(t *testing.T) {
 // browser session revoked once another subject signs in on it, the assembly
 // in which signing the same subject in again continues the session and the
 // session cookie carries the protected session id.
-func newRevokingSessionPipeline(clients ...*storage_models.Client) *integration_common.WicketPipeline {
+func newRevokingSessionPipeline(t testing.TB, clients ...*storage_models.Client) *integration_common.WicketPipeline {
 	pipeline := integration_common.NewWicketPipeline()
 	pipeline.Root.ServerConfig().SetRevokeGrantsOnSessionSubjectChange(true)
 	pipeline.Root.ServerConfig().SetSessionCookieDataProtectionProvider(integration_common.NewPushedAuthorizationProtection())
 	pipeline.Clients = clients
 	pipeline.IdentityScopes = append(pipeline.IdentityScopes, storage_models.IdentityResourcesOpenId())
 	pipeline.BackChannelLogoutHttpClient = &http.Client{Timeout: 5 * time.Second}
-	pipeline.Initialize()
+	pipeline.Start(t)
 
 	pipeline.Options.UserInteraction.LogoutUrl = wicket.UIConstantsDefaultRoutePathsLogout
 	pipeline.Options.ServerSideSessions.Enabled = true
@@ -634,8 +634,7 @@ func newRevokingSessionPipeline(clients ...*storage_models.Client) *integration_
 func TestSigningInAgainKeepsTheClientsOfTheSessionNotified(t *testing.T) {
 	first := newRelyingParty(t, http.StatusOK)
 	second := newRelyingParty(t, http.StatusOK)
-	pipeline := newRevokingSessionPipeline(relyingPartyClient("rp1", first), relyingPartyClient("rp2", second))
-	t.Cleanup(pipeline.TestServer.Close)
+	pipeline := newRevokingSessionPipeline(t, relyingPartyClient("rp1", first), relyingPartyClient("rp2", second))
 
 	require.NoError(t, pipeline.Login("bob"))
 	_, firstClaims := unverifiedClaims(t, issueIdentityToken(t, pipeline, "rp1"))
@@ -667,8 +666,7 @@ func TestSigningInAgainKeepsTheFrontChannelClientsOfTheSessionNotified(t *testin
 		client.FrontChannelLogoutUri = "https://" + id + "/signout"
 		clients = append(clients, client)
 	}
-	pipeline := newRevokingSessionPipeline(clients...)
-	t.Cleanup(pipeline.TestServer.Close)
+	pipeline := newRevokingSessionPipeline(t, clients...)
 
 	require.NoError(t, pipeline.Login("bob"))
 	_, firstClaims := unverifiedClaims(t, issueIdentityToken(t, pipeline, "rp1"))
@@ -764,7 +762,7 @@ func signInDevice(t *testing.T, pipeline *integration_common.WicketPipeline, cli
 func TestDeviceApprovedWithinTheSessionIsNotifiedOnSignOut(t *testing.T) {
 	browser := newRelyingParty(t, http.StatusOK)
 	device := newRelyingParty(t, http.StatusOK)
-	pipeline := newSessionPipeline(relyingPartyClient("rp1", browser), deviceRelyingPartyClient("device", device))
+	pipeline := newSessionPipeline(t, relyingPartyClient("rp1", browser), deviceRelyingPartyClient("device", device))
 
 	require.NoError(t, pipeline.Login("bob"))
 	idToken := issueIdentityToken(t, pipeline, "rp1")
@@ -794,7 +792,7 @@ func TestDeviceApprovedWithinTheSessionIsNotifiedOnSignOut(t *testing.T) {
 func TestDeviceApprovedWithAnUnknownSessionIsNotNotified(t *testing.T) {
 	browser := newRelyingParty(t, http.StatusOK)
 	device := newRelyingParty(t, http.StatusOK)
-	pipeline := newSessionPipeline(relyingPartyClient("rp1", browser), deviceRelyingPartyClient("device", device))
+	pipeline := newSessionPipeline(t, relyingPartyClient("rp1", browser), deviceRelyingPartyClient("device", device))
 
 	require.NoError(t, pipeline.Login("bob"))
 	idToken := issueIdentityToken(t, pipeline, "rp1")
@@ -813,13 +811,13 @@ func TestDeviceApprovedWithAnUnknownSessionIsNotNotified(t *testing.T) {
 // newDataProtectedSessionPipeline is newSessionPipeline with data protection
 // enabled before the pipeline freezes, so message handles are sealed with
 // the AEAD provider (random key).
-func newDataProtectedSessionPipeline(clients ...*storage_models.Client) *integration_common.WicketPipeline {
+func newDataProtectedSessionPipeline(t testing.TB, clients ...*storage_models.Client) *integration_common.WicketPipeline {
 	pipeline := integration_common.NewWicketPipeline()
 	pipeline.Root.ServerConfig().EnableDataProtection()
 	pipeline.Clients = clients
 	pipeline.IdentityScopes = append(pipeline.IdentityScopes, storage_models.IdentityResourcesOpenId())
 	pipeline.BackChannelLogoutHttpClient = &http.Client{Timeout: 5 * time.Second}
-	pipeline.Initialize()
+	pipeline.Start(t)
 
 	pipeline.Options.UserInteraction.LogoutUrl = wicket.UIConstantsDefaultRoutePathsLogout
 	pipeline.Options.ServerSideSessions.Enabled = true
@@ -848,7 +846,7 @@ func callbackUrl(pipeline *integration_common.WicketPipeline, handle string) str
 func TestHandForgedLogoutHandle(t *testing.T) {
 	t.Run("data protection off delivers the forged logout", func(t *testing.T) {
 		rp := newRelyingParty(t, http.StatusOK)
-		pipeline := newUnprotectedSessionPipeline(relyingPartyClient("rp1", rp))
+		pipeline := newUnprotectedSessionPipeline(t, relyingPartyClient("rp1", rp))
 		require.False(t, pipeline.Root.ServerConfig().DataProtectionEnabled())
 		seedSession(t, pipeline, "session-1", "bob", "rp1")
 
@@ -860,7 +858,7 @@ func TestHandForgedLogoutHandle(t *testing.T) {
 
 	t.Run("data protection on refuses the forged handle and delivers the genuine one", func(t *testing.T) {
 		rp := newRelyingParty(t, http.StatusOK)
-		pipeline := newDataProtectedSessionPipeline(relyingPartyClient("rp1", rp))
+		pipeline := newDataProtectedSessionPipeline(t, relyingPartyClient("rp1", rp))
 		require.True(t, pipeline.Root.ServerConfig().DataProtectionEnabled())
 		seedSession(t, pipeline, "session-1", "bob", "rp1")
 
@@ -910,7 +908,7 @@ func signInDeliversLogout(t *testing.T, pipeline *integration_common.WicketPipel
 // notifies the relying party.
 func TestHostSigningInOnlyEstablishesTheSession(t *testing.T) {
 	rp := newRelyingParty(t, http.StatusOK)
-	pipeline := newSessionPipeline(relyingPartyClient("rp1", rp))
+	pipeline := newSessionPipeline(t, relyingPartyClient("rp1", rp))
 	require.False(t, pipeline.HostCreatesSessionInSignIn)
 
 	sid := signInDeliversLogout(t, pipeline, rp)
@@ -926,7 +924,7 @@ func TestHostSigningInOnlyEstablishesTheSession(t *testing.T) {
 // single session for the subject and signing out notifies the relying party.
 func TestHostCreatingTheSessionItselfKeepsASingleSession(t *testing.T) {
 	rp := newRelyingParty(t, http.StatusOK)
-	pipeline := newSessionPipeline(relyingPartyClient("rp1", rp))
+	pipeline := newSessionPipeline(t, relyingPartyClient("rp1", rp))
 	pipeline.HostCreatesSessionInSignIn = true
 
 	require.NoError(t, pipeline.Login("bob"))
@@ -952,7 +950,7 @@ func TestHostCreatingTheSessionItselfKeepsASingleSession(t *testing.T) {
 // host with server-side sessions off: no session is established, so the
 // identity token carries no sid.
 func TestHostSigningInOnlyWithoutSessionsEstablishesNoSession(t *testing.T) {
-	pipeline := newPipeline(relyingPartyClient("rp1", nil))
+	pipeline := newPipeline(t, relyingPartyClient("rp1", nil))
 
 	require.NoError(t, pipeline.Login("bob"))
 	_, idClaims := unverifiedClaims(t, issueIdentityToken(t, pipeline, "rp1"))

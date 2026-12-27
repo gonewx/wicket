@@ -187,8 +187,7 @@ func newFaultyRevocationPipeline(t *testing.T, logs *revocationLogBuffer) (*revo
 	user.Password = "bob"
 	pipeline.Users = append(pipeline.Users, user)
 
-	pipeline.Initialize()
-	t.Cleanup(pipeline.TestServer.Close)
+	pipeline.Start(t)
 	return &revocationFixture{WicketPipeline: pipeline, referenceTokens: referenceTokens, refreshTokens: refreshTokens}, faulty, faultyReferences
 }
 

@@ -97,8 +97,7 @@ func newRedemptionFixture(t *testing.T, configure ...func(*integration_common.Wi
 		cfg.SetRefreshTokenStore(f.refresh)
 		cfg.SetHandleStorage(storage.HandleStorageHashed)
 	}}, configure...)
-	f.WicketPipeline = newCibaPipeline(&capturingUserValidator{subject: "123"}, hooks...)
-	t.Cleanup(f.TestServer.Close)
+	f.WicketPipeline = newCibaPipeline(t, &capturingUserValidator{subject: "123"}, hooks...)
 	// The container reads the signing stores through a provider on every
 	// request, so wrapping them after initialization takes effect.
 	for i, store := range f.SigningCredentialStores {

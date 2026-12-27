@@ -143,8 +143,7 @@ func newLogoutHost(t *testing.T, setup logoutSetup) *logoutHost {
 	cfg.SetRevokeOnlineRefreshTokensOnLogout(setup.revokeOnline)
 	h.IdentityScopes = append(h.IdentityScopes, storage_models.IdentityResourcesOpenId())
 	h.BackChannelLogoutHttpClient = &http.Client{Timeout: 5 * time.Second}
-	h.Initialize()
-	t.Cleanup(h.TestServer.Close)
+	h.Start(t)
 	cfg.SetLogger(slog.New(slog.NewTextHandler(h.logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	h.Options.ServerSideSessions.Enabled = !setup.sessionsOff
 	h.Options.ServerSideSessions.CookieSecure = false

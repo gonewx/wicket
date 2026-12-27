@@ -28,7 +28,7 @@ func userInfoStatus(t *testing.T, pipeline *integration_common.WicketPipeline, a
 // RFC 9110 §11.1: the Bearer scheme name is matched case-insensitively;
 // §11.4: one or more spaces separate it from the token.
 func TestUserInfoBearerSchemeIsCaseInsensitive(t *testing.T) {
-	pipeline := newUserInfoPipeline()
+	pipeline := newUserInfoPipeline(t)
 	token := passwordToken(t, pipeline)
 
 	for _, prefix := range []string{"bearer ", "BEARER ", "Bearer   "} {
@@ -41,7 +41,7 @@ func TestUserInfoBearerSchemeIsCaseInsensitive(t *testing.T) {
 // A scheme separated from a valid token only by a tab is not read as the
 // Bearer scheme: the separator must be a space.
 func TestUserInfoBearerSchemeRequiresSpace(t *testing.T) {
-	pipeline := newUserInfoPipeline()
+	pipeline := newUserInfoPipeline(t)
 	token := passwordToken(t, pipeline)
 
 	require.Equal(t, http.StatusUnauthorized, userInfoStatus(t, pipeline, "Bearer\t"+token))

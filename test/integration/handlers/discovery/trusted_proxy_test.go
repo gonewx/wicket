@@ -56,7 +56,7 @@ func trustLoopbackProxy(pipeline *integration_common.WicketPipeline, networks ..
 
 func TestTrustedProxyDiscoveryUsesForwardedOrigin(t *testing.T) {
 	a := require.New(t)
-	pipeline := newDiscoveryPipeline()
+	pipeline := newDiscoveryPipeline(t)
 	trustLoopbackProxy(pipeline, "127.0.0.0/8", "::1/128")
 
 	data := forwardedDiscovery(t, pipeline)
@@ -69,7 +69,7 @@ func TestTrustedProxyDiscoveryUsesForwardedOrigin(t *testing.T) {
 
 func TestTrustedProxyDiscoveryOffByDefault(t *testing.T) {
 	a := require.New(t)
-	pipeline := newDiscoveryPipeline()
+	pipeline := newDiscoveryPipeline(t)
 
 	data := forwardedDiscovery(t, pipeline)
 
@@ -80,7 +80,7 @@ func TestTrustedProxyDiscoveryOffByDefault(t *testing.T) {
 
 func TestTrustedProxyDiscoveryIgnoresUntrustedPeer(t *testing.T) {
 	a := require.New(t)
-	pipeline := newDiscoveryPipeline()
+	pipeline := newDiscoveryPipeline(t)
 	trustLoopbackProxy(pipeline, "10.0.0.0/8")
 
 	data := forwardedDiscovery(t, pipeline)
@@ -92,7 +92,7 @@ func TestTrustedProxyDiscoveryIgnoresUntrustedPeer(t *testing.T) {
 
 func TestTrustedProxyErrorPageRedirectUsesForwardedOrigin(t *testing.T) {
 	a := require.New(t)
-	pipeline := newDiscoveryPipeline()
+	pipeline := newDiscoveryPipeline(t)
 	trustLoopbackProxy(pipeline, "127.0.0.0/8", "::1/128")
 	// "~/error" rather than "~//error": utils.IsLocalUrl treats "~//…" as not
 	// local, and the error page redirect resolves local URLs only.

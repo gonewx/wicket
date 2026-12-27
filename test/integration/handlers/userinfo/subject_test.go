@@ -14,7 +14,7 @@ import (
 )
 
 func TestUserInfoSubjectIsTheOneOfTheToken(t *testing.T) {
-	pipeline := newUserInfoPipeline()
+	pipeline := newUserInfoPipeline(t)
 	token := passwordToken(t, pipeline)
 	profile := &integration_common.SubjectAddingProfile{ProfileService: pipeline.Profile}
 	pipeline.Profile = profile

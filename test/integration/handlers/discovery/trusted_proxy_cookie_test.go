@@ -33,7 +33,7 @@ var trustedProxyCookieCases = []struct {
 	{name: "untrusted peer", configure: func(p *integration_common.WicketPipeline) { trustLoopbackProxy(p, "10.0.0.0/8") }, wantSecure: false},
 }
 
-func newConsentCookiePipeline() *integration_common.WicketPipeline {
+func newConsentCookiePipeline(t testing.TB) *integration_common.WicketPipeline {
 	pipeline := integration_common.NewWicketPipeline()
 
 	client := storage_models.NewClient()
@@ -56,7 +56,7 @@ func newConsentCookiePipeline() *integration_common.WicketPipeline {
 		storage_models.IdentityResourcesProfile(),
 	)
 
-	pipeline.Initialize()
+	pipeline.Start(t)
 	return pipeline
 }
 
@@ -68,8 +68,7 @@ func TestTrustedProxyConsentMessageCookieSecure(t *testing.T) {
 	for _, c := range trustedProxyCookieCases {
 		t.Run(c.name, func(t *testing.T) {
 			a := require.New(t)
-			pipeline := newConsentCookiePipeline()
-			t.Cleanup(pipeline.TestServer.Close)
+			pipeline := newConsentCookiePipeline(t)
 			a.NoError(pipeline.Login("bob"))
 			c.configure(pipeline)
 
@@ -121,8 +120,7 @@ func TestTrustedProxyCorrelationCookieSecure(t *testing.T) {
 	for _, c := range trustedProxyCookieCases {
 		t.Run(c.name, func(t *testing.T) {
 			a := require.New(t)
-			pipeline := newDiscoveryPipeline()
-			t.Cleanup(pipeline.TestServer.Close)
+			pipeline := newDiscoveryPipeline(t)
 			c.configure(pipeline)
 
 			builder := authcore.NewRemoteOptions().CorrelationCookie()

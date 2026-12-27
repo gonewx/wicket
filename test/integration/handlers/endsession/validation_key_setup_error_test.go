@@ -23,7 +23,7 @@ import (
 func TestIdTokenHintValidationKeySetupErrorIsServerError(t *testing.T) {
 	a := require.New(t)
 
-	pipeline := newEndSessionPipeline()
+	pipeline := newEndSessionPipeline(t)
 	a.NoError(pipeline.Login("bob"))
 	idToken := issueIdentityToken(t, pipeline, "client1")
 

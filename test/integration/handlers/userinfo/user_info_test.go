@@ -20,13 +20,13 @@ import (
 	"github.com/gonewx/wicket/utils"
 )
 
-func newUserInfoPipeline() *integration_common.WicketPipeline {
-	return newUserInfoPipelineWith(nil)
+func newUserInfoPipeline(t testing.TB) *integration_common.WicketPipeline {
+	return newUserInfoPipelineWith(t, nil)
 }
 
 // newUserInfoPipelineWith is newUserInfoPipeline with a hook that adjusts the
 // pipeline just before Initialize.
-func newUserInfoPipelineWith(configure func(*integration_common.WicketPipeline)) *integration_common.WicketPipeline {
+func newUserInfoPipelineWith(t testing.TB, configure func(*integration_common.WicketPipeline)) *integration_common.WicketPipeline {
 	pipeline := integration_common.NewWicketPipeline()
 
 	client := storage_models.NewClient()
@@ -51,7 +51,7 @@ func newUserInfoPipelineWith(configure func(*integration_common.WicketPipeline))
 	if configure != nil {
 		configure(pipeline)
 	}
-	pipeline.Initialize()
+	pipeline.Start(t)
 	return pipeline
 }
 
@@ -81,7 +81,7 @@ func passwordToken(t *testing.T, pipeline *integration_common.WicketPipeline) st
 func TestUserInfoWithoutBearerTokenIsUnauthorized(t *testing.T) {
 	a := require.New(t)
 
-	pipeline := newUserInfoPipeline()
+	pipeline := newUserInfoPipeline(t)
 
 	response, err := pipeline.BackChannelClient.Get(pipeline.TestServer.URL + integration_common.UserInfoEndpoint)
 
@@ -95,7 +95,7 @@ func TestUserInfoWithoutBearerTokenIsUnauthorized(t *testing.T) {
 func TestUserInfoWithInvalidBearerTokenIsUnauthorized(t *testing.T) {
 	a := require.New(t)
 
-	pipeline := newUserInfoPipeline()
+	pipeline := newUserInfoPipeline(t)
 
 	request, err := http.NewRequest(http.MethodGet, pipeline.TestServer.URL+integration_common.UserInfoEndpoint, nil)
 	a.NoError(err)
@@ -113,7 +113,7 @@ func TestUserInfoWithInvalidBearerTokenIsUnauthorized(t *testing.T) {
 func TestUserInfoAcceptsTokenViaPostForm(t *testing.T) {
 	a := require.New(t)
 
-	pipeline := newUserInfoPipeline()
+	pipeline := newUserInfoPipeline(t)
 	token := passwordToken(t, pipeline)
 
 	form := url.Values{}
@@ -136,7 +136,7 @@ func TestUserInfoAcceptsTokenViaPostForm(t *testing.T) {
 func TestUserInfoRejectsUnsupportedMethod(t *testing.T) {
 	a := require.New(t)
 
-	pipeline := newUserInfoPipeline()
+	pipeline := newUserInfoPipeline(t)
 	token := passwordToken(t, pipeline)
 
 	request, err := http.NewRequest(http.MethodPut, pipeline.TestServer.URL+integration_common.UserInfoEndpoint, nil)

@@ -162,9 +162,8 @@ func newScene(t *testing.T, o sceneOptions) *scene {
 	if o.configure != nil {
 		o.configure(s.pipeline)
 	}
-	s.pipeline.Initialize()
+	s.pipeline.Start(t)
 	s.pipeline.BrowserClient.AllowAutoRedirect = false
-	t.Cleanup(s.pipeline.TestServer.Close)
 	return s
 }
 

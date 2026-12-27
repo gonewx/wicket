@@ -243,9 +243,8 @@ func prepare(t *testing.T, o sceneOptions) *scene {
 func newScene(t *testing.T, o sceneOptions) *scene {
 	t.Helper()
 	s := prepare(t, o)
-	s.pipeline.Initialize()
+	s.pipeline.Start(t)
 	s.pipeline.BrowserClient.AllowAutoRedirect = false
-	t.Cleanup(s.pipeline.TestServer.Close)
 	s.issuer, _ = s.discovery()["issuer"].(string)
 	if s.issuer == "" {
 		t.Fatal("no issuer")
@@ -267,7 +266,7 @@ func initializePanic(t *testing.T, o sceneOptions) (text string) {
 			s.pipeline.TestServer.Close()
 		}
 	}()
-	s.pipeline.Initialize()
+	s.pipeline.Start(t)
 	return ""
 }
 
@@ -730,7 +729,7 @@ func TestHighSecurityProfileAssemblyRequirements(t *testing.T) {
 		var text string
 		func() {
 			defer func() { text = fmt.Sprint(recover()) }()
-			pipeline.Initialize()
+			pipeline.Start(t)
 		}()
 		for _, want := range []string{"pushed authorization requests are not enabled", "no sender constraint is enabled", "no asymmetric client authentication is enabled"} {
 			if !strings.Contains(text, want) {

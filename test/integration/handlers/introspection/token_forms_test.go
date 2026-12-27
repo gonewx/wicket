@@ -29,7 +29,7 @@ func TestFormsOfAnIntrospectedToken(t *testing.T) {
 	for _, host := range integration_common.HostTokenValidatorCases() {
 		t.Run(host.Name, func(t *testing.T) {
 			var log *integration_common.LogText
-			pipeline := newIntrospectionPipelineWith(func(p *integration_common.WicketPipeline) { log = host.Configure(p) })
+			pipeline := newIntrospectionPipelineWith(t, func(p *integration_common.WicketPipeline) { log = host.Configure(p) })
 			t.Cleanup(pipeline.TestServer.Close)
 			issued, key := clientCredentialsToken(t, pipeline, "client1", "api1"), pipeline.ServerTokenKey(t)
 			for _, form := range integration_common.TokenForms() {
@@ -52,7 +52,7 @@ func TestFormsOfAnIntrospectedToken(t *testing.T) {
 }
 
 func TestWhiteSpaceAroundAnIntrospectedToken(t *testing.T) {
-	pipeline := newIntrospectionPipeline()
+	pipeline := newIntrospectionPipeline(t)
 	t.Cleanup(pipeline.TestServer.Close)
 	issued, key := clientCredentialsToken(t, pipeline, "client1", "api1"), pipeline.ServerTokenKey(t)
 	for _, form := range integration_common.TokenForms() {
@@ -73,7 +73,7 @@ func TestWhiteSpaceAroundAnIntrospectedToken(t *testing.T) {
 func TestFormIsNotTheReasonForOtherTokens(t *testing.T) {
 	host := integration_common.HostTokenValidatorCases()[1]
 	var log *integration_common.LogText
-	pipeline := newIntrospectionPipelineWith(func(p *integration_common.WicketPipeline) {
+	pipeline := newIntrospectionPipelineWith(t, func(p *integration_common.WicketPipeline) {
 		log = host.Configure(p)
 		p.Clients[1].AccessTokenType = wicket.AccessTokenTypeReference
 	})

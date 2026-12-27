@@ -93,8 +93,7 @@ func (failingResourceRouter) Find(r *http.Request) (hosting.EndpointHandler, err
 func TestDeviceAuthorizationResourceStoreFailureIsServerError(t *testing.T) {
 	t.Parallel()
 
-	p := newDevicePipeline()
-	t.Cleanup(p.TestServer.Close)
+	p := newDevicePipeline(t)
 	var logs bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	p.Root.ServerConfig().SetLogger(logger)

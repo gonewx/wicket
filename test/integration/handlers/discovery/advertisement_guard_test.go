@@ -227,8 +227,7 @@ func TestDiscoveryAdvertisementMatchesTheAssembly(t *testing.T) {
 			if assembly.declare != nil {
 				assembly.declare(pipeline)
 			}
-			pipeline.Initialize()
-			t.Cleanup(pipeline.TestServer.Close)
+			pipeline.Start(t)
 			if assembly.configure != nil {
 				assembly.configure(pipeline.Options)
 			}
@@ -296,8 +295,7 @@ func TestDiscoveryFrontChannelLogoutFollowsServerSideSessions(t *testing.T) {
 	t.Parallel()
 
 	pipeline := integration_common.NewWicketPipeline()
-	pipeline.Initialize()
-	t.Cleanup(pipeline.TestServer.Close)
+	pipeline.Start(t)
 	keys := []string{wicket.DiscoveryFrontChannelLogoutSupported, wicket.DiscoveryFrontChannelLogoutSessionSupported}
 
 	for _, path := range []string{integration_common.DiscoveryEndpoint, wicket.ProtocolRoutePathsAuthorizationServerMetadata} {

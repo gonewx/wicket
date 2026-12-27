@@ -109,7 +109,7 @@ func newRequestObjectFixture(t *testing.T, configure ...func(*di.ServerConfig)) 
 		pipeline.ApiScopes = append(pipeline.ApiScopes, scope)
 	}
 
-	pipeline.Initialize()
+	pipeline.Start(t)
 
 	return &requestObjectFixture{
 		pipeline: pipeline,

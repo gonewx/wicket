@@ -33,7 +33,7 @@ import (
 // sessionAssemblies are the assemblies with server-side sessions, with and
 // without the grants of a browser session revoked once another subject signs
 // in on it.
-var sessionAssemblies = map[string]func(...*storage_models.Client) *integration_common.WicketPipeline{
+var sessionAssemblies = map[string]func(testing.TB, ...*storage_models.Client) *integration_common.WicketPipeline{
 	"revocation is off": newSessionPipeline,
 	"revocation is on":  newRevokingSessionPipeline,
 }
@@ -176,8 +176,7 @@ func TestReauthenticationKeepsEarlierRelyingPartiesNotified(t *testing.T) {
 	for name, newAssembly := range sessionAssemblies {
 		t.Run(name, func(t *testing.T) {
 			first, second := newRelyingParty(t, http.StatusOK), newRelyingParty(t, http.StatusOK)
-			pipeline := newAssembly(notifiedClient("rp1", first), notifiedClient("rp2", second))
-			t.Cleanup(pipeline.TestServer.Close)
+			pipeline := newAssembly(t, notifiedClient("rp1", first), notifiedClient("rp2", second))
 
 			signIn(t, pipeline, user("bob", signedInAt, "pwd", "local"))
 			_, sid := identityClaims(t, issueIdentityToken(t, pipeline, "rp1"))
@@ -195,8 +194,7 @@ func TestReauthenticationKeepsEarlierRelyingPartiesNotified(t *testing.T) {
 func TestReauthenticationUpdatesAuthenticationClaims(t *testing.T) {
 	for name, newAssembly := range sessionAssemblies {
 		t.Run(name, func(t *testing.T) {
-			pipeline := newAssembly(relyingPartyClient("rp1", nil))
-			t.Cleanup(pipeline.TestServer.Close)
+			pipeline := newAssembly(t, relyingPartyClient("rp1", nil))
 
 			signIn(t, pipeline, user("bob", signedInAt, "pwd", "local"))
 			before, sid := identityClaims(t, issueIdentityToken(t, pipeline, "rp1"))
@@ -228,8 +226,7 @@ func TestReauthenticationWithAnotherIdentityProviderKeepsTheSession(t *testing.T
 			for _, client := range clients {
 				client.AllowedScopes = []string{"openid", "provider"}
 			}
-			pipeline := newAssembly(clients...)
-			t.Cleanup(pipeline.TestServer.Close)
+			pipeline := newAssembly(t, clients...)
 			provider := storage_models.NewIdentityResource()
 			provider.Name = "provider"
 			provider.UserClaims = []string{wicket.JwtClaimTypesIdentityProvider}
@@ -258,8 +255,7 @@ func TestSignInAfterSignOutWithTheFormerCookieContinuesTheSession(t *testing.T) 
 	for name, newAssembly := range sessionAssemblies {
 		t.Run(name+"/before the callback", func(t *testing.T) {
 			second := newRelyingParty(t, http.StatusOK)
-			pipeline := newAssembly(relyingPartyClient("rp1", nil), relyingPartyClient("rp2", second))
-			t.Cleanup(pipeline.TestServer.Close)
+			pipeline := newAssembly(t, relyingPartyClient("rp1", nil), relyingPartyClient("rp2", second))
 			require.NoError(t, pipeline.Login("bob"))
 			_, sid := identityClaims(t, issueIdentityToken(t, pipeline, "rp1"))
 			idToken := issueIdentityToken(t, pipeline, "rp2")
@@ -277,8 +273,7 @@ func TestSignInAfterSignOutWithTheFormerCookieContinuesTheSession(t *testing.T) 
 		})
 		t.Run(name+"/after the callback", func(t *testing.T) {
 			rp := newRelyingParty(t, http.StatusOK)
-			pipeline := newAssembly(relyingPartyClient("rp1", rp))
-			t.Cleanup(pipeline.TestServer.Close)
+			pipeline := newAssembly(t, relyingPartyClient("rp1", rp))
 			require.NoError(t, pipeline.Login("bob"))
 			idToken := issueIdentityToken(t, pipeline, "rp1")
 			_, sid := identityClaims(t, idToken)
@@ -297,8 +292,7 @@ func TestSignInAfterSignOutWithTheFormerCookieContinuesTheSession(t *testing.T) 
 func TestSignInAfterSignOutStartsANewSession(t *testing.T) {
 	for name, newAssembly := range sessionAssemblies {
 		t.Run(name, func(t *testing.T) {
-			pipeline := newAssembly(relyingPartyClient("rp1", nil))
-			t.Cleanup(pipeline.TestServer.Close)
+			pipeline := newAssembly(t, relyingPartyClient("rp1", nil))
 			require.NoError(t, pipeline.Login("bob"))
 			idToken := issueIdentityToken(t, pipeline, "rp1")
 			_, sid := identityClaims(t, idToken)
@@ -323,8 +317,7 @@ func TestSignInContinuesAPlantedSessionOfTheSameSubject(t *testing.T) {
 		"another subject":  {subject: "alice"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			pipeline := newSessionPipeline(relyingPartyClient("rp1", nil))
-			t.Cleanup(pipeline.TestServer.Close)
+			pipeline := newSessionPipeline(t, relyingPartyClient("rp1", nil))
 			require.NoError(t, pipeline.Login("bob"))
 			_, sid := identityClaims(t, issueIdentityToken(t, pipeline, "rp1"))
 
@@ -383,8 +376,7 @@ func TestHostPageReadFailureKeepsLogoutNotification(t *testing.T) {
 			pipeline.Clients = []*storage_models.Client{relyingPartyClient("rp1", first), relyingPartyClient("rp2", second)}
 			pipeline.IdentityScopes = append(pipeline.IdentityScopes, storage_models.IdentityResourcesOpenId())
 			pipeline.BackChannelLogoutHttpClient = &http.Client{Timeout: 5 * time.Second}
-			pipeline.Initialize()
-			t.Cleanup(pipeline.TestServer.Close)
+			pipeline.Start(t)
 			pipeline.Options.ServerSideSessions.Enabled = true
 			pipeline.Options.ServerSideSessions.CookieSecure = false
 
@@ -462,8 +454,7 @@ func TestCrossSiteRequestKeepsLogoutNotification(t *testing.T) {
 	for name, newAssembly := range sessionAssemblies {
 		t.Run(name, func(t *testing.T) {
 			rp := newRelyingParty(t, http.StatusOK)
-			pipeline := newAssembly(notifiedClient("rp1", rp))
-			t.Cleanup(pipeline.TestServer.Close)
+			pipeline := newAssembly(t, notifiedClient("rp1", rp))
 			host := newEnsuringHost(t, pipeline)
 			require.NoError(t, pipeline.Login("bob"))
 			idToken := issueIdentityToken(t, pipeline, "rp1")
@@ -479,7 +470,7 @@ func TestCrossSiteRequestKeepsLogoutNotification(t *testing.T) {
 
 func TestEnsureSessionRevokesGrantsOnSubjectMismatch(t *testing.T) {
 	for name, tc := range map[string]struct {
-		newAssembly func(...*storage_models.Client) *integration_common.WicketPipeline
+		newAssembly func(testing.TB, ...*storage_models.Client) *integration_common.WicketPipeline
 		after       int
 	}{
 		"revocation is off": {newAssembly: newSessionPipeline, after: http.StatusOK},
@@ -488,8 +479,7 @@ func TestEnsureSessionRevokesGrantsOnSubjectMismatch(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			client := relyingPartyClient("rp1", nil)
 			client.AccessTokenType = wicket.AccessTokenTypeReference
-			pipeline := tc.newAssembly(client)
-			t.Cleanup(pipeline.TestServer.Close)
+			pipeline := tc.newAssembly(t, client)
 			host := newEnsuringHost(t, pipeline)
 
 			require.NoError(t, pipeline.Login("alice"))

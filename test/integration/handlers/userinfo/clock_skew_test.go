@@ -16,7 +16,7 @@ import (
 
 func TestUserInfoToleratesTheClockOfTheIssuer(t *testing.T) {
 	var signer *integration_common.TokenSigner
-	pipeline := newUserInfoPipelineWith(func(p *integration_common.WicketPipeline) {
+	pipeline := newUserInfoPipelineWith(t, func(p *integration_common.WicketPipeline) {
 		signer = p.AddTokenSigner(t, jwa.RS256())
 	})
 	issued := passwordToken(t, pipeline)

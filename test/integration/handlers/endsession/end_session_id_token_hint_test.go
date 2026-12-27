@@ -75,7 +75,7 @@ func expiredIdentityTokenHint(t *testing.T, pipeline *integration_common.WicketP
 func TestForgedIdTokenHintIsRejected(t *testing.T) {
 	a := require.New(t)
 
-	pipeline := newEndSessionPipeline()
+	pipeline := newEndSessionPipeline(t)
 
 	a.NoError(pipeline.Login("bob"))
 	idToken := forgedIdentityTokenHint(t, pipeline, "client1")
@@ -107,7 +107,7 @@ func TestForgedIdTokenHintIsRejected(t *testing.T) {
 func TestExpiredIdTokenHintIsStillAccepted(t *testing.T) {
 	a := require.New(t)
 
-	pipeline := newEndSessionPipeline()
+	pipeline := newEndSessionPipeline(t)
 
 	a.NoError(pipeline.Login("bob"))
 	idToken := expiredIdentityTokenHint(t, pipeline, "client1")
@@ -126,7 +126,7 @@ func TestExpiredIdTokenHintIsStillAccepted(t *testing.T) {
 func TestExpiredIdTokenHintForAnotherUserIsRejected(t *testing.T) {
 	a := require.New(t)
 
-	pipeline := newEndSessionPipeline()
+	pipeline := newEndSessionPipeline(t)
 	pipeline.Users = append(pipeline.Users, func() *test.TestUser {
 		user := test.NewTestUser()
 		user.SubjectId = "alice"

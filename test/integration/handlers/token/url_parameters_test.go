@@ -37,7 +37,7 @@ func TestScopeInTheUrlYieldsNoToken(t *testing.T) {
 	}
 	var logs bytes.Buffer
 	pipeline.Root.ServerConfig().SetLogger(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
-	pipeline.Initialize()
+	pipeline.Start(t)
 
 	post := func(query string, form url.Values) (int, string) {
 		response, err := pipeline.BackChannelClient.PostForm(pipeline.TestServer.URL+integration_common.TokenEndpoint+query, form)

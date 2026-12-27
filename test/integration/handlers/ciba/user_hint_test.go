@@ -181,8 +181,7 @@ func newHintFixture(t *testing.T, s hintSetup) *hintFixture {
 	if s.configure != nil {
 		s.configure(f.WicketPipeline)
 	}
-	f.Initialize()
-	t.Cleanup(f.TestServer.Close)
+	f.Start(t)
 	f.BrowserClient.AllowAutoRedirect = false
 	f.users = &userDirectory{ProfileService: f.Profile, disabled: map[string]bool{}}
 	f.Profile = f.users

@@ -89,8 +89,7 @@ func newHost(t *testing.T, injected bool, issuerUri string) *host {
 	} else {
 		p.Clients = clients(false)
 	}
-	p.Initialize()
-	t.Cleanup(p.TestServer.Close)
+	p.Start(t)
 	p.Options.IssuerUri = issuerUri
 
 	h := &host{pipeline: p}
@@ -241,8 +240,7 @@ func TestStaticClientListWithHttpInitiateLoginUriFailsAssembly(t *testing.T) {
 		require.NotNil(t, recovered, "assembly accepted an http initiate_login_uri")
 		require.Contains(t, fmt.Sprint(recovered), httpId)
 	}()
-	p.Initialize()
-	t.Cleanup(p.TestServer.Close)
+	p.Start(t)
 }
 
 func TestInitiateRejectsNonHttpsIssuer(t *testing.T) {

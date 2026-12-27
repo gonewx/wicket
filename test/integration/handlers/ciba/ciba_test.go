@@ -46,7 +46,7 @@ func (v *capturingUserValidator) Validate(ctx context.Context, validation *valid
 
 // newCibaPipeline starts a pipeline with client1; each configure hook runs
 // on the pipeline after client1 is added and before it is initialized.
-func newCibaPipeline(userValidator *capturingUserValidator, configure ...func(*integration_common.WicketPipeline)) *integration_common.WicketPipeline {
+func newCibaPipeline(t testing.TB, userValidator *capturingUserValidator, configure ...func(*integration_common.WicketPipeline)) *integration_common.WicketPipeline {
 	pipeline := integration_common.NewWicketPipeline()
 	pipeline.BackchannelAuthenticationUserValidator = userValidator
 
@@ -82,14 +82,14 @@ func newCibaPipeline(userValidator *capturingUserValidator, configure ...func(*i
 		hook(pipeline)
 	}
 
-	pipeline.Initialize()
+	pipeline.Start(t)
 	return pipeline
 }
 
 func TestBackchannelAuthenticationRejectsGet(t *testing.T) {
 	a := require.New(t)
 
-	pipeline := newCibaPipeline(&capturingUserValidator{subject: "123"})
+	pipeline := newCibaPipeline(t, &capturingUserValidator{subject: "123"})
 
 	response, err := pipeline.BackChannelClient.Get(pipeline.TestServer.URL + integration_common.BackchannelAuthenticationEndpoint)
 
@@ -101,7 +101,7 @@ func TestBackchannelAuthenticationRejectsGet(t *testing.T) {
 func TestBackchannelAuthenticationRejectsMalformedForm(t *testing.T) {
 	a := require.New(t)
 
-	pipeline := newCibaPipeline(&capturingUserValidator{subject: "123"})
+	pipeline := newCibaPipeline(t, &capturingUserValidator{subject: "123"})
 
 	response, err := pipeline.BackChannelClient.Post(
 		pipeline.TestServer.URL+integration_common.BackchannelAuthenticationEndpoint,
@@ -117,7 +117,7 @@ func TestBackchannelAuthenticationPassesTheLoginHintToTheUserValidator(t *testin
 	a := require.New(t)
 
 	userValidator := &capturingUserValidator{subject: "123"}
-	pipeline := newCibaPipeline(userValidator)
+	pipeline := newCibaPipeline(t, userValidator)
 
 	body := url.Values{}
 	body.Add("client_id", "client1")
@@ -167,7 +167,7 @@ func TestBackchannelAuthenticationClientAuthenticationFailure(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			a := require.New(t)
-			pipeline := newCibaPipeline(&capturingUserValidator{subject: "123"})
+			pipeline := newCibaPipeline(t, &capturingUserValidator{subject: "123"})
 
 			form := url.Values{"scope": {"openid"}, "login_hint": {"bob"}}
 			for key, values := range tc.form {

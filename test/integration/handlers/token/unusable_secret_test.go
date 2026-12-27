@@ -69,8 +69,7 @@ func TestUnusableSecretsDoNotAffectTheOthers(t *testing.T) {
 			api.Scopes = []string{"api"}
 			api.ApiSecrets = tc.secrets
 			pipeline.ApiResources = append(pipeline.ApiResources, api)
-			pipeline.Initialize()
-			t.Cleanup(pipeline.TestServer.Close)
+			pipeline.Start(t)
 
 			post := func(path string, form url.Values) (int, string) {
 				response, err := pipeline.BackChannelClient.PostForm(pipeline.TestServer.URL+path, form)

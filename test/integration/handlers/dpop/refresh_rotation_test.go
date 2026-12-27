@@ -53,8 +53,7 @@ func newRotationScene(t *testing.T, consumption services.RefreshTokenConsumption
 	for _, apply := range configure {
 		apply(cfg)
 	}
-	s.pipeline.Initialize()
-	t.Cleanup(s.pipeline.TestServer.Close)
+	s.pipeline.Start(t)
 	return s
 }
 

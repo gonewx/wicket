@@ -71,8 +71,7 @@ func TestAuthorizationServerMetadataEndpoint(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			pipeline := newDiscoveryPipeline()
-			t.Cleanup(pipeline.TestServer.Close)
+			pipeline := newDiscoveryPipeline(t)
 			if tc.issuerPath != "" {
 				pipeline.Options.IssuerUri = pipeline.TestServer.URL + tc.issuerPath
 			}
@@ -107,8 +106,7 @@ func TestAuthorizationServerMetadataEndpoint(t *testing.T) {
 func TestAuthorizationServerMetadataLeavesOtherPathsAlone(t *testing.T) {
 	t.Parallel()
 
-	pipeline := newDiscoveryPipeline()
-	t.Cleanup(pipeline.TestServer.Close)
+	pipeline := newDiscoveryPipeline(t)
 
 	baseline, baselineBody := requestStatus(t, pipeline, http.MethodGet, "/no-such-route")
 	require.Equal(t, http.StatusNotFound, baseline)

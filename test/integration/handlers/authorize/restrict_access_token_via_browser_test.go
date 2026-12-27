@@ -50,7 +50,7 @@ func newBrowserTokenPipeline(t *testing.T) *integration_common.WicketPipeline {
 	user.SubjectId = "browser-token-subject"
 	user.Username = "browser-token-user"
 	p.Users = []*test.TestUser{user}
-	p.Initialize()
+	p.Start(t)
 	return p
 }
 

@@ -112,7 +112,7 @@ func TestIntrospectionJwtResponseForAnActiveToken(t *testing.T) {
 		"among others with weight": "application/json, Application/Token-Introspection+JWT;q=0.5",
 	} {
 		t.Run(name, func(t *testing.T) {
-			pipeline := newIntrospectionPipeline()
+			pipeline := newIntrospectionPipeline(t)
 			token := clientCredentialsToken(t, pipeline, "client1", "api1")
 			form := url.Values{"token": {token}}
 
@@ -130,7 +130,7 @@ func TestIntrospectionJwtResponseForAnActiveToken(t *testing.T) {
 }
 
 func TestIntrospectionJwtResponseForAnInactiveToken(t *testing.T) {
-	pipeline := newIntrospectionPipeline()
+	pipeline := newIntrospectionPipeline(t)
 
 	response, body := introspectAccepting(t, pipeline, "api1", "secret", url.Values{"token": {"invalid"}}, wicket.MediaTypesTokenIntrospectionJwt)
 	introspection := requireJwtResponse(t, pipeline, response, body)
@@ -145,7 +145,7 @@ func TestIntrospectionAnswersJsonWithoutAnExplicitJwtRequest(t *testing.T) {
 		"quality zero": "application/token-introspection+jwt;q=0",
 	} {
 		t.Run(name, func(t *testing.T) {
-			pipeline := newIntrospectionPipeline()
+			pipeline := newIntrospectionPipeline(t)
 			token := clientCredentialsToken(t, pipeline, "client1", "api1")
 
 			response, body := introspectAccepting(t, pipeline, "api1", "secret", url.Values{"token": {token}}, accept)
@@ -210,7 +210,7 @@ func TestIntrospectionErrorsIgnoreTheJwtRequest(t *testing.T) {
 		"endpoint switched off": {method: http.MethodPost, contentType: form, api: "api1", apiSecret: "secret", body: "token=x", switchOff: true, wantStatus: http.StatusNotFound},
 	} {
 		t.Run(name, func(t *testing.T) {
-			pipeline := newIntrospectionPipeline()
+			pipeline := newIntrospectionPipeline(t)
 			if tc.switchOff {
 				pipeline.Options.Endpoints.EnableIntrospectionEndpoint = false
 			}

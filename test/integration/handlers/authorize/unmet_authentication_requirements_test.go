@@ -59,8 +59,7 @@ func newRequestedAcrPipelineWith(t *testing.T, enforced bool, creation string) *
 	if creation != "" {
 		p.Root.ServerConfig().SetAccountCreationUrl(creation)
 	}
-	p.Initialize()
-	t.Cleanup(p.TestServer.Close)
+	p.Start(t)
 	p.BrowserClient.AllowAutoRedirect = false
 	return p
 }

@@ -64,8 +64,7 @@ func TestCibaRequestSigningAlgorithmEnforced(t *testing.T) {
 	cfg := pipeline.Root.ServerConfig()
 	cfg.SetReplayRegistry(registry)
 	cfg.RequireAsymmetricRequestObjects()
-	pipeline.Initialize()
-	t.Cleanup(pipeline.TestServer.Close)
+	pipeline.Start(t)
 
 	var issuer string
 	{
@@ -189,8 +188,7 @@ func TestCibaRequestSigningAlgorithmWithoutSignedRequests(t *testing.T) {
 		storage_models.IdentityResourcesOpenId(),
 		storage_models.IdentityResourcesProfile(),
 	)
-	pipeline.Initialize()
-	t.Cleanup(pipeline.TestServer.Close)
+	pipeline.Start(t)
 
 	post := func(clientId string) reply {
 		t.Helper()

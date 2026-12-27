@@ -21,7 +21,7 @@ func postEndSession(t *testing.T, useSeeOther bool) (int, string) {
 	t.Helper()
 	a := require.New(t)
 
-	pipeline := newEndSessionPipeline()
+	pipeline := newEndSessionPipeline(t)
 
 	a.NoError(pipeline.Login("bob"))
 	// The switch is set after the id token is issued so that only the end

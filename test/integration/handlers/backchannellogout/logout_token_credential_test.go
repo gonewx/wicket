@@ -36,7 +36,7 @@ func (s *renewingStore) GetSigningCredentials(context.Context) (*tokens.SigningC
 // each is signed with the credential the store holds at that time.
 func TestEveryLogoutTokenIsSignedWithTheCurrentCredential(t *testing.T) {
 	first, second := newRelyingParty(t, http.StatusOK), newRelyingParty(t, http.StatusOK)
-	pipeline := newSessionPipeline(relyingPartyClient("first", first), relyingPartyClient("second", second))
+	pipeline := newSessionPipeline(t, relyingPartyClient("first", first), relyingPartyClient("second", second))
 	developer, err := pipeline.SigningCredentialStores[0].GetSigningCredentials(t.Context())
 	require.NoError(t, err)
 	pipeline.SigningCredentialStores = []storage.SigningCredentialStore{&renewingStore{key: developer.Key, alg: developer.Algorithm}}

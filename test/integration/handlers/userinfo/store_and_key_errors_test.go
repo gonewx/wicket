@@ -50,9 +50,9 @@ func (s *faultyReferenceTokenStore) GetReferenceToken(ctx context.Context, handl
 
 // newReferenceUserInfoPipeline issues reference tokens to ro.client and keeps
 // them in a faultyReferenceTokenStore.
-func newReferenceUserInfoPipeline() (*integration_common.WicketPipeline, *faultyReferenceTokenStore) {
+func newReferenceUserInfoPipeline(t testing.TB) (*integration_common.WicketPipeline, *faultyReferenceTokenStore) {
 	store := &faultyReferenceTokenStore{ReferenceTokenStore: storage_impl.NewReferenceTokenStore()}
-	pipeline := newUserInfoPipelineWith(func(p *integration_common.WicketPipeline) {
+	pipeline := newUserInfoPipelineWith(t, func(p *integration_common.WicketPipeline) {
 		for _, client := range p.Clients {
 			client.AccessTokenType = wicket.AccessTokenTypeReference
 		}
@@ -85,7 +85,7 @@ func requireFixedServerError(t *testing.T, response *http.Response, body string)
 }
 
 func TestUserInfoReferenceStoreFailureIsServerError(t *testing.T) {
-	pipeline, store := newReferenceUserInfoPipeline()
+	pipeline, store := newReferenceUserInfoPipeline(t)
 	token := passwordToken(t, pipeline)
 	require.NotContains(t, token, ".", "ro.client must receive a reference token")
 
@@ -102,7 +102,7 @@ func TestUserInfoReferenceStoreFailureIsServerError(t *testing.T) {
 }
 
 func TestUserInfoUnknownReferenceHandleIsUnauthorized(t *testing.T) {
-	pipeline, _ := newReferenceUserInfoPipeline()
+	pipeline, _ := newReferenceUserInfoPipeline(t)
 
 	response, body := getUserInfo(t, pipeline, "no-such-handle")
 	require.Equal(t, http.StatusUnauthorized, response.StatusCode, "body: %s", body)
@@ -110,7 +110,7 @@ func TestUserInfoUnknownReferenceHandleIsUnauthorized(t *testing.T) {
 }
 
 func TestUserInfoValidationKeySetupErrorIsServerError(t *testing.T) {
-	pipeline := newUserInfoPipeline()
+	pipeline := newUserInfoPipeline(t)
 	token := passwordToken(t, pipeline)
 	require.Equal(t, 2, strings.Count(token, "."), "ro.client must receive a JWT")
 

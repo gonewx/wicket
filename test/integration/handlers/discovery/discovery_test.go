@@ -22,9 +22,9 @@ import (
 	"github.com/gonewx/wicket/tokens"
 )
 
-func newDiscoveryPipeline() *integration_common.WicketPipeline {
+func newDiscoveryPipeline(t testing.TB) *integration_common.WicketPipeline {
 	pipeline := integration_common.NewWicketPipeline()
-	pipeline.Initialize()
+	pipeline.Start(t)
 	return pipeline
 }
 
@@ -58,7 +58,7 @@ func getBody(t *testing.T, pipeline *integration_common.WicketPipeline, path str
 func TestIssuerReflectsTheServerOrigin(t *testing.T) {
 	a := require.New(t)
 
-	pipeline := newDiscoveryPipeline()
+	pipeline := newDiscoveryPipeline(t)
 
 	data := getBody(t, pipeline, integration_common.DiscoveryEndpoint)
 
@@ -68,7 +68,7 @@ func TestIssuerReflectsTheServerOrigin(t *testing.T) {
 func TestIssuerPreservedWhenLowerCasingDisabled(t *testing.T) {
 	a := require.New(t)
 
-	pipeline := newDiscoveryPipeline()
+	pipeline := newDiscoveryPipeline(t)
 	pipeline.Options.LowerCaseIssuerUri = false
 
 	data := getBody(t, pipeline, integration_common.DiscoveryEndpoint)
@@ -80,7 +80,7 @@ func TestSigningAlgorithmsSupportedMatchTheRegisteredKeys(t *testing.T) {
 	a := require.New(t)
 
 	pipeline := integration_common.NewWicketPipeline()
-	pipeline.Initialize()
+	pipeline.Start(t)
 	pipeline.AddSigningCredential(ecdsaCredential(t, elliptic.P256(), jwa.ES256()))
 
 	data := getBody(t, pipeline, integration_common.DiscoveryEndpoint)
@@ -98,7 +98,7 @@ func TestSigningAlgorithmsSupportedMatchTheRegisteredKeys(t *testing.T) {
 func TestDiscoveryDocumentIsValidJson(t *testing.T) {
 	a := require.New(t)
 
-	pipeline := newDiscoveryPipeline()
+	pipeline := newDiscoveryPipeline(t)
 
 	data := getBody(t, pipeline, integration_common.DiscoveryEndpoint)
 
@@ -110,7 +110,7 @@ func TestJwksEllipticCurveEntriesCarryCrv(t *testing.T) {
 	a := require.New(t)
 
 	pipeline := integration_common.NewWicketPipeline()
-	pipeline.Initialize()
+	pipeline.Start(t)
 	pipeline.AddSigningCredential(ecdsaCredential(t, elliptic.P256(), jwa.ES256()))
 
 	data := getBody(t, pipeline, integration_common.DiscoveryKeysEndpoint)
@@ -131,7 +131,7 @@ func TestJwksEllipticCurveEntriesCarryCrv(t *testing.T) {
 func TestJwksEntriesCarryAlg(t *testing.T) {
 	a := require.New(t)
 
-	pipeline := newDiscoveryPipeline()
+	pipeline := newDiscoveryPipeline(t)
 
 	data := getBody(t, pipeline, integration_common.DiscoveryKeysEndpoint)
 
@@ -148,7 +148,7 @@ func TestJwksEcdsaKeysAreParsable(t *testing.T) {
 
 	for i, curve := range curves {
 		pipeline := integration_common.NewWicketPipeline()
-		pipeline.Initialize()
+		pipeline.Start(t)
 		credential := ecdsaCredential(t, curve, algorithms[i])
 		pipeline.AddSigningCredential(credential)
 
@@ -170,7 +170,7 @@ func TestJwksKeysWithDifferentAlgorithmsKeepTheirOwnAlg(t *testing.T) {
 	a := require.New(t)
 
 	pipeline := integration_common.NewWicketPipeline()
-	pipeline.Initialize()
+	pipeline.Start(t)
 
 	credential := ecdsaCredential(t, elliptic.P256(), jwa.ES256())
 	pipeline.AddSigningCredential(credential)

@@ -231,8 +231,7 @@ func newScene(t *testing.T, o sceneOptions) *scene {
 		cfg.EnableClientCertificateAuthentication(clientcert.Options{})
 		cfg.SetClientCertificateSource(headerSource{})
 	}
-	s.pipeline.Initialize()
-	t.Cleanup(s.pipeline.TestServer.Close)
+	s.pipeline.Start(t)
 	return s
 }
 

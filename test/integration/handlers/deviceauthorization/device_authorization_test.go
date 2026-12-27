@@ -59,7 +59,7 @@ func newClient(id string, grantTypes []string) *storage_models.Client {
 
 // newDevicePipeline assembles the default composition root with device flow
 // clients and the polling interval a host configures.
-func newDevicePipeline() *integration_common.WicketPipeline {
+func newDevicePipeline(t testing.TB) *integration_common.WicketPipeline {
 	pipeline := integration_common.NewWicketPipeline()
 
 	public := newClient(publicDeviceClient, wicket.GrantTypesDeviceFlow)
@@ -96,7 +96,7 @@ func newDevicePipeline() *integration_common.WicketPipeline {
 	user.Password = "bob"
 	pipeline.Users = append(pipeline.Users, user)
 
-	pipeline.Initialize()
+	pipeline.Start(t)
 	pipeline.Options.DeviceFlow.Interval = pollingInterval
 	return pipeline
 }
@@ -212,7 +212,7 @@ func scopeSet(value string) []string {
 }
 
 func TestDeviceAuthorizationRequestShape(t *testing.T) {
-	pipeline := newDevicePipeline()
+	pipeline := newDevicePipeline(t)
 
 	t.Run("GET is not allowed", func(t *testing.T) {
 		got := call(t, pipeline, integration_common.DeviceAuthorization, deviceCall{method: http.MethodGet})
@@ -226,7 +226,7 @@ func TestDeviceAuthorizationRequestShape(t *testing.T) {
 }
 
 func TestDeviceAuthorizationClientAuthentication(t *testing.T) {
-	pipeline := newDevicePipeline()
+	pipeline := newDevicePipeline(t)
 
 	t.Run("wrong secret in Basic header is 401 with a challenge", func(t *testing.T) {
 		got := call(t, pipeline, integration_common.DeviceAuthorization, deviceCall{form: url.Values{"scope": {"api1"}}, basicClient: deviceClient, basicSecret: "wrong"})
@@ -252,7 +252,7 @@ func TestDeviceAuthorizationClientAuthentication(t *testing.T) {
 }
 
 func TestDeviceAuthorizationProtocolErrors(t *testing.T) {
-	pipeline := newDevicePipeline()
+	pipeline := newDevicePipeline(t)
 
 	t.Run("client without the device code grant is unauthorized_client", func(t *testing.T) {
 		got := call(t, pipeline, integration_common.DeviceAuthorization, deviceCall{form: url.Values{"client_id": {codeClient}, "client_secret": {secret}}})
@@ -274,7 +274,7 @@ func TestDeviceAuthorizationProtocolErrors(t *testing.T) {
 }
 
 func TestDeviceAuthorizationSuccess(t *testing.T) {
-	pipeline := newDevicePipeline()
+	pipeline := newDevicePipeline(t)
 
 	requireIssued := func(t *testing.T, got answer) {
 		t.Helper()
@@ -315,7 +315,7 @@ func TestDeviceAuthorizationSuccess(t *testing.T) {
 }
 
 func TestDeviceFlowPollingBeforeDecision(t *testing.T) {
-	pipeline := newDevicePipeline()
+	pipeline := newDevicePipeline(t)
 
 	t.Run("pending authorization", func(t *testing.T) {
 		device := authorizeDevice(t, pipeline, deviceClient, "openid api1")
@@ -346,7 +346,7 @@ func TestDeviceFlowPollingBeforeDecision(t *testing.T) {
 // is told to wait is the interval the polling throttle enforces when the client
 // overrides the server default.
 func TestDeviceFlowAdvertisedIntervalMatchesThrottle(t *testing.T) {
-	pipeline := newDevicePipeline()
+	pipeline := newDevicePipeline(t)
 	require.Equal(t, pollingInterval, pipeline.Options.DeviceFlow.Interval)
 
 	device := authorizeDevice(t, pipeline, fastPollingClient, "openid api1")
@@ -363,7 +363,7 @@ func TestDeviceFlowAdvertisedIntervalMatchesThrottle(t *testing.T) {
 }
 
 func TestDeviceFlowDenied(t *testing.T) {
-	pipeline := newDevicePipeline()
+	pipeline := newDevicePipeline(t)
 	device := authorizeDevice(t, pipeline, deviceClient, "openid api1")
 
 	require.NoError(t, interaction(t, pipeline).Deny(context.Background(), device.json("user_code").String()))
@@ -372,7 +372,7 @@ func TestDeviceFlowDenied(t *testing.T) {
 }
 
 func TestDeviceFlowApprovedWithNarrowedScopes(t *testing.T) {
-	pipeline := newDevicePipeline()
+	pipeline := newDevicePipeline(t)
 	device := authorizeDevice(t, pipeline, deviceClient, "openid profile api1 offline_access")
 	userCode := device.json("user_code").String()
 	deviceCode := device.json("device_code").String()
@@ -422,7 +422,7 @@ func TestDeviceFlowApprovedWithNarrowedScopes(t *testing.T) {
 }
 
 func TestDeviceFlowApprovedWithoutOfflineAccessIssuesNoRefreshToken(t *testing.T) {
-	pipeline := newDevicePipeline()
+	pipeline := newDevicePipeline(t)
 	device := authorizeDevice(t, pipeline, deviceClient, "openid api1 offline_access")
 
 	require.NoError(t, interaction(t, pipeline).Approve(context.Background(), device.json("user_code").String(), signedInUser(t), "", []string{"openid", "api1"}))
@@ -438,7 +438,7 @@ func TestDeviceFlowApprovedWithoutOfflineAccessIssuesNoRefreshToken(t *testing.T
 // Without server-side sessions (the default assembly), the session id the
 // host passes is written to the device code as given.
 func TestDeviceFlowApprovalKeepsTheHostSessionIdWithoutServerSideSessions(t *testing.T) {
-	pipeline := newDevicePipeline()
+	pipeline := newDevicePipeline(t)
 	require.False(t, pipeline.Options.ServerSideSessions.Enabled)
 	userCode := authorizeDevice(t, pipeline, deviceClient, "openid api1").json("user_code").String()
 
@@ -451,7 +451,7 @@ func TestDeviceFlowApprovalKeepsTheHostSessionIdWithoutServerSideSessions(t *tes
 }
 
 func TestDeviceFlowInteractionServiceAgainstTheStore(t *testing.T) {
-	pipeline := newDevicePipeline()
+	pipeline := newDevicePipeline(t)
 	service := interaction(t, pipeline)
 	user := signedInUser(t)
 
@@ -524,7 +524,7 @@ func advertisedGrantTypes(document string) []string {
 }
 
 func TestDiscoveryAdvertisesDeviceAuthorization(t *testing.T) {
-	pipeline := newDevicePipeline()
+	pipeline := newDevicePipeline(t)
 	document := discoveryDocument(t, pipeline)
 
 	require.Equal(t, pipeline.TestServer.URL+"/connect/deviceauthorization", gjson.Get(document, "device_authorization_endpoint").String())
@@ -532,7 +532,7 @@ func TestDiscoveryAdvertisesDeviceAuthorization(t *testing.T) {
 }
 
 func TestDeviceAuthorizationSwitchedOff(t *testing.T) {
-	pipeline := newDevicePipeline()
+	pipeline := newDevicePipeline(t)
 	pipeline.Options.Endpoints.EnableDeviceAuthorizationEndpoint = false
 
 	got := call(t, pipeline, integration_common.DeviceAuthorization, deviceCall{form: url.Values{"client_id": {deviceClient}, "client_secret": {secret}}})
@@ -558,7 +558,7 @@ func TestDeviceAuthorizationSwitchedOffCustomEntryIsNotAdvertised(t *testing.T) 
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			pipeline := newDevicePipeline()
+			pipeline := newDevicePipeline(t)
 			pipeline.Options.Endpoints.EnableDeviceAuthorizationEndpoint = false
 			pipeline.Options.Discovery.CustomEntries["device_authorization_endpoint"] = entry(pipeline)
 

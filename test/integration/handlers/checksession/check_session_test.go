@@ -15,16 +15,16 @@ import (
 	integration_common "github.com/gonewx/wicket/test/integration/common"
 )
 
-func newCheckSessionPipeline() *integration_common.WicketPipeline {
+func newCheckSessionPipeline(t testing.TB) *integration_common.WicketPipeline {
 	pipeline := integration_common.NewWicketPipeline()
-	pipeline.Initialize()
+	pipeline.Start(t)
 	return pipeline
 }
 
 func TestCheckSessionEndpointResponds(t *testing.T) {
 	a := require.New(t)
 
-	pipeline := newCheckSessionPipeline()
+	pipeline := newCheckSessionPipeline(t)
 
 	response, err := pipeline.BackChannelClient.Get(pipeline.TestServer.URL + integration_common.CheckSessionEndpoint)
 
@@ -36,7 +36,7 @@ func TestCheckSessionEndpointResponds(t *testing.T) {
 func TestCheckSessionEndpointServesTheSessionIframeDocument(t *testing.T) {
 	a := require.New(t)
 
-	pipeline := newCheckSessionPipeline()
+	pipeline := newCheckSessionPipeline(t)
 	pipeline.Options.ServerSideSessions.Enabled = true
 
 	response, err := pipeline.BackChannelClient.Get(pipeline.TestServer.URL + integration_common.CheckSessionEndpoint)

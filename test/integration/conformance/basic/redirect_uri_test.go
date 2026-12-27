@@ -17,7 +17,7 @@ import (
 	"github.com/gonewx/wicket/utils"
 )
 
-func newRedirectUriPipeline() *integration_common.WicketPipeline {
+func newRedirectUriPipeline(t testing.TB) *integration_common.WicketPipeline {
 	pipeline := integration_common.NewWicketPipeline()
 
 	client := storage_models.NewClient()
@@ -44,7 +44,7 @@ func newRedirectUriPipeline() *integration_common.WicketPipeline {
 
 	addConformanceUser(pipeline)
 
-	pipeline.Initialize()
+	pipeline.Start(t)
 	return pipeline
 }
 
@@ -57,7 +57,7 @@ func TestRejectedRedirectUris(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			a := require.New(t)
 
-			pipeline := newRedirectUriPipeline()
+			pipeline := newRedirectUriPipeline(t)
 			a.NoError(pipeline.Login("bob"))
 
 			routePath, err := pipeline.CreateAuthorizeUrl(&integration_common.AuthorizeUrl{
@@ -82,7 +82,7 @@ func TestRejectedRedirectUris(t *testing.T) {
 func TestQueryParametersInTheRedirectUriArePreserved(t *testing.T) {
 	a := require.New(t)
 
-	pipeline := newRedirectUriPipeline()
+	pipeline := newRedirectUriPipeline(t)
 	a.NoError(pipeline.Login("bob"))
 
 	state := "123_state"

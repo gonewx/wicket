@@ -44,7 +44,7 @@ func newAuthorizePipeline(t *testing.T) *integration_common.WicketPipeline {
 	user.SubjectId = "endpoint-subject"
 	user.Username = "endpoint-user"
 	p.Users = []*test.TestUser{user}
-	p.Initialize()
+	p.Start(t)
 	return p
 }
 

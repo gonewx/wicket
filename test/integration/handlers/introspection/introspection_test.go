@@ -48,13 +48,13 @@ func namedApiResource(name string, scopes []string) *storage_models.ApiResource 
 	return resource
 }
 
-func newIntrospectionPipeline() *integration_common.WicketPipeline {
-	return newIntrospectionPipelineWith(nil)
+func newIntrospectionPipeline(t testing.TB) *integration_common.WicketPipeline {
+	return newIntrospectionPipelineWith(t, nil)
 }
 
 // newIntrospectionPipelineWith is newIntrospectionPipeline with a hook that adjusts the
 // pipeline just before Initialize.
-func newIntrospectionPipelineWith(configure func(*integration_common.WicketPipeline)) *integration_common.WicketPipeline {
+func newIntrospectionPipelineWith(t testing.TB, configure func(*integration_common.WicketPipeline)) *integration_common.WicketPipeline {
 	pipeline := integration_common.NewWicketPipeline()
 
 	passwordClient := storage_models.NewClient()
@@ -95,7 +95,7 @@ func newIntrospectionPipelineWith(configure func(*integration_common.WicketPipel
 	if configure != nil {
 		configure(pipeline)
 	}
-	pipeline.Initialize()
+	pipeline.Start(t)
 	return pipeline
 }
 
@@ -189,7 +189,7 @@ func TestIntrospectionAuthenticationGuards(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			a := require.New(t)
-			pipeline := newIntrospectionPipeline()
+			pipeline := newIntrospectionPipeline(t)
 
 			form := url.Values{}
 			if tc.token != "" {
@@ -224,7 +224,7 @@ func TestIntrospectionAuthenticationFailureCarriesAChallenge(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			a := require.New(t)
-			pipeline := newIntrospectionPipeline()
+			pipeline := newIntrospectionPipeline(t)
 
 			request, err := http.NewRequest(http.MethodPost, pipeline.TestServer.URL+integration_common.IntrospectionEndpoint, strings.NewReader("token=x"))
 			a.NoError(err)
@@ -251,7 +251,7 @@ func TestIntrospectionAuthenticationFailureCarriesAChallenge(t *testing.T) {
 // "Basic" does.
 func TestIntrospectionLowercaseBasicSchemeAuthenticates(t *testing.T) {
 	a := require.New(t)
-	pipeline := newIntrospectionPipeline()
+	pipeline := newIntrospectionPipeline(t)
 
 	request, err := http.NewRequest(http.MethodPost, pipeline.TestServer.URL+integration_common.IntrospectionEndpoint, strings.NewReader("token=x"))
 	a.NoError(err)
@@ -272,7 +272,7 @@ func TestIntrospectionLowercaseBasicSchemeAuthenticates(t *testing.T) {
 func TestIntrospectionRejectsNonFormContent(t *testing.T) {
 	a := require.New(t)
 
-	pipeline := newIntrospectionPipeline()
+	pipeline := newIntrospectionPipeline(t)
 	token := clientCredentialsToken(t, pipeline, "client1", "api1")
 
 	payload, err := json.Marshal(map[string]string{"token": token})
@@ -291,7 +291,7 @@ func TestIntrospectionRejectsNonFormContent(t *testing.T) {
 func TestIntrospectionInvalidTokenIsInactive(t *testing.T) {
 	a := require.New(t)
 
-	pipeline := newIntrospectionPipeline()
+	pipeline := newIntrospectionPipeline(t)
 
 	form := url.Values{}
 	form.Set("token", "invalid")
@@ -304,7 +304,7 @@ func TestIntrospectionInvalidTokenIsInactive(t *testing.T) {
 func TestIntrospectionValidTokenResponseShape(t *testing.T) {
 	a := require.New(t)
 
-	pipeline := newIntrospectionPipeline()
+	pipeline := newIntrospectionPipeline(t)
 	token := clientCredentialsToken(t, pipeline, "client1", "api1")
 
 	form := url.Values{}
@@ -326,7 +326,7 @@ func TestIntrospectionValidTokenResponseShape(t *testing.T) {
 func TestIntrospectionPasswordGrantTokenResponseShape(t *testing.T) {
 	a := require.New(t)
 
-	pipeline := newIntrospectionPipeline()
+	pipeline := newIntrospectionPipeline(t)
 
 	form := url.Values{}
 	form.Set("grant_type", "password")
@@ -356,7 +356,7 @@ func TestIntrospectionPasswordGrantTokenResponseShape(t *testing.T) {
 func TestIntrospectionMultipleScopesMultipleAudiences(t *testing.T) {
 	a := require.New(t)
 
-	pipeline := newIntrospectionPipeline()
+	pipeline := newIntrospectionPipeline(t)
 	token := clientCredentialsToken(t, pipeline, "client1", "api2 api3-a api3-b")
 
 	form := url.Values{}
@@ -377,7 +377,7 @@ func TestIntrospectionMultipleScopesMultipleAudiences(t *testing.T) {
 func TestIntrospectionMultipleScopesSingleAudience(t *testing.T) {
 	a := require.New(t)
 
-	pipeline := newIntrospectionPipeline()
+	pipeline := newIntrospectionPipeline(t)
 	token := clientCredentialsToken(t, pipeline, "client1", "api3-a api3-b")
 
 	form := url.Values{}
@@ -395,7 +395,7 @@ func TestIntrospectionMultipleScopesSingleAudience(t *testing.T) {
 func TestIntrospectionApiSeesOnlyItsOwnScopes(t *testing.T) {
 	a := require.New(t)
 
-	pipeline := newIntrospectionPipeline()
+	pipeline := newIntrospectionPipeline(t)
 	token := clientCredentialsToken(t, pipeline, "client3", "api1 api2 api3-a")
 
 	form := url.Values{}
@@ -410,7 +410,7 @@ func TestIntrospectionApiSeesOnlyItsOwnScopes(t *testing.T) {
 func TestIntrospectionValidTokenWithMultipleOwnScopes(t *testing.T) {
 	a := require.New(t)
 
-	pipeline := newIntrospectionPipeline()
+	pipeline := newIntrospectionPipeline(t)
 	token := clientCredentialsToken(t, pipeline, "client1", "api1 api2")
 
 	form := url.Values{}
@@ -425,7 +425,7 @@ func TestIntrospectionValidTokenWithMultipleOwnScopes(t *testing.T) {
 func TestIntrospectionForeignScopeTokenIsInactive(t *testing.T) {
 	a := require.New(t)
 
-	pipeline := newIntrospectionPipeline()
+	pipeline := newIntrospectionPipeline(t)
 	token := clientCredentialsToken(t, pipeline, "client1", "api1")
 
 	form := url.Values{}
@@ -439,7 +439,7 @@ func TestIntrospectionForeignScopeTokenIsInactive(t *testing.T) {
 func TestIntrospectionClaimShapeForUserToken(t *testing.T) {
 	a := require.New(t)
 
-	pipeline := newIntrospectionPipeline()
+	pipeline := newIntrospectionPipeline(t)
 
 	user := pipeline.Users[0]
 	user.Claims = append(user.Claims, claimspkg.NewClaim(

@@ -16,7 +16,7 @@ import (
 // method must be answered with 405 rather than a protocol error body.
 func TestEndpointsRejectUnsupportedHttpMethods(t *testing.T) {
 	pipeline := integration_common.NewWicketPipeline()
-	pipeline.Initialize()
+	pipeline.Start(t)
 
 	cases := map[string]struct {
 		path   string
@@ -55,7 +55,7 @@ func TestEndpointsRejectUnsupportedHttpMethods(t *testing.T) {
 // The GET-only document endpoints answer their supported method with 200.
 func TestDocumentEndpointsAnswerGet(t *testing.T) {
 	pipeline := integration_common.NewWicketPipeline()
-	pipeline.Initialize()
+	pipeline.Start(t)
 
 	cases := map[string]string{
 		"discovery document": integration_common.DiscoveryEndpoint,

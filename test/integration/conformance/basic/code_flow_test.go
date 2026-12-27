@@ -17,7 +17,7 @@ import (
 	"github.com/gonewx/wicket/utils"
 )
 
-func newCodeFlowPipeline() *integration_common.WicketPipeline {
+func newCodeFlowPipeline(t testing.TB) *integration_common.WicketPipeline {
 	pipeline := integration_common.NewWicketPipeline()
 
 	client := storage_models.NewClient()
@@ -41,7 +41,7 @@ func newCodeFlowPipeline() *integration_common.WicketPipeline {
 
 	addConformanceUser(pipeline)
 
-	pipeline.Initialize()
+	pipeline.Start(t)
 	return pipeline
 }
 
@@ -75,7 +75,7 @@ func codeFlowIdToken(t *testing.T, pipeline *integration_common.WicketPipeline, 
 func TestCodeFlowWithoutStateOmitsTheStateHash(t *testing.T) {
 	a := require.New(t)
 
-	pipeline := newCodeFlowPipeline()
+	pipeline := newCodeFlowPipeline(t)
 	a.NoError(pipeline.Login("bob"))
 
 	claims := codeFlowIdToken(t, pipeline, "")
@@ -94,7 +94,7 @@ func TestStateHashEmissionFollowsTheOption(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			a := require.New(t)
 
-			pipeline := newCodeFlowPipeline()
+			pipeline := newCodeFlowPipeline(t)
 			pipeline.Options.EmitStateHash = tc.emit
 			a.NoError(pipeline.Login("bob"))
 

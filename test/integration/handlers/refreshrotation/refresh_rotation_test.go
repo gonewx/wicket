@@ -100,8 +100,7 @@ func newConfiguredFixture(t *testing.T, store storage.RefreshTokenStore, consump
 	if configure != nil {
 		configure(pipeline)
 	}
-	pipeline.Initialize()
-	t.Cleanup(pipeline.TestServer.Close)
+	pipeline.Start(t)
 	return &fixture{WicketPipeline: pipeline, store: store}
 }
 

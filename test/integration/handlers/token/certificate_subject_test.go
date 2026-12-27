@@ -40,7 +40,7 @@ func TestClientWithACertificateSubjectAndNoMethod(t *testing.T) {
 	pipeline.ApiScopes = append(pipeline.ApiScopes, scope)
 	var logs bytes.Buffer
 	pipeline.Root.ServerConfig().SetLogger(slog.New(slog.NewTextHandler(&logs, nil)))
-	pipeline.Initialize()
+	pipeline.Start(t)
 
 	bodies := map[string]string{}
 	for _, form := range []url.Values{

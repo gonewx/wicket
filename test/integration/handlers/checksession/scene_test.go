@@ -159,8 +159,7 @@ func newScene(t *testing.T, revoking bool) *scene {
 		f.Clients = append(f.Clients, client)
 	}
 
-	f.Initialize()
-	t.Cleanup(f.TestServer.Close)
+	f.Start(t)
 	f.Options.ServerSideSessions.Enabled = true
 	f.Options.ServerSideSessions.CookieSecure = false
 	f.browser = &browser{inner: http.DefaultTransport}

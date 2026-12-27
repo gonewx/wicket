@@ -179,8 +179,7 @@ func newScene(t *testing.T, resources []resource, configure func(*scene)) *scene
 	if configure != nil {
 		configure(f)
 	}
-	f.Initialize()
-	t.Cleanup(f.TestServer.Close)
+	f.Start(t)
 	f.BrowserClient.AllowAutoRedirect = false
 	require.NoError(t, f.Login("alice"))
 	return f

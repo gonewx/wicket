@@ -89,8 +89,7 @@ func TestTrustedProxyExternalRedirectUri(t *testing.T) {
 	for _, c := range trustedProxyCookieCases {
 		t.Run(c.name, func(t *testing.T) {
 			a := require.New(t)
-			pipeline := newDiscoveryPipeline()
-			t.Cleanup(pipeline.TestServer.Close)
+			pipeline := newDiscoveryPipeline(t)
 			c.configure(pipeline)
 
 			tokenStub := &redirectUriTokenStub{}

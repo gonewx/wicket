@@ -153,8 +153,7 @@ func newHost(t *testing.T, stores *tables, mode storage.HandleStorage, configure
 		change(pipeline)
 	}
 
-	pipeline.Initialize()
-	t.Cleanup(pipeline.TestServer.Close)
+	pipeline.Start(t)
 	pipeline.BrowserClient.AllowAutoRedirect = false
 	require.NoError(t, h.LoginWithPrincipal(user()))
 	return h

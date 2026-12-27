@@ -39,7 +39,7 @@ func (c *recordCapture) captured() []string {
 
 // DW-27: a logger set after the pipeline is built still receives core logs.
 func TestRevocationLogsReachLoggerSetAfterInitialize(t *testing.T) {
-	pipeline := newRevocationPipeline()
+	pipeline := newRevocationPipeline(t)
 	capture := &recordCapture{}
 	pipeline.Root.ServerConfig().SetLogger(slog.New(capture))
 

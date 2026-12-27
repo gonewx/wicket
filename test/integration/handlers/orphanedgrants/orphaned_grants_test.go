@@ -171,7 +171,7 @@ func newFixture(t *testing.T, s setup) *fixture {
 	scope.Name = "api1"
 	pipeline.ApiScopes = append(pipeline.ApiScopes, scope)
 
-	pipeline.Initialize()
+	pipeline.Start(t)
 	// The browser session lives in a server-side session; the test server
 	// speaks plain HTTP, so the session cookie must not be marked Secure.
 	pipeline.Options.ServerSideSessions.Enabled = true
@@ -179,7 +179,6 @@ func newFixture(t *testing.T, s setup) *fixture {
 	if s.backChannelLogoutUri != "" {
 		pipeline.Options.UserInteraction.LogoutUrl = wicket.UIConstantsDefaultRoutePathsLogout
 	}
-	t.Cleanup(pipeline.TestServer.Close)
 
 	// The second browser gets its own client: a browser client keeps its
 	// cookie jar and redirect policy on the client it is given.
