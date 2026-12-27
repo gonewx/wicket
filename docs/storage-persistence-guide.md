@@ -498,6 +498,9 @@ PAR 存储的契约套件入口为 `storagetest.RunPushedAuthorizationRequestSto
 - **通知令牌是凭据。** 记录中的 `ClientNotificationToken` 是明文，因为发送通知时需要原文。请求编号也是原文。按凭据保护这张表及其备份，不要把记录写入日志，过期后及时用 `RemoveExpired` 清理。`UserCode` 与 `RequestObject` 不再写入，始终为空；升级前的记录与备份中可能仍有。
 - **收窄资源。** 直接写入部分同意的宿主须同时收窄 `RequestedResourceGaps`。空列表在兑换时表示不限定资源：资源全部失去 scope，而批准的 scope 中有属于其他 API 资源的，不得写入空列表，应拒绝该请求。决定服务会代为处理，见 [API 契约 · CIBA 决定与 ping 通知](./api-contracts.md#ciba-决定与-ping-通知)。
 
+**会话从主库读。** `session.Store.GetSession` 须读到已提交的最新记录，不能读缓存或落后的副本。读到旧记录时，已删除的会话可能仍被当作有效。
+适配器本身直接查询数据库时，以下两种部署仍可能读到旧记录，而适配器发现不了：数据库代理自动读写分离，把读请求分给副本；宿主自己在存储外面包了一层缓存或读写分离。请让会话的读取绕开它们。
+
 **超时由调用方决定。** 每个 store 方法首参为 `context.Context`，适配器不得自设超时覆盖。你在 HTTP handler 里设的 deadline 会一路传到数据库查询。
 
 **过期判定在核心侧。** 适配器**不得**在查询里加 `expires_at > now()` 之类的过滤。理由是集群里数据库时钟与应用节点时钟会漂移，两处判定得出不同结论；统一在核心侧用注入的 `Clock` 判定才可控。

@@ -15,6 +15,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `Discovery.ResponseCacheInterval` set to 0 forbids caching, as its comment says: discovery, the authorization server metadata and the key set are sent with `no-store` and `no-cache`. They used to be sent with `max-age=0` only.
 
+### Upgrading
+
+#### Before you upgrade
+
+1. If you supply your own `session.Store`, make sure that `GetSession` reads the latest committed record, from the primary and not from a cache or a lagging replica.
+
 ## [0.28.0] - 2026-12-27
 
 ### Added
