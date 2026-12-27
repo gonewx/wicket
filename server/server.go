@@ -28,7 +28,7 @@ func DefaultLogger() *slog.Logger {
 
 	opts := slog.HandlerOptions{
 		AddSource: true,
-		Level:     slog.LevelDebug,
+		Level:     slog.LevelInfo,
 	}
 
 	return slog.New(slog.NewJSONHandler(os.Stdout, &opts))

@@ -137,6 +137,10 @@ func newHandler(issuer string) (http.Handler, func() error, error) {
 | 对 secret 取 `utils.Sha256` | 客户端认证失败（存储的是哈希，不是明文） |
 | `Freeze()` | `UseWicket()` panic |
 
+## 日志
+
+没有调用 `cfg.SetLogger` 时，日志以 JSON 写到标准输出，级别为 INFO。要改级别或去向，在 `Freeze()` 之前设置自己的 `*slog.Logger`，例如 `cfg.SetLogger(slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelDebug})))`。DEBUG 日志量大，还可能含用户标识与地址，只在开发时使用。各级别的含义见[日志级别](docs/api-contracts.md#日志级别)。
+
 ## 文档
 
 - [文档索引](docs/index.md)
