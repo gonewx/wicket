@@ -268,7 +268,7 @@ func TestBearerTokenUsageValidatorSchemeFormParseFailureLogsNoBody(t *testing.T)
 					wantType = "url.EscapeError"
 				}
 				require.Len(t, failures, 1, "the validatePostBody fail record must be emitted once")
-				require.Equal(t, slog.LevelError, failures[0].level)
+				require.Equal(t, slog.LevelInfo, failures[0].level)
 				require.Equal(t, map[string]string{"errorType": wantType}, failures[0].attrs)
 			}
 

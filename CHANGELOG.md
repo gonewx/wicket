@@ -42,6 +42,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - When a caller leaves before its request is answered, the failure is logged at INFO, or at WARN when the caller had waited for a second or longer. It used to be logged at ERROR. A failure of a store or a key is still logged at ERROR, whether the caller waits or not. These records carry `elapsedMs`.
 - "client assertion rejected", "userinfo DPoP request rejected" and the refusals of an authorization request for its `id_token_hint` or a required login stay at WARN when the signature, the token or the session was valid, and are logged at INFO otherwise. "client assertion rejected" also stays at WARN for the reason `key_registration`: the `Jwks` or `JwksUri` registered for the client is wrong. "Backchannel authentication hint refused" stays at WARN for clients that have to authenticate.
 - **Security**: logs no longer hold whole session ids. `sessionId` is now `sessionIdPrefix`, its first six characters.
+- An error of the validator set with `SetCustomTokenValidator` that is not a protocol error, or no result at all, is logged at ERROR by its type, and the token is refused with `invalid_token`. The text of the error is no longer logged. A validator that refuses tokens with errors of its own should set one of the `wicket.ProtectedResourceErrors…` values instead.
+- An error of that validator that wraps a protocol error reaches the caller of the userinfo endpoint as that error. It used to be answered as 401 `invalid_token`. `insufficient_scope` is now answered with 403, `invalid_request` with 400, and an expired token with a description.
 
 ### Fixed
 
@@ -58,6 +60,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A stored secret that is malformed or nil no longer keeps the other secrets of a client or an API resource from working.
 - The warning about a JWK Set that could not be fetched no longer names client assertions, because request objects use it too. It now reads `JWK Set of the client could not be fetched` instead of `client assertion key set could not be fetched`: change alerts that look for the old text.
 - With mutual TLS client authentication, a `client_id` above the length limit no longer reaches the client store.
+- A successful authentication of an API resource was logged at ERROR. It is now logged at DEBUG.
+- An error of the validator set with `SetCustomTokenValidator` whose type cannot be compared, such as a slice, no longer makes the userinfo endpoint panic.
 
 ### Upgrading
 

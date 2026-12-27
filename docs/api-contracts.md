@@ -1008,12 +1008,13 @@ if err := grants.RemoveAllGrantsAsync(ctx, subjectId, "", ""); err != nil {
 | `SetResourceOwnerValidator` | 密码授权：核对用户名与密码。见「[支持的授权类型](#支持的授权类型grant-types)」 |
 | `SetCustomTokenRequestValidator` | 令牌请求通过内建检查后再作判断，可用 `Result.CustomResponse` 给响应加字段 |
 | `SetCustomAuthorizeRequestValidator` | 授权请求通过内建检查后再作判断，例如检查租户。登录或同意返回后会再次调用；使用推送授权请求（PAR）时，推送阶段也调用。设备授权与 CIBA 端点不经过它 |
-| `SetCustomTokenValidator` | 服务器接受访问令牌或 ID Token 之前再作判断。设 `Error` 或返回 nil 都表示拒绝 |
+| `SetCustomTokenValidator` | 服务器接受访问令牌或 ID Token 之前再作判断。设 `Error` 或返回 nil 都表示拒绝，错误值见下文 |
 | `SetExtensionGrantValidators` | 增加授权类型。discovery 的 `grant_types_supported` 列出全部已注册的类型。含 nil，或类型名称为空、重复、由服务器自带时 panic |
 | `SetUserCodeGenerators` | 按类型提供设备流的 user code，见「[设备授权](#设备授权device-authorization-endpointrfc-8628)」。含 nil 时 panic |
 
 - 拒绝时用协议错误（`wicket.TokenErrors…`、`wicket.AuthorizeErrors…`，可包装），client 收到对应的错误码。其他错误，两个请求校验器答 `invalid_request`，扩展授权与密码授权答 `invalid_grant`。有些授权错误由错误页显示，不发给 client。
 - 错误的文字既不发给 client，也不写入日志；日志只记协议错误之外的错误的 Go 类型，并写明是哪种校验器（`custom request validator failed`、`extension grant validator failed`、`resource owner password validator failed`）。没有返回错误而把 `Result` 置空时，日志以 `left no result` 代替 `failed`。排错需要的原因请在校验器里自己记录。`Result.Description` 则原样作为 `error_description` 发给 client，密码授权还会把它写入日志，不要放内部信息；密码授权没有给出时为 `invalid_username_or_password`。
+- `SetCustomTokenValidator` 的校验器用 `wicket.ProtectedResourceErrors…` 拒绝（可包装），userinfo 按那个错误回答。其他 `Error` 或返回 nil 算校验器自己出错，记 ERROR `custom token validator failed` 或 `custom token validator left no result`，前者只含错误的 Go 类型，错误文本不进日志。校验器出错时（例如数据库故障），client 得到的也是“令牌无效”：userinfo 答 401 `invalid_token`，内省答 `active: false`。
 - 令牌请求校验器、扩展授权与密码授权都可以返回错误，也可以设 `Result.Error`，两种方式都拒绝请求，规则相同；把 `Result` 置空也算拒绝。两者都用时，令牌请求校验器以 `Result.Error` 为准，扩展授权与密码授权以返回的错误为准。
 - 推送授权请求时还没有登录用户；校验器这时返回错误，推送就被拒绝。依赖用户的检查（例如用户所属的租户）须在没有用户时放行，等用户登录后授权端点再次调用时再作判断。
 - 自己构造 `TokenRequestValidator` 的宿主，令牌请求校验器返回错误而没有设 `Result.Error` 时答 `invalid_request`。上面关于错误码、错误文字与空结果的处理由 `ServerConfig` 提供，不适用于直接传给它的校验器：这些校验器须自己只用协议错误，并总是留下结果。

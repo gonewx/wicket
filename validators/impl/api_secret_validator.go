@@ -46,7 +46,7 @@ func (v *ApiSecretValidator) Validate(req *http.Request) *models.ApiSecretValida
 
 	parsedSecret, err := v.parser.Parse(req)
 	if err != nil || parsedSecret == nil {
-		v.logger.Error("No API secret found")
+		v.logger.Info("No API secret found")
 
 		fail.Error = wicket.TokenErrorsInvalidRequest
 		return fail
@@ -55,29 +55,29 @@ func (v *ApiSecretValidator) Validate(req *http.Request) *models.ApiSecretValida
 	// load API resource
 	apis, err := v.resources.FindApiResourcesByName(req.Context(), []string{parsedSecret.Id})
 	if err != nil || apis == nil || len(apis) == 0 {
-		v.logger.Error("No API resource with that name found. aborting")
+		v.logger.Info("No API resource with that name found. aborting")
 		return fail
 	}
 
 	if len(apis) > 1 {
-		v.logger.Error("More than one API resource with that name found. aborting")
+		v.logger.Warn("More than one API resource with that name found. aborting")
 		return fail
 	}
 
 	api := apis[0]
 
 	if !api.Enabled {
-		v.logger.Error("API resource not enabled. aborting.")
+		v.logger.Info("API resource not enabled. aborting.")
 		return fail
 	}
 
 	result, err := v.validator.Validate(api.ApiSecrets, parsedSecret)
 	if err != nil || result == nil || !result.Success {
-		v.logger.Error("API validation failed.")
+		v.logger.Info("API validation failed.")
 		return fail
 	}
 
-	v.logger.Error("API resource validation success")
+	v.logger.Debug("API resource validation success")
 
 	success := validators_models.NewApiSecretValidationResult()
 	success.Resource = api

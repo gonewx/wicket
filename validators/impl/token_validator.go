@@ -23,6 +23,7 @@ import (
 	config_options "github.com/gonewx/wicket/config/options"
 	"github.com/gonewx/wicket/extensions"
 	"github.com/gonewx/wicket/internal/publickey"
+	"github.com/gonewx/wicket/internal/sessionstate"
 	"github.com/gonewx/wicket/internal/storeerr"
 	"github.com/gonewx/wicket/models"
 	"github.com/gonewx/wicket/models/contexts"
@@ -91,7 +92,7 @@ func (v *TokenValidator) ValidateAccessToken(ctx context.Context, token string, 
 
 		keys, err := v.keys.GetValidationKeys(ctx)
 		if err != nil {
-			v.logger.Error("Error getting validation keys", storeerr.ErrorAttr(err))
+			v.logger.Log(ctx, storeerr.Level(ctx, err), "Error getting validation keys", storeerr.ErrorAttr(err), storeerr.Elapsed(ctx))
 			return nil, err
 		}
 
@@ -101,7 +102,7 @@ func (v *TokenValidator) ValidateAccessToken(ctx context.Context, token string, 
 		}
 	} else {
 		if len(token) > v.options.InputLengthRestrictions.TokenHandle {
-			v.logger.Error("token handle too long")
+			v.logger.Info("token handle too long")
 
 			result.Error = wicket.ProtectedResourceErrorsInvalidToken
 			result.Description = "Token handle too long"
@@ -127,11 +128,11 @@ func (v *TokenValidator) ValidateAccessToken(ctx context.Context, token string, 
 	if clientClaim != nil {
 		client, err := extensions.FindEnabledClientById(ctx, v.clients, clientClaim.Value.(string))
 		if err != nil && !extensions.IsClientRejected(err) {
-			v.logger.Error("Client store failed while loading client", slog.String("clientId", clientClaim.Value.(string)), storeerr.ErrorAttr(err))
+			v.logger.Log(ctx, storeerr.Level(ctx, err), "Client store failed while loading client", slog.String("clientId", clientClaim.Value.(string)), storeerr.ErrorAttr(err), storeerr.Elapsed(ctx))
 			return nil, err
 		}
 		if err != nil || client == nil {
-			v.logger.Error("Client deleted or disabled", slog.String("clientId", clientClaim.Value.(string)))
+			v.logger.Info("Client deleted or disabled", slog.String("clientId", clientClaim.Value.(string)))
 			return v.invalid(wicket.ProtectedResourceErrorsInvalidToken), nil
 		}
 
@@ -165,7 +166,7 @@ func (v *TokenValidator) ValidateAccessToken(ctx context.Context, token string, 
 		v.profile.IsActive(isActiveCtx)
 
 		if !isActiveCtx.IsActive {
-			v.logger.Error("User marked as not active", slog.String("subjectId", subClaim.Value.(string)))
+			v.logger.Info("User marked as not active", slog.String("subjectId", subClaim.Value.(string)))
 			return v.invalid(wicket.ProtectedResourceErrorsInvalidToken), nil
 		}
 
@@ -189,7 +190,7 @@ func (v *TokenValidator) ValidateAccessToken(ctx context.Context, token string, 
 				return nil, err
 			}
 			if !sessionResult {
-				v.logger.Error("Server-side session invalid for subject Id and session Id.", slog.String("subjectId", sub), slog.String("sessionId", sessionId))
+				v.logger.Info("Server-side session invalid for subject Id and session Id.", slog.String("subjectId", sub), slog.String("sessionIdPrefix", sessionstate.LoggableID(sessionId)))
 				return v.invalid(wicket.ProtectedResourceErrorsInvalidToken), nil
 			}
 		}
@@ -201,7 +202,7 @@ func (v *TokenValidator) ValidateAccessToken(ctx context.Context, token string, 
 			return c.Type == wicket.JwtClaimTypesScope && c.Value == expectedScope
 		})
 		if scope == nil {
-			v.logger.Error("Checking for expected scopefailed", slog.String("expectedScope", expectedScope))
+			v.logger.Info("Checking for expected scopefailed", slog.String("expectedScope", expectedScope))
 			return v.invalid(wicket.ProtectedResourceErrorsInsufficientScope), nil
 		}
 	}
@@ -210,7 +211,7 @@ func (v *TokenValidator) ValidateAccessToken(ctx context.Context, token string, 
 
 	customResult := v.customValidator.ValidateAccessToken(result)
 	if customResult.Error != nil {
-		v.logger.Error("Custom validator failed", slog.String("type", customResult.Error.Error()))
+		v.logger.Info("Custom validator failed", slog.String("type", customResult.Error.Error()))
 		return customResult, nil
 	}
 
@@ -224,7 +225,7 @@ func (v *TokenValidator) ValidateIdentityToken(ctx context.Context, token string
 	v.logger.Debug("Start identity token validation")
 
 	if len(token) > v.options.InputLengthRestrictions.Jwt {
-		v.logger.Error("JWT too long")
+		v.logger.Info("JWT too long")
 		return v.invalid(wicket.ProtectedResourceErrorsInvalidToken), nil
 	}
 
@@ -232,18 +233,18 @@ func (v *TokenValidator) ValidateIdentityToken(ctx context.Context, token string
 		var err error
 		clientId, err = v.getClientIdFromJwt(token)
 		if err != nil || clientId == "" {
-			v.logger.Error("No clientId supplied, can't find id in identity token.")
+			v.logger.Info("No clientId supplied, can't find id in identity token.")
 			return v.invalid(wicket.ProtectedResourceErrorsInvalidToken), nil
 		}
 	}
 
 	client, err := extensions.FindEnabledClientById(ctx, v.clients, clientId)
 	if err != nil && !extensions.IsClientRejected(err) {
-		v.logger.Error("Client store failed while loading client", slog.String("clientId", clientId), storeerr.ErrorAttr(err))
+		v.logger.Log(ctx, storeerr.Level(ctx, err), "Client store failed while loading client", slog.String("clientId", clientId), storeerr.ErrorAttr(err), storeerr.Elapsed(ctx))
 		return nil, err
 	}
 	if err != nil || client == nil {
-		v.logger.Error("Unknown or disabled client", slog.String("clientId", clientId))
+		v.logger.Info("Unknown or disabled client", slog.String("clientId", clientId))
 		return v.invalid(wicket.ProtectedResourceErrorsInvalidToken), nil
 	}
 
@@ -365,10 +366,10 @@ func (v *TokenValidator) validateJwt(ctx context.Context, jwtString string, vali
 			v.logger.Error("JWT validation key setup error", slog.String("error", err.Error()))
 			return nil, err
 		} else if errors.Is(err, jwt.TokenExpiredError()) {
-			v.logger.Error("JWT token validation expired error", slog.String("error", err.Error()))
+			v.logger.Info("JWT token validation expired error", slog.String("error", err.Error()))
 			return v.invalid(wicket.ProtectedResourceErrorsExpiredToken), nil
 		} else {
-			v.logger.Error("JWT token validation error", slog.String("error", err.Error()))
+			v.logger.Info("JWT token validation error", slog.String("error", err.Error()))
 			return v.invalid(wicket.ProtectedResourceErrorsInvalidToken), nil
 		}
 	}
@@ -384,17 +385,17 @@ func (v *TokenValidator) validateJwt(ctx context.Context, jwtString string, vali
 	if err := token.Get(wicket.JwtClaimTypesClientId, &clientId); err == nil {
 		cid, ok := clientId.(string)
 		if !ok || cid == "" {
-			v.logger.Error("No client id in token")
+			v.logger.Info("No client id in token")
 			return v.invalid(wicket.ProtectedResourceErrorsInvalidToken), nil
 		}
 
 		client, err = extensions.FindEnabledClientById(ctx, v.clients, cid)
 		if err != nil && !extensions.IsClientRejected(err) {
-			v.logger.Error("Client store failed while loading client", slog.String("clientId", cid), storeerr.ErrorAttr(err))
+			v.logger.Log(ctx, storeerr.Level(ctx, err), "Client store failed while loading client", slog.String("clientId", cid), storeerr.ErrorAttr(err), storeerr.Elapsed(ctx))
 			return nil, err
 		}
 		if err != nil || client == nil {
-			v.logger.Error("Client deleted or disabled", slog.String("clientId", cid))
+			v.logger.Info("Client deleted or disabled", slog.String("clientId", cid))
 			return v.invalid(wicket.ProtectedResourceErrorsInvalidToken), nil
 		}
 	}
@@ -483,7 +484,7 @@ func (v *TokenValidator) getClientIdFromJwt(token string) (string, error) {
 
 	tk, err := jwt.Parse([]byte(token), jwt.WithVerify(false), jwt.WithValidate(false))
 	if err != nil {
-		v.logger.Error("Malformed JWT token", slog.String("error", err.Error()))
+		v.logger.Info("Malformed JWT token", slog.String("error", err.Error()))
 		return "", err
 
 	}
@@ -501,16 +502,16 @@ func (v *TokenValidator) getClientIdFromJwt(token string) (string, error) {
 func (v *TokenValidator) validateReferenceAccessToken(ctx context.Context, tokenHandle string) (*validators_models.TokenValidationResult, error) {
 	token, err := v.referenceTokenStore.GetReferenceToken(ctx, tokenHandle)
 	if err != nil && !errors.Is(err, storage.ErrNotFound) {
-		v.logger.Error("Reference token store failed while loading reference token", storeerr.Attr(err))
+		v.logger.Log(ctx, storeerr.Level(ctx, err), "Reference token store failed while loading reference token", storeerr.Attr(err), storeerr.Elapsed(ctx))
 		return nil, &referenceTokenReadError{cause: storeerr.Wrap("get reference token", err)}
 	}
 	if err != nil || token == nil {
-		v.logger.Error("Invalid reference token")
+		v.logger.Info("Invalid reference token")
 		return v.invalid(wicket.ProtectedResourceErrorsInvalidToken), nil
 	}
 
 	if v.clock.Now().After(token.CreationTime.Add(time.Duration(token.Lifetime) * time.Second)) {
-		v.logger.Error("Reference token expired")
+		v.logger.Info("Reference token expired")
 		return v.invalid(wicket.ProtectedResourceErrorsExpiredToken), nil
 	}
 
@@ -520,13 +521,13 @@ func (v *TokenValidator) validateReferenceAccessToken(ctx context.Context, token
 	if token.ClientId != "" {
 		client, clientErr = extensions.FindEnabledClientById(ctx, v.clients, token.ClientId)
 		if clientErr != nil && !extensions.IsClientRejected(clientErr) {
-			v.logger.Error("Client store failed while loading client", slog.String("clientId", token.ClientId), storeerr.ErrorAttr(clientErr))
+			v.logger.Log(ctx, storeerr.Level(ctx, clientErr), "Client store failed while loading client", slog.String("clientId", token.ClientId), storeerr.ErrorAttr(clientErr), storeerr.Elapsed(ctx))
 			return nil, clientErr
 		}
 	}
 
 	if clientErr != nil || client == nil {
-		v.logger.Error("Client deleted or disabled", slog.String("clientId", token.ClientId))
+		v.logger.Info("Client deleted or disabled", slog.String("clientId", token.ClientId))
 		return v.invalid(wicket.ProtectedResourceErrorsInvalidToken), nil
 	}
 

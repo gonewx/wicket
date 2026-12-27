@@ -5,6 +5,7 @@ package di_test
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -18,7 +19,10 @@ import (
 	"time"
 
 	"github.com/gonewx/wicket"
+	"github.com/gonewx/wicket/claims"
+	"github.com/gonewx/wicket/di"
 	"github.com/gonewx/wicket/pushedauth"
+	"github.com/gonewx/wicket/session"
 	"github.com/gonewx/wicket/storage"
 	"github.com/gonewx/wicket/storage/models"
 )
@@ -137,6 +141,15 @@ func (s departingPushedRequests) StorePushedAuthorizationRequest(ctx context.Con
 	return s.fail(ctx)
 }
 
+type departingReferenceTokens struct {
+	storage.ReferenceTokenStore
+	fail func(context.Context) error
+}
+
+func (s departingReferenceTokens) GetReferenceToken(ctx context.Context, _ string) (*models.Token, error) {
+	return nil, s.fail(ctx)
+}
+
 // A caller that hangs up is no fault of the server, but a store that fails
 // is, whether the caller waits for the answer or not.
 func TestCanceledRequestLogLevel(t *testing.T) {
@@ -165,6 +178,9 @@ func TestCanceledRequestLogLevel(t *testing.T) {
 			s.config.SetPushedAuthorizationDataProtectionProvider(reversible{})
 			s.config.EnablePushedAuthorizationRequests(pushedauth.Options{})
 		}, "pushed authorization request could not be stored", 500},
+		"userinfo": {"GET", "/connect/userinfo", "", func(s *setup, fail func(context.Context) error) {
+			s.config.SetReferenceTokenStore(departingReferenceTokens{fail: fail})
+		}, "Reference token store failed while loading reference token", 500},
 	}
 	for name, endpoint := range endpoints {
 		for how, d := range departures {
@@ -264,4 +280,59 @@ func TestRefusalLogLevel(t *testing.T) {
 		}
 		requireLevel("Backchannel authentication hint refused", want)
 	}
+}
+
+type presentClock struct{}
+
+func (presentClock) Now() time.Time { return time.Now() }
+
+// A session id opens the session of its user, so a log only names its start.
+func TestIntrospectionLogsAPrefixOfTheSessionId(t *testing.T) {
+	const sessionId = "0123456789abcdef0123456789abcdef"
+	log := &recordedLog{}
+	var root *di.Root
+	h := tokenServer(t, func(s *setup) {
+		root = s.root
+		s.config.SetLogger(slog.New(log))
+		s.options.ServerSideSessions.Enabled = true
+		s.config.SetSessionCookieDataProtectionProvider(reversible{})
+		s.config.SetSessionStore(session.NewMemoryStore(presentClock{}))
+		s.client.AccessTokenType = wicket.AccessTokenTypeReference
+		s.resource.ApiSecrets = s.client.ClientSecrets
+		s.config.SetResourceOwnerValidator(passwords{})
+	})
+	var handle string
+	inScope(t, root, func(tokens storage.ReferenceTokenStore) error {
+		handle = "the-handle"
+		token := &models.Token{ClientId: "app", CreationTime: time.Now(), Lifetime: 300}
+		for _, claim := range [][2]string{{"sub", "alice"}, {"sid", sessionId}, {"scope", "api.read"}} {
+			token.Claims = append(token.Claims, claims.NewClaim(claims.WithClaimType(claim[0]), claims.WithClaimValue(claim[1])))
+		}
+		return tokens.StoreReferenceToken(context.Background(), handle, token)
+	})
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "https://issuer.example/connect/introspect", nil))
+	log.take()
+
+	r := httptest.NewRequest("POST", "https://issuer.example/connect/introspect", strings.NewReader("token="+handle))
+	r.Header = basic("orders", "secret")
+	r.Header.Set("Content-Type", formContentType)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "false") {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	records := log.take()
+	found := slices.IndexFunc(records, func(e recordedEntry) bool {
+		return e.message == "Server-side session invalid for subject Id and session Id."
+	})
+	if found < 0 || records[found].attrs["sessionIdPrefix"].String() != sessionId[:6] || strings.Contains(fmt.Sprint(records), sessionId[:7]) {
+		t.Errorf("records %v, want the first six characters of the session id and no more", records)
+	}
+	if loud := atLeast(records, slog.LevelWarn); len(loud) > 0 {
+		t.Errorf("a successful introspection logs %v", loud)
+	}
+}
+
+func basic(id, secret string) http.Header {
+	return http.Header{"Authorization": {"Basic " + base64.StdEncoding.EncodeToString([]byte(id+":"+secret))}}
 }

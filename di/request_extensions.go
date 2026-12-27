@@ -63,9 +63,12 @@ func (c *ServerConfig) SetCustomAuthorizeRequestValidator(validator validators.C
 
 // SetCustomTokenValidator sets a validator called once the server has accepted
 // an access token or an identity token presented to it. It refuses the token
-// by setting Error on the result, or by returning nil. The validator is used
-// by concurrent requests and is never closed by the server. It panics after
-// Freeze.
+// by setting Error on the result to a wicket.ProtectedResourceErrors value, or
+// an error that wraps one; the user info endpoint answers with that value. Any
+// other error, or a nil result, also refuses the token, as invalid_token, but
+// counts as a failure of the validator: it is logged at ERROR, an error by its
+// type only. The validator is used by concurrent requests and is never closed
+// by the server. It panics after Freeze.
 func (c *ServerConfig) SetCustomTokenValidator(validator validators.CustomTokenValidator) {
 	c.mustBeMutable("SetCustomTokenValidator")
 	c.extensions.token = validator
@@ -137,7 +140,7 @@ func customTokenValidatorFromProvider(p godi.Provider) validators.CustomTokenVal
 	if host == nil {
 		host = validators_impl.NewCustomTokenValidator()
 	}
-	return hostTokenValidator{host}
+	return hostTokenValidator{host, godi.GetRequired[*slog.Logger](p)}
 }
 
 func extensionGrantValidatorFromProvider(p godi.Provider) *validators_impl.ExtensionGrantValidator {
@@ -194,6 +197,14 @@ var authorizeErrors = []error{
 	wicket.AuthorizeErrorsUnmetAuthenticationRequirements,
 }
 
+// protectedResourceErrors are those of the endpoints a token is presented to.
+var protectedResourceErrors = []error{
+	wicket.ProtectedResourceErrorsInvalidToken,
+	wicket.ProtectedResourceErrorsExpiredToken,
+	wicket.ProtectedResourceErrorsInvalidRequest,
+	wicket.ProtectedResourceErrorsInsufficientScope,
+}
+
 // protocolError returns the value of known that err is or wraps, and other for
 // any other error, which it logs by its type as a failure of validator. The
 // text of err goes neither to the client nor to the log.
@@ -213,7 +224,10 @@ func logNoResult(validator string, logger *slog.Logger) {
 	logger.Error(validator + " left no result")
 }
 
-const customRequestValidator = "custom request validator"
+const (
+	customRequestValidator = "custom request validator"
+	customTokenValidator   = "custom token validator"
+)
 
 type hostTokenRequestValidator struct {
 	host   validators.CustomTokenRequestValidator
@@ -297,24 +311,31 @@ func checkedGrant(result *validators_models.GrantValidationResult, err error, va
 // every accepted token passes before its claims are used, so the integers that
 // decoding a JWT has rounded are restored here, before host sees them.
 type hostTokenValidator struct {
-	host validators.CustomTokenValidator
+	host   validators.CustomTokenValidator
+	logger *slog.Logger
 }
 
 func (v hostTokenValidator) ValidateAccessToken(result *validators_models.TokenValidationResult) *validators_models.TokenValidationResult {
 	result.Claims = tokenclaims.RestoreIntegers(result.Claims, result.Jwt)
-	return orRefused(v.host.ValidateAccessToken(result))
+	return v.orRefused(v.host.ValidateAccessToken(result))
 }
 
 func (v hostTokenValidator) ValidateIdentityToken(result *validators_models.TokenValidationResult) *validators_models.TokenValidationResult {
 	result.Claims = tokenclaims.RestoreIntegers(result.Claims, result.Jwt)
-	return orRefused(v.host.ValidateIdentityToken(result))
+	return v.orRefused(v.host.ValidateIdentityToken(result))
 }
 
-// orRefused returns answer, or a refusal when the host gave no usable one.
-func orRefused(answer *validators_models.TokenValidationResult) *validators_models.TokenValidationResult {
+// orRefused returns answer, or a refusal when the host gave no usable one. The
+// error of a refusal is replaced by the protocol error it is or wraps, so that
+// what handles it later needs no other; any other error is a failure of the
+// host.
+func (v hostTokenValidator) orRefused(answer *validators_models.TokenValidationResult) *validators_models.TokenValidationResult {
 	if answer == nil || answer.ValidationResult == nil {
+		logNoResult(customTokenValidator, v.logger)
 		answer = validators_models.NewTokenValidationResult()
 		answer.Error = wicket.ProtectedResourceErrorsInvalidToken
+	} else if answer.Error != nil {
+		answer.Error = protocolError(answer.Error, protectedResourceErrors, wicket.ProtectedResourceErrorsInvalidToken, customTokenValidator, v.logger)
 	}
 	return answer
 }
