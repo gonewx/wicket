@@ -186,6 +186,9 @@ func TestTokenValidatorClassifiesClientLoadErrors(t *testing.T) {
 				}
 				if !class.rejected {
 					assertErrorTypeLogged(t, logs.String(), "Client store failed while loading client", fmt.Sprintf("%T", class.err))
+					if !strings.Contains(logs.String(), "level=ERROR msg=\"Client store failed while loading client\"") {
+						t.Errorf("log = %q, want the store failure at ERROR", logs)
+					}
 				}
 			})
 		}

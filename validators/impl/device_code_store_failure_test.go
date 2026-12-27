@@ -80,7 +80,7 @@ func TestDeviceCodeThrottlingFailureIsLogged(t *testing.T) {
 	if !errors.Is(validation.Result.Error, wicket.TokenErrorsSlowDown) {
 		t.Fatalf("result error = %v, want slow_down", validation.Result.Error)
 	}
-	if !strings.Contains(logs.String(), "throttling backend down") {
-		t.Fatalf("log = %q, want the throttling failure", logs)
+	if !strings.Contains(logs.String(), "throttling backend down") || !strings.Contains(logs.String(), "level=ERROR") {
+		t.Fatalf("log = %q, want the throttling failure at ERROR", logs)
 	}
 }

@@ -357,7 +357,7 @@ func TestCreateSecurityTokenReferenceFailsClosed(t *testing.T) {
 
 			// Control: the failure was logged, without the handle or the
 			// store's text.
-			require.Contains(t, logs.String(), "Reference token could not be stored")
+			require.Contains(t, logs.String(), `"level":"ERROR","msg":"Reference token could not be stored"`)
 			require.Contains(t, logs.String(), "client-r")
 			requireNoHandleTrace(t, logs.String(), handle)
 			require.NotContains(t, logs.String(), marker)

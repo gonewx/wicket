@@ -427,8 +427,8 @@ func TestVerifyReportsARegistryFailureWithoutItsDetail(t *testing.T) {
 			t.Fatalf("log leaks %q: %s", secret, logs)
 		}
 	}
-	if !strings.Contains(logs, "registry_unavailable") {
-		t.Fatalf("log misses the failure category: %s", logs)
+	if !strings.Contains(logs, "registry_unavailable") || !strings.Contains(logs, "ERROR") {
+		t.Fatalf("log misses the failure category or its level: %s", logs)
 	}
 }
 

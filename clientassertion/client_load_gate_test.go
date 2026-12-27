@@ -74,8 +74,8 @@ func assertClientLoadFailureLogged(t *testing.T, logs string, storeErr error) {
 			continue
 		}
 		found = true
-		if !strings.Contains(line, " errorType="+fmt.Sprintf("%T", storeErr)) || strings.Contains(line, " error=") || strings.Contains(line, storeErr.Error()) {
-			t.Errorf("record %q, want errorType=%T only", line, storeErr)
+		if !strings.Contains(line, "level=ERROR ") || !strings.Contains(line, " errorType="+fmt.Sprintf("%T", storeErr)) || strings.Contains(line, " error=") || strings.Contains(line, storeErr.Error()) {
+			t.Errorf("record %q, want errorType=%T only, at ERROR", line, storeErr)
 		}
 	}
 	if !found {

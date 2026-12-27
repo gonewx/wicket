@@ -154,6 +154,11 @@ func anonymousRequests() []anonymousRequest {
 	add("logout callback: made up id", "GET", "/connect/endsession/callback?endSessionId=guess", nil, "")
 	add("logout callback: made up message", "GET", "/connect/endsession/callback?endSessionId="+encode([]byte("guess")), nil, "")
 
+	add("logout callback: made up ciphertext", "GET", "/connect/endsession/callback?endSessionId="+encode([]byte("made up")[:6]), nil, "")
+	for _, path := range []string{"token", "introspect", "revocation", "deviceauthorization", "ciba", "pushedauthorization"} {
+		add(path+": malformed form", "POST", "/connect/"+path, nil, "client_id=%zz")
+	}
+
 	ciba := func(name, form string) { add("ciba: "+name, "POST", "/connect/ciba", nil, form) }
 	ciba("no hint", "client_id=app&scope=openid")
 	ciba("login_hint", "client_id=app&scope=openid&login_hint=alice")
@@ -213,8 +218,8 @@ func TestAnonymousRequestsLogNoFault(t *testing.T) {
 		s.config.SetClients([]*models.Client{app, little, named("web", "client_credentials"), signer})
 	})
 	requests := anonymousRequests()
-	if len(requests) < 73 {
-		t.Errorf("%d requests, want at least 73", len(requests))
+	if len(requests) < 101 {
+		t.Errorf("%d requests, want at least 101", len(requests))
 	}
 	send := func(request anonymousRequest) int {
 		r := httptest.NewRequest(request.method, "https://issuer.example"+request.path, strings.NewReader(request.form))
