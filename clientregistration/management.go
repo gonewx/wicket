@@ -77,7 +77,7 @@ func (h *handler) authenticateManagement(w http.ResponseWriter, r *http.Request,
 	digest := RegistrationAccessTokenDigest(token)
 	registration, err := h.authorizedRegistration(r.Context(), clientId, digest)
 	if err != nil {
-		h.writeManagementFailure(w, clientId, "client registration could not be loaded", err)
+		h.writeManagementFailure(w, r, clientId, "client registration could not be loaded", err)
 		return nil, "", ""
 	}
 	return registration, token, digest
@@ -87,13 +87,14 @@ func (h *handler) authenticateManagement(w http.ResponseWriter, r *http.Request,
 // with 401 invalid_token when it is not authorized or its client vanished,
 // with 500 otherwise. err is a store error already redacted where the store
 // was called (storeerr); the log records only its Go type under errorType.
-func (h *handler) writeManagementFailure(w http.ResponseWriter, clientId string, message string, err error) {
+func (h *handler) writeManagementFailure(w http.ResponseWriter, r *http.Request, clientId string, message string, err error) {
 	if errors.Is(err, errNotAuthorized) || errors.Is(err, storage.ErrNotFound) {
 		writeUnauthorized(w, true)
 		return
 	}
 	if h.services.Logger != nil {
-		h.services.Logger.Error(message, slog.String("client_id", clientId), storeerr.Attr(err))
+		h.services.Logger.Log(r.Context(), storeerr.Level(r.Context(), err), message,
+			slog.String("client_id", clientId), storeerr.Attr(err), storeerr.Elapsed(r.Context()))
 	}
 	writeServerError(w)
 }
@@ -112,7 +113,7 @@ func (h *handler) readClient(w http.ResponseWriter, r *http.Request, clientId st
 	ctx := r.Context()
 	for attempt := 1; ; attempt++ {
 		if !usesSecret(registration.Client) {
-			h.writeClientInformation(w, http.StatusOK, h.clientInformation(registration, issuedCredentials{accessToken: token}))
+			h.writeClientInformation(w, r, http.StatusOK, h.clientInformation(registration, issuedCredentials{accessToken: token}))
 			return nil
 		}
 		secret, err := issueSecret(registration.Client)
@@ -123,16 +124,16 @@ func (h *handler) readClient(w http.ResponseWriter, r *http.Request, clientId st
 		}
 		_, err = h.services.Store.UpdateClientRegistration(ctx, registration, registration.Revision)
 		if err == nil {
-			h.writeClientInformation(w, http.StatusOK, h.clientInformation(registration, issuedCredentials{secret: secret, accessToken: token}))
+			h.writeClientInformation(w, r, http.StatusOK, h.clientInformation(registration, issuedCredentials{secret: secret, accessToken: token}))
 			return nil
 		}
 		if !errors.Is(err, storage.ErrVersionConflict) || attempt == managementAttempts {
-			h.writeManagementFailure(w, clientId, "client secret could not be rotated", storeerr.Wrap("update client registration", err))
+			h.writeManagementFailure(w, r, clientId, "client secret could not be rotated", storeerr.Wrap("update client registration", err))
 			return nil
 		}
 		registration, err = h.authorizedRegistration(ctx, clientId, digest)
 		if err != nil {
-			h.writeManagementFailure(w, clientId, "client registration could not be reloaded", err)
+			h.writeManagementFailure(w, r, clientId, "client registration could not be reloaded", err)
 			return nil
 		}
 	}
@@ -164,15 +165,15 @@ func (h *handler) updateClient(w http.ResponseWriter, r *http.Request, clientId 
 			w.WriteHeader(http.StatusRequestEntityTooLarge)
 			return nil
 		}
-		return h.writeRegistrationError(w, invalidMetadata("the request body could not be read"))
+		return h.writeRegistrationError(w, r, invalidMetadata("the request body could not be read"))
 	}
 	request, refusal := parseMetadataRequest(body)
 	if refusal != nil {
-		return h.writeRegistrationError(w, refusal)
+		return h.writeRegistrationError(w, r, refusal)
 	}
 	presentedSecret, refusal := checkUpdateRequest(request, clientId)
 	if refusal != nil {
-		return h.writeRegistrationError(w, refusal)
+		return h.writeRegistrationError(w, r, refusal)
 	}
 
 	ctx := r.Context()
@@ -184,21 +185,21 @@ func (h *handler) updateClient(w http.ResponseWriter, r *http.Request, clientId 
 			return nil
 		}
 		if refusal != nil {
-			return h.writeRegistrationError(w, refusal)
+			return h.writeRegistrationError(w, r, refusal)
 		}
 		credentials.accessToken = token
 		_, err = h.services.Store.UpdateClientRegistration(ctx, update, registration.Revision)
 		if err == nil {
-			h.writeClientInformation(w, http.StatusOK, h.clientInformation(update, credentials))
+			h.writeClientInformation(w, r, http.StatusOK, h.clientInformation(update, credentials))
 			return nil
 		}
 		if !errors.Is(err, storage.ErrVersionConflict) || attempt == managementAttempts {
-			h.writeManagementFailure(w, clientId, "client registration could not be updated", storeerr.Wrap("update client registration", err))
+			h.writeManagementFailure(w, r, clientId, "client registration could not be updated", storeerr.Wrap("update client registration", err))
 			return nil
 		}
 		registration, err = h.authorizedRegistration(ctx, clientId, digest)
 		if err != nil {
-			h.writeManagementFailure(w, clientId, "client registration could not be reloaded", err)
+			h.writeManagementFailure(w, r, clientId, "client registration could not be reloaded", err)
 			return nil
 		}
 	}
@@ -233,12 +234,12 @@ func (h *handler) deleteClient(w http.ResponseWriter, r *http.Request, clientId 
 			break
 		}
 		if !errors.Is(err, storage.ErrVersionConflict) || attempt == managementAttempts {
-			h.writeManagementFailure(w, clientId, "client registration could not be deleted", storeerr.Wrap("remove client registration", err))
+			h.writeManagementFailure(w, r, clientId, "client registration could not be deleted", storeerr.Wrap("remove client registration", err))
 			return nil
 		}
 		registration, err = h.authorizedRegistration(ctx, clientId, digest)
 		if err != nil {
-			h.writeManagementFailure(w, clientId, "client registration could not be reloaded", err)
+			h.writeManagementFailure(w, r, clientId, "client registration could not be reloaded", err)
 			return nil
 		}
 	}

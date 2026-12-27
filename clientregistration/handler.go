@@ -4,6 +4,7 @@
 package clientregistration
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -95,7 +96,7 @@ func (h *handler) registerClient(w http.ResponseWriter, r *http.Request) error {
 	token := bearerToken(r)
 	admitted, err := h.options.Admission.Admit(r.Context(), token)
 	if err != nil {
-		h.logError("client registration admission failed", err)
+		h.logError(r.Context(), "client registration admission failed", err)
 		writeServerError(w)
 		return nil
 	}
@@ -111,46 +112,46 @@ func (h *handler) registerClient(w http.ResponseWriter, r *http.Request) error {
 			w.WriteHeader(http.StatusRequestEntityTooLarge)
 			return nil
 		}
-		return h.writeRegistrationError(w, invalidMetadata("the request body could not be read"))
+		return h.writeRegistrationError(w, r, invalidMetadata("the request body could not be read"))
 	}
 	request, refusal := parseMetadataRequest(body)
 	if refusal != nil {
-		return h.writeRegistrationError(w, refusal)
+		return h.writeRegistrationError(w, r, refusal)
 	}
 	registered, refusal := clientFromMetadata(request, h.options, h.services.HighSecurityProfileEnabled, h.invalidRedirectUriPrefixes())
 	if refusal != nil {
-		return h.writeRegistrationError(w, refusal)
+		return h.writeRegistrationError(w, r, refusal)
 	}
 	credentials, err := issueCredentials(registered)
 	if err != nil {
-		h.logError("client registration credentials could not be issued", err)
+		h.logError(r.Context(), "client registration credentials could not be issued", err)
 		writeServerError(w)
 		return nil
 	}
 	if refusal := h.validate(registered.client); refusal != nil {
-		return h.writeRegistrationError(w, refusal)
+		return h.writeRegistrationError(w, r, refusal)
 	}
 
 	response, err := h.register(r, registered.client, credentials)
 	if err != nil {
-		h.logError("client registration could not be stored", err)
+		h.logError(r.Context(), "client registration could not be stored", err)
 		writeServerError(w)
 		return nil
 	}
-	h.writeClientInformation(w, http.StatusCreated, response)
+	h.writeClientInformation(w, r, http.StatusCreated, response)
 	return nil
 }
 
 // writeClientInformation writes a client information response (RFC 7591
 // section 3.2.1, RFC 7592 section 3). The status is written first, so a
 // failure to write the body is only logged.
-func (h *handler) writeClientInformation(w http.ResponseWriter, status int, response map[string]any) {
+func (h *handler) writeClientInformation(w http.ResponseWriter, r *http.Request, status int, response map[string]any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Pragma", "no-cache")
 	w.WriteHeader(status)
 	if err := json.NewEncoder(w).Encode(response); err != nil {
-		h.logError("client information response could not be written", err)
+		h.logError(r.Context(), "client information response could not be written", err)
 	}
 }
 
@@ -279,9 +280,9 @@ func registrationClientUri(baseUrl string, clientId string) string {
 	return utils.RemoveTrailingSlash(baseUrl) + utils.EnsureLeadingSlash(wicket.ProtocolRoutePathsClientRegistration) + "?" + query.Encode()
 }
 
-func (h *handler) logError(message string, err error) {
+func (h *handler) logError(ctx context.Context, message string, err error) {
 	if h.services.Logger != nil {
-		h.services.Logger.Error(message, storeerr.ErrorAttr(err))
+		h.services.Logger.Log(ctx, storeerr.Level(ctx, err), message, storeerr.ErrorAttr(err), storeerr.Elapsed(ctx))
 	}
 }
 
@@ -324,7 +325,7 @@ func writeUnauthorized(w http.ResponseWriter, presentedToken bool) {
 // writeRegistrationError writes the error response of RFC 7591 section
 // 3.2.2. The status is written first, so a failure to write the body is
 // only logged.
-func (h *handler) writeRegistrationError(w http.ResponseWriter, refusal *registrationError) error {
+func (h *handler) writeRegistrationError(w http.ResponseWriter, r *http.Request, refusal *registrationError) error {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Pragma", "no-cache")
@@ -333,7 +334,7 @@ func (h *handler) writeRegistrationError(w http.ResponseWriter, refusal *registr
 		"error":             refusal.code,
 		"error_description": refusal.description,
 	}); err != nil {
-		h.logError("client registration error response could not be written", err)
+		h.logError(r.Context(), "client registration error response could not be written", err)
 	}
 	return nil
 }

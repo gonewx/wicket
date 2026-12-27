@@ -56,7 +56,8 @@ import (
 // directly, handed directly to another call, or assigned to something other
 // than a local variable or _. When it is assigned to a variable, the uses
 // that may see it must each be a comparison with nil, the first argument of
-// errors.Is or errors.As, or an argument of storeerr.Type, storeerr.Attr, or
+// errors.Is or errors.As, or an argument of storeerr.Type, storeerr.Attr,
+// storeerr.Level, or
 // storeerr.Wrap or storeerr.Fixed whose first argument is a constant
 // expression (so that the operation text cannot carry a handle); any other
 // use is reported, and so is a bare return while the variable is a named
@@ -277,7 +278,7 @@ func redactsArgument(call *ast.CallExpr, info *types.Info) bool {
 		return false
 	}
 	switch fn.Name() {
-	case "Type", "Attr":
+	case "Type", "Attr", "Level":
 		return true
 	case "Wrap", "Fixed":
 		return len(call.Args) == 2 && info.Types[call.Args[0]].Value != nil

@@ -1,0 +1,188 @@
+// Copyright 2026 Decker.
+// Licensed under the Apache License, Version 2.0.
+
+package di_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/gonewx/wicket"
+	"github.com/gonewx/wicket/pushedauth"
+	"github.com/gonewx/wicket/storage"
+	"github.com/gonewx/wicket/storage/models"
+)
+
+// recordedLog keeps the records of INFO and above.
+type recordedLog struct {
+	mu      sync.Mutex
+	records []recordedEntry
+}
+
+type recordedEntry struct {
+	level   slog.Level
+	message string
+	attrs   map[string]slog.Value
+}
+
+func (e recordedEntry) String() string {
+	return fmt.Sprintf("%s %s %v", e.level, e.message, e.attrs)
+}
+
+func (l *recordedLog) Enabled(_ context.Context, level slog.Level) bool {
+	return level >= slog.LevelInfo
+}
+
+func (l *recordedLog) Handle(_ context.Context, record slog.Record) error {
+	entry := recordedEntry{level: record.Level, message: record.Message, attrs: map[string]slog.Value{}}
+	record.Attrs(func(attr slog.Attr) bool {
+		if !attr.Equal(slog.Attr{}) {
+			entry.attrs[attr.Key] = attr.Value
+		}
+		return true
+	})
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.records = append(l.records, entry)
+	return nil
+}
+
+func (l *recordedLog) WithAttrs([]slog.Attr) slog.Handler { return l }
+func (l *recordedLog) WithGroup(string) slog.Handler      { return l }
+
+// take returns the records since the last call.
+func (l *recordedLog) take() []recordedEntry {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	taken := l.records
+	l.records = nil
+	return taken
+}
+
+func atLeast(records []recordedEntry, level slog.Level) []recordedEntry {
+	return slices.DeleteFunc(slices.Clone(records), func(e recordedEntry) bool { return e.level < level })
+}
+
+const formContentType = "application/x-www-form-urlencoded"
+
+var errDisk = errors.New("disk: detail of the store")
+
+// departure is one way a call of a store fails while its caller may leave.
+type departure struct {
+	// leave is when the caller leaves; 0 stands for a caller that stays.
+	leave time.Duration
+	fail  func(context.Context) error
+	want  slog.Level
+}
+
+func untilLeft(ctx context.Context) error {
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+var departures = map[string]departure{
+	"the store reports a cancellation nobody asked for": {fail: func(context.Context) error { return context.Canceled }, want: slog.LevelError},
+	"the caller leaves after a while":                   {leave: 1100 * time.Millisecond, fail: untilLeft, want: slog.LevelWarn},
+	"the caller leaves soon":                            {leave: 20 * time.Millisecond, fail: untilLeft, want: slog.LevelInfo},
+	"the store fails while the caller leaves": {leave: 20 * time.Millisecond, want: slog.LevelError,
+		fail: func(ctx context.Context) error { <-ctx.Done(); return errDisk }},
+}
+
+type departingPushedRequests struct {
+	storage.PushedAuthorizationRequestStore
+	fail func(context.Context) error
+}
+
+func (s departingPushedRequests) StorePushedAuthorizationRequest(ctx context.Context, _ string, _ *models.PushedAuthorizationRequest) error {
+	return s.fail(ctx)
+}
+
+// A caller that hangs up is no fault of the server, but a store that fails
+// is, whether the caller waits for the answer or not.
+func TestCanceledRequestLogLevel(t *testing.T) {
+	const (
+		token  = "/connect/token"
+		secret = "client_id=app&client_secret=secret&"
+	)
+	endpoints := map[string]struct {
+		method, path, form string
+		configure          func(*setup, func(context.Context) error)
+		// message is the record that names the failed store.
+		message string
+		status  int
+	}{
+		"pushed request": {"POST", "/connect/pushedauthorization", secret + "response_type=code&scope=openid&" + strings.SplitN(authorizeUrl, "scope=openid&", 2)[1], func(s *setup, fail func(context.Context) error) {
+			s.config.SetPushedAuthorizationRequestStore(departingPushedRequests{fail: fail})
+			s.config.SetPushedAuthorizationDataProtectionProvider(reversible{})
+			s.config.EnablePushedAuthorizationRequests(pushedauth.Options{})
+		}, "pushed authorization request could not be stored", 500},
+	}
+	for name, endpoint := range endpoints {
+		for how, d := range departures {
+			t.Run(name+"/"+how, func(t *testing.T) {
+				t.Parallel()
+				log := &recordedLog{}
+				h := tokenServer(t, func(s *setup) {
+					s.config.SetLogger(slog.New(log))
+					_ = s.client.SetAllowedGrantTypes([]string{"authorization_code", "client_credentials", wicket.GrantTypeDeviceCode})
+					s.client.RedirectUris = []string{"https://app.example/cb"}
+					s.config.SetHandleStorage(storage.HandleStorageRaw)
+					endpoint.configure(s, d.fail)
+				})
+				// The first request brings up what the server has to say about its
+				// configuration.
+				h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "https://issuer.example/connect/token", nil))
+				log.take()
+
+				ctx, leave := context.WithCancel(context.Background())
+				defer leave()
+				if d.leave > 0 {
+					timer := time.AfterFunc(d.leave, leave)
+					defer timer.Stop()
+				}
+				r := httptest.NewRequestWithContext(ctx, endpoint.method, "https://issuer.example"+endpoint.path, strings.NewReader(endpoint.form))
+				r.Header.Set("Authorization", "Bearer the-handle")
+				if endpoint.method == http.MethodPost {
+					r.Header.Del("Authorization")
+					r.Header.Set("Content-Type", formContentType)
+				}
+				w := httptest.NewRecorder()
+				h.ServeHTTP(w, r)
+				if w.Code != endpoint.status {
+					t.Errorf("status %d, want %d", w.Code, endpoint.status)
+				}
+
+				records := log.take()
+				highest, named := slog.LevelInfo, 0
+				for _, record := range records {
+					highest = max(highest, record.level)
+					if record.message == endpoint.message {
+						named++
+						if record.level != d.want {
+							t.Errorf("%v, want level %s", record, d.want)
+						}
+						elapsed, ok := record.attrs["elapsedMs"]
+						if !ok || elapsed.Kind() != slog.KindInt64 || elapsed.Int64() < d.leave.Milliseconds() {
+							t.Errorf("%v: elapsedMs missing or wrong", record)
+						}
+					}
+				}
+				if highest != d.want || named != 1 {
+					t.Errorf("%d records name the store, highest level %s, want one and %s: %v", named, highest, d.want, records)
+				}
+				if text := fmt.Sprint(records); strings.Contains(text, "detail of the store") || strings.Contains(text, "the-handle") {
+					t.Errorf("the log holds a handle or the text of the store: %s", text)
+				}
+			})
+		}
+	}
+}

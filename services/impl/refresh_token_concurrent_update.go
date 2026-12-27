@@ -37,12 +37,12 @@ func (s *RefreshTokenService) concurrentlyUpdated(ctx context.Context, request *
 		return "", refused
 	}
 	if err != nil {
-		return "", s.storeFailure(storeerr.Fixed(refreshTokenUpdateFailureMessage, err), refreshTokenStoreCategoryUpdate, request.Client.ClientId)
+		return "", s.storeFailure(ctx, storeerr.Fixed(refreshTokenUpdateFailureMessage, err), refreshTokenStoreCategoryUpdate, request.Client.ClientId)
 	}
 	// A record that has not moved on was not updated concurrently: the store
 	// does not keep the version, or answered the read from a stale copy.
 	if current == nil || current.Version <= expected {
-		return "", s.storeFailure(conflict, refreshTokenStoreCategoryUpdate, request.Client.ClientId)
+		return "", s.storeFailure(ctx, conflict, refreshTokenStoreCategoryUpdate, request.Client.ClientId)
 	}
 	now := s.now()
 	backfillRefreshTokenLifetime(current, request.Client, now)

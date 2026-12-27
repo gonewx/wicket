@@ -221,7 +221,10 @@ func (v *BackchannelAuthenticationRequestValidator) Validate(ctx context.Context
 		ClientNotificationEndpoint: client.ClientNotificationEndpoint,
 	}
 	if err := v.store.StoreBackchannelAuthenticationRequest(ctx, requestID, request); err != nil {
-		logBackchannelAuthenticationRequestFailure(v.logger, backchannelAuthenticationRequestStoreFailureMessage, client.ClientId, storeerr.Attr(err))
+		if v.logger != nil {
+			v.logger.Log(ctx, storeerr.Level(ctx, err), backchannelAuthenticationRequestStoreFailureMessage,
+				slog.String("clientId", client.ClientId), storeerr.Attr(err), storeerr.Elapsed(ctx))
+		}
 		return validators_models.NewBackchannelAuthenticationRequestValidationError(wicket.AuthorizeErrorsServerError, "")
 	}
 	result := validators_models.NewBackchannelAuthenticationRequestValidationResult()

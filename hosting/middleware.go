@@ -4,12 +4,16 @@
 package hosting
 
 import (
+	"errors"
 	"log/slog"
 	"net/http"
+	"time"
 
 	"github.com/gonewx/godi"
+	"github.com/gonewx/wicket"
 	"github.com/gonewx/wicket/accessor"
 	"github.com/gonewx/wicket/internal/signing"
+	"github.com/gonewx/wicket/internal/storeerr"
 )
 
 type Middleware struct {
@@ -36,6 +40,8 @@ func (m *Middleware) Use(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
+		// What fails for a caller that hung up is logged by how long it waited.
+		r = r.WithContext(storeerr.WithStart(r.Context(), time.Now()))
 		scope := parent.CreateScope()
 		defer closeRequestScope(scope, m.closeLogger, r)
 
@@ -83,11 +89,19 @@ func (m *Middleware) Use(next http.Handler) http.Handler {
 // an endpoint handler fails.
 const internalServerErrorBody = "Internal Server Error\n"
 
-// failRequest logs err at error level and answers the request with the fixed
-// internal server error response, so no detail of the failure reaches the
-// caller.
+// failRequest logs err, at error level unless the caller hung up
+// (storeerr.Level), and answers the request with the fixed internal server
+// error response, so no detail of the failure reaches the caller.
 func (m *Middleware) failRequest(w http.ResponseWriter, r *http.Request, msg string, err error) {
-	m.closeLogger().Error(msg, "method", r.Method, "path", r.URL.Path, "error", err)
+	ctx := r.Context()
+	cause := err
+	if errors.Is(err, wicket.AuthorizeErrorsServerError) {
+		// The validator recorded the cause at the level it deserves and passed
+		// on this error alone. What is left to tell is whether the caller is
+		// gone.
+		cause = ctx.Err()
+	}
+	m.closeLogger().Log(ctx, storeerr.Level(ctx, cause), msg, "method", r.Method, "path", r.URL.Path, "error", err, storeerr.Elapsed(ctx))
 	writeInternalServerError(w)
 }
 

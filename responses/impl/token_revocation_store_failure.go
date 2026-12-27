@@ -3,7 +3,11 @@
 
 package impl
 
-import "github.com/gonewx/wicket/internal/refreshstore"
+import (
+	"context"
+
+	"github.com/gonewx/wicket/internal/refreshstore"
+)
 
 // Fixed texts of the errors a revocation reports for a failed refresh token
 // store or reference token store call. A handle is a credential (and the
@@ -36,7 +40,8 @@ const (
 // refreshStoreFailure records the failed refresh token store or reference
 // token store call redacted, put behind its fixed message by storeerr.Fixed
 // where the store was called, for the client clientId and returns redacted,
-// see refreshstore.Failure.
+// see refreshstore.Failure. Its callers do not know the request, so a failure
+// is always logged as an error.
 func (g *TokenRevocationResponseGenerator) refreshStoreFailure(redacted error, category string, clientId string) error {
-	return refreshstore.Failure(g.logger, redacted, category, clientId)
+	return refreshstore.Failure(context.Background(), g.logger, redacted, category, clientId)
 }

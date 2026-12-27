@@ -159,11 +159,8 @@ func (h *UserInfoHandler) processDPoP(w http.ResponseWriter, r *http.Request, to
 		h.logDPoPRejection("replay")
 		return d.challenge(w, r, wicket.TokenErrorsInvalidDPoPProof, "")
 	default:
-		// The text of the underlying error may carry the registry key, so
-		// only its type is recorded.
 		if h.logger != nil {
-			h.logger.Error("DPoP proof could not be registered",
-				slog.String("error_type", fmt.Sprintf("%T", registrationCause(err))))
+			logRegistrationFailure(r.Context(), h.logger, err)
 		}
 		writeClientAuthenticationUnavailable(w)
 		return nil
@@ -183,7 +180,7 @@ func (h *UserInfoHandler) checkDPoPNonce(w http.ResponseWriter, r *http.Request,
 	d := h.dpop
 	surface, ok := d.surface(r)
 	if !ok {
-		return true, h.dpopNonceUnavailable(w, errors.New("issuer unavailable"))
+		return true, h.dpopNonceUnavailable(w, r, errors.New("issuer unavailable"))
 	}
 	reason := "nonce missing"
 	if proof.Nonce != "" {
@@ -193,13 +190,13 @@ func (h *UserInfoHandler) checkDPoPNonce(w http.ResponseWriter, r *http.Request,
 			proof.NonceDeadline = deadline
 			return false, nil
 		case !errors.Is(err, dpop.ErrInvalidNonce):
-			return true, h.dpopNonceUnavailable(w, err)
+			return true, h.dpopNonceUnavailable(w, r, err)
 		}
 		reason = err.Error()
 	}
 	nonce, err := d.nonces.Issue(surface, d.clock.Now())
 	if err != nil {
-		return true, h.dpopNonceUnavailable(w, err)
+		return true, h.dpopNonceUnavailable(w, r, err)
 	}
 	h.logDPoPRejection(reason)
 	challenge := results.NewDPoPChallengeResult(wicket.TokenErrorsUseDPoPNonce, dpopNonceRequiredDescription, d.algorithms)
@@ -210,8 +207,8 @@ func (h *UserInfoHandler) checkDPoPNonce(w http.ResponseWriter, r *http.Request,
 // dpopNonceUnavailable answers a request whose server nonce cannot be
 // checked or issued with the fixed server error. Only the type of the
 // innermost cause is recorded.
-func (h *UserInfoHandler) dpopNonceUnavailable(w http.ResponseWriter, cause error) error {
-	dpopVerdict{outcome: dpopUnavailable, cause: cause}.log(h.logger)
+func (h *UserInfoHandler) dpopNonceUnavailable(w http.ResponseWriter, r *http.Request, cause error) error {
+	dpopVerdict{outcome: dpopUnavailable, cause: cause}.log(r.Context(), h.logger)
 	writeClientAuthenticationUnavailable(w)
 	return nil
 }

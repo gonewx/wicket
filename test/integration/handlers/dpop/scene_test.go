@@ -14,6 +14,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"math/big"
 	"net/http"
 	"net/url"
@@ -200,6 +201,8 @@ type sceneOptions struct {
 	// externalBase, when set, is declared as the trusted external base
 	// URL of the DPoP htu claim.
 	externalBase string
+	// logger, when set, replaces the logger of the server.
+	logger *slog.Logger
 }
 
 func client(id string) *storage_models.Client {
@@ -316,6 +319,9 @@ func newScene(t *testing.T, o sceneOptions) *scene {
 	s.pipeline.Users = append(s.pipeline.Users, user)
 
 	cfg := s.pipeline.Root.ServerConfig()
+	if o.logger != nil {
+		cfg.SetLogger(o.logger)
+	}
 	if o.registry != nil {
 		cfg.SetReplayRegistry(o.registry)
 	} else {

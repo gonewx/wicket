@@ -184,7 +184,7 @@ func (h *TokenRevocationHandler) revokeDottedRefreshToken(
 		if errors.Is(err, storage.ErrNotFound) {
 			return false, nil
 		}
-		return false, refreshstore.Failure(h.logger, storeerr.Fixed(dottedRefreshTokenLookupFailureMessage, err), "revoke_lookup", clientId)
+		return false, refreshstore.Failure(r.Context(), h.logger, storeerr.Fixed(dottedRefreshTokenLookupFailureMessage, err), "revoke_lookup", clientId)
 	}
 	if token == nil || token.ClientId != clientId {
 		return false, nil

@@ -11,6 +11,7 @@
 package refreshstore
 
 import (
+	"context"
 	"log/slog"
 
 	"github.com/gonewx/wicket/internal/storeerr"
@@ -20,22 +21,24 @@ import (
 // the store's own error stays reachable through errors.Is and errors.As.
 type Error = storeerr.FixedError
 
-// Failure logs the failed store call redacted, already redacted by
-// storeerr.Fixed where the store was called, at error level on logger, with
-// only the client id when known, its category and the Go type of the store's
-// own error, and returns redacted. Neither the handle nor the store's error
-// text is logged. A nil logger records nothing.
-func Failure(logger *slog.Logger, redacted error, category string, clientId string) error {
+// Failure logs the store call that failed for the request of ctx, redacted by
+// storeerr.Fixed where the store was called, on logger at the level of
+// storeerr.Level, with only the client id when known, its category, the Go
+// type of the store's own error and the time since the request began, and
+// returns redacted. Neither the handle nor the store's error text is logged. A
+// nil logger records nothing.
+func Failure(ctx context.Context, logger *slog.Logger, redacted error, category string, clientId string) error {
 	if logger != nil {
-		attributes := make([]any, 0, 3)
+		attributes := make([]any, 0, 4)
 		if clientId != "" {
 			attributes = append(attributes, slog.String("clientId", clientId))
 		}
 		attributes = append(attributes,
 			slog.String("category", category),
 			storeerr.Attr(redacted),
+			storeerr.Elapsed(ctx),
 		)
-		logger.Error("Refresh token store failed", attributes...)
+		logger.Log(ctx, storeerr.Level(ctx, redacted), "Refresh token store failed", attributes...)
 	}
 	return redacted
 }

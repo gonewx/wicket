@@ -104,7 +104,8 @@ func (s *AuthorizeRequestPushedStage) Bind(ctx context.Context, request *validat
 		}
 		// A store failure is not an invalid request_uri: it is answered as a
 		// server error and its detail stays in the server log.
-		s.logger.Error("Pushed authorization request store failed while resolving request_uri", slog.String("clientId", request.ClientId), storeerr.ErrorAttr(err))
+		s.logger.Log(ctx, storeerr.Level(ctx, err), "Pushed authorization request store failed while resolving request_uri",
+			slog.String("clientId", request.ClientId), storeerr.ErrorAttr(err), storeerr.Elapsed(ctx))
 		return pushedInvalid(request, wicket.AuthorizeErrorsServerError, ""), false, noop
 	}
 

@@ -137,7 +137,7 @@ func (h *PushedAuthorizationRequestHandler) Process(w http.ResponseWriter, r *ht
 	var proof *dpop.Proof
 	if h.dpop != nil {
 		v := h.dpop.statelessStages(r)
-		if written, err := h.answerDPoP(w, v); written || err != nil {
+		if written, err := h.answerDPoP(w, r, v); written || err != nil {
 			return err
 		}
 		proof = v.proof
@@ -213,7 +213,7 @@ func (h *PushedAuthorizationRequestHandler) Process(w http.ResponseWriter, r *ht
 			h.debug("pushed authorization request rejected", slog.String("clientId", client.ClientId), slog.String("error", pushedDPoPKeyMismatchDescription))
 			return writePushedAuthorizationError(w, wicket.AuthorizeErrorsInvalidRequest, pushedDPoPKeyMismatchDescription)
 		}
-		if written, err := h.answerDPoP(w, h.dpop.register(r, *proof)); written || err != nil {
+		if written, err := h.answerDPoP(w, r, h.dpop.register(r, *proof)); written || err != nil {
 			return err
 		}
 	}
@@ -221,7 +221,8 @@ func (h *PushedAuthorizationRequestHandler) Process(w http.ResponseWriter, r *ht
 	requestURI, expiresIn, err := h.pusher.Push(r.Context(), client, parameters)
 	if err != nil {
 		if h.logger != nil {
-			h.logger.Error("pushed authorization request could not be stored", slog.String("clientId", client.ClientId), storeerr.ErrorAttr(err))
+			h.logger.Log(r.Context(), storeerr.Level(r.Context(), err), "pushed authorization request could not be stored",
+				slog.String("clientId", client.ClientId), storeerr.ErrorAttr(err), storeerr.Elapsed(r.Context()))
 		}
 		writePushedAuthorizationServerError(w)
 		return nil
@@ -240,11 +241,11 @@ func (h *PushedAuthorizationRequestHandler) Process(w http.ResponseWriter, r *ht
 // answerDPoP writes the response a DPoP verdict calls for. The fresh server
 // nonce goes into the response header whatever follows. written reports
 // that a response was written.
-func (h *PushedAuthorizationRequestHandler) answerDPoP(w http.ResponseWriter, v dpopVerdict) (written bool, err error) {
+func (h *PushedAuthorizationRequestHandler) answerDPoP(w http.ResponseWriter, r *http.Request, v dpopVerdict) (written bool, err error) {
 	if v.nonce != "" {
 		w.Header().Set(wicket.DPoPNonceHeaderName, v.nonce)
 	}
-	v.log(h.logger)
+	v.log(r.Context(), h.logger)
 	switch v.outcome {
 	case dpopProofInvalid:
 		return true, writePushedAuthorizationError(w, wicket.TokenErrorsInvalidDPoPProof, "")

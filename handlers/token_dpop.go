@@ -4,6 +4,7 @@
 package handlers
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -14,6 +15,7 @@ import (
 	"github.com/gonewx/wicket/dpop"
 	"github.com/gonewx/wicket/handlers/results"
 	"github.com/gonewx/wicket/hosting"
+	"github.com/gonewx/wicket/internal/storeerr"
 	"github.com/gonewx/wicket/replay"
 	responses_models "github.com/gonewx/wicket/responses/models"
 	"github.com/gonewx/wicket/services"
@@ -206,9 +208,10 @@ func (d *dpopAcceptance) register(r *http.Request, proof dpop.Proof) dpopVerdict
 	}
 }
 
-// log records a refusal or a failure of v; an acceptance is not recorded.
-// The proof and its identifier are never part of the record.
-func (v dpopVerdict) log(logger *slog.Logger) {
+// log records a refusal or a failure of v for the request of ctx; an
+// acceptance is not recorded. The proof and its identifier are never part of
+// the record.
+func (v dpopVerdict) log(ctx context.Context, logger *slog.Logger) {
 	if logger == nil {
 		return
 	}
@@ -217,10 +220,7 @@ func (v dpopVerdict) log(logger *slog.Logger) {
 		logger.Warn("DPoP proof rejected", slog.String("reason", v.reason))
 	case dpopUnavailable:
 		if v.registering {
-			// The text of the underlying error may carry the registry key,
-			// so only its type is recorded.
-			logger.Error("DPoP proof could not be registered",
-				slog.String("error_type", fmt.Sprintf("%T", registrationCause(v.cause))))
+			logRegistrationFailure(ctx, logger, v.cause)
 			return
 		}
 		// The key source error may carry anything, so only the type of
@@ -241,7 +241,7 @@ func (h *TokenHandler) dpopStatelessStages(w http.ResponseWriter, r *http.Reques
 	if v.nonce != "" {
 		w.Header().Set(wicket.DPoPNonceHeaderName, v.nonce)
 	}
-	v.log(h.logger)
+	v.log(r.Context(), h.logger)
 	switch v.outcome {
 	case dpopProofInvalid:
 		return nil, true, writeInvalidDPoPProof(w, r)
@@ -316,7 +316,7 @@ func (h *TokenHandler) enforceAndRegister(w http.ResponseWriter, r *http.Request
 		return false, nil
 	}
 	v := h.dpop.register(r, *proof)
-	v.log(h.logger)
+	v.log(r.Context(), h.logger)
 	switch v.outcome {
 	case dpopProofInvalid:
 		return true, writeInvalidDPoPProof(w, r)
@@ -325,6 +325,14 @@ func (h *TokenHandler) enforceAndRegister(w http.ResponseWriter, r *http.Request
 		return true, nil
 	}
 	return false, nil
+}
+
+// logRegistrationFailure records that the identifier of a proof could not be
+// registered. The text of the underlying error may carry the registry key, so
+// only its type is recorded.
+func logRegistrationFailure(ctx context.Context, logger *slog.Logger, err error) {
+	logger.Log(ctx, storeerr.Level(ctx, err), "DPoP proof could not be registered",
+		slog.String("error_type", fmt.Sprintf("%T", registrationCause(err))), storeerr.Elapsed(ctx))
 }
 
 // registrationCause returns the registry failure a registration error wraps,

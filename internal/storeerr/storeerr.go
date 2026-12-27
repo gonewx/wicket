@@ -11,7 +11,8 @@
 //     fixed text that does not vary with the store error (Fixed), and both
 //     unwrap to the store error for errors.Is and errors.As;
 //   - a log record carries the Go type of the store error under errorType
-//     (Attr), never its text.
+//     (Attr), never its text, at the level Level gives it, and the time the
+//     caller had waited (Elapsed).
 //
 // The ports are every interface declared in package storage, session.Store,
 // keymgmt.RecordStore and dynamicscheme.ProviderStore. A static gate in this

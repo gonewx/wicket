@@ -4,6 +4,8 @@
 package impl
 
 import (
+	"context"
+
 	"github.com/gonewx/wicket/internal/refreshstore"
 	responses_models "github.com/gonewx/wicket/responses/models"
 )
@@ -36,13 +38,11 @@ const (
 // errors.As.
 type refreshTokenStoreError = refreshstore.Error
 
-// storeFailure logs the failed store call redacted, put behind its fixed
-// message by storeerr.Fixed where the store was called, at error level, with
-// only its category, the client id when known and the Go type of the store's
-// own error, and returns redacted. Neither the handle nor the store's error
-// text is logged.
-func (s *RefreshTokenService) storeFailure(redacted error, category string, clientId string) error {
-	return refreshstore.Failure(s.logger, redacted, category, clientId)
+// storeFailure logs the store call that failed for the request of ctx, put
+// behind its fixed message by storeerr.Fixed where the store was called, and
+// returns redacted, see refreshstore.Failure.
+func (s *RefreshTokenService) storeFailure(ctx context.Context, redacted error, category string, clientId string) error {
+	return refreshstore.Failure(ctx, s.logger, redacted, category, clientId)
 }
 
 // refreshTokenRequestClientId returns the id of the client redeeming the

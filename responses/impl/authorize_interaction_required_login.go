@@ -92,8 +92,8 @@ func (g *AuthorizeInteractionResponseGenerator) withLoginReceipt(ctx context.Con
 	}
 	receipt, err := g.receipts.Issue(ctx, req.IssuerName, loginreceipt.NewContent(now, authenticatedAt, subject), req.ToOptimizedRawValues())
 	if err != nil {
-		g.logger.Error("Login receipt cannot be issued, the user is not sent to the login page",
-			slog.String("clientId", req.ClientId), storeerr.ErrorAttr(err))
+		g.logger.Log(ctx, storeerr.Level(ctx, err), "Login receipt cannot be issued, the user is not sent to the login page",
+			slog.String("clientId", req.ClientId), storeerr.ErrorAttr(err), storeerr.Elapsed(ctx))
 		return &responses_models.InteractionResponse{Error: responses_models.ErrInteractionUnavailable}
 	}
 	req.Raw.Set(loginreceipt.Parameter, receipt)

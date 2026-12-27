@@ -21,6 +21,7 @@ import (
 	"github.com/lestrrat-go/jwx/v3/jwa"
 	"github.com/lestrrat-go/jwx/v3/jws"
 
+	"github.com/gonewx/wicket/internal/storeerr"
 	"github.com/gonewx/wicket/replay"
 	"github.com/gonewx/wicket/services"
 )
@@ -96,10 +97,11 @@ func (v *Verifier) Verify(ctx context.Context, principal Principal, audience str
 		// The text of the underlying error may carry the registry key, so
 		// only its type is recorded.
 		if v.logger != nil {
-			v.logger.Error("client assertion could not be registered",
+			v.logger.Log(ctx, storeerr.Level(ctx, err), "client assertion could not be registered",
 				slog.String("client_id", principal.ID),
 				slog.String("reason", reasonRegistry),
-				slog.String("error_type", fmt.Sprintf("%T", err)))
+				slog.String("error_type", fmt.Sprintf("%T", err)),
+				storeerr.Elapsed(ctx))
 		}
 		return ErrAuthenticationUnavailable
 	}

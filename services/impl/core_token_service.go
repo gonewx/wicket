@@ -446,10 +446,11 @@ func (s *TokenService) createReferenceToken(ctx context.Context, token *storage_
 		if s.logger != nil {
 			// Neither the handle nor the store's error text is logged; the
 			// store reports the detailed cause on its own side.
-			s.logger.Error("Reference token could not be stored",
+			s.logger.Log(ctx, storeerr.Level(ctx, err), "Reference token could not be stored",
 				slog.String("clientId", token.ClientId),
 				slog.String("category", category),
 				storeerr.Attr(err),
+				storeerr.Elapsed(ctx),
 			)
 		}
 		// The text is fixed, while the store's own error stays reachable

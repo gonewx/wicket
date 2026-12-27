@@ -103,7 +103,7 @@ func (s *RefreshTokenService) rotate(ctx context.Context, request *responses_mod
 		return "", fmt.Errorf("rotate refresh token: generate handle: %w", err)
 	}
 	if err := s.store.StoreRefreshToken(ctx, handle, successorOf(redeemed)); err != nil {
-		return "", s.storeFailure(storeerr.Fixed(refreshTokenStoreSuccessorFailureMessage, err), refreshTokenStoreCategoryStoreSuccessor, refreshTokenRequestClientId(request))
+		return "", s.storeFailure(ctx, storeerr.Fixed(refreshTokenStoreSuccessorFailureMessage, err), refreshTokenStoreCategoryStoreSuccessor, refreshTokenRequestClientId(request))
 	}
 
 	consumed := *redeemed
@@ -132,7 +132,7 @@ func (s *RefreshTokenService) rotate(ctx context.Context, request *responses_mod
 		if errors.Is(err, storage.ErrVersionConflict) || errors.Is(err, storage.ErrNotFound) {
 			return "", fmt.Errorf("rotate refresh token: already redeemed: %w", storage.ErrVersionConflict)
 		}
-		return "", s.storeFailure(storeerr.Fixed(refreshTokenConsumeRedeemedFailureMessage, err), refreshTokenStoreCategoryConsumeRedeemed, refreshTokenRequestClientId(request))
+		return "", s.storeFailure(ctx, storeerr.Fixed(refreshTokenConsumeRedeemedFailureMessage, err), refreshTokenStoreCategoryConsumeRedeemed, refreshTokenRequestClientId(request))
 	}
 	if s.consumption == services.RefreshTokenRemovedOnRedemption {
 		// A failure leaves a record marked as consumed, which is refused
@@ -209,7 +209,7 @@ func (s *RefreshTokenService) refuseConsumed(ctx context.Context, handle string,
 		cancel()
 		if err != nil {
 			s.keepProgress(detached, handle, token, reached)
-			return s.storeFailure(storeerr.Fixed(refreshTokenRevokeFailureMessage, err), refreshTokenStoreCategoryRevoke, token.ClientId)
+			return s.storeFailure(detached, storeerr.Fixed(refreshTokenRevokeFailureMessage, err), refreshTokenStoreCategoryRevoke, token.ClientId)
 		}
 		if s.logger != nil {
 			attributes := []any{slog.String("clientId", token.ClientId)}

@@ -39,6 +39,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking**, **Security**: a request object is no longer verified with an expired `JsonWebKey` secret of the client, nor with a symmetric key when its header names an RS, PS or ES algorithm. One whose header names `alg` twice, or in another case, is refused.
 - **Breaking**, **Security**: a client with a `TlsClientAuth*` field but another authentication method than `tls_client_auth` is invalid. It used to be accepted with its secret, or without any authentication when `RequireClientSecret` is false. Client registration refuses it with `invalid_client_metadata`.
 - A client assertion may expire up to `MaxAssertionLifetime` plus `ClockSkew` from now, so a client whose clock runs slightly ahead can use the full lifetime.
+- When a caller leaves before its request is answered, the failure is logged at INFO, or at WARN when the caller had waited for a second or longer. It used to be logged at ERROR. A failure of a store or a key is still logged at ERROR, whether the caller waits or not. These records carry `elapsedMs`.
 
 ### Fixed
 

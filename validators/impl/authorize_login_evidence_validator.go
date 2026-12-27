@@ -99,7 +99,7 @@ func (v *AuthorizeLoginEvidenceValidator) Validate(ctx context.Context, values u
 	if phase == validators.AuthorizeRequestPhaseInteractionReturn {
 		content, state, err := v.receipts.Read(ctx, v.issuer.GetCurrent(), values, v.clock.Now())
 		if err != nil {
-			v.logger.Error("Login receipt cannot be verified", storeerr.ErrorAttr(err))
+			v.logger.Log(ctx, storeerr.Level(ctx, err), "Login receipt cannot be verified", storeerr.ErrorAttr(err), storeerr.Elapsed(ctx))
 			return validators_models.NewAuthorizeRequestValidationResultWithErr(nil, wicket.AuthorizeErrorsServerError, "")
 		}
 		evidence.LoginReceiptState = state
@@ -154,7 +154,8 @@ func (v *AuthorizeLoginEvidenceValidator) hintedSubject(ctx context.Context, req
 	if len(hint) <= v.options.InputLengthRestrictions.IdTokenHint {
 		subject, refused, err := v.identityTokenSubject(ctx, hint, request.ClientId)
 		if err != nil {
-			v.logger.Error("id_token_hint cannot be validated", slog.String("clientId", request.ClientId), storeerr.ErrorAttr(err))
+			v.logger.Log(ctx, storeerr.Level(ctx, err), "id_token_hint cannot be validated",
+				slog.String("clientId", request.ClientId), storeerr.ErrorAttr(err), storeerr.Elapsed(ctx))
 			return "", validators_models.NewAuthorizeRequestValidationResultWithErr(request, wicket.AuthorizeErrorsServerError, "")
 		}
 		if refused == "" {

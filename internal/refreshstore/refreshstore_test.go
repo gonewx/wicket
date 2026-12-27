@@ -5,6 +5,7 @@ package refreshstore
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -28,7 +29,7 @@ func (e *echoingError) Error() string {
 func TestFailureReturnsTheFixedTextWrappingTheCause(t *testing.T) {
 	t.Parallel()
 	cause := &echoingError{handle: "handle-0123456789"}
-	err := Failure(nil, storeerr.Fixed(message, cause), "revoke_lookup", "client-a")
+	err := Failure(context.Background(), nil, storeerr.Fixed(message, cause), "revoke_lookup", "client-a")
 	if err.Error() != message {
 		t.Fatalf("Error() = %q, want %q", err.Error(), message)
 	}
@@ -55,7 +56,7 @@ func TestFailureRecordsOnlyTheCategoryClientAndType(t *testing.T) {
 			t.Parallel()
 			var buffer bytes.Buffer
 			cause := &echoingError{handle: "handle-0123456789"}
-			_ = Failure(slog.New(slog.NewJSONHandler(&buffer, nil)), storeerr.Fixed(message, cause), "revoke_lookup", clientId)
+			_ = Failure(context.Background(), slog.New(slog.NewJSONHandler(&buffer, nil)), storeerr.Fixed(message, cause), "revoke_lookup", clientId)
 			log := buffer.String()
 			for _, leaked := range []string{"hunter2", "dsn=", cause.handle} {
 				if strings.Contains(log, leaked) {

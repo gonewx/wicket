@@ -4,6 +4,7 @@
 package clientassertion
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -112,7 +113,7 @@ func (a *ClientAuthenticator) Validate(request *http.Request) *validators_models
 	}
 	client, err := extensions.FindEnabledClientById(request.Context(), a.clients, parsed.Id)
 	if err != nil && !extensions.IsClientRejected(err) {
-		a.storeFailure(parsed.Id, err)
+		a.storeFailure(request.Context(), parsed.Id, err)
 		return failedClient(fmt.Errorf("%w: %w", ErrAuthenticationUnavailable, err))
 	}
 	if err != nil || client == nil {
@@ -149,9 +150,10 @@ func (a *ClientAuthenticator) info(message string, clientId string) {
 	}
 }
 
-func (a *ClientAuthenticator) storeFailure(clientId string, err error) {
+func (a *ClientAuthenticator) storeFailure(ctx context.Context, clientId string, err error) {
 	if a.logger != nil {
-		a.logger.Error("client store failed while loading client", slog.String("client_id", clientId), storeerr.ErrorAttr(err))
+		a.logger.Log(ctx, storeerr.Level(ctx, err), "client store failed while loading client",
+			slog.String("client_id", clientId), storeerr.ErrorAttr(err), storeerr.Elapsed(ctx))
 	}
 }
 
