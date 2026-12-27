@@ -33,6 +33,11 @@ type UserSession struct {
 	user            *claims.ClaimsPrincipal
 	session         string
 	clients         []string
+	// recordedClients are the clients the record of the session
+	// recordedSession held when this request read or renewed it. Unlike
+	// clients, they never include a client the store does not hold.
+	recordedSession string
+	recordedClients []string
 	store           sessionpkg.Store
 	clock           services.SystemClock
 	logger          *slog.Logger
@@ -446,8 +451,7 @@ func (s *UserSession) restoreFrom(ctx context.Context) error {
 		return nil
 	}
 
-	s.session = rec.SessionID
-	s.clients = append([]string(nil), rec.ClientIDs...)
+	s.adoptRecorded(rec.SessionID, rec.ClientIDs)
 	s.syncStateCookie(rec)
 	s.recordClients(ctx, unrecorded)
 	return nil
@@ -747,10 +751,24 @@ func (s *UserSession) continueSession(ctx context.Context, expired bool, session
 	if renewed != nil {
 		clients = renewed.ClientIDs
 	}
-	s.session = sessionID
-	s.clients = append([]string(nil), clients...)
+	s.adoptRecorded(sessionID, clients)
 	s.writeSessionCookie(s.session)
 	return nil
+}
+
+// adoptRecorded makes sessionID the session of this instance, with the clients
+// its record holds.
+func (s *UserSession) adoptRecorded(sessionID string, clients []string) {
+	s.session = sessionID
+	s.clients = append([]string(nil), clients...)
+	s.recordedSession = sessionID
+	s.recordedClients = append([]string(nil), clients...)
+}
+
+// isRecorded reports whether the record of the current session held clientId
+// when this request read or renewed it.
+func (s *UserSession) isRecorded(clientId string) bool {
+	return s.recordedSession == s.session && utils.Contains(s.recordedClients, clientId)
 }
 
 func (s *UserSession) GetSessionId() string {
@@ -804,18 +822,19 @@ func (s *UserSession) GetUser() *claims.ClaimsPrincipal {
 // they renewed and adopted because its record expired within the expired
 // session retention while the revocation is on (see retainExpiredSession),
 // or one CreateSessionId just created or renewed. The store does not judge
-// expiry. A renewal (session.Store.RenewSession) changes only the record's
-// times, so a client id recorded here concurrently with a renewal of the same
-// session is not lost. While the session store cannot be read, clientId is
-// kept in memory only and is written once a later call in the request
-// restores the session, see recordClients.
+// expiry. A client the record held when this request read or renewed it is not
+// written again. A renewal (session.Store.RenewSession) changes only the
+// record's times, so a client id recorded here concurrently with a renewal of
+// the same session is not lost. While the session store cannot be read,
+// clientId is kept in memory only and is written once a later call in the
+// request restores the session, see recordClients.
 func (s *UserSession) AddClientId(ctx context.Context, clientId string) error {
 	s.restore()
 	if !utils.Contains(s.clients, clientId) {
 		s.clients = append(s.clients, clientId)
 	}
 
-	if s.enabled && s.store != nil && s.session != "" {
+	if s.enabled && s.store != nil && s.session != "" && !s.isRecorded(clientId) {
 		if err := s.store.AddClientID(ctx, s.session, clientId); err != nil && s.logger != nil {
 			// The error type only: the store's error text may repeat the
 			// session id it was given.
