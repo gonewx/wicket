@@ -312,16 +312,16 @@ func unverifiedClaims(t *testing.T, token string) (string, map[string]any) {
 
 func TestDiscoveryAdvertisesBackChannelLogoutOnlyWithSessions(t *testing.T) {
 	for name, tc := range map[string]struct {
-		pipeline func() *integration_common.WicketPipeline
+		pipeline func(testing.TB) *integration_common.WicketPipeline
 		want     bool
 	}{
-		"default assembly": {pipeline: func() *integration_common.WicketPipeline { return newPipeline(t) }},
+		"default assembly": {pipeline: func(t testing.TB) *integration_common.WicketPipeline { return newPipeline(t) }},
 		"server-side sessions": {
-			pipeline: func() *integration_common.WicketPipeline { return newSessionPipeline(t) },
+			pipeline: func(t testing.TB) *integration_common.WicketPipeline { return newSessionPipeline(t) },
 			want:     true,
 		},
 		"server-side sessions without check-session": {
-			pipeline: func() *integration_common.WicketPipeline {
+			pipeline: func(t testing.TB) *integration_common.WicketPipeline {
 				pipeline := newSessionPipeline(t)
 				pipeline.Options.Endpoints.EnableCheckSessionEndpoint = false
 				return pipeline
@@ -329,7 +329,7 @@ func TestDiscoveryAdvertisesBackChannelLogoutOnlyWithSessions(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			document := discovery(t, tc.pipeline())
+			document := discovery(t, tc.pipeline(t))
 
 			if tc.want {
 				require.Equal(t, true, document[wicket.DiscoveryBackchannelLogoutSupported])
