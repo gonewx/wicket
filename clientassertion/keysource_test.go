@@ -437,3 +437,44 @@ func TestVerifyIgnoresKeysNamedInTheHeader(t *testing.T) {
 		t.Fatalf("address named in the header was requested %d times", got)
 	}
 }
+
+func TestVerificationKeysReturnsEveryKeyThatFits(t *testing.T) {
+	a, b, other := keyFor(t, "ES256", "a"), keyFor(t, "ES256", "a"), keyFor(t, "ES256", "c")
+	rsaKey := keyFor(t, "RS256", "a")
+	server := newJwksServer(t, keySet(t, a, b, other, rsaKey))
+	f := newFixture(server.options())
+	for name, principal := range map[string]Principal{
+		"Jwks":    {ID: "client", Jwks: keySet(t, a, b, other, rsaKey)},
+		"JwksUri": {ID: "client", JwksUri: server.address()},
+	} {
+		for _, test := range []struct {
+			algorithm, keyId string
+			want             int
+		}{{"ES256", "a", 2}, {"ES256", "", 3}, {"ES256", "c", 1}, {"PS256", "a", 1}, {"ES384", "a", 0}, {"HS256", "a", 0}, {"EdDSA", "", 0}, {"none", "", 0}} {
+			keys, err := f.keys.VerificationKeys(context.Background(), principal, test.algorithm, test.keyId)
+			if err != nil || len(keys) != test.want {
+				t.Errorf("%s %s %q: %d keys, %v; want %d", name, test.algorithm, test.keyId, len(keys), err, test.want)
+			}
+		}
+		// An assertion still needs exactly one key.
+		if err := f.verify(principal, a.sign(t, "ES256", f.claims("client"))); err == nil {
+			t.Errorf("%s: assertion accepted with two keys of one key id", name)
+		}
+	}
+	if keys, err := f.keys.VerificationKeys(context.Background(), Principal{ID: "client", Jwks: "{}", JwksUri: server.address()}, "ES256", ""); err == nil {
+		t.Errorf("both registrations: %d keys", len(keys))
+	}
+}
+
+func TestVerificationKeysFetchesOnlyForAcceptedAlgorithms(t *testing.T) {
+	server := newJwksServer(t, keySet(t, keyFor(t, "ES256", "a")))
+	f := newFixture(server.options())
+	for _, algorithm := range []string{"HS256", "EdDSA", "none", ""} {
+		if keys, err := f.keys.VerificationKeys(context.Background(), Principal{ID: "client", JwksUri: server.address()}, algorithm, "a"); err != nil || len(keys) != 0 {
+			t.Errorf("%q: %d keys, %v", algorithm, len(keys), err)
+		}
+	}
+	if got := server.count(); got != 0 {
+		t.Fatalf("server saw %d requests, want none", got)
+	}
+}

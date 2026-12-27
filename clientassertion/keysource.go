@@ -16,6 +16,7 @@ import (
 	"math/big"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -117,29 +118,16 @@ func (k registeredKey) verifies(algorithm string) bool {
 	}
 }
 
-// selectKey returns the single registered key that may verify a signature
-// made with algorithm and, when keyId is given, carries that key id.
-func selectKey(keys []registeredKey, algorithm string, keyId string) (any, error) {
-	var found any
-	count := 0
+// matchingKeys returns the registered keys that may verify a signature made
+// with algorithm and, when keyId is given, carry that key id.
+func matchingKeys(keys []registeredKey, algorithm string, keyId string) []any {
+	var found []any
 	for _, key := range keys {
-		if keyId != "" && key.id != keyId {
-			continue
+		if (keyId == "" || key.id == keyId) && key.verifies(algorithm) {
+			found = append(found, key.key)
 		}
-		if !key.verifies(algorithm) {
-			continue
-		}
-		found = key.key
-		count++
 	}
-	switch count {
-	case 0:
-		return nil, reject(reasonKeyNotFound)
-	case 1:
-		return found, nil
-	default:
-		return nil, reject(reasonKeyAmbiguous)
-	}
+	return found
 }
 
 // jwkMembers holds the JWK members this package reads.
@@ -295,6 +283,32 @@ func NewKeySource(options func() Options, clock services.SystemClock, logger *sl
 // verificationKey returns the single public key registered for the principal
 // that may verify a signature made with algorithm under keyId.
 func (s *KeySource) verificationKey(ctx context.Context, principal Principal, algorithm string, keyId string) (any, error) {
+	keys, err := s.registeredKeys(ctx, principal, algorithm, keyId)
+	switch {
+	case err != nil:
+		return nil, err
+	case len(keys) == 0:
+		return nil, reject(reasonKeyNotFound)
+	case len(keys) > 1:
+		return nil, reject(reasonKeyAmbiguous)
+	}
+	return keys[0], nil
+}
+
+// VerificationKeys returns every public key in the JWK Set of the principal
+// that may verify a signature made with algorithm: an RS, PS or ES algorithm
+// the type, curve, alg and use of the key allow. When keyId is given, only
+// keys with that key id are returned. The set of a JwksUri is taken from the
+// cache or fetched, at the rate and within the limits that apply to client
+// assertions. An algorithm no such key can have made causes no fetch.
+func (s *KeySource) VerificationKeys(ctx context.Context, principal Principal, algorithm string, keyId string) ([]any, error) {
+	if !slices.Contains(supportedSigningAlgorithms, algorithm) {
+		return nil, nil
+	}
+	return s.registeredKeys(ctx, principal, algorithm, keyId)
+}
+
+func (s *KeySource) registeredKeys(ctx context.Context, principal Principal, algorithm string, keyId string) ([]any, error) {
 	options := currentOptions(s.options)
 	switch {
 	case principal.Jwks != "" && principal.JwksUri != "":
@@ -304,15 +318,15 @@ func (s *KeySource) verificationKey(ctx context.Context, principal Principal, al
 		if err != nil {
 			return nil, reject(reasonKeyRegistration)
 		}
-		return selectKey(keys, algorithm, keyId)
+		return matchingKeys(keys, algorithm, keyId), nil
 	case principal.JwksUri != "":
-		return s.fetchedKey(ctx, options, principal, algorithm, keyId)
+		return s.fetchedKeys(ctx, options, principal, algorithm, keyId)
 	default:
 		return nil, reject(reasonKeyRegistration)
 	}
 }
 
-func (s *KeySource) fetchedKey(ctx context.Context, options Options, principal Principal, algorithm string, keyId string) (any, error) {
+func (s *KeySource) fetchedKeys(ctx context.Context, options Options, principal Principal, algorithm string, keyId string) ([]any, error) {
 	address, err := url.Parse(principal.JwksUri)
 	if err != nil || address.Host == "" || !(address.Scheme == "https" || (address.Scheme == "http" && options.AllowInsecureJwksUri)) {
 		s.warn(principal, address, "address_not_allowed")
@@ -322,17 +336,17 @@ func (s *KeySource) fetchedKey(ctx context.Context, options Options, principal P
 	if err != nil {
 		return nil, reject(reasonKeyUnavailable)
 	}
-	key, err := selectKey(keys, algorithm, keyId)
-	if err == nil || fetched || keyId == "" || rejectionReason(err) != reasonKeyNotFound {
-		return key, err
+	matching := matchingKeys(keys, algorithm, keyId)
+	if len(matching) > 0 || fetched || keyId == "" {
+		return matching, nil
 	}
 	// The key id is unknown to the cached set: the principal may have rotated
 	// its keys, so the set is fetched once more, within the rate limit.
 	keys, fetched, err = s.keySet(ctx, options, principal, address, true)
 	if err != nil || !fetched {
-		return nil, reject(reasonKeyNotFound)
+		return nil, nil
 	}
-	return selectKey(keys, algorithm, keyId)
+	return matchingKeys(keys, algorithm, keyId), nil
 }
 
 // keySet returns the key set of a JWK Set address and whether this call
@@ -522,7 +536,7 @@ func (s *KeySource) warn(principal Principal, address *url.URL, category string)
 	if address != nil {
 		scheme, host = strings.ToLower(address.Scheme), address.Host
 	}
-	s.logger.Warn("client assertion key set could not be fetched",
+	s.logger.Warn("JWK Set of the client could not be fetched",
 		slog.String("client_id", principal.ID),
 		slog.String("scheme", scheme),
 		slog.String("host", host),

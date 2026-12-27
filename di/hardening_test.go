@@ -30,8 +30,12 @@ func TestHardeningOptionsAreOffByDefault(t *testing.T) {
 	if cfg.PrivateKeyJwtSigningAlgorithms() != nil {
 		t.Fatal("private_key_jwt algorithms reported while the feature is not enabled")
 	}
-	if _, ok := godi.GetRequired[validators.JwtRequestValidator](root).(*validators_impl.JwtRequestValidator); !ok {
-		t.Fatalf("request object validator is %T, want the unwrapped validator", godi.GetRequired[validators.JwtRequestValidator](root))
+	registered, ok := godi.GetRequired[validators.JwtRequestValidator](root).(*validators_impl.RegisteredKeysRequestObjectValidator)
+	if !ok {
+		t.Fatalf("request object validator is %T, want no asymmetric decorator", godi.GetRequired[validators.JwtRequestValidator](root))
+	}
+	if _, ok := registered.Inner().(*validators_impl.JwtRequestValidator); !ok {
+		t.Fatalf("registered keys validator wraps %T", registered.Inner())
 	}
 	if got := heldValidatorType(godi.GetRequired[*handlers.TokenHandler](root), "clientValidator"); strings.Contains(got, "ClientCredentialsAuthentication") {
 		t.Fatalf("token handler holds %s", got)
@@ -57,8 +61,12 @@ func TestHardeningOptionsDeclaredAfterTheRootIsBuilt(t *testing.T) {
 	if !ok {
 		t.Fatalf("request object validator is %T, want the asymmetric decorator", godi.GetRequired[validators.JwtRequestValidator](root))
 	}
-	if _, ok := decorator.Inner().(*validators_impl.JwtRequestValidator); !ok {
-		t.Fatalf("decorator wraps %T", decorator.Inner())
+	registered, ok := decorator.Inner().(*validators_impl.RegisteredKeysRequestObjectValidator)
+	if !ok {
+		t.Fatalf("decorator wraps %T, want the registered keys validator", decorator.Inner())
+	}
+	if _, ok := registered.Inner().(*validators_impl.JwtRequestValidator); !ok {
+		t.Fatalf("registered keys validator wraps %T", registered.Inner())
 	}
 	if got := heldValidatorType(godi.GetRequired[*handlers.TokenHandler](root), "clientValidator"); got != "*impl.ClientCredentialsAuthenticationValidator" {
 		t.Fatalf("token handler holds %s, want the client_credentials wrapper outermost", got)

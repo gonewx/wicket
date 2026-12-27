@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `oidcverify.ErrKeysUnavailable` tells a provider whose keys cannot be fetched apart from an invalid token. Such errors still match `ErrKeyNotFound`.
 - `oidcverify.ErrTokenNotYetValid` reports an `nbf` or `iat` in the future. Such errors still match `ErrTokenExpired`.
 - `oidcverify.ProviderConfig.TrustedAudiences` lists audiences an ID token may name besides your own.
+- Request objects can be verified with the client's `Jwks`, `X509CertificateBase64` secrets and JWK Sets in `JsonWebKey` secrets, and with its `JwksUri` while `private_key_jwt` is enabled. A secret whose key has no `kid` works too. When several keys share a `kid`, all of them are tried, not only the first. At most 10 keys are tried for a request.
 
 ### Changed
 
@@ -35,6 +36,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking**: the introspection, revocation, device authorization and backchannel authentication endpoints answer `invalid_request` when a known parameter other than `resource` is repeated. They used to take the first value.
 - **Breaking**: a logout request whose `client_id` is not the client the `id_token_hint` was issued to is treated as invalid: the user is asked, and is not sent back to the client.
 - The user information endpoint answers 500 when the profile service adds several `sub` claims and one is not the subject of the token. The response used to carry all of them.
+- **Breaking**, **Security**: a request object is no longer verified with an expired `JsonWebKey` secret of the client, nor with a symmetric key when its header names an RS, PS or ES algorithm. One whose header names `alg` twice, or in another case, is refused.
 
 ### Fixed
 
@@ -49,6 +51,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `wechatverify` keeps `context.Canceled` and `context.DeadlineExceeded` when the context ends while the response is read, and at any time when the context was given a cause. A cancelled call used to be reported as retryable.
 - An access token is accepted by an instance whose clock is up to 60 seconds behind the one that issued it. Expiration is still checked without tolerance.
 - A stored secret that is malformed or nil no longer keeps the other secrets of a client or an API resource from working.
+- The warning about a JWK Set that could not be fetched no longer names client assertions, because request objects use it too.
 
 ### Upgrading
 
@@ -137,6 +140,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 18. Check the code of your clients and resource servers for requests to the introspection, revocation, device authorization and backchannel authentication endpoints that send a known parameter more than once, even without a value. Access logs do not show request bodies, so look at the code or try the upgrade in a test environment first.
 19. If a client sends `client_id` together with `id_token_hint` at logout, make sure both name the same client.
 20. If your profile service adds a `sub` claim, make sure it is the subject it was asked about.
+21. Look for `JsonWebKey` secrets with an expiration in the past. If the client still signs request objects with that key, register its current key. If several keys share a `kid`, remove or expire the ones you no longer trust: a request object signed with any of them is accepted now.
 
 ## [0.27.0] - 2026-12-26
 

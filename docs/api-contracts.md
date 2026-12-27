@@ -399,6 +399,21 @@ request object 经 `request`、`request_uri` 或推送（PAR）传来时，规�
 - `null` 与空数组只在 request object 是 JWS 时检查，内置的 `JwtRequestValidator` 只接受 JWS。**宿主自定义的 `validators.JwtRequestValidator` 若接受加密等其他格式，须自己处理**：成员的值为 `null` 或空数组时返回错误，否则外层的同名参数会被采用。
 - 对象是服务端按 `request_uri` 抓取的，凡本文写明答 `invalid_request_object` 的情形都改答 `invalid_request_uri`，不带描述，见「[按引用取 request object](#按引用取-request-objectrequest_uri)」。
 
+### 验签密钥
+
+授权、PAR 与 CIBA 端点用同一套规则验证 request object 的签名（CIBA 只在开启 `RequireAsymmetricRequestObjects()` 或高安全档位时读取它）。按下列顺序逐把验签，前一步没有密钥验过才进入下一步，一次请求最多试 10 把，类型或算法不符的不计：
+
+1. `ClientSecrets` 中 `kid` 相符的 JWK。
+2. `Jwks`。
+3. `ClientSecrets` 中没有 `kid` 的 JWK 与证书。
+4. `JwksUri`，只在启用 private_key_jwt（`ServerConfig.EnablePrivateKeyJwt`）时抓取，不要求该 client 自己用这种认证方法。抓取失败时 request object 被拒，日志记 WARN。
+
+`JsonWebKey` 类型的 secret 可以放一把 JWK 或一个 JWK Set；`X509CertificateBase64` 放 DER 证书的 Base64。`Jwks` 与 `JwksUri` 都登记时都不用。`kid` 不符的密钥不会被尝试。密钥的类型、曲线、`alg` 与 `use` 须与 request object 头部的 `alg` 相符；头部的 `alg` 重复或大小写不对时拒绝。过期的 secret 不参与。证书只提供公钥，不检查证书自身的有效期，要停用请设 secret 的过期时间。
+
+`Jwks` 与 `JwksUri` 沿用 private_key_jwt 的规则：只支持 RS、PS、ES 算法，RSA 密钥须为 2048 至 8192 位，request object 带 `kid` 时密钥也须带同一个 `kid`。与 private_key_jwt 不同，这里也使用 `ClientSecrets`。抓取 `JwksUri` 默认不过滤内网地址；允许外部注册 client 时，请打开内网地址过滤（`clientassertion.Options.RefusePrivateNetworkAddresses`）。
+
+**换钥与撤钥。** 从 `JwksUri` 撤下的密钥，在缓存期内（`JwksCacheLifetime`，默认 1 小时）仍可用于验签。换钥时让新旧密钥并存一段时间。
+
 ## 按引用取 request object（`request_uri`）
 
 默认关闭，由 `Endpoints.EnableJwtRequestUri` 开启。推送授权请求（PAR）签发的 `request_uri` 不属于此列：它不经抓取，也不受本节设置影响。要求使用 PAR 时（含高安全档位），其他 `request_uri` 一律答 `invalid_request`，不抓取。

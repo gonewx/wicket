@@ -36,9 +36,7 @@ func checkRequestObjectsOff(t *testing.T, s *scene) {
 	t.Helper()
 	s.mustReachLogin("HS256", requestObjectClientId, s.signedRequestObject(requestObjectClientId, jwa.HS256(), s.keys.symmetricJwk(t), "sym"))
 	s.mustReachLogin("RS256", requestObjectClientId, s.signedRequestObject(requestObjectClientId, jwa.RS256(), s.keys.rsa, "rsa"))
-	// The default assembly accepts the disguised request object; that the
-	// option refuses it therefore comes from stripping the symmetric keys.
-	s.mustReachLogin("disguised HMAC under RS256", requestObjectClientId, s.disguisedRequestObject(requestObjectClientId))
+	s.mustRefuseRequestObject("disguised HMAC under RS256", requestObjectClientId, s.disguisedRequestObject(requestObjectClientId))
 	if got := listOf(s.discovery()[requestObjectAlgorithms]); !slices.Equal(got, everyRequestObjectAlgorithm) {
 		t.Fatalf("%s = %v, want %v", requestObjectAlgorithms, got, everyRequestObjectAlgorithm)
 	}

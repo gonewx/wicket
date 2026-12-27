@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	"github.com/gonewx/godi"
+	"github.com/gonewx/wicket/clientassertion"
 	config_options "github.com/gonewx/wicket/config/options"
 	"github.com/gonewx/wicket/replay"
 	"github.com/gonewx/wicket/services"
@@ -96,17 +97,24 @@ func withClientCredentialsAuthentication(p godi.Provider, inner validators.Clien
 	return validators_impl.NewClientCredentialsAuthenticationValidator(inner, godi.GetRequired[*slog.Logger](p))
 }
 
-// jwtRequestValidatorFromProvider yields the request object validator,
+// jwtRequestValidatorFromProvider yields the request object validator, which
+// uses the registered keys of the client; the JwksUri is fetched only while
+// private_key_jwt is enabled, as for client assertions. The validator is
 // wrapped by the asymmetric request object decorator while that option is
 // declared. While the high security profile is enabled the decorator accepts
 // only PS256 and ES256.
 func jwtRequestValidatorFromProvider(p godi.Provider) validators.JwtRequestValidator {
-	inner := validators_impl.NewJwtRequestValidator(
-		godi.GetRequired[*config_options.WicketOptions](p),
-		godi.GetRequired[services.IssuerNameService](p),
-		godi.GetRequired[*slog.Logger](p),
-	)
 	cfg, ok := godi.Get[*ServerConfig](p)
+	inner := validators_impl.NewRegisteredKeysRequestObjectValidator(
+		validators_impl.NewJwtRequestValidator(
+			godi.GetRequired[*config_options.WicketOptions](p),
+			godi.GetRequired[services.IssuerNameService](p),
+			godi.GetRequired[*slog.Logger](p),
+		),
+		godi.GetRequired[*clientassertion.KeySource](p),
+		godi.GetRequired[services.SystemClock](p),
+		ok && cfg.PrivateKeyJwtEnabled(),
+	)
 	if !ok || !cfg.AsymmetricRequestObjectsRequired() {
 		return inner
 	}
