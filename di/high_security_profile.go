@@ -4,7 +4,6 @@
 package di
 
 import (
-	"context"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -212,7 +211,7 @@ func (c *ServerConfig) warnHighSecurityProfileClockSkews(logger *slog.Logger) {
 // including token endpoint authentication signing algorithms outside the
 // narrowed set or listed without private_key_jwt (the algorithm rule of the
 // default client configuration validator).
-func (c *ServerConfig) highSecurityProfileDeficiencies(keyManagement keymgmt.Config) []string {
+func (c *ServerConfig) highSecurityProfileDeficiencies(keyManagement keymgmt.Config, credentials []signingCredentialRead) []string {
 	if !c.HighSecurityProfileEnabled() {
 		return nil
 	}
@@ -234,7 +233,7 @@ func (c *ServerConfig) highSecurityProfileDeficiencies(keyManagement keymgmt.Con
 	if c.DPoPEnabled() && len(c.DPoPOptions().SigningAlgorithms) == 0 {
 		missing = append(missing, "DPoP accepts neither PS256 nor ES256")
 	}
-	missing = append(missing, c.highSecurityProfileSigningCredentialDeficiencies(keyManagement)...)
+	missing = append(missing, highSecurityProfileSigningCredentialDeficiencies(keyManagement, credentials)...)
 	for _, client := range c.Clients() {
 		if client == nil {
 			continue
@@ -253,10 +252,10 @@ func (c *ServerConfig) highSecurityProfileDeficiencies(keyManagement keymgmt.Con
 // highSecurityProfileSigningCredentialDeficiencies lists the server signing
 // material the profile does not accept, from the source the key material
 // service signs with: the automatic key manager when Freeze resolved it as
-// enabled, the injected signing credential stores otherwise. A store
-// error is reported by store position only; neither the error text nor any
-// key material reaches the message.
-func (c *ServerConfig) highSecurityProfileSigningCredentialDeficiencies(keyManagement keymgmt.Config) []string {
+// enabled, what the injected signing credential stores answered otherwise. A
+// store error is reported by store position only; neither the error text nor
+// any key material reaches the message.
+func highSecurityProfileSigningCredentialDeficiencies(keyManagement keymgmt.Config, credentials []signingCredentialRead) []string {
 	var missing []string
 	if keyManagement.Enabled {
 		for _, algorithm := range keyManagement.AllowedAlgorithms {
@@ -266,20 +265,13 @@ func (c *ServerConfig) highSecurityProfileSigningCredentialDeficiencies(keyManag
 		}
 		return missing
 	}
-	for index, store := range c.SigningCredentialStores() {
-		if store == nil {
-			continue
-		}
-		credentials, err := store.GetSigningCredentials(context.Background())
-		if err != nil {
+	for index, read := range credentials {
+		if read.err != nil {
 			missing = append(missing, fmt.Sprintf("signing credential store %d could not be read to check its algorithm", index))
 			continue
 		}
-		if credentials == nil {
-			continue
-		}
-		if !slices.Contains(highSecurityProfileSigningAlgorithms, credentials.Algorithm) {
-			missing = append(missing, fmt.Sprintf("the signing credential of store %d uses the algorithm %q, which is neither PS256 nor ES256", index, credentials.Algorithm))
+		if read.credential != nil && !slices.Contains(highSecurityProfileSigningAlgorithms, read.credential.Algorithm) {
+			missing = append(missing, fmt.Sprintf("the signing credential of store %d uses the algorithm %q, which is neither PS256 nor ES256", index, read.credential.Algorithm))
 		}
 	}
 	return missing
@@ -287,8 +279,8 @@ func (c *ServerConfig) highSecurityProfileSigningCredentialDeficiencies(keyManag
 
 // requireHighSecurityProfile panics with every deficiency of the enabled
 // profile at once, and applies the profile to the bound options otherwise.
-func (c *ServerConfig) requireHighSecurityProfile(keyManagement keymgmt.Config) {
-	if missing := c.highSecurityProfileDeficiencies(keyManagement); len(missing) > 0 {
+func (c *ServerConfig) requireHighSecurityProfile(keyManagement keymgmt.Config, credentials []signingCredentialRead) {
+	if missing := c.highSecurityProfileDeficiencies(keyManagement, credentials); len(missing) > 0 {
 		panic("high security profile cannot be served: " + strings.Join(missing, "; "))
 	}
 	c.applyHighSecurityProfileToOptions()

@@ -9,13 +9,16 @@ import (
 
 	"github.com/gonewx/godi"
 	"github.com/gonewx/wicket/keymgmt"
+	"github.com/gonewx/wicket/models"
 	"github.com/gonewx/wicket/services"
 	services_impl "github.com/gonewx/wicket/services/impl"
 	"github.com/gonewx/wicket/storage"
+	"github.com/gonewx/wicket/tokens"
 )
 
-// keyMaterialServiceFromProvider builds the key material service and binds it
-// to the high security profile. The profile is looked up on every read, so a
+// keyMaterialServiceFromProvider builds the key material service, which leaves
+// out the keys that cannot be used, see signing_keys.go, and binds it to the
+// high security profile. The profile is looked up on every read, so a
 // service resolved before the host enables the profile obeys it too.
 func keyMaterialServiceFromProvider(p godi.Provider) services.KeyMaterialService {
 	config := godi.GetRequired[*ServerConfig](p)
@@ -30,6 +33,11 @@ func keyMaterialServiceFromProvider(p godi.Provider) services.KeyMaterialService
 	service.ShareSelections(config)
 	service.RestrictSigningAlgorithms(func(algorithm string) bool {
 		return config.permitsSigningAlgorithm(algorithm, logger)
+	})
+	service.RestrictKeys(func(credential *tokens.SigningCredentials) bool {
+		return config.usesCredential(credential, logger)
+	}, func(key *models.SecurityKeyInfo) bool {
+		return config.usesValidationKey(key, logger)
 	})
 	return service
 }

@@ -83,7 +83,7 @@ func TestServicesOfOneServerShareTheCredentialOfARequest(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = root.Close() })
-		store := &switchingSigningStore{credential: &tokens.SigningCredentials{Algorithm: "RS256", Kid: kid}}
+		store := &switchingSigningStore{credential: credentialOf(kid, "RS256", rsaKey(2048))}
 		root.ServerConfig().SetSigningCredentialStores([]storage.SigningCredentialStore{store})
 		scope := root.CreateScope()
 		t.Cleanup(func() { _ = scope.Close() })
@@ -94,7 +94,7 @@ func TestServicesOfOneServerShareTheCredentialOfARequest(t *testing.T) {
 			if err != nil || credential.Kid != kid {
 				t.Errorf("service %d of server %s: %v, %v", i, kid, credential, err)
 			}
-			store.credential = &tokens.SigningCredentials{Algorithm: "RS256", Kid: kid + " later"}
+			store.credential = credentialOf(kid+" later", "RS256", rsaKey(2048))
 		}
 	}
 }

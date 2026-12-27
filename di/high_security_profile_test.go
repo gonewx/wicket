@@ -310,7 +310,7 @@ func (s fixedSigningCredentialStore) GetSigningCredentials(context.Context) (*to
 }
 
 func signingCredentialOf(algorithm string) *tokens.SigningCredentials {
-	return &tokens.SigningCredentials{Algorithm: algorithm, Kid: "k-" + algorithm}
+	return credentialOf("k-"+algorithm, algorithm, signingKeyFor(algorithm))
 }
 
 func TestHighSecurityProfileSigningCredentials(t *testing.T) {
@@ -324,10 +324,15 @@ func TestHighSecurityProfileSigningCredentials(t *testing.T) {
 		// prefix starts the panic text; empty means that of the profile.
 		prefix string
 	}{
-		"host ES256 credential":        {stores: []storage.SigningCredentialStore{fixedSigningCredentialStore{credential: signingCredentialOf("ES256")}}},
-		"host PS256 credential":        {stores: []storage.SigningCredentialStore{fixedSigningCredentialStore{credential: signingCredentialOf("PS256")}}},
-		"no signing material":          {},
-		"nil store and nil credential": {stores: []storage.SigningCredentialStore{nil, fixedSigningCredentialStore{}}},
+		"host ES256 credential": {stores: []storage.SigningCredentialStore{fixedSigningCredentialStore{credential: signingCredentialOf("ES256")}}},
+		"host PS256 credential": {stores: []storage.SigningCredentialStore{fixedSigningCredentialStore{credential: signingCredentialOf("PS256")}}},
+		"no signing material":   {},
+		"nil credential":        {stores: []storage.SigningCredentialStore{fixedSigningCredentialStore{}}},
+		"nil store": {
+			stores:    []storage.SigningCredentialStore{nil, fixedSigningCredentialStore{}},
+			prefix:    unusableCredentialsText,
+			failsWith: []string{"signing credential store 0 is nil"},
+		},
 		"host RS256 credential": {
 			stores:    []storage.SigningCredentialStore{fixedSigningCredentialStore{credential: signingCredentialOf("ES256")}, fixedSigningCredentialStore{credential: signingCredentialOf("RS256")}},
 			failsWith: []string{`the signing credential of store 1 uses the algorithm "RS256"`},

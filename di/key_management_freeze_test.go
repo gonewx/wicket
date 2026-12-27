@@ -386,9 +386,13 @@ func TestDisabledKeyManagementIsNotChecked(t *testing.T) {
 		}})))
 		cfg.SetRecordStore(untouchedRecordStore{t: t})
 		cfg.EnableDataProtection()
-		cfg.SetSigningCredentialStores([]storage.SigningCredentialStore{unreadSigningStore{t}})
+		signing := &countingSigningStore{}
+		cfg.SetSigningCredentialStores([]storage.SigningCredentialStore{signing})
 		change(root, cfg)
 		cfg.Freeze()
+		if reads := signing.reads.Load(); reads != 1 {
+			t.Errorf("the signing credential of the host was read %d times, want once", reads)
+		}
 		return root, cfg, out
 	}
 	_, _, plain := assemble(func(*Root, *ServerConfig) {})

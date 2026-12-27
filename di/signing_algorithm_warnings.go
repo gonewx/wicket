@@ -4,21 +4,14 @@
 package di
 
 import (
-	"context"
 	"log/slog"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/gonewx/wicket/internal/storeerr"
 	"github.com/gonewx/wicket/keymgmt"
-	"github.com/gonewx/wicket/storage"
 	"github.com/gonewx/wicket/tokens"
 )
-
-// signingCredentialReadLimit is how long Freeze waits for all the signing
-// credential stores of the host together.
-const signingCredentialReadLimit = 5 * time.Second
 
 // algorithmRequirement is the list of signing algorithms something declared
 // accepts.
@@ -30,22 +23,22 @@ type algorithmRequirement struct {
 
 // warnSigningAlgorithms names every declared client and API resource whose
 // algorithm list no signing credential satisfies. It is a warning only: a
-// credential may still be added while the server runs. The stores of the host
-// are read when there is a list to compare, or more than one store whose order
-// matters; when one of them fails or is late only that is said, as the missing
-// credential may be the one that matters.
-func (c *ServerConfig) warnSigningAlgorithms(logger *slog.Logger, keyManagement keymgmt.Config) {
+// credential may still be added while the server runs. reads is what the stores
+// of the host answered; when one of them failed or was late only that is said,
+// as the missing credential may be the one that matters.
+func (c *ServerConfig) warnSigningAlgorithms(logger *slog.Logger, keyManagement keymgmt.Config, reads []signingCredentialRead) {
 	required := c.signingAlgorithmRequirements()
 	available := []string{keyManagement.DefaultAlgorithm}
 	if !keyManagement.Enabled {
-		stores := c.SigningCredentialStores()
-		if len(required) == 0 && len(stores) < 2 {
-			return
-		}
-		credentials, err := hostSigningCredentials(stores, signingCredentialReadLimit)
-		if err != nil {
-			logger.Warn("the signing credentials could not be read, so neither the algorithm lists nor the default credential were checked", storeerr.Attr(err))
-			return
+		var credentials []*tokens.SigningCredentials
+		for _, read := range reads {
+			if read.err != nil {
+				logger.Warn("the signing credentials could not be read, so neither their keys, the algorithm lists nor the default credential were checked", storeerr.Attr(read.err))
+				return
+			}
+			if read.credential != nil {
+				credentials = append(credentials, read.credential)
+			}
 		}
 		credentials = c.permittedSigningCredentials(credentials)
 		available = signingAlgorithmsOf(credentials)
@@ -126,26 +119,4 @@ func signingAlgorithmsOf(credentials []*tokens.SigningCredentials) []string {
 		}
 	}
 	return algorithms
-}
-
-// hostSigningCredentials returns the credentials stores hold now, in their
-// order. It fails when they are not all known, because a store failed or did not
-// answer within limit; a store has to give up when its context ends.
-func hostSigningCredentials(stores []storage.SigningCredentialStore, limit time.Duration) ([]*tokens.SigningCredentials, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), limit)
-	defer cancel()
-	var credentials []*tokens.SigningCredentials
-	for _, store := range stores {
-		if store == nil {
-			continue
-		}
-		credential, err := store.GetSigningCredentials(ctx)
-		if err != nil {
-			return nil, storeerr.Wrap("read signing credentials", err)
-		}
-		if credential != nil {
-			credentials = append(credentials, credential)
-		}
-	}
-	return credentials, nil
 }

@@ -228,7 +228,7 @@ var hostInstances = map[string]func(*ServerConfig, *closeCounter){
 		c.SetSigningCredentialStores([]storage.SigningCredentialStore{struct {
 			storage.SigningCredentialStore
 			*closeCounter
-		}{nil, n}})
+		}{fixedSigningCredentialStore{}, n}})
 	},
 	"SetUserConsentStore": func(c *ServerConfig, n *closeCounter) {
 		c.SetUserConsentStore(struct {

@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -20,7 +21,7 @@ import (
 
 const (
 	unmetClientText        = "requests for its identity tokens fail until a key of it exists"
-	unknownCredentialsText = "the signing credentials could not be read"
+	unknownCredentialsText = "the signing credentials could not be read, so neither their keys, the algorithm lists nor the default credential were checked"
 	unmetResourceText      = "requests for its JWT access tokens (not reference tokens) fail until a key of it exists"
 )
 
@@ -74,7 +75,6 @@ func TestFreezeNamesClientsNoCredentialOfTheHostServes(t *testing.T) {
 		"no list":                      {stores: signingStoresOf(rs256)},
 		"an empty entry":               {stores: signingStoresOf(rs256), listed: []string{""}},
 		"a store fails":                {stores: append(signingStoresOf(rs256), failing), listed: []string{"ES384"}},
-		"a nil store is left out":      {stores: append(signingStoresOf(rs256), nil), listed: []string{"ES384"}, available: "available=[RS256]"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -164,7 +164,7 @@ func TestFreezeNamesAChangedDefaultCredential(t *testing.T) {
 		severalText = "defaultAlgorithm="
 	)
 	of := func(algorithm, kid string) *tokens.SigningCredentials {
-		return &tokens.SigningCredentials{Algorithm: algorithm, Kid: kid}
+		return credentialOf(kid, algorithm, signingKeyFor(algorithm))
 	}
 	for name, tc := range map[string]struct {
 		credentials []*tokens.SigningCredentials
@@ -192,7 +192,7 @@ func TestFreezeNamesAChangedDefaultCredential(t *testing.T) {
 				// Freeze has more to ask of a server with the profile.
 				cfg.EnableHighSecurityProfile()
 				cfg.SetSigningCredentialStores(credentials)
-				cfg.warnSigningAlgorithms(logger, keymgmt.Config{})
+				cfg.warnSigningAlgorithms(logger, keymgmt.Config{}, cfg.readHostSigningCredentials(keymgmt.Config{}))
 				out = buffer
 			} else {
 				cfg.SetSigningCredentialStores(credentials)
@@ -210,14 +210,43 @@ func TestFreezeNamesAChangedDefaultCredential(t *testing.T) {
 	}
 }
 
-// Without anything to compare the store is not read at start.
-func TestFreezeReadsTheSigningStoreOnlyToCompare(t *testing.T) {
+// The credentials are read once, for the check of the keys, whether or not there
+// is anything to compare.
+func TestFreezeReadsEverySigningStoreOnce(t *testing.T) {
 	t.Parallel()
 
-	_, cfg, _ := newDataProtectionRoot(t)
-	cfg.SetSigningCredentialStores([]storage.SigningCredentialStore{unreadSigningStore{t}})
-	cfg.SetClients([]*storage_models.Client{clientListing("anything"), clientListing("empty entry", "")})
-	cfg.Freeze()
+	for name, configure := range map[string]func(*ServerConfig){
+		"nothing to compare": func(cfg *ServerConfig) {
+			cfg.SetClients([]*storage_models.Client{clientListing("anything"), clientListing("empty entry", "")})
+		},
+		"a list": func(cfg *ServerConfig) {
+			cfg.SetClients([]*storage_models.Client{clientListing("listing", "ES384")})
+		},
+		"high security profile": func(cfg *ServerConfig) {
+			cfg.EnableHighSecurityProfile()
+			enableHighSecurityPrerequisites(cfg)
+		},
+	} {
+		_, cfg := highSecurityRoot(t)
+		cfg.SetLogger(discardFreezeLogger())
+		configure(cfg)
+		stores := []*countingSigningStore{{}, {}}
+		cfg.SetSigningCredentialStores([]storage.SigningCredentialStore{stores[0], stores[1]})
+		cfg.Freeze()
+		for i, store := range stores {
+			if reads := store.reads.Load(); reads != 1 {
+				t.Errorf("%s: store %d was read %d times, want once", name, i, reads)
+			}
+		}
+	}
+}
+
+// countingSigningStore counts how often its credential is read.
+type countingSigningStore struct{ reads atomic.Int32 }
+
+func (s *countingSigningStore) GetSigningCredentials(context.Context) (*tokens.SigningCredentials, error) {
+	s.reads.Add(1)
+	return signingCredentialOf("ES256"), nil
 }
 
 func TestAStoreThatDoesNotAnswerIsGivenUp(t *testing.T) {
@@ -228,8 +257,9 @@ func TestAStoreThatDoesNotAnswerIsGivenUp(t *testing.T) {
 		return nil, ctx.Err()
 	})
 	stores := append(signingStoresOf(signingCredentialOf("RS256")), hanging)
-	if credentials, err := hostSigningCredentials(stores, 20*time.Millisecond); !errors.Is(err, context.DeadlineExceeded) || credentials != nil {
-		t.Errorf("credentials %v, %v; want only the end of the time limit", credentials, err)
+	reads := readSigningCredentials(stores, 20*time.Millisecond)
+	if len(reads) != 2 || reads[0].err != nil || reads[0].credential == nil || !errors.Is(reads[1].err, context.DeadlineExceeded) {
+		t.Errorf("read %+v; want a credential and the end of the time limit", reads)
 	}
 }
 

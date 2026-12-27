@@ -19,7 +19,6 @@ import (
 	"github.com/gonewx/wicket/storage"
 	storage_memory "github.com/gonewx/wicket/storage/memory"
 	storage_models "github.com/gonewx/wicket/storage/models"
-	"github.com/gonewx/wicket/tokens"
 )
 
 func newAssemblyRoot(t *testing.T) *Root {
@@ -89,7 +88,7 @@ func TestFreezeWarnsAboutIncompleteAssembly(t *testing.T) {
 		noValidation = "no validation key"
 		noLoginUrl   = "UserInteraction.LoginUrl is empty"
 	)
-	signing := []storage.SigningCredentialStore{storage_memory.NewMemorySigningCredentialStore(&tokens.SigningCredentials{})}
+	signing := []storage.SigningCredentialStore{storage_memory.NewMemorySigningCredentialStore(signingCredentialOf("ES256"))}
 	validation := []storage.ValidationKeysStore{storage_memory.NewMemoryValidationKeysStore(nil)}
 	client := func(grantType string) []*storage_models.Client {
 		c := storage_models.NewClient()

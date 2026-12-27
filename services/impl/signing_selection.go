@@ -31,6 +31,10 @@ type KeyMaterialService struct {
 	// permitted decides which algorithms may sign, see
 	// RestrictSigningAlgorithms; nil permits all.
 	permitted func(algorithm string) bool
+	// credentialUsable and validationKeyUsable decide which keys are used,
+	// see RestrictKeys; nil accepts all.
+	credentialUsable    func(*tokens.SigningCredentials) bool
+	validationKeyUsable func(*core_models.SecurityKeyInfo) bool
 	// source is what the service passes to signing.Select, see
 	// ShareSelections; NewKeyMaterialService sets the service itself.
 	source any
@@ -82,19 +86,36 @@ func (s *KeyMaterialService) RestrictSigningAlgorithms(permitted func(algorithm 
 	s.permitted = permitted
 }
 
+// RestrictKeys makes the service leave out the signing credentials credential
+// returns false for and the validation keys validationKey returns false for,
+// whether they come from the host or from the automatic key manager. nil
+// accepts all of that kind. A credential is asked about after its algorithm was
+// permitted, see RestrictSigningAlgorithms, and a validation key before keys of
+// the same key id are left out, so a refused key never hides another one.
+//
+// Neither function is called with nil. They are asked each time keys are read,
+// so they have to be fast and safe for concurrent use, and it is up to them to
+// log what they refuse. RestrictKeys must be called before the service is used;
+// another call replaces both functions.
+func (s *KeyMaterialService) RestrictKeys(credential func(*tokens.SigningCredentials) bool, validationKey func(*core_models.SecurityKeyInfo) bool) {
+	s.credentialUsable, s.validationKeyUsable = credential, validationKey
+}
+
 func (s *KeyMaterialService) autoEnabled() bool {
 	return s.manager != nil && s.manager.Enabled()
 }
 
-// signingCredentials returns the signing credentials of permitted algorithms
-// from the active source, the default one first. Everything that signs, or
+// signingCredentials returns the usable signing credentials of permitted
+// algorithms from the active source, the default one first. Everything that signs, or
 // announces what is signed with, gets its credentials here.
 func (s *KeyMaterialService) signingCredentials(ctx context.Context) ([]*tokens.SigningCredentials, error) {
 	credentials, err := s.sourceCredentials(ctx)
-	if err != nil || s.permitted == nil {
-		return credentials, err
+	if err != nil {
+		return nil, err
 	}
-	return slices.DeleteFunc(credentials, func(c *tokens.SigningCredentials) bool { return !s.permitted(c.Algorithm) }), nil
+	return slices.DeleteFunc(credentials, func(c *tokens.SigningCredentials) bool {
+		return s.permitted != nil && !s.permitted(c.Algorithm) || s.credentialUsable != nil && !s.credentialUsable(c)
+	}), nil
 }
 
 // sourceCredentials returns the signing credentials of the active source: the
@@ -174,7 +195,7 @@ func (s *KeyMaterialService) GetAllSigningCredentials(ctx context.Context) ([]*t
 }
 
 // GetValidationKeys aggregates auto-managed validation keys and host validation
-// stores. Per-host-store read errors are isolated so one failing store does not
+// stores, without the keys RestrictKeys leaves out. Per-host-store read errors are isolated so one failing store does not
 // hide the surviving keys; a duplicate public id keeps the auto-managed key and
 // omits the later duplicate. A failure of the enabled automatic key set is not
 // isolated: the kids currently signing could be missing from the output, and a
@@ -187,7 +208,7 @@ func (s *KeyMaterialService) GetValidationKeys(ctx context.Context) ([]*core_mod
 	failed := false
 
 	appendKey := func(key *core_models.SecurityKeyInfo) {
-		if key == nil {
+		if key == nil || s.validationKeyUsable != nil && !s.validationKeyUsable(key) {
 			return
 		}
 		if key.KeyId != "" {

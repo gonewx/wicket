@@ -116,9 +116,9 @@ func TestUserInfoValidationKeySetupErrorIsServerError(t *testing.T) {
 
 	bogus, err := rsa.GenerateKey(rand.Reader, 2048)
 	require.NoError(t, err)
-	pipeline.ValidationKeysStores = append(pipeline.ValidationKeysStores, storage_memory.NewMemoryValidationKeysStore([]*models.SecurityKeyInfo{
+	pipeline.ValidationKeysStores = []storage.ValidationKeysStore{storage_memory.NewMemoryValidationKeysStore([]*models.SecurityKeyInfo{
 		{Key: &bogus.PublicKey, SigningAlgorithm: "bogus-alg"},
-	}))
+	})}
 
 	response, body := getUserInfo(t, pipeline, token)
 	requireFixedServerError(t, response, body)

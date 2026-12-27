@@ -214,6 +214,9 @@ type ServerConfig struct {
 	// withheldSigningAlgorithms holds the algorithms for which a signing
 	// credential was refused and logged, see key_material_assembly.go.
 	withheldSigningAlgorithms sync.Map
+	// withheldKeys holds the keys that were found unusable and logged, see
+	// signing_keys.go.
+	withheldKeys withheldKeys
 
 	// Data protection of the container's dp.DataProtectionProvider binding,
 	// see data_protection.go. Freeze resolves the declaration and the key
@@ -421,6 +424,11 @@ func (c *ServerConfig) mustBeMutable(name string) {
 // afterwards have no effect. When Freeze panics, automatic key management stays
 // off; a host may correct the options and call Freeze again, while the setters
 // of ServerConfig keep panicking.
+//
+// Unless automatic key management is enabled, Freeze reads every signing
+// credential store of the host once, and panics when a credential cannot sign
+// with its algorithm or a store in the list is nil. A store that cannot be read
+// is a warning only, except with the high security profile.
 func (c *ServerConfig) Freeze() {
 	c.frozen = true
 	c.requireUserInteractionUrls()
@@ -433,7 +441,8 @@ func (c *ServerConfig) Freeze() {
 	// The key protection check needs the data protection in effect, and the
 	// profile judges the algorithms of the resolved key management.
 	keyManagement := c.resolveKeyManagement()
-	c.requireHighSecurityProfile(keyManagement.config)
+	credentials := c.requireUsableSigningCredentials(keyManagement.config)
+	c.requireHighSecurityProfile(keyManagement.config, credentials)
 	c.requirePrivateKeyJwtOptions()
 	c.requireDPoPOptions()
 	c.requireDPoPNonceKeySeam()
@@ -453,7 +462,7 @@ func (c *ServerConfig) Freeze() {
 	c.warnIncompleteAssembly(logger, keyManagement.config.Enabled)
 	c.warnHandleStorage(logger)
 	c.warnKeyManagement(keyManagement, logger)
-	c.warnSigningAlgorithms(logger, keyManagement.config)
+	c.warnSigningAlgorithms(logger, keyManagement.config, credentials)
 	c.warnClientAuthentication(logger)
 	c.warnUnscopedTokenClaims(logger)
 	c.warnCheckSessionState(logger)

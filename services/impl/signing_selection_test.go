@@ -290,6 +290,71 @@ func TestRestrictSigningAlgorithms(t *testing.T) {
 	}
 }
 
+func TestRestrictKeysLeavesOutCredentials(t *testing.T) {
+	t.Parallel()
+
+	service := NewKeyMaterialService([]storage.SigningCredentialStore{
+		fakeSigningStore{credential: hostCredential(t, "RS256", "refused")},
+		fakeSigningStore{},
+		fakeSigningStore{credential: hostCredential(t, "RS256", "next")},
+		fakeSigningStore{credential: hostCredential(t, "ES256", "other algorithm")},
+	}, nil, nil, nil)
+	var asked []string
+	service.RestrictSigningAlgorithms(func(algorithm string) bool { return algorithm != "ES256" })
+	service.RestrictKeys(func(credential *tokens.SigningCredentials) bool {
+		asked = append(asked, credential.Kid)
+		return credential.Kid != "refused"
+	}, nil)
+
+	if credential, err := service.GetSigningCredentials(context.Background(), nil); err != nil || credential.Kid != "next" {
+		t.Errorf("selected %v, %v; want next", credential, err)
+	}
+	if !slices.Equal(asked, []string{"refused", "next"}) {
+		t.Errorf("asked about %q, want only the permitted algorithms", asked)
+	}
+	if all, err := service.GetAllSigningCredentials(context.Background()); err != nil || len(all) != 1 {
+		t.Errorf("%d credentials, %v; want 1", len(all), err)
+	}
+
+	service.RestrictKeys(func(*tokens.SigningCredentials) bool { return false }, nil)
+	if credential, err := service.GetSigningCredentials(context.Background(), nil); err == nil {
+		t.Errorf("selected %q, want an error", credential.Kid)
+	}
+	service.RestrictKeys(nil, nil)
+	if credential, err := service.GetSigningCredentials(context.Background(), nil); err != nil || credential.Kid != "refused" {
+		t.Errorf("selected %v, %v without a restriction; want the first", credential, err)
+	}
+
+	// Automatically managed keys are asked about as well.
+	managed := NewKeyMaterialService(nil, nil, enabledManager(keymgmt.NewMemoryRecordStore()), nil)
+	managed.RestrictKeys(func(*tokens.SigningCredentials) bool { return false }, func(*core_models.SecurityKeyInfo) bool { return false })
+	if _, err := managed.GetSigningCredentials(context.Background(), nil); err == nil {
+		t.Error("a refused key of the key manager signs")
+	}
+	if keys, err := managed.GetValidationKeys(context.Background()); err != nil || len(keys) != 0 {
+		t.Errorf("%d keys of the key manager, %v; want none", len(keys), err)
+	}
+}
+
+func TestRestrictKeysLeavesOutValidationKeys(t *testing.T) {
+	t.Parallel()
+
+	refused := &core_models.SecurityKeyInfo{SigningAlgorithm: "none", KeyId: "shared"}
+	good := &core_models.SecurityKeyInfo{SigningAlgorithm: "ES256", KeyId: "shared"}
+	service := NewKeyMaterialService(nil, []storage.ValidationKeysStore{
+		fakeValidationStore{keys: []*core_models.SecurityKeyInfo{nil, refused}},
+		fakeValidationStore{keys: []*core_models.SecurityKeyInfo{good}},
+	}, nil, nil)
+	service.RestrictKeys(nil, func(key *core_models.SecurityKeyInfo) bool { return key.SigningAlgorithm != "none" })
+	if keys, err := service.GetValidationKeys(context.Background()); err != nil || len(keys) != 1 || keys[0] != good {
+		t.Errorf("keys %v, %v; want the usable key of the shared key id", keys, err)
+	}
+	service.RestrictKeys(nil, func(*core_models.SecurityKeyInfo) bool { return false })
+	if keys, err := service.GetValidationKeys(context.Background()); err != nil || keys == nil || len(keys) != 0 {
+		t.Errorf("keys %v, %v; want an empty list", keys, err)
+	}
+}
+
 func TestKeyMaterialServiceValidationErrorIsolation(t *testing.T) {
 	t.Parallel()
 

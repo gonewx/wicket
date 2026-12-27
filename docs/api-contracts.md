@@ -1415,7 +1415,7 @@ cfg.Freeze()
 | `request_uri` 寿命 | PAR 的 `RequestUriLifetime`（取默认值后）< 600 秒 |
 | 算法集非空 | DPoP、`private_key_jwt` 启用时，配置算法与 {PS256, ES256} 的交集非空 |
 | 静态 client 不冲突 | `SetClients` / `SetClientsProvider` 列表中与档位冲突的 client 逐个列出 client_id 与冲突项 |
-| 服务端签名凭据算法 | 只允许 PS256、ES256（单一来源 `validators/impl.HighSecurityProfileSigningAlgorithms()`）。来源与签发时一致、二选一：启用自动密钥管理时，检查 `Freeze` 确定的那份配置（签发用的也是它，见[自动签名密钥管理](#自动签名密钥管理默认关闭)）的 `AllowedAlgorithms`，集外的每个算法一条缺项（默认 `[RS256]` 即失败；`keymgmt` 不能生成 PS* 密钥，实际须设 `AllowedAlgorithms=[ES256]`、`DefaultAlgorithm=ES256`；收紧后管理器立即新建允许算法的密钥，`AutoCreate` 关闭时除外；密钥库中已有的 RS256 密钥不再用于签名，公钥继续发布到自然到期），同时配置了宿主签名 store 时 `Freeze` 失败；否则在 `Freeze` 时逐个调用 `SigningCredentialStores()` 的 `GetSigningCredentials`，凭据算法不在集内一条缺项（点名 store 序号与算法），store 返回错误一条缺项（只点名 store 序号，不含错误原文与密钥材料）。nil store、nil 凭据跳过；没有任何签名凭据不算缺项。运行中每次取凭据也按同一规则检查，见下文「运行中的签名算法」 |
+| 服务端签名凭据算法 | 只允许 PS256、ES256（单一来源 `validators/impl.HighSecurityProfileSigningAlgorithms()`）。来源与签发时一致、二选一：启用自动密钥管理时，检查 `Freeze` 确定的那份配置（签发用的也是它，见[自动签名密钥管理](#自动签名密钥管理默认关闭)）的 `AllowedAlgorithms`，集外的每个算法一条缺项（默认 `[RS256]` 即失败；`keymgmt` 不能生成 PS* 密钥，实际须设 `AllowedAlgorithms=[ES256]`、`DefaultAlgorithm=ES256`；收紧后管理器立即新建允许算法的密钥，`AutoCreate` 关闭时除外；密钥库中已有的 RS256 密钥不再用于签名，公钥继续发布到自然到期），同时配置了宿主签名 store 时 `Freeze` 失败；否则检查 `Freeze` 从宿主签名 store 读到的凭据（见[签名算法的选择](#签名算法的选择)），凭据算法不在集内一条缺项（点名 store 序号与算法），store 返回错误一条缺项（只点名 store 序号，不含错误原文与密钥材料）。nil 凭据跳过；没有任何签名凭据不算缺项。运行中每次取凭据也按同一规则检查，见下文「运行中的签名算法」 |
 | 重放登记来源 | 注入重放登记（`SetReplayRegistry` / `SetReplayRegistryProvider`）或声明 `AllowInMemoryReplayRegistryFallback()`，供 CIBA request object 的 `jti` 重放拒绝使用。此项不在上述汇总消息内：由重放登记注入缝检查报出，panic 消息点名特性 `ciba_request_object` 并提示注入 registry 或调用 `AllowInMemoryReplayRegistryFallback` |
 
 **生效值**
@@ -1540,10 +1540,17 @@ client 的列表不影响 access token，API 资源的列表不影响 ID Token�
 3. 把新凭据的 store 移到最前。全部实例的次序须一致。
 4. 旧凭据签发的令牌全部过期后，再撤下旧公钥。
 
+更换**不合格**的凭据时，不能把旧凭据留在后面的 store，否则启动失败。先发布新公钥，等 client 取到；再放入新凭据并移走旧凭据，旧公钥留在验证公钥 store；等旧令牌过期后移走旧公钥，然后升级。
+
 v0.23.0 及更早版本默认使用 `kid` 最小的凭据。`Freeze` 发现第一个 store 的凭据不是它时记一条 WARN，写出两把凭据的 `kid` 与算法；这条提醒在下一个大版本移除。凭据有多种算法时另记一条 INFO，写出默认算法。
 
 - **没有匹配的凭据**：不会改用列表之外的算法。令牌端点答 500，正文固定；授权端点不签发令牌，显示错误页。日志写出所要求的算法，ID Token 另写 client。refresh token 不消耗，补上凭据后可继续使用。
-- **启动时的提醒**：`Freeze` 对现有凭据都满足不了的静态 client 与 API 资源各记一条 WARN，写出所要求的算法与现有的算法，不阻止启动。为此会读取宿主的签名凭据 store，合计最多等 5 秒，store 须遵守 context；任一 store 读取失败或超时就不作比对，只记一条 WARN 说明没有检查，其中只写错误类型，不写错误原文；启动照常。这时默认凭据是否已改变也没有检查。存储在数据库里的 client 不在检查之列，静态资源的列表互相冲突也不告警。
+- **密钥须与算法相符**：RSA 至少 2048 位；ES256、ES384、ES512 分别用 P-256、P-384、P-521；EdDSA 用 Ed25519；HMAC 密钥不短于散列长度；签名凭据须能签名，不能只有公钥。`Freeze` 读取全部签名凭据 store，不相符即失败，并写明是第几个 store（从 0 计）；列表中的 nil 同样使它失败。启用自动密钥管理时不检查宿主的签名凭据。
+- **运行中换入不相符的凭据**：它不会被使用，改由后面第一把合格的凭据签名。默认算法可能因此改变，那把凭据的公钥也要事先发布，否则 client 验证不了。一把合格的都没有时，签发令牌答 500。
+- **不相符的验证公钥**不发布，也不用于校验，其余公钥不受影响。公钥可以是 Go 的原始公钥或 `jwk.Key`；证书与 PEM 须先解析成公钥。
+- 以上每把密钥记一条带 `kid` 的 WARN，合计最多 100 条。
+- 用 KMS 或 HSM 时，`crypto.Signer` 的 `Public()` 每次签名前都会调用，应返回缓存的公钥，不要访问网络，类型须为 `*rsa.PublicKey`、`*ecdsa.PublicKey` 或 `ed25519.PublicKey`。
+- **启动时的提醒**：`Freeze` 对现有凭据都满足不了的静态 client 与 API 资源各记一条 WARN，写出所要求的算法与现有的算法，不阻止启动。为此使用启动时读到的签名凭据，读取合计最多等 5 秒，store 须遵守 context；任一 store 读取失败或超时就不作比对，只记一条 WARN 说明没有检查，其中只写错误类型，不写错误原文；启动照常。这时默认凭据是否已改变也没有检查。存储在数据库里的 client 不在检查之列，静态资源的列表互相冲突也不告警。
 - **一次请求只选一次**：wicket 端点处理一个请求时，对同一组允许的算法始终用同一把凭据，中途轮换从下一个请求起生效。容器装配的服务共用这一选择；宿主自行构造多个 `services/impl.KeyMaterialService` 时各选各的，凭据来源相同的，须对每个调用 `ShareSelections` 并传入同一个指针，它应指向宿主自己的非空对象，例如配置对象；传 nil 或不可比较的值等于不共用。宿主自己的 handler 每次都取当前凭据；在哈希与签名之间算法若已改变，返回错误，不签出令牌。
 - **`s_hash`**：授权码流程在签发授权码时算好它，`state` 原文不保存。兑换时若签名算法已换成哈希长度不同的一种（如 RS256 换成 ES384），ID Token 省略 `s_hash`，并记一条 WARN。
 - **刷新**：按 API 资源当前的列表重新计算，不沿用签发时的结果。资源停用后，只要还在令牌的受众里，它的列表仍然有效；已删除的资源不构成限制。宿主自己的 `TokenService` 若要限定 access token 的算法，应在 `CreateSecurityToken` 里设置。

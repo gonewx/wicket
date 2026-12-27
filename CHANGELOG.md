@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `TokenValidationParameters.ValidTypes` and `ValidAlgorithms` choose the token types and signing algorithms the JWT bearer handler accepts.
+- `KeyMaterialService.RestrictKeys` leaves out signing credentials and validation keys the caller refuses.
+- A validation key may be a `jwk.Key`.
 
 ### Changed
 
@@ -19,6 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking**, **Security**: the `claims.NameIdentifier` claim of a principal comes only from `sub`. A private claim of that name used to take precedence.
 - **Breaking**, **Security**: `phoneverify` no longer follows redirects. The request URL carries the token of the user and the signature, and a followed redirect passed both to the new host and accepted the phone number it returned. A redirect now fails with `ErrMalformedResponse`.
 - **Security**: `oidcverify` refreshes the keys of a provider every 15 minutes, as documented, whatever its cache headers say. With a long `max-age` a withdrawn key used to be accepted for up to 30 days. A provider with such headers receives more requests. While a provider cannot be reached, the keys fetched last stay in use; `oidcverify` does not report this, so monitor the JWKS address yourself.
+- **Breaking**, **Security**: `Freeze` fails when a signing credential of the host cannot sign with its algorithm: RSA keys need 2048 bits, ES256, ES384 and ES512 need the curves P-256, P-384 and P-521, EdDSA needs Ed25519, HMAC keys need the length of the hash, and a public key alone is refused. It also fails for a nil in the list given to `SetSigningCredentialStores`. Such a credential that appears later is not used; the next usable one signs.
+- **Breaking**, **Security**: a validation key that is no public key, or does not fit its algorithm, is neither published nor used. One such key used to make the key set, introspection and user information endpoints answer 500. A warning names the key id and the reason.
 
 ### Fixed
 
@@ -42,6 +46,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 3. If your tokens have no `sub` but a private claim named like `claims.NameIdentifier`, have the issuer write `sub`, or add the claim in `OnTokenValidated`.
 4. If `phoneverify.PhoneAuthConfig.Endpoint` names a gateway that redirects, set it to the final address.
 5. If a type of yours embeds `wechatverify.Config` or `phoneverify.PhoneAuthConfig` and has its own `String` or `Error` method, `fmt` now prints the configuration, without its secret, instead of your text, and an error loses its reason. Make the configuration a named field, or implement `Format` on your type.
+6. Check that every signing credential fits its algorithm. Replace one that does not before you upgrade:
+   1. Publish the public key of a new credential and wait until clients and APIs have loaded it.
+   2. Add the new credential and remove the old one from the signing credential stores. Keep the old public key in the validation key store, unless it is an RSA key below 2048 bits.
+   3. Wait until the tokens signed with the old key have expired, then remove its public key. Tokens that are still valid are refused after the upgrade.
 
 ## [0.26.0] - 2026-12-26
 

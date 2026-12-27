@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/gonewx/wicket/models"
+	"github.com/gonewx/wicket/storage"
 	storage_memory "github.com/gonewx/wicket/storage/memory"
 )
 
@@ -28,9 +29,9 @@ func TestIdTokenHintValidationKeySetupErrorIsServerError(t *testing.T) {
 
 	bogus, err := rsa.GenerateKey(rand.Reader, 2048)
 	a.NoError(err)
-	pipeline.ValidationKeysStores = append(pipeline.ValidationKeysStores, storage_memory.NewMemoryValidationKeysStore([]*models.SecurityKeyInfo{
+	pipeline.ValidationKeysStores = []storage.ValidationKeysStore{storage_memory.NewMemoryValidationKeysStore([]*models.SecurityKeyInfo{
 		{Key: &bogus.PublicKey, SigningAlgorithm: "bogus-alg"},
-	}))
+	})}
 
 	pipeline.BrowserClient.AllowAutoRedirect = false
 	response, err := pipeline.BrowserClient.Get(endSessionUrl(t, pipeline,
