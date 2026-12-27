@@ -80,6 +80,8 @@ httpServer.TLSConfig = &tls.Config{
 
 配置校验 fail-closed：方法未启用（未调用启用声明，或 `tls_client_auth` 缺 `TrustedAuthorities`）、PKI client 未登记或登记了多个 subject 字段、`TlsClientAuthSubjectDn` 主题名无法解析、自签 client 无 `Jwks` 时，client 被判为无效配置，等同不存在。
 
+`TlsClientAuth*` 字段只能与 `tls_client_auth` 一起使用。填了字段而没有设认证方法，或设了其他方法的 client 判为配置无效：没有其他方法会看这些字段，client 看似受证书保护，实际没有。动态注册时答 400 `invalid_client_metadata`。升级前怎样查出这样的 client，见 [CHANGELOG](../CHANGELOG.md) 的 Upgrading。
+
 ## 匹配规则
 
 **PKI 方式（`tls_client_auth`）**

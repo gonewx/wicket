@@ -26,6 +26,24 @@ func clientCertificateMethodEnabled(features validators.ClientFeatureDeclaration
 	return ok && declared.ClientCertificateMethodEnabled(method)
 }
 
+// certificateSubjectAttributes counts the certificate subject attributes a
+// client registers (RFC 8705 section 2.1.2).
+func certificateSubjectAttributes(client *storage_models.Client) int {
+	registered := 0
+	for _, value := range []string{
+		client.TlsClientAuthSubjectDn,
+		client.TlsClientAuthSanDns,
+		client.TlsClientAuthSanUri,
+		client.TlsClientAuthSanIp,
+		client.TlsClientAuthSanEmail,
+	} {
+		if value != "" {
+			registered++
+		}
+	}
+	return registered
+}
+
 // validateClientCertificateMethod returns the configuration error of a
 // client registered for a mutual TLS method, or "" when it is valid.
 func validateClientCertificateMethod(features validators.ClientFeatureDeclarations, client *storage_models.Client) string {
@@ -39,19 +57,7 @@ func validateClientCertificateMethod(features validators.ClientFeatureDeclaratio
 		}
 		return ""
 	}
-	registered := 0
-	for _, value := range []string{
-		client.TlsClientAuthSubjectDn,
-		client.TlsClientAuthSanDns,
-		client.TlsClientAuthSanUri,
-		client.TlsClientAuthSanIp,
-		client.TlsClientAuthSanEmail,
-	} {
-		if value != "" {
-			registered++
-		}
-	}
-	if registered != 1 {
+	if certificateSubjectAttributes(client) != 1 {
 		return "client requires tls_client_auth but does not register exactly one certificate subject attribute"
 	}
 	if client.TlsClientAuthSubjectDn != "" {

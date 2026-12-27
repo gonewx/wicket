@@ -68,6 +68,11 @@ func (v ClientConfigurationValidator) Validate(context *validators_contexts.Clie
 	default:
 		context.SetError("client declares an unsupported token endpoint authentication method")
 	}
+	// No other method looks at these attributes: such a client seems to be
+	// protected by a certificate and is not.
+	if context.Client.TokenEndpointAuthMethod != wicket.EndpointAuthenticationMethodsTlsClientAuth && certificateSubjectAttributes(context.Client) > 0 {
+		context.SetError("client registers a certificate subject attribute but does not use tls_client_auth")
+	}
 	if !context.IsValid {
 		return
 	}

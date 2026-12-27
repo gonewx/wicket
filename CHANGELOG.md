@@ -37,6 +37,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking**: a logout request whose `client_id` is not the client the `id_token_hint` was issued to is treated as invalid: the user is asked, and is not sent back to the client.
 - The user information endpoint answers 500 when the profile service adds several `sub` claims and one is not the subject of the token. The response used to carry all of them.
 - **Breaking**, **Security**: a request object is no longer verified with an expired `JsonWebKey` secret of the client, nor with a symmetric key when its header names an RS, PS or ES algorithm. One whose header names `alg` twice, or in another case, is refused.
+- **Breaking**, **Security**: a client with a `TlsClientAuth*` field but another authentication method than `tls_client_auth` is invalid. It used to be accepted with its secret, or without any authentication when `RequireClientSecret` is false. Client registration refuses it with `invalid_client_metadata`.
 
 ### Fixed
 
@@ -141,6 +142,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 19. If a client sends `client_id` together with `id_token_hint` at logout, make sure both name the same client.
 20. If your profile service adds a `sub` claim, make sure it is the subject it was asked about.
 21. Look for `JsonWebKey` secrets with an expiration in the past. If the client still signs request objects with that key, register its current key. If several keys share a `kid`, remove or expire the ones you no longer trust: a request object signed with any of them is accepted now.
+22. **Before** you upgrade, search your client store, clients from dynamic registration included, for clients that have a `TlsClientAuth*` field but not `TokenEndpointAuthMethod` `tls_client_auth`. They stop working at every endpoint, even if they authenticate with a correct secret today. Set the method, or clear the field. The query below is for PostgreSQL and records written by `storage.EncodeClient` into a `bytea` column; adjust the names of the table and the columns. For a `jsonb` column write `data` instead of `convert_from(data, 'UTF8')::jsonb`, and leave out `->'client'` if the column holds the client itself. If each field has its own column, compare the columns.
+
+   ```sql
+   SELECT client_id, client->>'TokenEndpointAuthMethod' AS method
+   FROM (SELECT client_id, convert_from(data, 'UTF8')::jsonb->'client' AS client
+         FROM client_registrations) AS records
+   WHERE COALESCE(client->>'TokenEndpointAuthMethod', '') <> 'tls_client_auth'
+     AND COALESCE(client->>'TlsClientAuthSubjectDn', '') || COALESCE(client->>'TlsClientAuthSanDns', '')
+      || COALESCE(client->>'TlsClientAuthSanUri', '') || COALESCE(client->>'TlsClientAuthSanIp', '')
+      || COALESCE(client->>'TlsClientAuthSanEmail', '') <> '';
+   ```
+
+   If the records are encrypted or SQL cannot read them, load the clients with your store and check each with this function:
+
+   ```go
+   func hasUnusedCertificateSubject(c *models.Client) bool {
+   	return c.TokenEndpointAuthMethod != "tls_client_auth" &&
+   		c.TlsClientAuthSubjectDn+c.TlsClientAuthSanDns+c.TlsClientAuthSanUri+c.TlsClientAuthSanIp+c.TlsClientAuthSanEmail != ""
+   }
+   ```
 
 ## [0.27.0] - 2026-12-26
 

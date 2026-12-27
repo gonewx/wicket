@@ -51,6 +51,20 @@ func TestClientConfigurationValidatorClientCertificateRule(t *testing.T) {
 		{"pki with declarations lacking the method report", tls, &featureDeclarations{privateKeyJwt: true}, func(c *storage_models.Client) { c.TlsClientAuthSubjectDn = "CN=client" }, false},
 		{"self-signed with jwks", selfSigned, onlySelfSigned, func(c *storage_models.Client) { c.Jwks = `{"keys":[]}` }, true},
 		{"self-signed without jwks", selfSigned, both, func(*storage_models.Client) {}, false},
+		{"self-signed with a subject attribute", selfSigned, both, func(c *storage_models.Client) {
+			c.Jwks = `{"keys":[]}`
+			c.TlsClientAuthSubjectDn = "CN=client"
+		}, false},
+		{"no method", "", both, func(*storage_models.Client) {}, true},
+		{"no method with subject dn", "", both, func(c *storage_models.Client) { c.TlsClientAuthSubjectDn = "CN=client" }, false},
+		{"no method with san dns", "", both, func(c *storage_models.Client) { c.TlsClientAuthSanDns = "client.example" }, false},
+		{"no method with san uri", "", both, func(c *storage_models.Client) { c.TlsClientAuthSanUri = "https://client.example" }, false},
+		{"no method with san ip", "", both, func(c *storage_models.Client) { c.TlsClientAuthSanIp = "192.0.2.1" }, false},
+		{"no method with san email", "", both, func(c *storage_models.Client) { c.TlsClientAuthSanEmail = "client@example.test" }, false},
+		{"no method with san dns, nothing declared", "", nil, func(c *storage_models.Client) { c.TlsClientAuthSanDns = "client.example" }, false},
+		{"private_key_jwt with san dns", wicket.EndpointAuthenticationMethodsPrivateKeyJwt, &featureDeclarations{privateKeyJwt: true}, func(c *storage_models.Client) {
+			c.TlsClientAuthSanDns = "client.example"
+		}, false},
 		{"self-signed not enabled", selfSigned, certificateDeclarations{}, func(c *storage_models.Client) { c.Jwks = `{"keys":[]}` }, false},
 	}
 	for _, tc := range cases {
