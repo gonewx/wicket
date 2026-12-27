@@ -370,21 +370,49 @@ func (e *jwksError) Unwrap() error { return e.err }
 // newJWKSError wraps err, which concerns the JWKS at uri.
 func newJWKSError(err error, uri string) error {
 	if urlErr := (*url.Error)(nil); errors.As(err, &urlErr) {
-		// This one names the address after redirects.
-		text := fmt.Sprintf("%s %q: %s", urlErr.Op, bareAddress(urlErr.URL), bareAddresses(fmt.Sprint(urlErr.Err), uri, urlErr.URL))
+		// This one names the address after redirects. net/http puts *** for the
+		// password and unescapes the user name, after which the address may no
+		// longer be one that can be parsed.
+		address := urlErr.URL
+		if user, rest, ok := strings.Cut(address, ":***@"); ok {
+			address = addressStart.FindString(user) + rest
+		}
+		text := fmt.Sprintf("%s %q: %s", urlErr.Op, bareAddress(address), bareAddresses(fmt.Sprint(urlErr.Err), uri, urlErr.URL))
 		return &jwksError{err: err, text: text}
 	}
 	return &jwksError{err: err, text: bareAddresses(err.Error(), uri)}
 }
 
+const hiddenText = "..."
+
 var (
 	quotedText      = regexp.MustCompile(`"(?:[^"\\]|\\.)*"`)
 	unquotedAddress = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://[^\s"]*`)
+	// addressStart is what precedes the authority of an address. An http address
+	// may lack one slash or both.
+	addressStart = regexp.MustCompile(`^(?:(?:[A-Za-z][A-Za-z0-9+.-]*:)?//|(?i:https?):/?)`)
+	// An address that was escaped as a whole ends up in the path of another one,
+	// where its separators may be escaped more than once.
+	atSign     = regexp.MustCompile(`@|%(?:25)*40`)
+	colon      = regexp.MustCompile(`:|%(?:25)*3[Aa]`)
+	queryStart = regexp.MustCompile(`%(?:25)*(?:3[Ff]|23)`)
 )
 
 // bareAddresses replaces the addresses in text by their bareAddress: those of
 // known, however they are written, and any other that is quoted or has no space.
+// Of an address that had to be hidden in part, no other quoted piece stays, such
+// as what url.Parse took for its port.
 func bareAddresses(text string, known ...string) string {
+	hidden := slices.Clone(known)
+	for _, quoted := range quotedText.FindAllString(text, -1) {
+		if address, err := strconv.Unquote(quoted); err == nil {
+			hidden = append(hidden, address)
+		}
+	}
+	hidden = slices.DeleteFunc(hidden, func(address string) bool {
+		return !strings.Contains(bareAddress(address), hiddenText)
+	})
+
 	for _, address := range known {
 		// The query on its own finds an address whose user information was
 		// changed, as net/http does to a password.
@@ -402,29 +430,59 @@ func bareAddresses(text string, known ...string) string {
 	text = quotedText.ReplaceAllStringFunc(text, func(quoted string) string {
 		address, err := strconv.Unquote(quoted)
 		if err != nil {
-			return `"..."`
+			return strconv.Quote(hiddenText)
 		}
-		return strconv.Quote(bareAddress(address))
+		bare := bareAddress(address)
+		if bare == address && slices.ContainsFunc(hidden, func(whole string) bool { return strings.Contains(whole, address) }) {
+			bare = hiddenText
+		}
+		return strconv.Quote(bare)
 	})
-	return unquotedAddress.ReplaceAllStringFunc(text, bareAddress)
+	return unquotedAddress.ReplaceAllStringFunc(text, func(address string) string {
+		// Punctuation after the address belongs to the sentence.
+		trimmed := strings.TrimRight(address, ":,;.")
+		if strings.HasSuffix(address, hiddenText) {
+			trimmed = address
+		}
+		return bareAddress(trimmed) + address[len(trimmed):]
+	})
 }
 
-// bareAddress returns address without user information, query and fragment. It
-// does not parse it, since the address may be one that cannot be parsed or that
-// lacks its scheme.
+// bareAddress returns address without user information, query and fragment. Only
+// the start is left of an address that cannot be parsed or has an at sign but no
+// place for user information: it may be that a slash was forgotten or a separator
+// in the password not escaped. For the same reason the path is hidden up to an at
+// sign in it. What is written where the host belongs always stays.
 func bareAddress(address string) string {
-	if i := strings.IndexAny(address, "?#"); i >= 0 {
-		address = address[:i]
+	start := addressStart.FindString(address)
+	if _, err := url.Parse(address); err != nil {
+		return start + hiddenText
 	}
-	prefix, rest := "", address
-	if i := strings.Index(address, "//"); i >= 0 && !strings.ContainsAny(address[:i], "/@") {
-		prefix, rest = address[:i+2], address[i+2:]
+	rest, after := address[len(start):], ""
+	if i := strings.IndexAny(rest, "?#"); i >= 0 {
+		rest, after = rest[:i], rest[i:]
 	}
 	authority, path := rest, ""
 	if i := strings.IndexByte(rest, '/'); i >= 0 {
 		authority, path = rest[:i], rest[i:]
 	}
-	return prefix + authority[strings.LastIndexByte(authority, '@')+1:] + path
+	if !strings.HasSuffix(start, "//") && atSign.MatchString(rest+after) ||
+		authority == "" && atSign.MatchString(path+after) {
+		return start + hiddenText
+	}
+
+	if signs := atSign.FindAllStringIndex(path, -1); signs != nil {
+		// A segment may begin with an at sign, as in /@tenant.
+		if last := signs[len(signs)-1][0]; last > 1 {
+			path = "/" + hiddenText + path[last:]
+		}
+	} else if colon.MatchString(path) && atSign.MatchString(after) {
+		path = "/" + hiddenText
+	}
+	if i := queryStart.FindStringIndex(path); i != nil {
+		path = path[:i[0]]
+	}
+	return start + authority[strings.LastIndexByte(authority, '@')+1:] + path
 }
 
 // recoverFromClosedCache, when deferred, turns the panic of a cache that is

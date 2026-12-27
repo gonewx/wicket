@@ -706,7 +706,7 @@ if closer, ok := verifier.(io.Closer); ok {
 - `ErrKeysUnavailable` 同时满足 `ErrKeyNotFound`，`ErrTokenNotYetValid`（`nbf` 或 `iat` 在未来）同时满足 `ErrTokenExpired`，所以要先判断前者，否则永远看不到它们。`ErrKeysUnavailable` 也要先于 context 的错误，因为抓取自身超时的错误里可能也有 `context.DeadlineExceeded`。
 - 不要见到一次 `ErrKeysUnavailable` 就告警：提供者答错一次之后，带假 `kid` 的令牌能让它持续到一分钟的冷却期结束，已有密钥的登录不受影响。
 - 提供者刚换钥的一分钟内，新令牌可能得到只有 `ErrKeyNotFound` 的错误。
-- 错误文本不含 `JWKSURI` 及其重定向地址的用户信息与查询串，但仍有主机与路径，所以不要把秘密写在路径里。用 `errors.As` 取出的底层错误（如 `*url.Error`）可能带有这些内容，不要直接打印。
+- 错误文本不含 `JWKSURI` 及其重定向地址的用户信息与查询串，但仍有主机与路径，所以不要把秘密写在路径里。地址写错时只留方案，或藏起路径中 `@` 之前的部分；但用户信息里有未转义的 `/`、`?` 或 `#`，以致其中一段恰好成为合法的主机、端口或路径时，那一段仍会显示。宿主换掉 `http.DefaultTransport` 后，自己的传输写进错误的内容由宿主负责。用 `errors.As` 取出的底层错误（如 `*url.Error`）可能带有这些内容，不要直接打印。
 
 ### 令牌类型
 

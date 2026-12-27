@@ -116,6 +116,7 @@ func TestJWKSErrorsHideTheSecretsOfAddresses(t *testing.T) {
 		"at sign":            "https://some:hunter2@s3cret@idp.example.com/jwks",
 		"user only":          "https://hunter2@idp.example.com/jwks",
 		"escaped password":   "https://some:hunter2%21@idp.example.com/jwks",
+		"escaped user":       "https://%2Fsome%3F:hunter2@idp.example.com/jwks?key=s3cret",
 		"fragment":           "https://idp.example.com/jwks#s3cret",
 		"upper case scheme":  "HTTPS://some:hunter2@idp.example.com/jwks?key=s3cret",
 		"path to be escaped": "https://some:hunter2@idp.example.com/jwks/a b?key=s3cret",
@@ -142,7 +143,7 @@ func TestJWKSErrorsHideTheSecretsOfAddresses(t *testing.T) {
 		"redirect, then no key set":                   {plain, moved(elsewhere, noKeySet), []string{"new.example.com/jwks", "parse"}, nil},
 		"redirect to http":                            {plain, moved("http://some:hunter2@new.example.com/jwks?key=s3cret", refuse), []string{"new.example.com/jwks", "not allowed"}, nil},
 		"redirect to a broken place":                  {plain, moved("https://some:hunter2@new.example.com:x/jwks?key=s3cret", refuse), []string{"Location"}, nil},
-		"redirect to a broken place without a scheme": {plain, moved("//some:hunter2@new.example.com:x/jwks?key=s3cret", refuse), []string{"Location", "new.example.com"}, nil},
+		"redirect to a broken place without a scheme": {plain, moved("//some:hunter2@new.example.com:x/jwks?key=s3cret", refuse), []string{"Location"}, nil},
 		"redirect without end": {plain, moved(elsewhere, func(r *http.Request) (*http.Response, error) {
 			return answer(r, http.StatusFound, "", "/again?key=s3cret")
 		}), []string{"/again", "redirects"}, nil},
@@ -155,14 +156,58 @@ func TestJWKSErrorsHideTheSecretsOfAddresses(t *testing.T) {
 		"reason with another address": {plain, func(*http.Request) (*http.Response, error) {
 			return nil, errors.New("dial proxy http://some:hunter2@proxy.example.com:3128?key=s3cret refused")
 		}, []string{"proxy.example.com:3128", "refused"}, nil},
+		"reason with a colon after the address": {plain, func(*http.Request) (*http.Response, error) {
+			return nil, errors.New("dial proxy http://some:hunter2@proxy.example.com:3128: refused")
+		}, []string{"proxy.example.com:3128: refused"}, nil},
 		"reason with an address without a scheme": {plain, func(*http.Request) (*http.Response, error) {
 			return nil, errors.New("invalid proxy address \"some:hunter2@s3cret@proxy.example.com:x\"")
-		}, []string{"proxy.example.com:x"}, nil},
+		}, []string{"invalid proxy address"}, nil},
+		"reason with slashes behind an address without a scheme": {plain, func(*http.Request) (*http.Response, error) {
+			return nil, errors.New("invalid proxy address \"some:hunter2@proxy.example.com//x\"")
+		}, []string{"invalid proxy address"}, nil},
 	}
 	for name, uri := range addresses {
 		tests["refused, "+name] = failure{uri, refuse, []string{"idp.example.com", "refused"}, errRefused}
 		tests["503, "+name] = failure{uri, status, []string{"idp.example.com", "503"}, nil}
 		tests["no key set, "+name] = failure{uri, noKeySet, []string{"idp.example.com", "parse"}, nil}
+	}
+	// Addresses a provider wrote wrongly, so that the user information is not
+	// where it belongs or the address cannot be parsed.
+	for _, location := range []string{
+		"https://some:hunter2/s3cret@new.example.com/x",
+		"https://some:hunter2?s3cret@new.example.com/x",
+		"https://some:hunter2#s3cret@new.example.com/x",
+		"https://some:hunter2%zz@new.example.com/x",
+		"https://some:hunter2 s3cret@new.example.com/x",
+		"https://[some]hunter2/s3cret@new.example.com/x",
+		"//some:hunter2/s3cret@new.example.com/x",
+		"https:/some:hunter2@new.example.com/x",
+		"https:/some:hunter2/s3cret@new.example.com/x",
+		"https:/some:hunter2?s3cret@new.example.com/x",
+		"https:/some:hunter2#s3cret@new.example.com/x",
+		"https:///some:hunter2@new.example.com/x",
+		"https:some:hunter2@new.example.com/x",
+		"https:some:hunter2/s3cret@new.example.com/x",
+		"https:some:hunter2?s3cret@new.example.com/x",
+		"https//some:hunter2@new.example.com/x",
+		"https//some:hunter2?s3cret@new.example.com/x",
+		"some:hunter2@new.example.com/x",
+		"some:hunter2//s3cret@new.example.com/x",
+		"/some:hunter2@new.example.com/x",
+		"/some:hunter2?s3cret@new.example.com/x",
+		"/some/hunter2@new.example.com/x",
+		`https:\\some:hunter2@new.example.com/x`,
+		"https%3A%2F%2Fsome%3Ahunter2%40new.example.com%2Fx%3Fkey%3Ds3cret",
+		"https%253A%252F%252Fsome%253Ahunter2%2540new.example.com%252Fx",
+	} {
+		for answered, then := range map[string]transportFunc{"refused": refuse, "503": status, "no key set": noKeySet} {
+			tests["redirect to "+strings.ReplaceAll(location, "/", "|")+", "+answered] = failure{plain, func(r *http.Request) (*http.Response, error) {
+				if r.URL.Path != "/jwks" {
+					return then(r)
+				}
+				return answer(r, http.StatusFound, "", location)
+			}, nil, nil}
+		}
 	}
 
 	env := newTestEnv(t)
@@ -192,6 +237,34 @@ func TestJWKSErrorsHideTheSecretsOfAddresses(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// What helps to find a fault stays: an address that is written correctly keeps its
+// host and path, one that cannot be parsed at least its scheme.
+func TestBareAddress(t *testing.T) {
+	t.Parallel()
+
+	for address, want := range map[string]string{
+		"https://idp.example.com/jwks":                      "https://idp.example.com/jwks",
+		"https://idp.example.com:8443/a//b:c/":              "https://idp.example.com:8443/a//b:c/",
+		"https://some:hunter2@idp.example.com/jwks?key=a#b": "https://idp.example.com/jwks",
+		"https://idp.example.com/jwks?mail=a@example.com":   "https://idp.example.com/jwks",
+		"https://idp.example.com/@tenant/jwks":              "https://idp.example.com/@tenant/jwks",
+		"https://idp.example.com/a%20b/jwks":                "https://idp.example.com/a%20b/jwks",
+		"http://some@[::1]:8080/jwks":                       "http://[::1]:8080/jwks",
+		"//some:hunter2@idp.example.com/jwks":               "//idp.example.com/jwks",
+		"custom:///jwks":                                    "custom:///jwks",
+		"/again?key=s3cret":                                 "/again",
+		"https://idp.example.com/some:hunter2@h/x":          "https://idp.example.com/...@h/x",
+		"https://some:hunter2/s3cret@idp.example.com/x":     "https://...",
+		"https:/some:hunter2@idp.example.com/x":             "https:/...",
+		"https:///some:hunter2@idp.example.com/x":           "https://...",
+		"some:hunter2@idp.example.com//x":                   "...",
+	} {
+		if got := bareAddress(address); got != want {
+			t.Errorf("bareAddress(%q) = %q, want %q", address, got, want)
+		}
 	}
 }
 

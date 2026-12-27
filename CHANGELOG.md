@@ -30,7 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking**, **Security**: `oidcverify` refuses tokens whose `typ` ends in `+jwt`, such as logout tokens and access tokens, except `id_token+jwt`. It also refuses logout tokens without such a type, and every token with a `crit` header (RFC 7515 section 4.1.11), whatever its value. It supports no extension.
 - `oidcverify.NewVerifier` fails for a `JWKSURI` that cannot be parsed, has no scheme, or is an http or https URL without a host, for a nil clock and for a negative `ClockSkew`. No token could be verified with these before.
 - `oidcverify` reports claims of the wrong type, a payload that is not a JSON object and a token that is not in compact form as `ErrMalformedToken` instead of `ErrInvalidSignature`. Tokens whose payload is another token, or has anything after the JSON object, are now refused.
-- **Security**: the errors of `oidcverify` leave out the user information and the query of `JWKSURI` and of the addresses it redirects to. Errors taken out of them with `errors.As`, such as `*url.Error`, still have them.
+- **Security**: the errors of `oidcverify` leave out the user information and the query of `JWKSURI` and of the addresses it redirects to. Errors taken out of them with `errors.As`, such as `*url.Error`, still have them. So may the text when an address is written wrongly and part of its user information reads as the host, port or path.
 
 ### Fixed
 
