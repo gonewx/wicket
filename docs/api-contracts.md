@@ -1829,6 +1829,8 @@ client 用 `resource` 参数指明令牌要面向的 API 资源（其 `Name`，�
 
 - 自定义令牌请求校验器在 `Result.CustomResponse` 中给出的字段与标准字段并列输出。标准字段总是优先；没有签发的 `id_token`、`refresh_token` 不能由自定义字段给出，`error`、`error_description`、`error_uri` 不出现在成功响应中。
 
+各实例的时钟可以相差 60 秒以内：校验本服务器签发的令牌时，签发时间与生效时间容忍 60 秒，过期时间不容忍。
+
 ### 访问令牌的受众与 client 声明
 
 **缺省受众。** 访问令牌只含不属于任何 API 资源的 scope 时没有 `aud`，资源服务器无从判断令牌是不是发给自己的（RFC 9068 §2.2 要求 `aud`）。请把 scope 登记到 `ApiResource`，或设 `EmitStaticAudienceClaim`，令牌的 `aud` 便是签发者标识。API 资源不要以签发者标识命名：否则不带 API 资源的令牌首次签发时用缺省签名凭据，刷新时却按该资源的算法列表选择。多个资源服务器都接受签发者为受众时，这个 `aud` 分不清令牌是给谁的，各资源服务器须再核对 `scope`。面向 API 资源的令牌不受该选项影响。刷新沿用首次签发时的受众，除非 client 开启了 `UpdateAccessTokenClaimsOnRefresh`。静态配置中有这样的 scope 时，启动记一条 WARN。

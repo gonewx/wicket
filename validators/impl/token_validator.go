@@ -286,7 +286,7 @@ var errValidationKeySetup = errors.New("validation key setup failed")
 
 // parseJwt verifies the signature and validates the issuer (and the audience
 // when given). The time-based claims (exp, nbf, iat) are checked against the
-// injected clock with the jwx default skew. With validateLifetime false they
+// injected clock as ownTokenLifetime says. With validateLifetime false they
 // are not validated at all (the clock then has no effect); signature, issuer
 // and audience still are. An empty validationKeys (nil or zero keys) and a
 // failure to assemble the key set from validationKeys are wrapped with
@@ -299,6 +299,8 @@ func (v *TokenValidator) parseJwt(jwtString string, validationKeys []*models.Sec
 		// Drops the built-in iat/exp/nbf validators only; validators added
 		// through WithIssuer/WithAudience are kept.
 		opts = append(opts, jwt.WithResetValidators(true))
+	} else {
+		opts = append(opts, ownTokenLifetime()...)
 	}
 	opts = append(opts, jwt.WithVerify(true))
 	opts = append(opts, jwt.WithIssuer(v.issuerNameService.GetCurrent()))
