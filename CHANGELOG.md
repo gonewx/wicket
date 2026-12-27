@@ -33,6 +33,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Security**: the errors of `oidcverify` leave out the user information and the query of `JWKSURI` and of the addresses it redirects to. Errors taken out of them with `errors.As`, such as `*url.Error`, still have them. So may the text when an address is written wrongly and part of its user information reads as the host, port or path.
 - **Breaking**, **Security**: the token, introspection and backchannel authentication endpoints answer `invalid_request` when a request parameter, such as `token`, `password` or `scope`, is in the URL. They used to accept it there, or to ignore `client_secret` and `client_assertion`, and URLs end up in access logs. The introspection endpoint answers 400 then even if the caller is not authenticated. Parameters the endpoint does not know still reach custom validators.
 - **Breaking**: the introspection, revocation, device authorization and backchannel authentication endpoints answer `invalid_request` when a known parameter other than `resource` is repeated. They used to take the first value.
+- **Breaking**: a logout request whose `client_id` is not the client the `id_token_hint` was issued to is treated as invalid: the user is asked, and is not sent back to the client.
 
 ### Fixed
 
@@ -133,6 +134,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 16. If you replaced the secret validator, note that it is now called once for each stored secret.
 17. Search your access logs for requests to the token, introspection and backchannel authentication endpoints with parameters in the URL, and move them to the request body. A proxy that does not log query strings shows none of them; check the code of the callers then. A credential or token found in a log this way should be replaced.
 18. Check the code of your clients and resource servers for requests to the introspection, revocation, device authorization and backchannel authentication endpoints that send a known parameter more than once, even without a value. Access logs do not show request bodies, so look at the code or try the upgrade in a test environment first.
+19. If a client sends `client_id` together with `id_token_hint` at logout, make sure both name the same client.
 
 ## [0.27.0] - 2026-12-26
 

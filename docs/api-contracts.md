@@ -2230,6 +2230,8 @@ err = interaction.Deny(ctx, userCode)
 
 `PostLogoutRedirectUri` 每次读取时都按客户端登记重新核对，核对不了就为空。
 
+同时带 `client_id` 与 `id_token_hint` 时，两者必须指同一个 client，否则按无效请求处理：用户仍到登出页，但要确认，也不跳回。只带 `client_id` 时不会跳转到 `post_logout_redirect_uri`：要跳转必须带 `id_token_hint`。
+
 `SignOutIFrameUrl` 取自当前会话，没有 `logoutId` 时也可能有值。只在登出之后渲染它：加载它就会通知 RP，不要放在确认页上。直接调用 `BackchannelLogoutService` 的宿主不要再渲染它，否则 RP 会收到两次通知。`extensions.GetWicketSignoutFrameCallbackUrl` 的弃用注释说登出上下文不取当前会话，该说法已不适用。
 
 确认页用 POST 提交，保留 `logoutId`，带防跨站请求伪造的令牌，并在 `SignOut` 之前再调用一次 `GetLogoutContext`，才能通知到等待确认期间登录的 RP。收到用户的确认后直接登出，不要再看 `ShowSignoutPrompt()`，它可能仍为 true，再问一次就永远登不出去。

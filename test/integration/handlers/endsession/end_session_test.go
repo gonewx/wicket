@@ -46,6 +46,11 @@ func implicitClient(id string) *storage_models.Client {
 // on: without it the logout page always asks the user.
 func newEndSessionPipeline() *integration_common.WicketPipeline {
 	pipeline := integration_common.NewWicketPipeline()
+	configureEndSessionPipeline(pipeline)
+	return pipeline
+}
+
+func configureEndSessionPipeline(pipeline *integration_common.WicketPipeline) {
 	pipeline.Root.ServerConfig().EnableDataProtection()
 	pipeline.Root.ServerConfig().SetDataProtectionKey(bytes.Repeat([]byte{7}, 32))
 
@@ -85,7 +90,6 @@ func newEndSessionPipeline() *integration_common.WicketPipeline {
 	// The httptest server speaks plain HTTP, so the session cookie must not be
 	// marked Secure or the client jar will never send it back.
 	pipeline.Options.ServerSideSessions.CookieSecure = false
-	return pipeline
 }
 
 // resolveLocation absolutizes a redirect target against the test server, since

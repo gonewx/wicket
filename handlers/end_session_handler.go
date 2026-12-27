@@ -4,10 +4,12 @@
 package handlers
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
 
 	"github.com/lestrrat-go/jwx/v3/jwt"
 
@@ -18,6 +20,7 @@ import (
 	"github.com/gonewx/wicket/handlers/results"
 	"github.com/gonewx/wicket/services"
 	"github.com/gonewx/wicket/validators"
+	validators_models "github.com/gonewx/wicket/validators/models"
 )
 
 // EndSessionHandler serves RP-initiated logout requests.
@@ -65,14 +68,40 @@ func (h *EndSessionHandler) Process(w http.ResponseWriter, r *http.Request) erro
 	user := h.session.GetUser()
 	// Read before the validation: the parameters are handed over to it.
 	hint := parameters.Get(wicket.EndSessionRequestIdTokenHint)
+	clientIds := slices.Clone(parameters["client_id"])
 	validationResult, err := h.requestValidator.Validate(r.Context(), parameters, user)
 	if err != nil {
 		return fmt.Errorf("validate end-session request: %w", err)
+	}
+	if hint != "" && validationResult != nil && validationResult.Error == nil && validationResult.ValidatedRequest != nil {
+		validationResult = h.checkClientId(clientIds, validationResult)
 	}
 
 	// Both the valid and the invalid request land on the logout page; an
 	// invalid request simply carries no logout message (result behavior).
 	return results.NewSubjectEndSessionResult(validationResult, h.logoutTarget(user, hint)).Execute(w, r)
+}
+
+// checkClientId returns result if every client_id of the request that has a
+// value names the client the id_token_hint was issued to, and an invalid
+// result otherwise (OpenID Connect RP-Initiated Logout 1.0 section 2). The
+// user is then asked and not sent back to a client.
+func (h *EndSessionHandler) checkClientId(clientIds []string, result *validators_models.EndSessionValidationResult) *validators_models.EndSessionValidationResult {
+	issuedTo := ""
+	if request := result.ValidatedRequest.ValidatedRequest; request != nil && request.Client != nil {
+		issuedTo = request.Client.ClientId
+	}
+	if !slices.ContainsFunc(clientIds, func(id string) bool { return id != "" && id != issuedTo }) {
+		return result
+	}
+	// The values of the request are not logged: anyone can send any.
+	if h.logger != nil {
+		h.logger.Info("End session request refused: client_id is not the client the id_token_hint was issued to",
+			slog.String("clientId", issuedTo))
+	}
+	invalid := validators_models.NewEndSessionValidationResult()
+	invalid.Error = errors.New("client_id does not match id_token_hint")
+	return invalid
 }
 
 // logoutTarget names whom a logout request that passed the validation is
