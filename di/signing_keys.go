@@ -28,9 +28,13 @@ import (
 // another key at any time: a key that cannot be used is then withheld, so that
 // it fails neither the key set document nor the validation of tokens.
 
-// signingCredentialReadLimit is how long Freeze waits for all the signing
-// credential stores of the host together.
-const signingCredentialReadLimit = 5 * time.Second
+// How long Freeze waits for each signing credential store of the host. The
+// limit of the high security profile is longer, because a store that does not
+// answer then fails the start. Tests shorten both.
+var (
+	signingCredentialReadLimit                    = 5 * time.Second
+	highSecurityProfileSigningCredentialReadLimit = 30 * time.Second
+)
 
 // maxWithheldKeyWarnings is how many withheld keys are logged one by one.
 // Anonymous requests lead to the check, and a store may hand out another key
@@ -73,28 +77,68 @@ func (c *ServerConfig) readHostSigningCredentials(keyManagement keymgmt.Config) 
 	if keyManagement.Enabled {
 		return nil
 	}
-	return readSigningCredentials(c.SigningCredentialStores(), signingCredentialReadLimit)
+	limit := signingCredentialReadLimit
+	if c.HighSecurityProfileEnabled() {
+		limit = highSecurityProfileSigningCredentialReadLimit
+	}
+	return readSigningCredentials(c.SigningCredentialStores(), limit)
 }
 
 // readSigningCredentials returns the answer of each of stores, in their order.
-// A store has to give up when its context ends.
+// All are asked at the same time, so none takes time from another. A store that
+// has not answered after limit is given up, even when it goes on after its
+// context has ended; its goroutine then stays until it returns. A panic of a
+// store in time is a panic of the caller.
 func readSigningCredentials(stores []storage.SigningCredentialStore, limit time.Duration) []signingCredentialRead {
 	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
-	reads := make([]signingCredentialRead, len(stores))
+	type outcome struct {
+		read     signingCredentialRead
+		panicked any
+	}
+	outcomes := make([]chan outcome, len(stores))
 	for index, store := range stores {
-		if holdsNil(store) {
-			reads[index].nilStore = true
-			continue
+		// Buffered, so that a late answer does not hold its goroutine.
+		outcomes[index] = make(chan outcome, 1)
+		go func() {
+			var result outcome
+			defer func() {
+				result.panicked = recover()
+				outcomes[index] <- result
+			}()
+			result.read = readSigningCredential(ctx, store)
+		}()
+	}
+	reads := make([]signingCredentialRead, len(stores))
+	for index := range outcomes {
+		var result outcome
+		select {
+		case result = <-outcomes[index]:
+		case <-ctx.Done():
+			// An answer that came while an earlier store was waited for counts.
+			select {
+			case result = <-outcomes[index]:
+			default:
+				result.read.err = storeerr.Wrap("read signing credentials", ctx.Err())
+			}
 		}
-		credential, err := store.GetSigningCredentials(ctx)
-		if err != nil {
-			reads[index].err = storeerr.Wrap("read signing credentials", err)
-			continue
+		if result.panicked != nil {
+			panic(result.panicked)
 		}
-		reads[index].credential = credential
+		reads[index] = result.read
 	}
 	return reads
+}
+
+func readSigningCredential(ctx context.Context, store storage.SigningCredentialStore) signingCredentialRead {
+	if holdsNil(store) {
+		return signingCredentialRead{nilStore: true}
+	}
+	credential, err := store.GetSigningCredentials(ctx)
+	if err != nil {
+		return signingCredentialRead{err: storeerr.Wrap("read signing credentials", err)}
+	}
+	return signingCredentialRead{credential: credential}
 }
 
 // holdsNil reports whether value is nil or an interface that holds a nil

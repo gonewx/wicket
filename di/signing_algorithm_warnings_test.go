@@ -249,20 +249,6 @@ func (s *countingSigningStore) GetSigningCredentials(context.Context) (*tokens.S
 	return signingCredentialOf("ES256"), nil
 }
 
-func TestAStoreThatDoesNotAnswerIsGivenUp(t *testing.T) {
-	t.Parallel()
-
-	hanging := signingStoreFunc(func(ctx context.Context) (*tokens.SigningCredentials, error) {
-		<-ctx.Done()
-		return nil, ctx.Err()
-	})
-	stores := append(signingStoresOf(signingCredentialOf("RS256")), hanging)
-	reads := readSigningCredentials(stores, 20*time.Millisecond)
-	if len(reads) != 2 || reads[0].err != nil || reads[0].credential == nil || !errors.Is(reads[1].err, context.DeadlineExceeded) {
-		t.Errorf("read %+v; want a credential and the end of the time limit", reads)
-	}
-}
-
 func TestFreezeLimitsHowLongItWaitsForASigningStore(t *testing.T) {
 	t.Parallel()
 

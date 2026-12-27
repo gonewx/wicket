@@ -99,7 +99,8 @@ type clockSkewChange struct {
 // KeyManagement.AllowedAlgorithms outside them (the key manager cannot create
 // PS256 keys, so set AllowedAlgorithms and DefaultAlgorithm to ES256);
 // otherwise every credential of the injected signing credential stores, read
-// at Freeze, outside them, and every store that fails to answer. The rule
+// at Freeze, outside them, and every store that fails to answer within 30
+// seconds. The rule
 // holds after Freeze as well: a credential of another algorithm that a host
 // store hands out later is never signed with, and the first one of each
 // algorithm is logged as a warning. Without an accepted credential the server

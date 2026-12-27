@@ -426,9 +426,10 @@ func (c *ServerConfig) mustBeMutable(name string) {
 // of ServerConfig keep panicking.
 //
 // Unless automatic key management is enabled, Freeze reads every signing
-// credential store of the host once, and panics when a credential cannot sign
-// with its algorithm or a store in the list is nil. A store that cannot be read
-// is a warning only, except with the high security profile.
+// credential store of the host once, all at the same time, and panics when a
+// credential cannot sign with its algorithm or a store in the list is nil. A
+// store that cannot be read or has not answered after five seconds is a warning
+// only; with the high security profile Freeze waits 30 seconds and then panics.
 func (c *ServerConfig) Freeze() {
 	c.frozen = true
 	c.requireUserInteractionUrls()

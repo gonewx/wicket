@@ -18,12 +18,15 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/gonewx/godi"
 	"github.com/lestrrat-go/jwx/v3/jwk"
@@ -534,6 +537,132 @@ func TestUnusableCredentialIsWithheldAtRunTime(t *testing.T) {
 		}
 		if n := len(s.lines("level=WARN", withheldRestText)); n != 1 {
 			t.Errorf("%d notices that no more are logged, want 1", n)
+		}
+	})
+}
+
+// Not parallel: it shortens the time limits.
+func TestFreezeDoesNotWaitForever(t *testing.T) {
+	if signingCredentialReadLimit != 5*time.Second || highSecurityProfileSigningCredentialReadLimit != 30*time.Second {
+		t.Errorf("limits %s and %s, want 5s and 30s", signingCredentialReadLimit, highSecurityProfileSigningCredentialReadLimit)
+	}
+	limits := [2]time.Duration{signingCredentialReadLimit, highSecurityProfileSigningCredentialReadLimit}
+	t.Cleanup(func() {
+		signingCredentialReadLimit, highSecurityProfileSigningCredentialReadLimit = limits[0], limits[1]
+	})
+	// The limit that does not apply is long enough to be noticed.
+	shorten := func(profile bool) {
+		signingCredentialReadLimit, highSecurityProfileSigningCredentialReadLimit = 50*time.Millisecond, time.Hour
+		if profile {
+			signingCredentialReadLimit, highSecurityProfileSigningCredentialReadLimit = time.Hour, 50*time.Millisecond
+		}
+	}
+
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	reads := &atomic.Int32{}
+	givesUp := signingStoreFunc(func(ctx context.Context) (*tokens.SigningCredentials, error) {
+		reads.Add(1)
+		<-ctx.Done()
+		return nil, ctx.Err()
+	})
+	ignoresTheContext := signingStoreFunc(func(context.Context) (*tokens.SigningCredentials, error) {
+		reads.Add(1)
+		<-release
+		panic("nobody waits for this any more")
+	})
+	holding := func(credential *tokens.SigningCredentials) signingStoreFunc {
+		return func(context.Context) (*tokens.SigningCredentials, error) {
+			reads.Add(1)
+			return credential, nil
+		}
+	}
+	good := holding(signingCredentialOf("ES256"))
+	bad := holding(credentialOf("bad", "ES256", ecKey(elliptic.P384())))
+	const problem = "signing credential of store %d: ES256 needs a key on curve P-256, not P-384"
+
+	for name, tc := range map[string]struct {
+		stores []storage.SigningCredentialStore
+		// problem is the panic text without its prefix; empty means none.
+		problem string
+		// unread are the stores that did not answer.
+		unread []int
+	}{
+		"gives up when its context ends": {[]storage.SigningCredentialStore{givesUp, good}, "", []int{0}},
+		"ignores its context":            {[]storage.SigningCredentialStore{good, ignoresTheContext}, "", []int{1}},
+		"both":                           {[]storage.SigningCredentialStore{ignoresTheContext, givesUp, ignoresTheContext}, "", []int{0, 1, 2}},
+		"hide no unusable credential":    {[]storage.SigningCredentialStore{ignoresTheContext, givesUp, bad}, fmt.Sprintf(problem, 2), nil},
+	} {
+		for _, profile := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/profile %v", name, profile), func(t *testing.T) {
+				shorten(profile)
+				_, cfg := highSecurityRoot(t)
+				logger, out := bufferLogger(slog.LevelDebug)
+				cfg.SetLogger(logger)
+				if profile {
+					cfg.EnableHighSecurityProfile()
+					enableHighSecurityPrerequisites(cfg)
+				}
+				cfg.SetSigningCredentialStores(tc.stores)
+				reads.Store(0)
+				text := make(chan string, 1)
+				go func() {
+					defer func() { text <- fmt.Sprint(recover()) }()
+					cfg.Freeze()
+				}()
+				var got string
+				select {
+				case got = <-text:
+				case <-time.After(10 * time.Second):
+					t.Fatal("Freeze still waits")
+				}
+				want := "<nil>"
+				switch {
+				case tc.problem != "":
+					want = unusableCredentialsText + tc.problem
+				case profile:
+					missing := []string{}
+					for _, index := range tc.unread {
+						missing = append(missing, fmt.Sprintf("signing credential store %d could not be read to check its algorithm", index))
+					}
+					want = "high security profile cannot be served: " + strings.Join(missing, "; ")
+				}
+				if got != want {
+					t.Errorf("Freeze panicked with %q, want %q", got, want)
+				}
+				if want == "<nil>" {
+					if lines := linesWith(out.String(), "level=WARN", unknownCredentialsText, "errorType=context.deadlineExceededError"); len(lines) != 1 {
+						t.Errorf("warnings %v, want one: %s", lines, out)
+					}
+				}
+				if n := int(reads.Load()); n != len(tc.stores) {
+					t.Errorf("%d reads of %d stores, want one each", n, len(tc.stores))
+				}
+			})
+		}
+	}
+
+	// Each store answers only once the other one was asked.
+	t.Run("all stores are read at the same time", func(t *testing.T) {
+		signingCredentialReadLimit = 10 * time.Second
+		var asked sync.WaitGroup
+		asked.Add(2)
+		waiting := signingStoreFunc(func(ctx context.Context) (*tokens.SigningCredentials, error) {
+			asked.Done()
+			all := make(chan struct{})
+			go func() { asked.Wait(); close(all) }()
+			select {
+			case <-all:
+				return signingCredentialOf("ES256"), nil
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		})
+		_, cfg, out := newDataProtectionRoot(t)
+		cfg.SetSigningCredentialStores([]storage.SigningCredentialStore{waiting, waiting})
+		cfg.Freeze()
+		if lines := linesWith(out.String(), unknownCredentialsText); len(lines) != 0 {
+			t.Errorf("warnings %v, want none", lines)
 		}
 	})
 }
