@@ -1893,7 +1893,7 @@ orders.UserClaims = []string{"role"} // 授权了 orders 的 access token 带 ro
 
 包装 `services.TokenService` 的宿主须转发可选接口 `services.SavedTokenClaimsFilter`；未转发时，刷新按上表的默认规则收窄，自定义的 `ClaimsService` 与下面的过渡开关在刷新时不起作用。
 
-**userinfo 与内省**：两者都以令牌里的声明为准，因此随令牌收窄。userinfo 调用 `ProfileService.GetProfileData` 时，`ctx.Subject` 只保证有 `sub` 与令牌带有的认证声明。宿主应按 `sub` 回查用户库，再把声明交给 `ctx.AddRequestedClaims`，不要从 `ctx.Subject` 读 `email` 等资料；校验 access token 时的 `IsActive` 同理。`RequestedClaimTypes` 仍由令牌的身份 scope 推出。
+**userinfo 与内省**：两者都以令牌里的声明为准，因此随令牌收窄。userinfo 调用 `ProfileService.GetProfileData` 时，`ctx.Subject` 只保证有 `sub` 与令牌带有的认证声明。宿主应按 `sub` 回查用户库，再把声明交给 `ctx.AddRequestedClaims`，不要从 `ctx.Subject` 读 `email` 等资料；校验 access token 时的 `IsActive` 同理。`RequestedClaimTypes` 仍由令牌的身份 scope 推出。宿主加的 `sub` 必须就是令牌主体这一个字符串，否则答 500。
 
 **过渡开关**：`ServerConfig.AllowUnscopedTokenClaims()` 让每个令牌带上登录用户的全部声明，不看授权了哪些 scope，也不调用 `ClaimsService`；查询用 `UnscopedTokenClaimsAllowed()`。它对整个服务端生效，默认关闭，须在 `Freeze()` 之前调用（之后调用会 panic），重复调用幂等；声明后 `Freeze` 记一条 WARN。刷新且未开启 `UpdateAccessTokenClaimsOnRefresh` 时，access token 只能带回保存的声明里已有的：升级前或开关打开期间签发的 refresh token 保存了全部声明；开关关闭期间签发的只保存了收窄后的声明，补不回其余声明，须让用户重新登录或开启 `UpdateAccessTokenClaimsOnRefresh`。它只供升级过渡：登记好所需的 `UserClaims` 后应去掉。
 

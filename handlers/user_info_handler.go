@@ -4,6 +4,7 @@
 package handlers
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -11,10 +12,12 @@ import (
 	"github.com/gonewx/wicket"
 	config_options "github.com/gonewx/wicket/config/options"
 	"github.com/gonewx/wicket/dpop"
+	"github.com/gonewx/wicket/extensions"
 	"github.com/gonewx/wicket/handlers/results"
 	"github.com/gonewx/wicket/responses"
 	"github.com/gonewx/wicket/validators"
 	validators_impl "github.com/gonewx/wicket/validators/impl"
+	validators_models "github.com/gonewx/wicket/validators/models"
 )
 
 // UserInfoHandler serves the OpenID Connect userinfo endpoint over bearer
@@ -88,10 +91,24 @@ func (h *UserInfoHandler) Process(w http.ResponseWriter, r *http.Request) error 
 		}
 	}
 
-	claims, err := h.generator.Handle(r.Context(), validationResult)
+	return h.respond(w, r, validationResult)
+}
+
+// respond writes the claims of an accepted token. Their sub has to be a single
+// string, the subject of the token (OpenID Connect Core 1.0 sections 2 and
+// 5.3.2): a client that takes any other value would confuse two users.
+func (h *UserInfoHandler) respond(w http.ResponseWriter, r *http.Request, validationResult *validators_models.UserInfoRequestValidationResult) error {
+	entries, err := h.generator.Handle(r.Context(), validationResult)
 	if err != nil {
 		return fmt.Errorf("generate userinfo response: %w", err)
 	}
-
-	return results.NewUserInfoResult(claims).Execute(w, r)
+	expected := ""
+	if validationResult.Subject != nil {
+		expected = extensions.GetSubjectIdFromPrincipal(validationResult.Subject)
+	}
+	subject, single := entries[wicket.JwtClaimTypesSubject].(string)
+	if !single || (expected != "" && subject != expected) {
+		return errors.New("generate userinfo response: the sub claims do not name exactly the subject of the token")
+	}
+	return results.NewUserInfoResult(entries).Execute(w, r)
 }

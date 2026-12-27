@@ -169,11 +169,7 @@ func (h *UserInfoHandler) processDPoP(w http.ResponseWriter, r *http.Request, to
 		return nil
 	}
 
-	claims, err := h.generator.Handle(r.Context(), validationResult)
-	if err != nil {
-		return fmt.Errorf("generate userinfo response: %w", err)
-	}
-	return results.NewUserInfoResult(claims).Execute(w, r)
+	return h.respond(w, r, validationResult)
 }
 
 // checkDPoPNonce checks the server nonce of proof, which passed the
