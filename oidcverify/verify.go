@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -57,6 +58,11 @@ func (v *verifier) verify(ctx context.Context, idToken, nonce string) (*Verified
 
 	set, err := v.resolveKeySet(ctx, kid)
 	if err != nil {
+		// Closing makes a fetch fail and so starts a cooldown, on which another
+		// caller then may fail in turn.
+		if v.lifetime.Err() != nil && ctx.Err() == nil {
+			return nil, ErrVerifierClosed
+		}
 		return nil, err
 	}
 
@@ -236,7 +242,7 @@ func (v *verifier) startSharedFetchLocked(ctx context.Context, missing string, n
 		fetchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), forcedRefreshTimeout)
 		defer cancel()
 		defer context.AfterFunc(v.lifetime, cancel)()
-		f.set, f.err = v.cache.Refresh(fetchCtx, v.config.JWKSURI)
+		f.set, f.err = v.refresh(fetchCtx)
 
 		v.refreshMu.Lock()
 		if f.err == nil && missing != "" {
@@ -249,6 +255,33 @@ func (v *verifier) startSharedFetchLocked(ctx context.Context, missing string, n
 		close(f.done)
 	}()
 	return f
+}
+
+// refresh fetches the JWKS and returns it. Every fetch the verifier makes itself
+// goes through here, because it runs in a goroutine of its own, where a panic
+// ends the process.
+func (v *verifier) refresh(ctx context.Context) (set jwk.Set, err error) {
+	defer v.recoverFromClosedCache(&set, &err)
+	return v.cache.Refresh(ctx, v.config.JWKSURI)
+}
+
+// recoverFromClosedCache, when deferred, turns the panic of a cache that is
+// closed during a request into ErrVerifierClosed: the cache then may answer with
+// a nil resource and no error, on which jwk.Cache.LookupResource fails its type
+// assertion. Any other panic goes on, also after Close, and so does this one
+// while the verifier is open, since then it has another cause.
+func (v *verifier) recoverFromClosedCache(set *jwk.Set, err *error) {
+	if v.lifetime.Err() == nil {
+		return
+	}
+	r := recover()
+	if r == nil {
+		return
+	}
+	if _, ok := r.(*runtime.TypeAssertionError); !ok {
+		panic(r)
+	}
+	*set, *err = nil, ErrVerifierClosed
 }
 
 // wait returns the result of f, or an error as soon as the caller's context ends
@@ -341,8 +374,7 @@ func (v *verifier) recordMissingKidLocked(kid string, now time.Time) {
 
 // loadKeySet returns the cached JWKS, performing the initial fetch if it has
 // not happened yet. Registration defers that fetch (see NewVerifier), so the
-// first Lookup after construction may find an unpopulated resource and report
-// it as not ready; loadKeySet then makes a cold-start fetch itself. refreshed
+// resource may still be empty at the first Verify; loadKeySet then makes a cold-start fetch itself. refreshed
 // reports whether a cold-start fetch supplied the returned set.
 //
 // The cold-start fetch is rate limited so that an IdP outage at startup does
@@ -352,28 +384,23 @@ func (v *verifier) recordMissingKidLocked(kid string, now time.Time) {
 // cancellation under forcedRefreshTimeout (DW-375); a caller whose context
 // ends returns early while the fetch completes and populates the cache.
 //
-// Lookup is always tried first, so a background fetch that succeeds during
-// the failure cooldown takes effect immediately.
+// The resource is always read first, so a background fetch that succeeds during
+// the failure cooldown takes effect immediately. It is read directly and not
+// through cache, which cannot be asked safely while it is being closed, see
+// recoverFromClosedCache.
 func (v *verifier) loadKeySet(ctx context.Context) (set jwk.Set, refreshed bool, err error) {
-	// A closed cache answers no lookup, so closing has to end the wait.
-	lookupCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	defer context.AfterFunc(v.lifetime, cancel)()
-	set, err = v.cache.Lookup(lookupCtx, v.config.JWKSURI)
-	if err == nil {
-		if err := v.awaitOverdueRefresh(ctx); err != nil {
-			return nil, false, err
-		}
-		// Not set: the wait may have brought a newer one.
-		return v.resource.Resource(), false, nil
-	}
-	// Lookup is itself context-sensitive, so with an ended context its
-	// failure says nothing about the cache: do not treat it as a cold start.
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return nil, false, ctxErr
 	}
 	if v.lifetime.Err() != nil {
 		return nil, false, ErrVerifierClosed
+	}
+	if v.resource.Resource() != nil {
+		if err := v.awaitOverdueRefresh(ctx); err != nil {
+			return nil, false, err
+		}
+		// Read again: the wait may have brought a newer key set.
+		return v.resource.Resource(), false, nil
 	}
 
 	v.refreshMu.Lock()
@@ -382,7 +409,7 @@ func (v *verifier) loadKeySet(ctx context.Context) (set jwk.Set, refreshed bool,
 		now := v.clock.Now()
 		if !v.lastColdFailure.IsZero() && now.Before(v.lastColdFailure.Add(forcedRefreshCooldown)) {
 			v.refreshMu.Unlock()
-			return nil, false, fmt.Errorf("initial JWKS fetch failed recently, cold-start fetch cooling down: %v", err)
+			return nil, false, errors.New("initial JWKS fetch failed recently, cold-start fetch cooling down")
 		}
 		f = &inflight{done: make(chan struct{})}
 		v.coldFetch = f
@@ -401,10 +428,10 @@ func (v *verifier) runColdFetch(ctx context.Context, f *inflight) {
 	fetchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), forcedRefreshTimeout)
 	defer cancel()
 	defer context.AfterFunc(v.lifetime, cancel)()
-	f.set, f.err = v.cache.Refresh(fetchCtx, v.config.JWKSURI)
+	f.set, f.err = v.refresh(fetchCtx)
 
-	// On success the completed fetch stays in coldFetch, so a caller whose
-	// Lookup failed just before the fetch finished takes its set instead of
+	// On success the completed fetch stays in coldFetch, so a caller that found
+	// no key set just before the fetch finished takes its set instead of
 	// starting a redundant fetch. Only a failed fetch frees the slot.
 	v.refreshMu.Lock()
 	if f.err != nil {

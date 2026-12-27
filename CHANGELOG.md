@@ -32,6 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `phoneverify` reads at most 1 MiB of a response.
 - `oidcverify`: when a provider changes its key, logins that arrive together share one refresh of the keys. All but the first used to fail. Tokens whose key is already known do not wait for it.
 - `oidcverify`: an ID token without a `kid` is verified when the provider publishes exactly one key usable for RS256. It used to fail always.
+- `oidcverify`: closing a verifier while `Verify` runs no longer panics. When the first keys were being fetched at that moment, the panic ended the process. `Verify` fails with `ErrVerifierClosed` instead.
 
 ### Upgrading
 
