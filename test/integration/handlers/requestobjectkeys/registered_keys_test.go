@@ -4,6 +4,7 @@
 package requestobjectkeys
 
 import (
+	"fmt"
 	"net/http"
 	"testing"
 	"time"
@@ -12,6 +13,39 @@ import (
 
 	storage_models "github.com/gonewx/wicket/storage/models"
 )
+
+func TestRequestObjectsWithoutAKeyId(t *testing.T) {
+	keys := signingKeys()
+	first, second := keys.rsa[0], keys.rsa[1]
+	rs256 := jwa.RS256()
+	jwk := func(key any, members map[string]any) string { return publicJwk(t, key, members) }
+	elliptic := func(count int) (list []*storage_models.Secret) {
+		for i := range count {
+			list = append(list, jwkSecret(jwk(keys.ec[i], withKid(fmt.Sprintf("k%d", i)))))
+		}
+		return list
+	}
+	one := []*storage_models.Secret{jwkSecret(jwk(first, withKid("k1")))}
+
+	check(t, []registration{
+		{name: "RSA", secrets: one, algorithm: rs256, key: first, accepted: true},
+		{name: "symmetric", secrets: []*storage_models.Secret{jwkSecret(jwk(keys.symmetric, withKid("k1")))}, algorithm: jwa.HS256(), key: keys.symmetric, accepted: true},
+		{name: "EdDSA", secrets: []*storage_models.Secret{jwkSecret(jwk(keys.ed, withKid("k1")))}, algorithm: jwa.EdDSA(), key: keys.ed, accepted: true},
+		{name: "registered without a key id", secrets: []*storage_models.Secret{jwkSecret(jwk(first, nil))}, algorithm: rs256, key: first, accepted: true},
+		{name: "second of two", secrets: []*storage_models.Secret{one[0], jwkSecret(jwk(second, withKid("k2")))}, algorithm: rs256, key: second, accepted: true},
+		{name: "certificate", secrets: []*storage_models.Secret{certificateSecret(t, first)}, algorithm: rs256, key: first, accepted: true},
+		{name: "Jwks", jwks: keySet(jwk(first, withKid("k1"))), algorithm: rs256, key: first, accepted: true},
+		{name: "Jwks with two keys", jwks: keySet(jwk(first, withKid("k1")), jwk(second, withKid("k2"))), algorithm: rs256, key: second, accepted: true},
+		{name: "old certificate, new key in Jwks", secrets: []*storage_models.Secret{certificateSecret(t, first)}, jwks: keySet(jwk(second, withKid("k2"))),
+			algorithm: rs256, key: second, accepted: true},
+		{name: "JwksUri", published: keySet(jwk(first, withKid("k1"))), algorithm: rs256, key: first, accepted: true, fetches: 1},
+		{name: "JwksUri without private_key_jwt", published: keySet(jwk(first, withKid("k1"))), withoutAssertions: true, algorithm: rs256, key: first},
+		{name: "another key", secrets: one, algorithm: rs256, key: second},
+		{name: "tenth", secrets: elliptic(10), algorithm: jwa.ES256(), key: keys.ec[9], accepted: true},
+		{name: "eleventh", secrets: elliptic(11), algorithm: jwa.ES256(), key: keys.ec[10]},
+		{name: "eleventh at the JwksUri", secrets: elliptic(10), published: keySet(jwk(keys.ec[10], nil)), algorithm: jwa.ES256(), key: keys.ec[10]},
+	})
+}
 
 func TestRequestObjectsThatNameAKeyId(t *testing.T) {
 	keys := signingKeys()

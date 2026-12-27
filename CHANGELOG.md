@@ -12,7 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `oidcverify.ErrKeysUnavailable` tells a provider whose keys cannot be fetched apart from an invalid token. Such errors still match `ErrKeyNotFound`.
 - `oidcverify.ErrTokenNotYetValid` reports an `nbf` or `iat` in the future. Such errors still match `ErrTokenExpired`.
 - `oidcverify.ProviderConfig.TrustedAudiences` lists audiences an ID token may name besides your own.
-- Request objects can be verified with the client's `Jwks`, `X509CertificateBase64` secrets and JWK Sets in `JsonWebKey` secrets, and with its `JwksUri` while `private_key_jwt` is enabled. A secret whose key has no `kid` works too. When several keys share a `kid`, all of them are tried, not only the first. At most 10 keys are tried for a request.
+- Request objects can be verified with the client's `Jwks`, `X509CertificateBase64` secrets and JWK Sets in `JsonWebKey` secrets, and with its `JwksUri` while `private_key_jwt` is enabled. A request object without a `kid`, or a secret whose key has none, works too. When several keys share a `kid`, all of them are tried, not only the first. At most 10 keys are tried for a request.
 
 ### Changed
 

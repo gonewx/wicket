@@ -403,7 +403,7 @@ request object 经 `request`、`request_uri` 或推送（PAR）传来时，规�
 
 授权、PAR 与 CIBA 端点用同一套规则验证 request object 的签名（CIBA 只在开启 `RequireAsymmetricRequestObjects()` 或高安全档位时读取它）。按下列顺序逐把验签，前一步没有密钥验过才进入下一步，一次请求最多试 10 把，类型或算法不符的不计：
 
-1. `ClientSecrets` 中 `kid` 相符的 JWK。
+1. `ClientSecrets` 中 `kid` 相符的 JWK；request object 没有 `kid` 时，所有类型与算法相符的密钥都算，包括证书。
 2. `Jwks`。
 3. `ClientSecrets` 中没有 `kid` 的 JWK 与证书。
 4. `JwksUri`，只在启用 private_key_jwt（`ServerConfig.EnablePrivateKeyJwt`）时抓取，不要求该 client 自己用这种认证方法。抓取失败时 request object 被拒，日志记 WARN。
@@ -412,7 +412,7 @@ request object 经 `request`、`request_uri` 或推送（PAR）传来时，规�
 
 `Jwks` 与 `JwksUri` 沿用 private_key_jwt 的规则：只支持 RS、PS、ES 算法，RSA 密钥须为 2048 至 8192 位，request object 带 `kid` 时密钥也须带同一个 `kid`。与 private_key_jwt 不同，这里也使用 `ClientSecrets`。抓取 `JwksUri` 默认不过滤内网地址；允许外部注册 client 时，请打开内网地址过滤（`clientassertion.Options.RefusePrivateNetworkAddresses`）。
 
-**换钥与撤钥。** 从 `JwksUri` 撤下的密钥，在缓存期内（`JwksCacheLifetime`，默认 1 小时）仍可用于验签。换钥时让新旧密钥并存一段时间。
+**换钥与撤钥。** 从 `JwksUri` 撤下的密钥，在缓存期内（`JwksCacheLifetime`，默认 1 小时）仍可用于验签。没有 `kid` 的 request object 不会触发重新抓取，client 换钥后要等缓存过期才能通过。建议 client 总是带 `kid`，并在换钥时让新旧密钥并存一段时间。
 
 ## 按引用取 request object（`request_uri`）
 

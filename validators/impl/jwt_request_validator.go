@@ -99,7 +99,7 @@ func (v *JwtRequestValidator) ValidateJwt(ctx *validators_contexts.JwtRequestVal
 	// Parse verifies the signature only; every claim check runs in the
 	// single Validate call below, where the clock skew and the lifetime skip
 	// apply.
-	token, err := jwt.Parse([]byte(ctx.JwtTokenString), jwt.WithKeySet(pubSet, jws.WithInferAlgorithmFromKey(true)), jwt.WithValidate(false))
+	token, err := jwt.Parse([]byte(ctx.JwtTokenString), jwt.WithKeySet(pubSet, jws.WithInferAlgorithmFromKey(true), jws.WithUseDefault(true)), jwt.WithValidate(false))
 	if err != nil {
 		return nil, err
 	}

@@ -59,6 +59,7 @@ func (c *countingRequestObjects) Validate(ctx *validators_contexts.JwtRequestVal
 type registeredKeysScene struct {
 	t         *testing.T
 	now       time.Time
+	clock     *cibaTestClock
 	client    *storage_models.Client
 	inner     *countingRequestObjects
 	validator *RegisteredKeysRequestObjectValidator
@@ -78,13 +79,13 @@ func newRegisteredKeysScene(t *testing.T, fetch bool) *registeredKeysScene {
 	}))
 	t.Cleanup(server.Close)
 	s.address = server.URL
-	clock := &cibaTestClock{now: s.now}
+	s.clock = &cibaTestClock{now: s.now}
 	logger := slog.New(slog.NewTextHandler(&s.logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	inner := NewJwtRequestValidator(config_options.NewWicketOptions(), nil, logger)
 	inner.SetAudienceUri(keySceneAudience)
 	s.inner = &countingRequestObjects{JwtRequestValidator: inner}
-	keys := clientassertion.NewKeySource(func() clientassertion.Options { return clientassertion.Options{HTTPClient: server.Client()} }, clock, logger)
-	s.validator = NewRegisteredKeysRequestObjectValidator(s.inner, keys, clock, fetch)
+	keys := clientassertion.NewKeySource(func() clientassertion.Options { return clientassertion.Options{HTTPClient: server.Client()} }, s.clock, logger)
+	s.validator = NewRegisteredKeysRequestObjectValidator(s.inner, keys, s.clock, fetch)
 	return s
 }
 
