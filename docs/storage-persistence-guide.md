@@ -184,6 +184,7 @@ cfg.SetClientRegistrationStore(pgadapter.NewClientRegistrationStore(pool))
 - **不提供** 按注册访问令牌摘要查找、无过滤条件的全量枚举与 `RemoveExpired`；记录不带 issuer 字段。
 - **记录类型** `models.ClientRegistration`：`Client`、`Revision`、`RegistrationAccessTokenDigest`、`RegistrationTime`。
 - **client 以不透明字节落盘。** 适配器用 `storage.EncodeClient` 序列化 `*models.Client`（带版本号的封套，含 `AllowedGrantTypes`），用 `storage.DecodeClient` 还原；未知版本、损坏输入返回错误，不返回半成品 client。适配器只把字节与可见字段（client id、修订号、摘要、注册时间）入库。codec 按原样编码 `Secret.Value`，不做哈希或保护：调用方必须在 client 中存放 secret 的哈希，不得存明文。
+- **新旧版本并存时会丢字段。** 旧版 wicket 不认识新版给 `models.Client` 增加的字段，读出再写回时会丢掉它们，不报错。升级说明列出新的 client 字段时，滚动升级期间应在代理上暂停 `/connect/register` 的 GET 与 PUT：PUT 替换整条记录，GET 对使用 secret 的 client 会轮换 secret，也会写回。等旧版实例全部停止后再恢复。退回旧版时同样如此。
 
 注入约束：
 
@@ -535,6 +536,36 @@ PAR 存储的契约套件入口为 `storagetest.RunPushedAuthorizationRequestSto
 **按用户删除 refresh token 应与续期可串行化（SHOULD）。** `RemoveRefreshTokensBySubject` 与 `RemoveRefreshTokensBySubjectAndClient` 应与同一用户的 `StoreRefreshToken`、`UpdateRefreshToken`、`RemoveRefreshToken` 可串行化，即效果等同于逐个执行。轮换先写入后继、再更新旧记录；只看得到语句开始时数据的删除，可能漏掉执行期间写入的后继。核心会重复删除，直到连续两轮为 0（最多 8 轮），但这只缩小窗口。契约套件无法对任意介质验证这一条，不满足的适配器须在自己的文档写明后果，见「升级到契约套件 7.0.0（v0.18.0）」第 6 项。
 
 撤销一个用户的授权时（`services.PersistedGrantService.RemoveAllGrantsAsync`，见 [API 契约 · 按用户撤销授权](./api-contracts.md#按用户撤销授权)），核心依次调用上表按用户或按用户加 client 的方法与 `PersistedGrantStore.RemoveAll`。
+
+## 每个请求的存储调用
+
+下表用于估算每次查询都访问远程库时的开销。条件：v0.28.0，注入了 client store，client 用共享 secret，令牌为 JWT，scope 含 `offline_access`（`client_credentials` 除外），refresh token 不轮换，用户没有让服务器记住同意，记录全部命中，句柄存储为 `HandleStorageHashedOnly`。只计宿主注入的 store 与分布式缓存，不计宿主自己的 cookie handler 与 `ProfileService` 的查询。交互页面的调用包含在内。
+
+| 流程 | 存储调用 | 合计 | 开启服务端会话时另加 |
+|---|---|---|---|
+| 从授权请求经登录页、同意页到拿到授权码 | client 5、同意记录 1、授权码 1 | 7 | 会话 6：建 1、读 4、登记 client 1 |
+| 同上，已登录、需要同意 | client 4、同意记录 1、授权码 1 | 6 | 会话 5：读 4、登记 client 1 |
+| 同上，已登录、不需要同意（`RequireConsent=false`） | client 1、授权码 1 | 2 | 会话 2：读 1、登记 client 1 |
+| 推送授权请求（PAR） | client 2、PAR 1 | 3 | 无 |
+| 用 PAR 的 `request_uri` 授权，已登录、不需要同意 | client 2、PAR 2、授权码 1 | 5 | 会话 2：读 1、登记 client 1 |
+| 兑换授权码 | client 3、授权码 1、refresh token 1、签名凭据 1 | 6 | 无 |
+| 刷新 | client 1、refresh token 2、签名凭据 1 | 4 | 无 |
+| `client_credentials` | client 1、签名凭据 1 | 2 | 无 |
+| userinfo、内省 | client 2、验证密钥 1 | 3 | 会话 2：读 1、更新活动时间 1 |
+| 撤销 refresh token | client 1、refresh token 2、reference token 1；不带 `token_type_hint` 时 reference token 2 | 4；不带 `token_type_hint` 时 5 | 无 |
+| 发起设备授权 | client 1、设备流 2 | 3 | 无 |
+| 设备验证页：查看 / 批准 | client 1、设备流 1 / client 1、设备流 2 | 2 / 3 | 批准时会话 3：读 2、登记 client 1 |
+| 设备码轮询 | client 1、设备流 1、缓存 2；第二次起 client 2 | 4；第二次起 5 | 无 |
+| 兑换设备码（已轮询过） | client 4、设备流 2、缓存 2、refresh token 1、签名凭据 1 | 10 | 无 |
+| CIBA：发起 / 轮询 / 批准 | client 1、请求 1 / client 1、请求 2 / 请求 2 | 2 / 3 / 2 | 无 |
+| 兑换 CIBA 请求 | client 2、请求 2、refresh token 1、签名凭据 1 | 6 | 无 |
+| discovery / JWKS | 签名凭据 2、验证密钥 1 / 验证密钥 1 | 3 / 1 | 无 |
+| end-session 加登出页 | client 2、验证密钥 1 | 3 | 会话 2：读 2 |
+| 登出回调（只在开启服务端会话时有） | 每个经 back-channel 通知的 client：client 3、签名凭据 1 | 每个 4 | 会话 2：读 2 |
+
+- **改用 reference token**（`AccessTokenType=Reference`）：每次签发多写一次 `ReferenceTokenStore`；`client_credentials` 因为不再签名，合计不变。userinfo 与内省改为读 `ReferenceTokenStore`，不读验证密钥，合计不变。
+- **其他句柄存储方式**：命中散列键的读取次数不变。未命中时，`HandleStorageHashedOnly` 查 1 次，`HandleStorageRaw` 查 2 次，`HandleStorageHashed` 查 3 次；后两种方式按句柄删除时都删 2 次。因此撤销一个不存在的令牌合计为 3、5、7 次；发起设备授权时要确认 user code 未被占用，合计为 3、4、5 次。
+- **读得最多的是 client store。** wicket 每次都重新读取，不跨请求缓存。需要时可在自己的 store 里缓存，缓存的 store 仍须实现 `storage.ClientOriginLookup`。代价是停用或删除 client、更换 secret、移除回调地址，都要等各实例的缓存过期或被清除才生效，过期时间应取短。注册存储的 `FindClientRegistration` 不要缓存。
 
 ## 升级到散列存储键
 

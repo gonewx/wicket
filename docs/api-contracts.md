@@ -47,8 +47,9 @@ Wicket 实现标准 OIDC/OAuth 2.0 协议端点，通过 `hosting.EndpointRouter
 - **开关只管自己的端点，不联动**。例如关闭 token 端点后，授权端点、设备授权端点、CIBA 端点仍可发起，但签发出的授权码、device code、`auth_req_id` 无处兑换；关闭 authorize 后，进行中的登录 / 同意流程回到 callback 时得到 404。
 - **开关由经组合根装配的 handler 执行**。以 `handlers.NewAuthorizeHandler`、`handlers.NewAuthorizeCallbackHandler`、`handlers.NewTokenHandler`、`handlers.NewIntrospectionHandler`、`handlers.NewBackchannelAuthenticationHandler` 这五个既有构造函数（已标 Deprecated）直接构造的 handler 不持有 options、不执行开关，开关设为 `false` 时仍照常服务；需要自建的 handler 执行开关时，改用接收 options 的 `handlers.NewAuthorizeHandlerWithOptions`、`handlers.NewAuthorizeCallbackHandlerWithOptions`、`handlers.NewTokenHandlerWithOptions`、`handlers.NewIntrospectionHandlerWithOptions`、`handlers.NewBackchannelAuthenticationHandlerWithOptions`。
 - 开关关闭时 discovery 文档的变化见下文"Discovery 文档结构"一节"按装配事实过滤"的说明。
+- **路径的比较**：先按百分号解码，再不区分大小写比较，因此 `/CONNECT/Token` 与 `/connect%2Ftoken` 都由令牌端点应答。代理或前置中间件按路径限流或限制来源时，宜只放行上表列出的写法；做不到时，须先解码并统一大小写再比较。
 
-> 常量中还定义了 mTLS 路径（`/connect/mtls/*`），但这些端点**尚未提供**：没有注册路由，discovery 也不宣告。端点注册随 handler 落地逐步启用，届时 discovery 自动恢复对应宣告。
+mTLS 别名（`/connect/mtls/*`）只在调用 `EnableClientCertificateAuthentication` 之后提供，未调用时请求落到宿主的下一个 handler（通常 404），见 [mTLS 客户端认证接入指南](./mtls-client-auth-guide.md)。
 
 PAR 端点不受 `Endpoints.Enable*` 控制（`EndpointsOptions` 没有它的开关）：唯一开关是 `ServerConfig.EnablePushedAuthorizationRequests`。未启用时 `/connect/pushedauthorization` 与 mTLS 别名 `/connect/mtls/pushedauthorization` 的路由不产出 handler，请求落到宿主的下一个 handler（通常 404）；mTLS 别名另需 `EnableClientCertificateAuthentication`。`EnableAuthorizeEndpoint` 关闭时 PAR 端点照常应答，但 discovery 不宣告 `pushed_authorization_request_endpoint`、`require_pushed_authorization_requests` 与 PAR 的 mTLS 别名（推送的请求无处继续）。
 
@@ -117,6 +118,13 @@ options.TrustedProxy = &config_options.TrustedProxyOptions{
 `ServerUrls.GetWicketRelativeUrl` 处理 `~/` 前缀时，会去掉其后余下的全部前导 `/` 再拼 `BaseUrl()`：`~/error`、`~//error`、`~///error` 都得到 `<BaseUrl>error`，`~/` 得到 `<BaseUrl>`。注意 `utils.IsLocalUrl` 仍把 `~//…` 视为非本地地址（防开放重定向），登录、同意、授权错误与登出结果只对本地地址调用 `GetWicketRelativeUrl`，因此 `LoginUrl` / `ConsentUrl` / `ErrorUrl` / `LogoutUrl` 应写成 `~/error` 这类单斜杠形式。
 
 `ServerConfig.Freeze()` 检查五个交互地址 `LoginUrl`、`ConsentUrl`、`ErrorUrl`、`LogoutUrl`、`DeviceVerificationUrl`：对前四个字段，去掉前导 ASCII 控制字符与空格（字节 ≤ 0x20）后以 `~` 开头的值，原值必须满足 `utils.IsLocalUrl`，否则 panic；`DeviceVerificationUrl` 只要（同样去掉前导字节后）以 `~` 开头一律拒绝，`~/device`、`~/` 等本地 `~/` 值也不例外。因此 `~`、`~error`、`~\error`、`~//error`、`~/\error`、含 ASCII 控制字符的 `~/…`，以及前导空白加 `~…`（如 ` ~/error`；浏览器会剥掉这些前导字节）都被拒绝。对容器已物化的每个 `WicketOptions`，任一字段不合规即 panic，消息点名字段（如 `UserInteraction.LoginUrl`）与原值，并提示改写为 `~/path`；`DeviceVerificationUrl` 例外，消息不说“不是本地地址”，提示改写为 `/path`——设备授权响应生成器只把本地值直接拼到 base URL 后面，不解析 `~/`（`~/device` 会得到 `https://host~/device`）。检查在 `Freeze()` 的其他装配检查之前运行。`Freeze()` 之后再改写这些字段，或从不调用 `Freeze()` 的装配，不受此检查覆盖。不以 `~` 开头的值（如 `//host`、`/\host`、`https://…`）不在检查范围内。
+
+### 不支持挂在子路径下
+
+wicket 须挂在主机的根路径。用 `http.StripPrefix` 挂在 `/auth` 之类的子路径下，或由代理去掉前缀再转发时，端点能应答，但 discovery 中的端点地址与登录后的返回地址都不带前缀，client 与浏览器会访问到不存在的地址。与其他应用共用域名的部署，请给 wicket 单独的主机名。
+
+- `IssuerUri` 可以带路径，端点仍在根路径。此时 client 会访问 `<issuer>/.well-known/openid-configuration`，须由代理转到 `/.well-known/openid-configuration`。
+- `SetDPoPExternalBaseUrl` 里的路径只影响 DPoP 的 `htu`，不能用来支持子路径。
 
 ## 推送授权请求（PAR）
 
@@ -1057,7 +1065,8 @@ if err := grants.RemoveAllGrantsAsync(ctx, subjectId, "", ""); err != nil {
 - 推送授权请求时还没有登录用户；校验器这时返回错误，推送就被拒绝。依赖用户的检查（例如用户所属的租户）须在没有用户时放行，等用户登录后授权端点再次调用时再作判断。
 - 自己构造 `TokenRequestValidator` 的宿主，令牌请求校验器返回错误而没有设 `Result.Error` 时答 `invalid_request`。上面关于错误码、错误文字与空结果的处理由 `ServerConfig` 提供，不适用于直接传给它的校验器：这些校验器须自己只用协议错误，并总是留下结果。
 - 令牌请求校验器运行时，授权码或设备码已被取用。拒绝之后 client 须重新授权，不能用同一个码重试。
-- `ClaimsService`、`ClientConfigurationValidator`、`RedirectUriValidator`、`ScopeParser` 由 wicket 提供，不能替换。需要检查 client 配置的宿主，可在自己的 store 中先行检查。
+- 用 `di.NewRoot` 装配的宿主只能替换 `ServerConfig` 有对应 `Set…` 方法的接口，其余由 wicket 提供，例如 `ClaimsService`、`TokenService`、`UserSession`、`ClientConfigurationValidator`、`RedirectUriValidator`、`ScopeParser`。本文提到宿主自己实现、包装或替换它们时，指不经 `di` 组合根、自行拼装服务的宿主。
+- 要在令牌里增加用户声明，在登录时写入主体，再登记到 API 资源或身份资源的 `UserClaims`，见「[令牌里的用户声明](#令牌里的用户声明)」；要增加 userinfo 的声明，用 `SetProfileProvider` 注入 `ProfileService`。需要检查 client 配置的宿主，可在自己的 store 中先行检查。
 
 ## 不起作用的选项
 
@@ -1395,6 +1404,20 @@ RP 从授权响应（成功或错误）取得 `session_state`，其页面的 ori
 - **路由行为变化**：`/.well-known/oauth-authorization-server/` 下任何未被其他路由命中的请求现在都由 wicket 应答（路径不符时 404），不再到达宿主的下一个 handler；宿主在该前缀下自行挂载的路由会被遮盖。
 - **CORS**：跟随 discovery 开放，见[浏览器跨源访问](#浏览器跨源访问cors)。
 
+### 缓存 discovery 与 JWKS
+
+discovery、授权服务器元数据与 JWKS 在每次请求时重新生成，默认不带 `Cache-Control`，也没有 `ETag`。依赖方会反复拉取时，可声明缓存秒数，三个端点都带上 `Cache-Control: max-age=<秒数>` 与 `Vary: Origin`：
+
+```go
+wicketOptions := godi.GetRequired[*options.WicketOptions](root) // config/options
+seconds := 300
+wicketOptions.Discovery.ResponseCacheInterval = &seconds
+```
+
+- 缓存期内依赖方即使重新拉取，也可能拿到旧的密钥集。计划内更换密钥时，新公钥发布后要等一个 `CacheTTL`、该值与依赖方自己的 JWKS 缓存时间之和，才能用来签名，见「[从宿主凭据切换](#从宿主凭据切换)」。
+- 紧急撤下泄露的密钥时没有这段等待：该值加上依赖方自己的缓存时间之内，旧密钥可能仍被信任，新密钥签的令牌也可能验不过，见「[撤下泄露的密钥](#撤下泄露的密钥)」。因此宜取几分钟，不宜取几小时。
+- 设为 0 时禁止缓存，三个端点都带 `no-store` 与 `no-cache`。
+
 ## 浏览器跨源访问（CORS）
 
 默认关闭：协议端点不返回 CORS 头，预检答 405。浏览器中的单页应用要跨源调用时：
@@ -1428,11 +1451,15 @@ CORS 只决定浏览器脚本能否读取响应，不代替客户端认证，也
 
 ## 客户端认证方式
 
-| 方式 | 实现 |
+| 方式 | 启用 |
 |------|------|
-| `client_secret_basic` | `BasicAuthenticationSecretParser` |
-| `client_secret_post` | `PostBodySecretParser` |
-| `client_secret_hashed` | `HashedSharedSecretValidator` |
+| `client_secret_basic` | 默认可用 |
+| `client_secret_post` | 默认可用 |
+| `private_key_jwt` | `ServerConfig.EnablePrivateKeyJwt`，见[接入指南](./private-key-jwt-guide.md) |
+| `tls_client_auth` | `ServerConfig.EnableClientCertificateAuthentication`，并设置 `TrustedAuthorities`，见[接入指南](./mtls-client-auth-guide.md) |
+| `self_signed_tls_client_auth` | `ServerConfig.EnableClientCertificateAuthentication` |
+
+共享 secret 按散列保存：`Secret.Value` 是 secret 的 SHA-256 或 SHA-512 摘要的标准 Base64，可用 `utils.Sha256`、`utils.Sha512` 计算，不能填原文。
 
 `client_secret_basic` 的 client id 与 secret 按 RFC 6749 §2.3.1 各自做 form-urlencode（`application/x-www-form-urlencoded`）后再用 `:` 连接、Base64 编码；服务端按同一规则解码，长度上限作用于解码后的值。编码不合法（如裸 `%`）按未提供凭据处理，认证失败；未编码直接发送的 `+` 会被解码为空格。
 
@@ -1905,9 +1932,18 @@ client 用 `resource` 参数指明令牌要面向的 API 资源（其 `Name`，�
 
 各实例的时钟可以相差 60 秒以内：校验本服务器签发的令牌时，签发时间与生效时间容忍 60 秒，过期时间不容忍。
 
+**JWT 的长度上限。** wicket 不接受超过 `InputLengthRestrictions.Jwt`（默认 51200 字节）的 JWT，签发时却不拒绝。声明过多的令牌照常签发，并记一条 WARN `issued a JWT longer than this server accepts`；这样的访问令牌在本服务器的 userinfo 与内省都算无效，ID Token 不能用作 `id_token_hint`。应减少令牌里的声明，或改用 reference token；确需更长时调大该值，它同时放宽 request object 的上限，见「[表单大小](#表单大小)」。
+
 ### 访问令牌的受众与 client 声明
 
 **缺省受众。** 访问令牌只含不属于任何 API 资源的 scope 时没有 `aud`，资源服务器无从判断令牌是不是发给自己的（RFC 9068 §2.2 要求 `aud`）。请把 scope 登记到 `ApiResource`，或设 `EmitStaticAudienceClaim`，令牌的 `aud` 便是签发者标识。API 资源不要以签发者标识命名：否则不带 API 资源的令牌首次签发时用缺省签名凭据，刷新时却按该资源的算法列表选择。多个资源服务器都接受签发者为受众时，这个 `aud` 分不清令牌是给谁的，各资源服务器须再核对 `scope`。面向 API 资源的令牌不受该选项影响。刷新沿用首次签发时的受众，除非 client 开启了 `UpdateAccessTokenClaimsOnRefresh`。静态配置中有这样的 scope 时，启动记一条 WARN。
+
+**与 RFC 9068 的差别。** JWT 访问令牌的 `typ` 是 `at+jwt`，但默认内容与 RFC 9068 §2.2 有几处不同。资源服务器用严格按该标准校验的库时，须注意：
+
+- `aud`：可能没有，见上一段。
+- `scope`：默认是字符串数组。设 `EmitScopesAsSpaceDelimitedStringInJwt` 后为标准规定的空格分隔字符串。它对整个服务端生效，开启前先确认所有资源服务器都能读这种格式。
+- `sub`：`client_credentials` 签发的令牌没有 `sub`，也没有开关，资源服务器应以 `client_id` 识别调用方。标准要求有 `sub`，并建议此时用 client 的标识。
+- `jti`：默认带。标准要求有它，不要把 `Client.IncludeJwtId` 设为 false。
 
 **client 的声明。** `Client.Claims` 以 `ClientClaimsPrefix`（默认 `client_`）加名称写进访问令牌，值为字符串；ID Token 与 userinfo 不含它们。
 
@@ -1945,12 +1981,12 @@ orders.UserClaims = []string{"role"} // 授权了 orders 的 access token 带 ro
 - 刷新按兑换时的登记收窄。`UpdateAccessTokenClaimsOnRefresh` 关闭时，令牌只含签发时保存的声明中仍获登记的那些：撤掉登记，下一次刷新就不再带；补上登记，只有保存的声明里本来就有的才会出现。开启时从 refresh token 的主体重新装配，补登记立即生效。
 - 密码授权与扩展授权的结果主体同样适用。`WithGrantValidationResultSubject` 总会写入 `idp`，资源服务器要用须登记。
 
-**自定义选择**：容器里的 `services.ClaimsService` 决定带哪些声明。上表中由服务端写入的名称与 `sid` 不归它决定，返回了也会去掉。它返回错误则不签发令牌。刷新且未开启 `UpdateAccessTokenClaimsOnRefresh` 时，会再调用一次 `GetAccessTokenClaims`，结果与保存的声明取交集：
+**自定义选择**（只适用于自行拼装服务的宿主，见「[自定义校验与扩展](#自定义校验与扩展)」）：`services.ClaimsService` 决定带哪些声明。上表中由服务端写入的名称与 `sid` 不归它决定，返回了也会去掉。它返回错误则不签发令牌。刷新且未开启 `UpdateAccessTokenClaimsOnRefresh` 时，会再调用一次 `GetAccessTokenClaims`，结果与保存的声明取交集：
 
 - 这次的主体已认证，但只含随 access token 保存的声明，不含 `sid` 与由服务端写入的声明。首次签发时没有放行的声明不在其中，由它推导出的声明（例如由 `employee_id` 推出 `department`）这时推不出来，会从令牌里消失。需要完整主体的，对该 client 开启 `UpdateAccessTokenClaimsOnRefresh`。
 - 值按 JSON 语义比较，输出保存的那一份：store 以 JSON 存取后，`int64` 读回为 `float64`、`[]string` 读回为 `[]any`，不影响保留。绝对值超过 2^53 的整数读回为 `int64`、`uint64` 或 `json.Number`，数值不变；不超过的仍为 `float64`。宿主不要只按 `float64` 断言。会被 JavaScript 读取的标识仍应写成字符串，那里的数字会舍入。
 
-包装 `services.TokenService` 的宿主须转发可选接口 `services.SavedTokenClaimsFilter`；未转发时，刷新按上表的默认规则收窄，自定义的 `ClaimsService` 与下面的过渡开关在刷新时不起作用。
+自行拼装服务并包装 `services.TokenService` 的宿主，须转发可选接口 `services.SavedTokenClaimsFilter`；未转发时，刷新按上表的默认规则收窄，自定义的 `ClaimsService` 与下面的过渡开关在刷新时不起作用。
 
 **userinfo 与内省**：两者都以令牌里的声明为准，因此随令牌收窄。userinfo 调用 `ProfileService.GetProfileData` 时，`ctx.Subject` 只保证有 `sub` 与令牌带有的认证声明。宿主应按 `sub` 回查用户库，再把声明交给 `ctx.AddRequestedClaims`，不要从 `ctx.Subject` 读 `email` 等资料；校验 access token 时的 `IsActive` 同理。`RequestedClaimTypes` 仍由令牌的身份 scope 推出。宿主加的 `sub` 必须就是令牌主体这一个字符串，否则答 500。
 
@@ -2367,7 +2403,7 @@ func logout(w http.ResponseWriter, r *http.Request) {
 - 认证 cookie 为 `SameSite=Strict` 时，从 RP 发起的登出到达登出页时看不到已登录用户，因此总会要求确认。
 - 自行实现 `services.UserSession` 的宿主没有「同一请求里先登出再取」的兜底，除非另外提供 `RequestSessionId() string` 与 `EndedSession(context.Context) *session.Record` 两个方法（语义见 `services/impl.UserSession`）。
 - 直接调用 `services/impl.NewInteractionService` 的代码须再调用 `SetLogoutContextChecks`，否则总要求确认，也不返回地址。
-- 自行替换 `validators.EndSessionRequestValidator` 的宿主，须保证校验成功意味着 `id_token_hint` 已验签。
+- 自行拼装服务并替换 `validators.EndSessionRequestValidator` 的宿主，须保证校验成功意味着 `id_token_hint` 已验签。
 
 消息句柄带类型：`logoutId`、`errorId`、`endSessionId` 不能互相代替。类型写在 `messages.LogoutMessage`、`messages.ErrorMessage`、`contexts.LogoutNotificationContext` 的 JSON 方法里（字段 `MessageType`），用 JSON 序列化的自定义 `storage.MessageStore` 自动得到保护；用其他序列化方式的须自行区分。把这些类型嵌入自己的结构再输出 JSON 会丢失自己的字段，应改用具名字段。
 

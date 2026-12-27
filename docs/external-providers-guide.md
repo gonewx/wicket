@@ -1281,7 +1281,8 @@ Wicket 预留两个 Cookie 方案名：
   - `Challenge` / `Forbid` 返回错误 `challenge is unsupported` / `forbid is unsupported`；
   - 该 Handler 不实现登录/登出，`auth.Service.SignIn` / `SignOut` 返回错误 `sign-in is unsupported` / `sign-out is unsupported`。
 - **与其他方案的区别**：对 Google / Facebook / JWT Bearer 方案，同一注入缝是**覆盖**内置 Handler；未注入时使用内置 Handler，而非 unsupported handler。其他方案名不查该注入缝。
-- Handler provider 在每个请求内按方案缓存已激活的 Handler。
+- **每个请求都会认证**：经过中间件的请求都会用默认方案调用一次 `Authenticate`，包括 discovery、JWKS、令牌端点与宿主自己的页面；授权、登出等交互请求会调用两到四次。没有 cookie 时应立即返回 `auth.NoResult()`，不要查询会话库。
+- **减少查询**：Handler provider 在每个请求作用域内按方案缓存已激活的 Handler。一个请求先后有两个作用域，认证中间件用一个，端点与宿主页面用另一个，因此会有两个 Handler 实例。需要查库的 Handler 把结果存进自己的字段时，每个请求最多查两次；要只查一次，用 `UseWicket` 外层的中间件把请求内缓存放进请求的 context。两种做法都要在 `SignIn`、`SignOut` 中清空缓存，否则登出之后同一请求里仍会得到已登出的用户。
 
 工厂每次须返回新的 handler，因为 handler 保存它初始化时的请求。handler 若有 `Close` 方法，会在请求处理结束后被调用。连接池等由多个请求共享的资源须放在具名字段里，不要内嵌，也不要在 handler 的 `Close` 里关闭：内嵌会把资源的 `Close` 变成 handler 的 `Close`，第一个请求结束时就会关掉它。handler 只有 `CloseAsync` 时，每个请求记一条错误日志，应改为提供 `Close`。
 

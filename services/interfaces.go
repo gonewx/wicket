@@ -95,6 +95,14 @@ type UserSession interface {
 // anything else is there only when a granted API registers it. Look the user
 // up by sub and hand the claims to ProfileDataRequestContext.AddRequestedClaims
 // rather than reading them from the subject.
+//
+// Neither method returns an error or receives a context. IsActiveContext
+// arrives with IsActive set to true, so an IsActive that changes nothing lets
+// the user through. When the lookup of the user fails, for example because the
+// database is down, set IsActive to false and log the cause; otherwise disabled
+// users can sign in and refresh tokens for as long as the failure lasts. The
+// client then gets invalid_grant, so users may have to sign in again: retry a
+// brief failure first, and give the lookup a timeout of its own.
 type ProfileService interface {
 	GetProfileData(*contexts.ProfileDataRequestContext)
 	IsActive(*contexts.IsActiveContext)

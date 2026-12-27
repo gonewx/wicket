@@ -7,7 +7,7 @@
 | 项 | 内容 |
 | --- | --- |
 | 启用入口 | `ServerConfig.EnablePrivateKeyJwt(clientassertion.Options)`，须在 `Freeze()` 之前调用 |
-| 覆盖端点 | token、revocation、backchannel authentication（CIBA）、device authorization、introspection |
+| 覆盖端点 | token、revocation、backchannel authentication（CIBA）、device authorization、introspection，以及启用后的 pushed authorization request（PAR） |
 | 请求参数 | `client_assertion_type=urn:ietf:params:oauth:client-assertion-type:jwt-bearer` 与 `client_assertion=<JWS Compact>`；`client_id` 可选，出现时必须与断言指向同一个 client |
 | 必需依赖 | 重放登记端口 `replay.Registry`（一旦启用即成为必需缝） |
 | 失败响应 | 各端点既有的 `invalid_client` 响应，不带描述；登记端口故障为 500 固定响应体 |

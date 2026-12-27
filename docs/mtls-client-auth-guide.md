@@ -8,8 +8,8 @@
 | --- | --- |
 | 启用入口 | `ServerConfig.EnableClientCertificateAuthentication(clientcert.Options)`，须在 `Freeze()` 之前调用 |
 | 证书来源缝 | `ServerConfig.SetClientCertificateSource(clientcert.CertificateSource)`，未注入（或注入 nil）时取直连 TLS 对端证书 |
-| 覆盖端点 | token、revocation、backchannel authentication（CIBA）、device authorization |
-| 端点别名 | `/connect/mtls/token`、`/connect/mtls/revocation`、`/connect/mtls/introspect`、`/connect/mtls/deviceauthorization`，与主端点由同一 handler 服务 |
+| 覆盖端点 | token、revocation、backchannel authentication（CIBA）、device authorization，以及启用后的 pushed authorization request（PAR） |
+| 端点别名 | `/connect/mtls/token`、`/connect/mtls/revocation`、`/connect/mtls/introspect`、`/connect/mtls/deviceauthorization`，启用 PAR 时另有 `/connect/mtls/pushedauthorization`，与主端点由同一 handler 服务。CIBA 没有别名：用证书认证的 client 直接访问 `/connect/ciba`，宿主须让客户端证书能到达这个地址 |
 | client 识别 | 请求体（`application/x-www-form-urlencoded`）必须带 `client_id`（RFC 8705 §2） |
 | 失败响应 | 各端点既有的 `invalid_client` 响应，不带描述；日志只记 `client_id`，不记证书内容 |
 
@@ -35,13 +35,13 @@ cfg.Freeze()
 
 ### 启用声明与 `MutualTls.Enabled` 的分工
 
-- `EnableClientCertificateAuthentication` 决定**实现是否存在**：两种方法的 parser、认证器、四个别名路由。
+- `EnableClientCertificateAuthentication` 决定**实现是否存在**：两种方法的 parser、认证器、别名路由。
 - 既有的 `WicketOptions.MutualTls.Enabled` 仍只决定**是否在 discovery 中宣告**。
 - 宣告需要二者同时成立：此时 `token_endpoint_auth_methods_supported` 列出可用的 tls 方法（无重复），`mtls_endpoint_aliases` 列出别名。
 - 只开启用声明、不开 `MutualTls.Enabled`：认证照常可用，但 discovery 不宣告任何 mTLS 内容。
 - 只开 `MutualTls.Enabled`、不开启用声明：维持此前行为，宣告守卫撤下 mTLS 条目并记 Warn。
 - 只启用了自签方式（未配置 `TrustedAuthorities`）而开 `MutualTls.Enabled` 时，`tls_client_auth` 被宣告守卫撤下并照例记 Warn。
-- `MutualTls.DomainName` 决定别名形态：为空时为路径形态（`<base>/connect/mtls/token`），含点时为独立域名（`https://<domain>/connect/token`），不含点时为子域（`https://<name>.<base host>/connect/token`）。域名形态下别名主机由宿主自行部署并转发到同一服务。同时启用 `private_key_jwt` 时必须配置 `IssuerUri`，否则断言在别名主机上无法使用（见 [private_key_jwt 接入指南](private-key-jwt-guide.md#固定-issuer)）。两种域名形态对 baseUrl 路径前缀的处理不同：整域形态不带前缀（baseUrl 为 `https://op.example/tenant` 时仍为 `https://<domain>/connect/token`），子域形态保留前缀（`https://<name>.op.example/tenant/connect/token`），宿主需在 mTLS 域上自行把这些路径映射到对应路由。子域形态在 baseUrl 无法解析、没有主机或主机为 IP 字面量（如 `https://127.0.0.1:8443`、`https://[::1]`）时退回路径形态（`<base>/connect/mtls/token`）。PAR 别名（`pushed_authorization_request_endpoint`）与其余别名按同一规则生成。
+- `MutualTls.DomainName` 决定别名形态：为空时为路径形态（`<base>/connect/mtls/token`），含点时为独立域名（`https://<domain>/connect/token`），不含点时为子域（`https://<name>.<base host>/connect/token`）。域名形态下别名主机由宿主自行部署并转发到同一服务。同时启用 `private_key_jwt` 时必须配置 `IssuerUri`，否则断言在别名主机上无法使用（见 [private_key_jwt 接入指南](private-key-jwt-guide.md#固定-issuer)）。两种域名形态对 baseUrl 路径前缀的处理不同：整域形态不带前缀（baseUrl 为 `https://op.example/tenant` 时仍为 `https://<domain>/connect/token`），子域形态保留前缀（`https://<name>.op.example/tenant/connect/token`），宿主需在 mTLS 域上自行把这些路径映射到对应路由。子域形态在 baseUrl 无法解析、没有主机或主机为 IP 字面量（如 `https://127.0.0.1:8443`、`https://[::1]`）时退回路径形态（`<base>/connect/mtls/token`）。PAR 别名（`pushed_authorization_request_endpoint`）与其余别名按同一规则生成。这里的路径前缀只影响宣告的别名地址，wicket 仍须挂在根路径，见 [API 契约 · 不支持挂在子路径下](./api-contracts.md#不支持挂在子路径下)。
 - `tls_client_certificate_bound_access_tokens` 同样需要二者同时成立才宣告（值为 `true`），见下文“证书绑定 access token”。
 
 ## 证书来源缝
@@ -176,7 +176,6 @@ opts.CertificateBindingSource = clientcert.ConnectionCertificateSource{}
 ## 未支持项
 
 - refresh token 本身不绑定（RFC 8705 §4 的公共 client refresh token 绑定未实现）；公共 client 与前端信道 token 的 client 不可登记 `TlsClientCertificateBoundAccessTokens`。
-- 不支持 DPoP（`jkt`）。
 - API 资源（introspection 的调用方）不支持 mTLS 认证；`/connect/mtls/introspect` 别名照常服务，但调用方按原有方式认证。
 - `self_signed_tls_client_auth` 只支持内联 `Jwks`，不支持 `jwks_uri`。
 - 不内置任何代理头信任，见“证书来源缝”。

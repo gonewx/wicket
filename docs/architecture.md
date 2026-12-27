@@ -60,7 +60,7 @@ Wicket 采用分层服务架构，以 godi 依赖注入组合根为核心装配�
 - `UseWicket()` — 返回 `func(http.Handler) http.Handler` 中间件
 - 中间件链：请求作用域（宿主未用 `hosting.ScopeMiddleware` 打开时自动打开）→ 动态方案认证（目前不起作用）→ 核心认证 → 端点路由
 - 配置未经 `ServerConfig.Freeze()` 时 `UseWicket()` panic，避免启动期校验被静默跳过
-- `Validate()` — 启动期装配校验（未注入 store 且未声明内存回退时启动失败）
+- `Validate()` — 由 `UseWicket()` 调用，检查错误页、同意页等交互地址与参数名是否已配置，缺失时 panic。store 是否注入由更早的 `ServerConfig.Freeze()` 检查
 
 ### 端点路由（hosting/）
 
