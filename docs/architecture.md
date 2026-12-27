@@ -168,7 +168,7 @@ HTTP Response
 - **契约测试：** `storage/storagetest`、`session/sessiontest`、`keymgmt/keymgmttest` — 供适配器作者校验端口合规（含 `SuiteVersion` / `ConformsTo()` 版本凭证）
 - **集成测试：** `test/integration/`，通过 `di.NewRoot()` 组装完整容器
 - **协议回归：** `tests/protocol/`，协议/契约回归（HTTP 管道、一致性套件子进程、工具链守卫；不读证据仓，CI 执行）
-- **公开接口门禁：** `tests/apigate/`，公开选项须有产品代码读取、文档 Go 示例须能解析且所用接口存在、README 示例须与 `examples/quickstart` 一致（CI 执行）
+- **公开接口门禁：** `tests/apigate/`，公开选项须有产品代码读取、文档 Go 示例须能解析且所用接口存在、README 示例须与 `examples/quickstart` 一致，产品包不得导入 `test/` 下的包（CI 执行）
 - **门禁脚本验证：** `tests/cigate/`，CI 按名门禁与归类检查脚本的正向与负向验证（临时模块夹具；不读证据仓，CI 执行）
 - **端到端测试：** `tests/e2e/`，溯源与命名卫生门禁（溯源类测试依赖私有证据仓，整包在本地发布窗口执行；CI 不运行整包，只按名执行其中 29 个无证据仓依赖的测试）
 - **测试辅助：** `test/common/`（mock/stub）、`test/integration/clients/setup/`（测试客户端配置）
