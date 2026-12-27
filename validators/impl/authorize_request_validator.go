@@ -370,7 +370,7 @@ func (v *AuthorizeRequestValidator) validateClient(request *validators_models.Va
 
 func (v *AuthorizeRequestValidator) validateCoreParameters(request *validators_models.ValidatedAuthorizeRequest) *validators_models.AuthorizeRequestValidationResult {
 	// check state
-	state := strings.TrimSpace(request.Raw.Get(wicket.AuthorizeRequestState))
+	state := request.Raw.Get(wicket.AuthorizeRequestState)
 	if state != "" {
 		request.State = state
 	}

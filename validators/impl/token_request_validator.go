@@ -327,7 +327,7 @@ func (s *TokenRequestValidator) validateAuthorizationCodeRequest(ctx context.Con
 	}
 
 	// make sure user is enabled
-	isActiveCtx := models_contexts.NewIsActiveContext(s.validatedRequest.AuthorizationCode.Subject, s.validatedRequest.Client, wicket.ProfileIsActiveCallersAccessTokenValidation)
+	isActiveCtx := models_contexts.NewIsActiveContext(s.validatedRequest.AuthorizationCode.Subject, s.validatedRequest.Client, wicket.ProfileIsActiveCallersAuthorizationCodeValidation)
 
 	s.Profile.IsActive(isActiveCtx)
 	if !isActiveCtx.IsActive {

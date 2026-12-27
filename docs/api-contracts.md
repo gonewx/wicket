@@ -392,6 +392,7 @@ request object 经 `request`、`request_uri` 或推送（PAR）传来时，规�
 | 参数只在外层出现 | 采用外层值 |
 
 - 最后一行意味着外层参数没有签名保护。**凡依赖其值的参数，client 都应放进 request object**，包括 `prompt`、`max_age`、`response_mode` 和 `resource`。
+- 只在外层出现的参数若出现多次，答 `invalid_request`，其中有空值也算；`resource` 除外。检查在校验之后，自定义校验器已登记的 `jti` 不会撤回，client 改正后应使用新的 request object。
 - 除 `resource` 外，参数须写成单个字符串或数字，不要写成数组。
 - 数字按十进制展开读取：`max_age` 可写 `2592000`，也可写 `3000.0`。非整数、负数、布尔值和超出 64 位整数范围的值答 `invalid_request`（`Invalid max_age`）。
 - 因 `null` 或空数组被拒时，回答与其他无效的 request object 相同。服务端记一条 WARN，含 `clientId` 与参数名 `parameter`，不含参数值。
@@ -1731,6 +1732,8 @@ grant_type=authorization_code
 - `EnableTokenEndpoint=false` 时，端点对任何请求都返回 404，discovery 不宣告 `token_endpoint`（generator 不写入该键，宿主以同名自定义条目写入的值同样被撤下，见上文"Discovery 文档结构"一节"按装配事实过滤"的说明）。默认为 `true`。开关的检查顺序、不联动与直接构造 handler 的情形见上文"端点列表"之后关于端点开关的说明。
 - 客户端认证失败（RFC 6749 §5.2）：认证结果为 `invalid_client` 且请求带 `Authorization` 头时，返回 **401**、`{"error":"invalid_client"}`（不含 `error_description`），带 `WWW-Authenticate`（Basic 方案或无法识别的方案为 `Basic realm="wicket"`，其他方案回写方案名）。三个认证器（共享密钥、`private_key_jwt`、mTLS）与 `RequireClientCredentialsAuthentication()` 的拒绝都适用；`RequireNonce` 下带 `DPoP` 头的请求同时带新 `DPoP-Nonce`。以下仍为 **400**：凭据在请求体或缺失（未带 `Authorization` 头）时的 `invalid_client`；客户端认证阶段的 `invalid_request`（请求中解析不出 client：`Authorization: Basic`（方案名不区分大小写）的 base64 无效时一律如此；缺 `:` 或 client id 为空的 Basic 头视为未带凭据，转而读取请求体，请求体也没有 client 时才落到这里，否则按请求体凭据认证，失败时因带 `Authorization` 头而答 401）；认证成功之后由请求校验或令牌签发产出的 `invalid_client`（如 client 的协议类型不符）。认证基础设施不可用 → 500 固定体，不看 `Authorization` 头。上述 401 与 400 响应都是 `application/json`，带 `Cache-Control: no-store` 等禁止缓存的头。
 - 授权码只能兑换一次：授权码在兑换时被原子取出，再次兑换得 400 `invalid_grant`。已知限制：再次兑换不撤销第一次兑换已签发的令牌（RFC 6749 §4.1.2 对此为 SHOULD）。JWT access token 没有服务端状态，在到期前仍然有效；OpenID 一致性套件的 `attempt-reuse-authorization-code-after-one-second` 模块因此记 WARNING。
+- 除 `resource` 外，已知参数在请求体中出现多次时答 400 `invalid_request`，在客户端认证之前检查，其中有空值也算。不认识的参数不检查。
+- 缺 `grant_type`，或缺该授权类型必需的 `code`、`redirect_uri`、`username`、`password`、`refresh_token`、`device_code`、`auth_req_id` 时，答 400 `invalid_request`。没有值等于没有给出。这时授权码不会被用掉。缺 `code_verifier` 仍答 `invalid_grant`。
 
 #### 刷新时缩小 scope
 

@@ -104,6 +104,9 @@ func (h *TokenHandler) Process(w http.ResponseWriter, r *http.Request) error {
 	if formHasControlBytes(r.Form) {
 		return results.NewBadRequestResult(wicket.TokenErrorsInvalidRequest, "").Execute(w, r)
 	}
+	if description := repeatedParameter(r.PostForm, tokenParameters); description != "" {
+		return writeInvalidTokenRequest(w, r, description)
+	}
 
 	// Every stateless DPoP stage, the server nonce challenge included, runs
 	// before anything changes state, the registration of a client
@@ -155,6 +158,9 @@ func (h *TokenHandler) Process(w http.ResponseWriter, r *http.Request) error {
 		}
 	}
 
+	if description := missingTokenParameter(r.Form); description != "" {
+		return writeInvalidTokenRequest(w, r, description)
+	}
 	validation, err := h.requestValidator.ValidateRequest(ctx, r.Form, clientResult)
 	if err != nil {
 		return fmt.Errorf("validate token request: %w", err)
@@ -186,6 +192,13 @@ func (h *TokenHandler) Process(w http.ResponseWriter, r *http.Request) error {
 		response.TokenType = wicket.TokenResponseTypesDPoP
 	}
 	return results.NewTokenResult(response).Execute(w, r)
+}
+
+func writeInvalidTokenRequest(w http.ResponseWriter, r *http.Request, description string) error {
+	response := responses_models.NewTokenErrorResponse()
+	response.Error = wicket.TokenErrorsInvalidRequest
+	response.ErrorDescription = description
+	return results.NewTokenErrorResult(response).Execute(w, r)
 }
 
 // formHasControlBytes reports whether any parameter name or value contains a NUL

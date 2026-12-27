@@ -23,6 +23,7 @@ import (
 	"github.com/gonewx/wicket/services"
 	storage_models "github.com/gonewx/wicket/storage/models"
 	"github.com/gonewx/wicket/validators"
+	validators_models "github.com/gonewx/wicket/validators/models"
 )
 
 // PushedAuthorizationPusher stores the parameters of a pushed authorization
@@ -181,7 +182,9 @@ func (h *PushedAuthorizationRequestHandler) Process(w http.ResponseWriter, r *ht
 	for key, list := range parameters {
 		working[key] = slices.Clone(list)
 	}
-	validation := h.requestValidator.Validate(r.Context(), working, nil, validators.AuthorizeRequestPhasePush)
+	validation := refuseRepeatedParameters(working, func() *validators_models.AuthorizeRequestValidationResult {
+		return h.requestValidator.Validate(r.Context(), working, nil, validators.AuthorizeRequestPhasePush)
+	})
 	if validation == nil {
 		writePushedAuthorizationServerError(w)
 		return nil

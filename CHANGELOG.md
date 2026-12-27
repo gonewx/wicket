@@ -15,6 +15,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The README, the project overview and the storage persistence guide state the current PostgreSQL adapter: `github.com/gonewx/wicket-pg` v0.6.0 targets wicket v0.27.0 (suite `7.1.0`), and v0.5.0 serves wicket v0.15.0 through v0.17.0. Upgrading from v0.5.0 needs downtime: stop every v0.5.0 instance before migration `000008`. The guide also says that the SQL statements for `RotatedTo` find nothing in wicket-pg, whose records SQL cannot read: a count of 0 does not mean that no plain-text links are left.
 - **Breaking**: a refresh request may narrow the scope with the `scope` parameter (RFC 6749 section 6). The access token, its audience and its claims are narrowed for that request only; the refresh token keeps the whole grant. Without `openid` no identity token is returned. A scope outside the grant is refused with `invalid_scope` and does not spend the refresh token. The parameter used to be ignored.
 - **Breaking**: a refresh leaves out scopes the client can no longer be granted and returns the remaining ones in `scope`. It used to fail with `invalid_scope` until the scope was restored. When nothing but `offline_access` is left, or the client may no longer use `offline_access`, the answer is `invalid_grant`.
+- **Breaking**: the authorization, pushed authorization request and token endpoints refuse a request that repeats a known parameter with `invalid_request`, even when one of the values is empty. The first value used to be taken. Repetitions are counted in the request body, or in the query of an authorization request sent with GET. `resource` may still be repeated where RFC 8707 allows it, unknown parameters are ignored, and a parameter given by a request object still prevails over any number of outer ones.
+- **Breaking**: a token request without `grant_type`, `code`, `redirect_uri`, `username` or `password` is answered with `invalid_request`. A missing `redirect_uri` no longer spends the authorization code.
+- **Breaking**: `ProfileService.IsActive` is called with the caller `AuthorizationCodeValidation` when an authorization code is redeemed. It used to be `AccessTokenValidation`.
 - **Breaking**: scopes that belong to no enabled API resource are listed in `ValidatedResources.Resources.ApiScopes()`, without their user claims, so that consent pages show them. They were granted without being shown. `response_type=id_token` refuses such a scope like any other API scope, and `response_type=token` accepts it alone.
 - **Breaking**: when the authorization parameters store fails, the authorize callback answers with a server error, and the same address works once the store is back. A handle that is not found is named on the error page and logged at INFO, because anyone can cause it; a failing store is logged at ERROR. Both used to be reported as an invalid `client_id`.
 
@@ -23,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `NewJsonKeyClaimAction` and `NewJsonSubKeyClaimAction` find members whose name contains a dot or another special character, such as `https://example.com/role`. A name that matches no member is still read as a path.
 - When `Challenge`, `Forbid`, `SignIn` or `SignOut` follows another authentication call in the same request, it writes to the response writer it is given. It used to write to that of the first call. A handler of your own may have `Initialize` called more than once in a request.
 - Handlers of external logins that share their options between requests no longer cause a data race.
+- `state` is returned exactly as received, including leading and trailing white space.
 - Additional spaces in `scope` no longer keep a remembered consent from being used.
 - An `idp:` value in `acr_values` that the client does not allow is removed wherever it stands. Unless it came first, users were sent back to the login page after every login.
 - `GetAuthorizationContext` accepts a return address that carries the parameters itself although an authorization parameters store is set, as the authorize callback does.
@@ -97,9 +101,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
    // cfg.SetCustomTokenRequestValidator(refreshScopeReport{logger: logger})
    ```
 
-6. If your consent page lists `ApiScopes()`, it may show more scopes. Users whose remembered consent lacks them are asked once more.
-7. If a client uses `response_type=id_token` and asks for a scope that belongs to no API resource, remove that scope from the request, or use a `response_type` that returns an access token. Adding the scope to an API resource does not help: `id_token` alone never allows API scopes.
-8. If you implement `AuthorizationParametersMessageStore`, return `storage.ErrNotFound` or a nil message from `Read` for a handle that is unknown, expired or cannot be decoded. Any other error is answered with 500. `ProtectedDataMessageStore` returns other errors for a handle it cannot decode; translate them if you wrap it or follow its example.
+6. **Together with** the upgrade, check whether your `ProfileService` looks at `Caller` in `IsActive`. One that only accepts the callers it knows must accept `AuthorizationCodeValidation`, or every redemption of an authorization code fails. One that compares with `AccessTokenValidation` must handle `AuthorizationCodeValidation` as well.
+7. If a client of yours depends on the error code for a missing parameter, expect `invalid_request`. This includes `password`: a `ResourceOwnerPasswordValidator` that accepts an empty password is no longer asked when the parameter is missing or empty.
+8. If your consent page lists `ApiScopes()`, it may show more scopes. Users whose remembered consent lacks them are asked once more.
+9. If a client uses `response_type=id_token` and asks for a scope that belongs to no API resource, remove that scope from the request, or use a `response_type` that returns an access token. Adding the scope to an API resource does not help: `id_token` alone never allows API scopes.
+10. If you implement `AuthorizationParametersMessageStore`, return `storage.ErrNotFound` or a nil message from `Read` for a handle that is unknown, expired or cannot be decoded. Any other error is answered with 500. `ProtectedDataMessageStore` returns other errors for a handle it cannot decode; translate them if you wrap it or follow its example.
 
 ## [0.27.0] - 2026-12-26
 

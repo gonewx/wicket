@@ -45,9 +45,12 @@ type authorizeBaseHandler struct {
 }
 
 // validate runs protocol validation of the request parameters against the
-// current subject, in the phase the caller declares.
+// current subject, in the phase the caller declares. A valid request that
+// repeats a parameter fails with invalid_request.
 func (h *authorizeBaseHandler) validate(ctx context.Context, values url.Values, phase validators.AuthorizeRequestPhase) *validators_models.AuthorizeRequestValidationResult {
-	return h.validator.Validate(ctx, values, h.session.GetUser(), phase)
+	return refuseRepeatedParameters(values, func() *validators_models.AuthorizeRequestValidationResult {
+		return h.validator.Validate(ctx, values, h.session.GetUser(), phase)
+	})
 }
 
 // dispatch maps a validated request plus any consent answer onto the result that
