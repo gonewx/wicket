@@ -106,6 +106,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 8. If your consent page lists `ApiScopes()`, it may show more scopes. Users whose remembered consent lacks them are asked once more.
 9. If a client uses `response_type=id_token` and asks for a scope that belongs to no API resource, remove that scope from the request, or use a `response_type` that returns an access token. Adding the scope to an API resource does not help: `id_token` alone never allows API scopes.
 10. If you implement `AuthorizationParametersMessageStore`, return `storage.ErrNotFound` or a nil message from `Read` for a handle that is unknown, expired or cannot be decoded. Any other error is answered with 500. `ProtectedDataMessageStore` returns other errors for a handle it cannot decode; translate them if you wrap it or follow its example.
+11. If you have your own `RefreshTokenService`, expect `RefreshTokenUpdateRequest.AccessToken` to be nil in `UpdateRefreshToken`. It is nil when no access token has been saved for the requested resource yet and the new one lacks an authorized scope, because the request narrowed the scope or a scope is withdrawn. Do not read it or save it then; save `RefreshToken` as it is, and return the handle as usual. When it is set, it is the token to save, which may differ from the one issued. In v0.27.0 it was always set.
 
 ## [0.27.0] - 2026-12-26
 

@@ -716,6 +716,7 @@ cfg.Freeze()
 - 写入顺序：先存新记录，再以兑换时读到的版本号更新旧记录（`UpdateRefreshToken` 的 `expectedVersion`）。存新记录失败时旧 token 原封不动，响应 5xx，client 可重试。更新旧记录时 store 报告了冲突与缺失之外的错误：标记模式下先重读旧记录，若它已以本次的新句柄标记为已消费（写入实际已生效），照常返回新句柄；否则移除新记录并响应 5xx。删除模式下无法分辨写入是否生效，一律移除新记录并响应 5xx；若写入其实已生效，旧句柄已被消费，client 须重新授权。ID token 在写回之前签发：签发失败（签名密钥不可用等）时响应 5xx，不存新记录，旧记录原样保留，client 可用同一句柄重试。
 - 并发兑换同一句柄恰一个成功；其余得 `invalid_grant`，并移除各自预写的新记录（移除失败只记日志）。
 - 错误契约：`services.RefreshTokenService.UpdateRefreshToken` 在记录已被兑换为新句柄，或自校验后已被撤销、删除时，返回包裹 `storage.ErrVersionConflict` 的错误；令牌端点以 `errors.Is(err, storage.ErrVersionConflict)` 判定并答 `invalid_grant`。宿主自定义 `RefreshTokenService` 须遵守此契约，否则此类兑换会被答成 5xx 而非 `invalid_grant`。
+- 自定义 `RefreshTokenService` 收到的 `RefreshTokenUpdateRequest.AccessToken` 是要保存的 access token，不一定是本次签发的，也可能为 nil：该资源还没有保存过令牌，而本次[缩小了 scope 或有 scope 撤下](#刷新时缩小-scope)。为 nil 时不要读取或写入它，原样保存 `RefreshToken`，照常返回句柄。
 - 删除模式下，旧记录先被标记为已消费、再删除；删除失败只记日志，留下的已消费记录出示时同样被拒。
 - 标记模式下已消费的记录不会随兑换删除：同一授权每兑换一次多留一条，各条继承链首的 `CreationTime`，`Lifetime` 为被兑换时的值（绝对方式下即链首的寿命，滑动方式下为该次兑换延长后的寿命）。记录到期后与其他过期 refresh token 一样，须由宿主调用该 store 的 `RemoveExpired` 回收（wicket 不自动回收），也随按会话、按 client 删除等既有路径移除。存储容量按"每个授权在寿命内的兑换次数"估算。
 - 已知限制：已消费记录过期后，只要仍在存储中，原 client 出示时照常按重放处置；一旦被宿主回收，再出示只得 `invalid_grant`，不再沿链撤销。滑动方式下已消费记录与它当时的后继同时到期，此后链上更晚签发的 token 可能仍有效。
