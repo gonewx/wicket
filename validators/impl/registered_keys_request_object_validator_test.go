@@ -222,6 +222,30 @@ func TestAtMostTenKeysAreTried(t *testing.T) {
 	}
 }
 
+// TestJwksComesBeforeSecretsWithoutAKeyId spends all attempts on secrets that
+// name no key id unless the JWK Set is tried first.
+func TestJwksComesBeforeSecretsWithoutAKeyId(t *testing.T) {
+	keys := ellipticKeys(t, 11)
+	s := newRegisteredKeysScene(t, false)
+	for _, key := range keys[:10] {
+		s.register(s.jwk(key, nil))
+	}
+	s.client.Jwks = `{"keys":[` + s.jwk(keys[10], kidMember("k1")) + `]}`
+	require.NoError(t, s.validate(s.object(jwa.ES256(), keys[10], "k1", nil)))
+}
+
+// TestSecretsWithoutAKeyIdComeBeforeTheJwksUri needs no fetch for a key that is
+// at hand.
+func TestSecretsWithoutAKeyIdComeBeforeTheJwksUri(t *testing.T) {
+	key := ellipticKeys(t, 1)[0]
+	s := newRegisteredKeysScene(t, true)
+	s.register(s.jwk(key, nil))
+	s.client.JwksUri = s.address
+	s.published = `{"keys":[` + s.jwk(key, kidMember("k1")) + `]}`
+	require.NoError(t, s.validate(s.object(jwa.ES256(), key, "k1", nil)))
+	require.Zero(t, s.requests.Load())
+}
+
 // TestTheVerdictAfterTheSignatureIsFinal sends objects a key verifies and the
 // wrapped validator refuses.
 func TestTheVerdictAfterTheSignatureIsFinal(t *testing.T) {
