@@ -30,15 +30,15 @@ func TestMethodNotAllowedCarriesAllowHeader(t *testing.T) {
 	}{
 		"discovery keys": {
 			process: NewDiscoveryKeyHandler(nil, options(), logger).Process,
-			method:  http.MethodDelete, allow: "GET",
+			method:  http.MethodDelete, allow: "GET, HEAD",
 		},
 		"check session": {
 			process: NewCheckSessionHandler(options(), logger).Process,
-			method:  http.MethodDelete, allow: "GET",
+			method:  http.MethodDelete, allow: "GET, HEAD",
 		},
 		"authorization server metadata": {
 			process: NewAuthorizationServerMetadataHandler(nil).Process,
-			method:  http.MethodDelete, allow: "GET",
+			method:  http.MethodDelete, allow: "GET, HEAD",
 		},
 		"authorize callback": {
 			process: NewAuthorizeCallbackHandlerWithOptions(nil, nil, nil, nil, nil, nil, options(), logger).Process,
@@ -46,7 +46,7 @@ func TestMethodNotAllowedCarriesAllowHeader(t *testing.T) {
 		},
 		"discovery": {
 			process: NewDiscoveryHandler(nil, nil, nil, options(), nil, nil, nil, logger).Process,
-			method:  http.MethodDelete, allow: "GET",
+			method:  http.MethodDelete, allow: "GET, HEAD",
 		},
 		"end session callback": {
 			process: NewEndSessionCallbackHandler(nil, nil, nil, nil, options(), logger).Process,

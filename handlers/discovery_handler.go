@@ -100,8 +100,8 @@ func NewDiscoveryHandler(
 }
 
 func (h *DiscoveryHandler) Process(w http.ResponseWriter, r *http.Request) error {
-	if r.Method != http.MethodGet {
-		return results.NewMethodNotAllowedResult(http.MethodGet).Execute(w, r)
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		return results.NewMethodNotAllowedResult(http.MethodGet, http.MethodHead).Execute(w, r)
 	}
 	if !h.options.Endpoints.EnableDiscoveryEndpoint {
 		return results.NewStatusCodeResult(http.StatusNotFound).Execute(w, r)
@@ -141,6 +141,8 @@ func (h *DiscoveryHandler) settledDocument(r *http.Request) (map[string]any, err
 	if h.servesHighSecurityProfile {
 		settleHighSecurityProfileAdvertisement(&discoveryFilter{document: document, baseUrl: utils.RemoveTrailingSlash(baseUrl), options: h.options})
 	}
+	settleRevocationAuthenticationAdvertisement(document)
+	removeEmptyLists(document)
 	return document, nil
 }
 

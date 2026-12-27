@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `oidcverify.ErrTokenNotYetValid` reports an `nbf` or `iat` in the future. Such errors still match `ErrTokenExpired`.
 - `oidcverify.ProviderConfig.TrustedAudiences` lists audiences an ID token may name besides your own.
 - Request objects can be verified with the client's `Jwks`, `X509CertificateBase64` secrets and JWK Sets in `JsonWebKey` secrets, and with its `JwksUri` while `private_key_jwt` is enabled. A request object without a `kid`, or a secret whose key has none, works too. When several keys share a `kid`, all of them are tried, not only the first. At most 10 keys are tried for a request.
+- Discovery names how clients authenticate at the revocation endpoint: `revocation_endpoint_auth_methods_supported` and, with `private_key_jwt`, `revocation_endpoint_auth_signing_alg_values_supported`. Entries of your own with these names are replaced.
+- The discovery, authorization server metadata, key set and check session endpoints answer HEAD.
 
 ### Changed
 
@@ -45,6 +47,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An error of the validator set with `SetCustomTokenValidator` that is not a protocol error, or no result at all, is logged at ERROR by its type, and the token is refused with `invalid_token`. The text of the error is no longer logged. A validator that refuses tokens with errors of its own should set one of the `wicket.ProtectedResourceErrors…` values instead.
 - An error of that validator that wraps a protocol error reaches the caller of the userinfo endpoint as that error. It used to be answered as 401 `invalid_token`. `insufficient_scope` is now answered with 403, `invalid_request` with 400, and an expired token with a description.
 - **Breaking**: a refused request is logged at INFO, no longer at ERROR or WARN. A logger that keeps only WARN and above no longer shows why a request was refused. ERROR now means that a store, a key, the configuration or code of the host failed. WARN means that the configuration needs attention, that a credential was presented by a party that should not hold it, or that a caller left after waiting for a second or longer. The words of the messages are the same.
+- Discovery leaves out keys whose list is empty, such as `claims_supported`. The key set still has `keys` when it is empty.
 
 ### Fixed
 

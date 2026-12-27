@@ -771,6 +771,8 @@ var narrowedDiscoveryKeys = []string{
 	wicket.DiscoveryRequestObjectSigningAlgorithmsSupported,
 	wicket.DiscoveryIdTokenSigningAlgorithmsSupported,
 	wicket.DiscoveryIntrospectionSigningAlgValuesSupported,
+	"revocation_endpoint_auth_methods_supported",
+	"revocation_endpoint_auth_signing_alg_values_supported",
 }
 
 func strings_(value any) []string {
@@ -841,6 +843,8 @@ func TestHighSecurityProfileDiscovery(t *testing.T) {
 		wicket.DiscoveryResponseTypesSupported:                      {"code"},
 		wicket.DiscoveryTokenEndpointAuthSigningAlgorithmsSupported: {"PS256", "ES256"},
 		wicket.DiscoveryDPoPSigningAlgValuesSupported:               {"PS256", "ES256"},
+		"revocation_endpoint_auth_methods_supported":                {"private_key_jwt"},
+		"revocation_endpoint_auth_signing_alg_values_supported":     {"PS256", "ES256"},
 	}
 	for key, want := range expect {
 		if got := strings_(on[key]); !slices.Equal(got, want) {
@@ -869,6 +873,8 @@ func TestHighSecurityProfileDiscovery(t *testing.T) {
 		wicket.DiscoveryAuthorizationResponseIssParameterSupported:  true,
 		wicket.DiscoveryTokenEndpointAuthSigningAlgorithmsSupported: algorithms,
 		wicket.DiscoveryDPoPSigningAlgValuesSupported:               algorithms,
+		"revocation_endpoint_auth_methods_supported":                []any{"private_key_jwt", "client_secret_basic", "client_secret_post"},
+		"revocation_endpoint_auth_signing_alg_values_supported":     algorithms,
 		wicket.DiscoveryRequestObjectSigningAlgorithmsSupported:     append(slices.Clone(algorithms), "HS256", "HS384", "HS512"),
 		// The scene signs with a PS256 developer credential.
 		wicket.DiscoveryIdTokenSigningAlgorithmsSupported:      []any{"PS256"},

@@ -168,7 +168,7 @@ introspection 认证的主体是 API 资源而不是 client。API 资源以其�
 
 ## discovery
 
-启用后，`token_endpoint_auth_methods_supported` 含 `private_key_jwt`，`token_endpoint_auth_signing_alg_values_supported` 为 `Options.SigningAlgorithms`。两者都出自已注册的断言 parser；未启用、或 `Discovery.ShowTokenEndpointAuthenticationMethods` 为假时都不出现。宿主以自定义条目写的 `token_endpoint_auth_signing_alg_values_supported` 一律被忽略并记一条 WARN。
+启用后，`token_endpoint_auth_methods_supported` 含 `private_key_jwt`，`token_endpoint_auth_signing_alg_values_supported` 为 `Options.SigningAlgorithms`。两者都出自已注册的断言 parser；未启用、或 `Discovery.ShowTokenEndpointAuthenticationMethods` 为假时都不出现。宿主以自定义条目写的 `token_endpoint_auth_signing_alg_values_supported` 一律被忽略并记一条 WARN。撤销端点另有 `revocation_endpoint_auth_methods_supported` 与 `revocation_endpoint_auth_signing_alg_values_supported`，取值与这两个键相同，宣告撤销端点时输出。
 
 ## 日志
 
