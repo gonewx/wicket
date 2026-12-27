@@ -958,7 +958,7 @@ cfg.Freeze()
 - `SetRevokeOnlineRefreshTokensOnLogout` 须在 `Freeze()` 之前调用，之后调用会 panic，消息点名该方法。`RevokeOnlineRefreshTokensOnLogout()` 报告生效值 = 声明值 ∨ `HighSecurityProfileEnabled()`（nil 的 `*ServerConfig` 报告 `false`）：开启高安全档位即开启本项，档位下显式声明 `false` 不能关闭它。宿主级开关，没有 client 级设置，没有 discovery 键与之对应。
 - 不新增任何 `Freeze()` 前置条件或注入缝，**不要求**会话 cookie 数据保护 provider（`SetSessionCookieDataProtectionProvider`）；已开启高安全档位的宿主升级后无须改装配。
 - **创建时绑定**：生效时，只有 `AuthorizedScopes` 不含精确元素 `offline_access` 的 refresh token 在创建时记下签发会话（`RefreshToken.SessionId`，取自同次签发的 access token 的 `sid`）；含 `offline_access` 的不记（`offline_access_extended` 这类只含该文本的 scope 不算离线）。同时声明了 `SetRevokeGrantsOnSessionSubjectChange` 时，含 `offline_access` 的 refresh token 照旧按该开关记下会话（绑定条件为「主体变化撤销 ∨（本开关 ∧ 不含 `offline_access`）」）。轮换的后继继承会话标识。开关生效前签发的 refresh token 不带会话标识，不会被撤销。与「会话主体变化时撤销原会话授权」相同，记下会话的 refresh token 换出的 access token 带 `sid`，在 wicket 自身的校验路径（userinfo、内省）中受 server-side session 协调约束；已开启高安全档位的宿主升级后，宿主写入的在线 refresh token 即按此绑定。
-- **撤销时机**：撤销在浏览器加载 end-session 回调 iframe（`/connect/endsession/callback`）时发生，与 back-channel logout 投递同一入口：回调只读一次登出上下文，上下文创建超过 300 秒时既不撤销也不投递；否则先撤销、再投递 back-channel logout。撤销与投递互不依赖：back-channel 服务缺失时照样撤销。
+- **撤销时机**：撤销在浏览器加载 end-session 回调 iframe（`/connect/endsession/callback`）时发生，与 back-channel logout 投递同一入口：回调只读一次登出上下文，上下文创建超过 300 秒时既不撤销也不投递；否则先撤销、再输出页面、最后投递 back-channel logout。撤销与投递互不依赖：back-channel 服务缺失时照样撤销。
 - **需要 server-side sessions 且会话登记过 client**（`WicketOptions.ServerSideSessions.Enabled`）：否则登出页不提供回调 iframe，也就不撤销。以下情形同样什么都不撤销：浏览器没有加载回调（页面被关闭、iframe 被拦截）；会话不经 end-session 结束（过期、被宿主删除）；登出上下文创建已超过 300 秒。
 - **会话校验**：撤销前对登出上下文做与 back-channel logout 相同的会话校验——会话存在且未过期、上下文的 subject（如有）与会话一致、上下文中至少一个 client 登记在该会话上；不通过则不撤销，按 back-channel 同样的方式记 Warn。wicket 自建的登出上下文带 subject（见[宿主登出页](#宿主登出页)）；有已登录用户时，其中的会话标识取自 `UserSession` 为本次请求已认证用户采纳的会话——会话 cookie 指向的记录主体与已认证用户不符时，该会话不被采纳，因此持有他人 `sid` 者把自己的会话 cookie 改成该 `sid` 再登出，登出上下文也带不上他人的会话标识。上述会话校验另外挡住伪造或过期的上下文。
 - **撤销什么**：调用 `RefreshTokenStore.RemoveOnlineRefreshTokensBySession(ctx, sid)` 一次，只删该会话中不含 `offline_access` 的 refresh token；离线 refresh token、其他会话、无会话标识的 refresh token、授权码、reference token、持久化授权与会话记录都不受影响。已签发的 JWT access token 不撤销，在到期前仍然有效。
@@ -2295,7 +2295,7 @@ err = interaction.Deny(ctx, userCode)
 - 宿主登出页经 `InteractionService.GetLogoutContext` 取得 `SignOutIFrameUrl`，在登出之后渲染为 iframe，见下文[「宿主登出页」](#宿主登出页)。
 - 经 `ServerConfig.SetBackChannelLogoutHttpClient` 注入的 HTTP client 不必自设超时：每次投递以 5 秒为上界（client 自身超时更短时以其为准），响应体总会被有界排空并关闭。未注入时使用缺省 client：5 秒超时，不跟随重定向（避免 logout token 被转发到预注册地址之外）。注入的 client 同样不跟随重定向：wicket 在构造时浅拷贝该 client（保留 Transport、Timeout、Jar 等字段），并把拷贝的 `CheckRedirect` 设为返回 `http.ErrUseLastResponse`，因此 3xx（含 307 / 308）一律按投递失败处理，表单（含 logout token）不会被重发到预注册地址之外；宿主自设的 `CheckRedirect` 被忽略（不再调用），宿主的 client 对象本身不被修改。
 
-**触发点**：浏览器加载 `/connect/endsession/callback?endSessionId=…`（即上述 iframe）且回调校验通过时，按同一句柄读取登出上下文并投递，然后照常渲染 front-channel 页面。校验失败（400）不投递。上下文写入超过 300 秒后（按注入的 `SystemClock` 判定）再加载回调不再投递。
+**触发点**：浏览器加载 `/connect/endsession/callback?endSessionId=…`（即上述 iframe）且回调校验通过时，按同一句柄读取登出上下文，先撤销在线 refresh token（如已开启），再输出 front-channel 页面并立即送出，最后投递。页面写不出去时照样投递。校验失败（400）不投递。上下文写入超过 300 秒后（按注入的 `SystemClock` 判定）再加载回调不再投递。
 
 **投递前核对**：上下文须指向会话存储中存在且未过期的会话；上下文若带 subject，须与会话记录一致；只通知同时出现在上下文与会话记录中的客户端。不满足时整轮不发送，记 Warn；会话存储读取失败时同样整轮不发送，Warn 只记存储错误的 Go 类型（`errorType`），不含其原文。
 
@@ -2307,6 +2307,13 @@ err = interaction.Deny(ctx, userCode)
 - 跳过并记 Warn 的情形：`BackChannelLogoutUri` 不是绝对 http(s) URI 或含 fragment；`sub` 与 `sid` 都没有；客户端要求 `BackChannelLogoutSessionRequired` 但没有 `sid`；签发前再次查询时客户端已停用或查不到；签发失败。已停用或不存在的客户端通常在生成通知列表时就被排除，这一步不记日志。
 
 **发送**：对每个客户端以 `application/x-www-form-urlencoded` POST `logout_token=…`，并发进行，回调最多等待 5 秒；不重发。200 与 204 视为成功（§2.8），只记 Debug；其他状态码（含 3xx）、连接错误与超时记 Warn（`back-channel logout: delivery failed`，带 client_id 与错误，状态码在错误中），每次失败恰好记这一条，HTTP client 自身不再另记日志。单个 RP 失败不影响其他 RP，也不影响回调页面。到 5 秒等待上界时仍未结束的投递在后台继续，直至其自身的 5 秒上界，并记 Warn `back-channel logout: delivery still running at the wait bound`（带未结束的 client_ids）。日志不含 logout token。
+
+投递期间页面已经到达浏览器，各 RP 的 front-channel iframe 随即加载。响应要到投递结束才完整，所以回调 iframe 的 `load` 事件仍在投递之后触发。以下情形页面会晚到，与投递一起结束：
+
+- 外层中间件的 `ResponseWriter` 不支持 Flush，`http.TimeoutHandler` 就是一例。包装 `ResponseWriter` 的中间件应实现 `Unwrap() http.ResponseWriter`；自己缓冲正文或响应头的，还应实现 `Flush`，把缓冲的内容一并送出。
+- 反向代理缓冲响应。请对 `/connect/endsession/callback` 关闭缓冲。
+
+用代码请求回调地址时，把响应正文读到结尾，才能知道投递已经结束。`http.Server.WriteTimeout` 应明显大于 5 秒，例如 10 秒，否则响应会被截断，`load` 事件可能不触发。
 
 **ID Token `sid`**：会话内签发的 ID Token 带 `sid`，与 logout token 的 `sid` 相同，匿名请求不带。
 

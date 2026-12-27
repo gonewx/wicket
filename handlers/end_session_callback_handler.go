@@ -38,7 +38,8 @@ type OnlineRefreshTokenRevoker interface {
 // EndSessionCallbackHandler renders the front-channel logout iframes after
 // logout and, from the same logout context, revokes the online refresh
 // tokens of the session when a revoker is set and triggers back-channel
-// logout delivery to the relying parties that registered for it.
+// logout delivery to the relying parties that registered for it. The page is
+// sent after the revocation and before the delivery.
 type EndSessionCallbackHandler struct {
 	requestValidator  validators.EndSessionRequestValidator
 	backChannelLogout services.BackchannelLogoutService
@@ -90,43 +91,68 @@ func (h *EndSessionCallbackHandler) Process(w http.ResponseWriter, r *http.Reque
 		return results.NewBadRequestResult(validationResult.Error, validationResult.Description).Execute(w, r)
 	}
 
-	h.actOnLogoutContext(r)
+	logout := h.readLogoutContext(r)
+	if logout != nil && h.refreshRevoker != nil {
+		// The revoker logs its own failure; the page is rendered regardless.
+		_ = h.refreshRevoker.RevokeOnlineRefreshTokens(r.Context(), logout)
+	}
 
-	return results.NewEndSessionCallbackResult(validationResult).Execute(w, r)
+	page := results.NewEndSessionCallbackResult(validationResult)
+	if logout == nil || h.backChannelLogout == nil {
+		return page.Execute(w, r)
+	}
+	// Deferred, so that a page that cannot be written does not keep the
+	// relying parties from being notified. The handler returns only after the
+	// delivery: it uses services of the request scope.
+	defer h.deliverBackChannelLogout(logout)
+	if err := page.Execute(w, r); err != nil {
+		return err
+	}
+	h.flushPage(w)
+	return nil
 }
 
-// actOnLogoutContext reads the logout context behind the callback handle
-// once, revokes the session's online refresh tokens through the revoker and
-// then hands the context to the back-channel logout service. Nothing here can
-// fail the callback: errors are logged and the front-channel page is rendered
-// anyway.
-func (h *EndSessionCallbackHandler) actOnLogoutContext(r *http.Request) {
+// readLogoutContext reads the logout context behind the callback handle once.
+// It returns nil when there is nothing to act on: neither a revoker nor a
+// back-channel service is set, or the context is missing, too old or cannot
+// be read, which is logged. The front-channel page is rendered anyway.
+func (h *EndSessionCallbackHandler) readLogoutContext(r *http.Request) *contexts.LogoutNotificationContext {
 	if h.refreshRevoker == nil && h.backChannelLogout == nil {
-		return
+		return nil
 	}
 	if h.notifications == nil || h.clock == nil {
-		return
+		return nil
 	}
 	message, err := h.notifications.Read(r.Context(), r.URL.Query().Get(wicket.UIConstantsDefaultRoutePathParamsEndSessionCallback))
 	if err != nil {
 		h.log().Warn("end-session callback: cannot read logout context", storeerr.Attr(err))
-		return
+		return nil
 	}
 	if message == nil || message.Data == nil {
-		return
+		return nil
 	}
 	if time.Unix(message.Created, 0).Before(h.clock.Now().Add(-endSessionNotificationMaxAge)) {
 		h.log().Debug("end-session callback: logout context too old, refresh token revocation and back-channel logout skipped")
-		return
+		return nil
 	}
-	if h.refreshRevoker != nil {
-		// The revoker logs its own failure; the page is rendered regardless.
-		_ = h.refreshRevoker.RevokeOnlineRefreshTokens(r.Context(), message.Data)
+	return message.Data
+}
+
+// flushPage sends the page to the browser before the back-channel delivery,
+// which may take seconds, so that the front-channel iframes load meanwhile.
+// Without support for flushing the page arrives after the delivery. A failure
+// changes nothing else: the page is written, and the delivery still runs.
+func (h *EndSessionCallbackHandler) flushPage(w http.ResponseWriter) {
+	if err := http.NewResponseController(w).Flush(); err != nil {
+		h.log().Debug("end-session callback: page not sent before back-channel logout", slog.Any("error", err))
 	}
-	if h.backChannelLogout != nil {
-		if err := h.backChannelLogout.SendLogoutNotificationsAsync(message.Data); err != nil {
-			h.log().Warn("end-session callback: back-channel logout failed", storeerr.ErrorAttr(err))
-		}
+}
+
+// deliverBackChannelLogout hands logout to the back-channel logout service. A
+// failure is logged and does not reach the browser.
+func (h *EndSessionCallbackHandler) deliverBackChannelLogout(logout *contexts.LogoutNotificationContext) {
+	if err := h.backChannelLogout.SendLogoutNotificationsAsync(logout); err != nil {
+		h.log().Warn("end-session callback: back-channel logout failed", storeerr.ErrorAttr(err))
 	}
 }
 

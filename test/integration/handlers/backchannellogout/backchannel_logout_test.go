@@ -256,6 +256,10 @@ func loadCallback(t *testing.T, pipeline *integration_common.WicketPipeline, fra
 	require.Equal(t, http.StatusOK, response.StatusCode)
 	mediaType, _, _ := mime.ParseMediaType(response.Header.Get("Content-Type"))
 	require.Equal(t, "text/html", mediaType)
+	// The page arrives before the relying parties are notified; the end of the
+	// response tells that they were.
+	_, err = io.Copy(io.Discard, response.Body)
+	require.NoError(t, err)
 }
 
 func getJson(t *testing.T, client *http.Client, address string) map[string]any {
