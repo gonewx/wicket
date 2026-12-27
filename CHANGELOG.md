@@ -29,6 +29,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking**: `Freeze` fails when the host sets a nil store that a request would panic on, and names every such call: an interface that holds a nil pointer, or nil without `AllowInMemoryFallback`. Nil keeps its meaning where it works today: with the fallback declared, for `SetClientStore` and `SetAuthorizationParametersMessageStore`, and where the feature that needs the store is off. The grant stores and the distributed cache count as needed even if their endpoints are off.
 - **Breaking**, **Security**: the endpoints read forms of at most 1 MiB and answer 413 to larger ones, before the client is authenticated.
 - **Breaking**, **Security**: client registration refuses a `jwks` without keys, with private or symmetric keys or with a member given twice, a `backchannel_logout_uri` that is not an absolute http or https URI or has a fragment or user information, an http one for a client without authentication, and more than 100 `redirect_uris`. Registered clients keep working; an update has to meet the new rules.
+- **Breaking**: the contract suites `storagetest`, `sessiontest` and `keymgmttest` are version 7.1.0. No port changed. The suites now require that a store keeps every field whose loss would loosen a decision or hide a token from a revocation: the PKCE challenge, resources and session of an authorization code; the subject, session, scopes, resources and lifetime of a refresh token and the type, audiences and claims of its access tokens; the audiences and claims of a reference token; the expiration and resources of a CIBA request; the expiration of a consent; every field of a registered client, a session and a signing key. An empty `AuthorizedResourceGaps` of a refresh token has to stay different from nil.
+- The case for concurrent refresh token updates repeats for at least 200 rounds.
+- New optional cases cover independent copies, every combination of persisted grant filters, the remaining fields and large integer claims.
 - **Breaking**: a claim whose value is an integer beyond 2^53 is read back from JSON as `int64`, `uint64` or `json.Number` instead of `float64`. Smaller integers and fractions stay `float64`, also for a store that decodes with `UseNumber`. A struct that embeds `claims.Claim` without a field name inherits its `UnmarshalJSON`.
 
 ### Fixed
@@ -63,7 +66,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 8. Pass a store, or declare `AllowInMemoryFallback`, where `Freeze` reports nil.
 9. If you raised `InputLengthRestrictions.Jwt`, check that `SetMaxFormBodySize` leaves room for it.
 10. If clients register more than 100 redirect URIs, set `MaxRedirectUris`.
-11. If your code asserts claim values to `float64`, handle `int64`, `uint64` and `json.Number` too.
+11. If you compare `ConformsTo()` with the suite version, update the storage adapter together with wicket. Until the adapter has a release for 7.1.0, stay on the wicket version you use now; with wicket-pg v0.5.0 that is v0.17.0 at most.
+12. Adapter authors: follow "升级到契约套件 7.1.0" in the storage guide. If your adapter lost one of the fields above, delete the affected grants or let them expire, and retire and rotate the affected signing keys.
+13. If your code asserts claim values to `float64`, handle `int64`, `uint64` and `json.Number` too.
 
 ## [0.26.0] - 2026-12-26
 

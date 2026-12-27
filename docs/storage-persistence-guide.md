@@ -1,6 +1,6 @@
 # 存储持久化接入指南
 
-> 状态：**目标形态已落地**。本文对应 wicket `v0.26.0`，契约套件 `storagetest` / `sessiontest` / `keymgmttest` 为 `7.0.0`（自 `v0.18.0` 起；`v0.15.0` 至 `v0.17.0` 为 `6.0.0`；`replaytest` 单独计版本，为 `1.0.0`；`v0.13.0` 至 `v0.14.0` 为 `5.0.0`，`v0.10.0` 至 `v0.12.0` 为 `4.0.0`，`v0.8.0` 至 `v0.9.1` 为 `3.0.0`）；从 `6.0.0` 升级见「升级到契约套件 7.0.0（v0.18.0）」，从 `5.0.0` 升级见「升级到契约套件 6.0.0（v0.15.0）」，从 `4.0.0` 升级见「升级到契约套件 5.0.0（v0.13.0）」，从 `3.0.0` 升级见「升级到契约套件 4.0.0（v0.10.0）」，从 `2.0.0` 升级见「升级到契约套件 3.0.0（v0.8.0）」，更早的 `1.1.0` 升级见「升级到契约套件 2.0.0（v0.5.0）」；从 `v0.13.0` 升级到 `v0.14.0` 契约套件不变、适配器无须改动，宿主侧变化（过期会话记录只由 `DeleteExpired` 回收、开启撤销开关时 `cutoff` 对齐保留期）见「驱动清理」与 `CHANGELOG.md` 的 `[0.14.0]`；从 `v0.15.0` 升级到 `v0.16.0`、`v0.17.0` 契约套件与存储端口均不变，宿主侧变化见 `CHANGELOG.md` 的 `[0.16.0]` 与 `[0.17.0]`。使用 Go 1.27 工具链时适配器仓即可直接 `require github.com/gonewx/wicket`。
+> 状态：**目标形态已落地**。本文对应 wicket `v0.26.0`，契约套件 `storagetest` / `sessiontest` / `keymgmttest` 在下一版本为 `7.1.0`（`v0.18.0` 至 `v0.26.0` 为 `7.0.0`；`v0.15.0` 至 `v0.17.0` 为 `6.0.0`；`replaytest` 单独计版本，为 `1.0.0`；`v0.13.0` 至 `v0.14.0` 为 `5.0.0`，`v0.10.0` 至 `v0.12.0` 为 `4.0.0`，`v0.8.0` 至 `v0.9.1` 为 `3.0.0`）；从 `7.0.0` 升级见「[升级到契约套件 7.1.0（下一版本）](#升级到契约套件-710下一版本)」，从 `6.0.0` 升级见「升级到契约套件 7.0.0（v0.18.0）」，从 `5.0.0` 升级见「升级到契约套件 6.0.0（v0.15.0）」，从 `4.0.0` 升级见「升级到契约套件 5.0.0（v0.13.0）」，从 `3.0.0` 升级见「升级到契约套件 4.0.0（v0.10.0）」，从 `2.0.0` 升级见「升级到契约套件 3.0.0（v0.8.0）」，更早的 `1.1.0` 升级见「升级到契约套件 2.0.0（v0.5.0）」；从 `v0.13.0` 升级到 `v0.14.0` 契约套件不变、适配器无须改动，宿主侧变化（过期会话记录只由 `DeleteExpired` 回收、开启撤销开关时 `cutoff` 对齐保留期）见「驱动清理」与 `CHANGELOG.md` 的 `[0.14.0]`；从 `v0.15.0` 升级到 `v0.16.0`、`v0.17.0` 契约套件与存储端口均不变，宿主侧变化见 `CHANGELOG.md` 的 `[0.16.0]` 与 `[0.17.0]`。使用 Go 1.27 工具链时适配器仓即可直接 `require github.com/gonewx/wicket`。
 > 权威约束见 ARCHITECTURE-SPINE（AD-2 至 AD-22；该文档位于开发工作区 `_bmad-output/` 下，不随发布产物分发，适配器作者如需查阅请自开发仓库获取）。
 
 ## 概述
@@ -336,13 +336,13 @@ reference access token 也在须回收之列：client 配置 `AccessTokenType=Re
 
 为 Reference client 自备 store 时另有三点：
 
-- `RefreshTokenStore` 须完整往返 refresh token 内保存的 access token 模型，至少包括 `ClientId` 与 `AccessTokenType`。refresh 换发时这两个字段改取兑换时 client 的当前配置，丢失它们不再使换发静默签发 JWT 或失败；但它们仍是 refresh token 记录的组成部分，契约套件逐项检查，往返要求不变。核心读写的是按资源分项的 `RefreshToken.AccessTokens`（键 `""` 为默认项，其余键为资源），每一项都须往返；`storagetest` 的 MUST 用例 `AccessTokenAndProofBindingRoundTrip` 经 `StoreRefreshToken` 与 `UpdateRefreshToken` 两条路径逐项检查 `AccessTokens` 各项的 `ClientId` 与 `AccessTokenType`。
+- `RefreshTokenStore` 须完整往返 refresh token 内保存的 access token 模型，至少包括 `ClientId` 与 `AccessTokenType`。refresh 换发时这两个字段改取兑换时 client 的当前配置，丢失它们不再使换发静默签发 JWT 或失败；但它们仍是 refresh token 记录的组成部分，契约套件逐项检查，往返要求不变。核心读写的是按资源分项的 `RefreshToken.AccessTokens`（键 `""` 为默认项，其余键为资源），每一项都须往返。其中 `Type` 决定刷新后的令牌是否绑定密钥、是否为引用形式，声明、受众与 `Confirmation` 也须往返，由 MUST 用例 `AccessTokenClaimsRoundTrip`、`AccessTokenAudiencesRoundTrip` 检查。`storagetest` 的 MUST 用例 `AccessTokenAndProofBindingRoundTrip` 经 `StoreRefreshToken` 与 `UpdateRefreshToken` 两条路径逐项检查 `AccessTokens` 各项的 `ClientId` 与 `AccessTokenType`。
 - `ReferenceTokenStore.StoreReferenceToken` 失败时，wicket 不把 store 的错误文本写入响应或自身日志（只保留错误身份，可用 `errors.Is` / `errors.As` 取得），故障原因须由 store 在自己一侧记录；句柄是凭据，store 的错误文本与日志不应包含句柄或记录内容。
 - `ReferenceTokenStore.GetReferenceToken` 未命中须返回 `storage.ErrNotFound`（可 `%w` 包装）或 `nil, nil`，其他错误被当作 store 故障，内省与 userinfo 答 500 固定体。此时 wicket 不把 store 的错误文本写入响应或自身日志（只保留错误身份，可用 `errors.Is` / `errors.As` 取得），故障原因须由 store 在自己一侧记录；句柄是凭据，store 的错误文本不应包含句柄。
 
 启用 DPoP 时另有一点，适用于任何自备的 `RefreshTokenStore`：须持久化并往返 `RefreshToken.DPoPKeyThumbprint`（DPoP proof 密钥指纹，见 [API 契约 · DPoP](./api-contracts.md#dpoprfc-9449)）。public client 带 DPoP proof 获得的 refresh token 靠这个字段绑定到 proof 密钥；适配器丢失它，绑定即静默失效，持有被窃 refresh token 的一方无需私钥就能兑换。MUST 用例 `AccessTokenAndProofBindingRoundTrip` 经存储与更新两条路径检查它。同理，自备 client store 须往返 `Client.RequireDPoP`，丢失它会使按 client 强制 DPoP 静默失效；`RunClientRegistrationStoreSuite` 的夹具设 `RequireDPoP=true`，由 `MUST/RegisterRoundTrip`、`MUST/UpdateWithExpectedRevision` 等逐字段比对 client 的用例检出。自备 `AuthorizationCodeStore` 须往返 `AuthorizationCode.DPoPKeyThumbprint`（authorize 请求 `dpop_jkt` 预绑定的指纹，见 [API 契约 · `dpop_jkt` 预绑定](./api-contracts.md#dpop_jkt-预绑定rfc-9449-10)）；丢失它，预绑定静默失效，截获授权码的一方可用自己的密钥兑换。MUST 用例 `ProofBindingRoundTrips` 经读取与原子取出两条路径检查它。DPoP 服务端 nonce 无状态，不需要任何存储。
 
-声明了 refresh token 消费处置（`ServerConfig.SetRefreshTokenConsumption`，见 [API 契约 · refresh token 的消费处置](./api-contracts.md#refresh-token-的消费处置)）时，自备的 `RefreshTokenStore` 还须往返 `RefreshToken.ConsumedTime` 与 `RefreshToken.RotatedTo`（内嵌 `models.RefreshTokenRotation`）：丢失前者，已消费的 refresh token 可被再次兑换；丢失后者，重放无法撤销其后签发的 refresh token。一次性由 `UpdateRefreshToken` 的版本比较裁决，同一 `expectedVersion` 的并发更新须恰一个成功，比较与写入须是一次原子操作（如带版本条件的 `UPDATE ... WHERE version = $n` 并以影响行数判定），不得先读版本再写。自契约套件 `3.0.0` 起，这两点由 MUST 用例检查（`ConsumedMarkRoundTrips`、`ConcurrentUpdateSucceedsOnce`），不再需要 `WithMay(true)`；MAY 级用例 `LifetimeUpdateRoundTrips` 检查 `UpdateRefreshToken` 写回 `CreationTime` 与 `Lifetime`、`RemoveExpired` 按更新后的值判定（见下文旧记录迁移一节）。标记模式下已消费的记录保留到自身到期（`CreationTime + Lifetime`，滑动方式下为被兑换时延长后的寿命）、由宿主经 `RemoveExpired` 回收，同一授权的记录条数随寿命内的兑换次数增长，容量规划须按此估算。
+声明了 refresh token 消费处置（`ServerConfig.SetRefreshTokenConsumption`，见 [API 契约 · refresh token 的消费处置](./api-contracts.md#refresh-token-的消费处置)）时，自备的 `RefreshTokenStore` 还须往返 `RefreshToken.ConsumedTime` 与 `RefreshToken.RotatedTo`（内嵌 `models.RefreshTokenRotation`）：丢失前者，已消费的 refresh token 可被再次兑换；丢失后者，重放无法撤销其后签发的 refresh token。一次性由 `UpdateRefreshToken` 的版本比较裁决，同一 `expectedVersion` 的并发更新须恰一个成功，比较与写入须是一次原子操作（如带版本条件的 `UPDATE ... WHERE version = $n` 并以影响行数判定），不得先读版本再写。自契约套件 `3.0.0` 起，这两点由 MUST 用例检查（`ConsumedMarkRoundTrips`、`ConcurrentUpdateSucceedsOnce`），不再需要 `WithMay(true)`；MUST 级用例 `LifetimeUpdateRoundTrips` 检查新写入的记录与 `UpdateRefreshToken` 写回 `CreationTime` 与 `Lifetime`、`RemoveExpired` 按更新后的值判定（见下文旧记录迁移一节）。标记模式下已消费的记录保留到自身到期（`CreationTime + Lifetime`，滑动方式下为被兑换时延长后的寿命）、由宿主经 `RemoveExpired` 回收，同一授权的记录条数随寿命内的兑换次数增长，容量规划须按此估算。
 
 **从主库读。** `RefreshTokenStore.GetRefreshToken` 须读到已提交的最新记录，无论是否轮换。`UpdateRefreshToken` 报告版本冲突后，核心立即重读该记录，决定并发的刷新是否成功：读到落后的副本时，仍有效的 token 可能被拒绝；副本落后多次写入时，刚被撤销的 token 还可能再换到一次 access token。重放撤销沿链读取时同样如此。
 
@@ -369,7 +369,7 @@ reference access token 也在须回收之列：client 配置 `AccessTokenType=Re
 外部适配器另须注意：
 
 - 按 `CreationTime + Lifetime` 派生过期列（如 `expires_at`）的实现，回填时须连同派生列一起更新；零值记录派生出的过期时刻在公元 1 年，会被首次回收删除。SQL 实现可以按 `creation_time` 为零值筛出旧行，在一条 `UPDATE` 里同时写 `creation_time`、`lifetime` 与 `expires_at`。
-- 滑动方式下每次成功兑换都会改写 `Lifetime`：`UpdateRefreshToken` 须写回 `CreationTime` 与 `Lifetime`，派生过期列须在更新时重算，不能只在插入时计算。`storagetest` 的 MAY 级用例 `LifetimeUpdateRoundTrips`（以 `storagetest.WithMay(true)` 运行）检查这一点。
+- 滑动方式下每次成功兑换都会改写 `Lifetime`：`UpdateRefreshToken` 须写回 `CreationTime` 与 `Lifetime`，派生过期列须在更新时重算，不能只在插入时计算。`storagetest` 的 MUST 级用例 `LifetimeUpdateRoundTrips` 检查这一点，并检查新写入的记录读回的 `CreationTime` 与 `Lifetime`。
 - `Lifetime` 最大为 `2147483647` 秒（约 68 年），派生列的时间类型须容得下 `CreationTime` 加上这个值。
 
 ### 释放资源
@@ -390,7 +390,7 @@ defer root.Close()
 
 `github.com/gonewx/wicket-pg` 是官方 PostgreSQL 适配器：十一个 store（基础的九个，加上 PAR 与动态 client 注册各一个）已全部实现并随发布版本分发，宿主无需阅读适配器源码即可按本节装配。
 
-> **版本注意：** wicket-pg 各版本与 wicket、契约套件的对应：`v0.5.0` 要求 wicket v0.15.0，每个 store 的 `ConformsTo()` 返回 `6.0.0`；`v0.4.0` 要求 wicket v0.10.0（套件 `4.0.0`，用于 wicket v0.10.0 至 v0.12.0）；`v0.2.x`、`v0.3.0` 要求 wicket v0.8.0（套件 `3.0.0`）；`v0.1.x` 只能与 wicket v0.1.x 组合，仍在 wicket v0.1.x 的宿主停留在 wicket-pg `v0.1.3`。契约套件为 `5.0.0` 的 wicket v0.13.0、v0.14.0 没有对应的适配器版本，从 v0.12.0 及以前升级的宿主直接升到 wicket v0.15.0 + wicket-pg v0.5.0。**`v0.5.0` 对应契约套件 `6.0.0`，不能用于契约套件为 `7.0.0` 的 wicket**（`v0.18.0` 起）：它没有该套件要求的新方法，编译即失败。适配器发布对应 `7.0.0` 的版本之前，使用 wicket-pg 的宿主须留在 wicket `v0.17.0` 及以前（见「升级到契约套件 7.0.0（v0.18.0）」）。在 wicket v0.15.0 至 v0.17.0 上新安装用 `v0.5.0`。**从 wicket-pg v0.4.x 升级不能滚动发布**：须先停掉所有 v0.4.x 写入方，再以 `migrations.Up` 应用迁移 `000007`，之后才启动 v0.5.0（v0.4.x 只在 payload 中读写会话时间，v0.5.0 以新增的列为准，混跑会丢续期，设备流与 CIBA 的版本守卫也会被削弱），详见适配器仓 README「Upgrading from v0.4.x」。从 wicket-pg v0.1.x 升级须先停旧写入方并执行迁移 `000004`；wicket v0.1.x 签发的 refresh token 记录 `CreationTime` 为零值（见上文「既有 refresh token 记录的迁移」），回填前不要对其调用 `RefreshTokenStore.RemoveExpired`。步骤与回填配方见适配器仓 `docs/deployment-guide.md` 第六节。
+> **版本注意：** wicket-pg 各版本与 wicket、契约套件的对应：`v0.5.0` 要求 wicket v0.15.0，每个 store 的 `ConformsTo()` 返回 `6.0.0`；`v0.4.0` 要求 wicket v0.10.0（套件 `4.0.0`，用于 wicket v0.10.0 至 v0.12.0）；`v0.2.x`、`v0.3.0` 要求 wicket v0.8.0（套件 `3.0.0`）；`v0.1.x` 只能与 wicket v0.1.x 组合，仍在 wicket v0.1.x 的宿主停留在 wicket-pg `v0.1.3`。契约套件为 `5.0.0` 的 wicket v0.13.0、v0.14.0 没有对应的适配器版本，从 v0.12.0 及以前升级的宿主直接升到 wicket v0.15.0 + wicket-pg v0.5.0。**`v0.5.0` 对应契约套件 `6.0.0`，不能用于契约套件为 `7.0.0` 的 wicket**（`v0.18.0` 起）：它没有该套件要求的新方法，编译即失败。适配器发布与所用 wicket 版本的套件相符的版本之前，使用 wicket-pg 的宿主须留在 wicket `v0.17.0` 及以前（见「升级到契约套件 7.0.0（v0.18.0）」）。在 wicket v0.15.0 至 v0.17.0 上新安装用 `v0.5.0`。**从 wicket-pg v0.4.x 升级不能滚动发布**：须先停掉所有 v0.4.x 写入方，再以 `migrations.Up` 应用迁移 `000007`，之后才启动 v0.5.0（v0.4.x 只在 payload 中读写会话时间，v0.5.0 以新增的列为准，混跑会丢续期，设备流与 CIBA 的版本守卫也会被削弱），详见适配器仓 README「Upgrading from v0.4.x」。从 wicket-pg v0.1.x 升级须先停旧写入方并执行迁移 `000004`；wicket v0.1.x 签发的 refresh token 记录 `CreationTime` 为零值（见上文「既有 refresh token 记录的迁移」），回填前不要对其调用 `RefreshTokenStore.RemoveExpired`。步骤与回填配方见适配器仓 `docs/deployment-guide.md` 第六节。
 
 ### 安装
 
@@ -503,9 +503,9 @@ PAR 存储的契约套件入口为 `storagetest.RunPushedAuthorizationRequestSto
 
 **删除不存在的句柄返回 nil。** 全部单句柄删除（`RemoveAuthorizationCode`、`RemoveRefreshToken`、`RemoveReferenceToken`、`RemoveUserConsent`、`PersistedGrantStore.Remove`、`DeviceFlowStore.RemoveByDeviceCode`、`RemoveBackchannelAuthenticationRequest`）对不存在或已删除的句柄必须返回 nil；`RemoveReferenceTokens(subjectId, clientId)` 零匹配同样返回 nil；它按 `Token.GrantSubjectId()`（第一个 `sub` 声明）匹配用户，`subjectId` 为空时匹配该 client 下没有用户的令牌，这与下文各批量删除方法对空参数的处理不同。并发重复撤销时，后到的请求会删一个已不存在的句柄，若适配器报错，撤销端点会以服务器错误应答。
 
-**refresh token 的空资源列表不是 nil。** `RefreshToken.AuthorizedResourceGaps` 为 nil 表示签发时没有授权步骤，刷新时可以指明任何允许的资源；非 nil 的空切片表示用户没有授权任何指明的资源，刷新时指明资源一律答 `invalid_target`。适配器须区分两者（如数组列用可空类型，nil 存为 `NULL`），把空切片读回为 nil 会放开这一限制。MAY 用例 `EmptyResourceRestrictionRoundTrips` 检查这一点，以 `storagetest.WithMay(true)` 运行。授权码与 CIBA 请求的 `RequestedResourceGaps` 不必区分，核心对两者同样处理。
+**refresh token 的空资源列表不是 nil。** `RefreshToken.AuthorizedResourceGaps` 为 nil 表示签发时没有授权步骤，刷新时可以指明任何允许的资源；非 nil 的空切片表示用户没有授权任何指明的资源，刷新时指明资源一律答 `invalid_target`。适配器须区分两者（如数组列用可空类型，nil 存为 `NULL`），把空切片读回为 nil 会放开这一限制。MUST 用例 `EmptyResourceRestrictionRoundTrips` 检查这一点。授权码与 CIBA 请求的 `RequestedResourceGaps` 不必区分，核心对两者同样处理。
 
-**令牌的受众须往返。** `Token.Audiences` 须原样保存，值区分大小写。内省按它判断隔离资源（`RequireResourceGap`）：reference token 的记录丢失它时，隔离资源的全部 reference token 都会被判为不活跃，发给隔离资源的令牌则可能被共用 scope 的其他资源接受。随 refresh token 保存的 access token 有同样的字段，刷新会沿用它。MAY 用例 `AudiencesRoundTrip` 检查 reference token，`AccessTokenAudiencesRoundTrip` 检查 refresh token 中保存的 access token（保存与更新之后），都以 `storagetest.WithMay(true)` 运行。
+**令牌的受众须往返。** `Token.Audiences` 须原样保存，值区分大小写。内省按它判断隔离资源（`RequireResourceGap`）：reference token 的记录丢失它时，隔离资源的全部 reference token 都会被判为不活跃，发给隔离资源的令牌则可能被共用 scope 的其他资源接受。随 refresh token 保存的 access token 有同样的字段，刷新会沿用它。MUST 用例 `AudiencesRoundTrip` 检查 reference token，`AccessTokenAudiencesRoundTrip` 检查 refresh token 中保存的 access token（保存与更新之后）。
 
 **资源 store 须返回已停用的资源。** `ResourceStore.FindApiResourcesByName` 按名称返回资源，不论 `Enabled`，由调用方自行检查。滤去停用的资源，会使发给已停用隔离资源的令牌重新被共用 scope 的其他资源接受，而且没有提示。契约套件不检查这一点。
 
@@ -624,6 +624,45 @@ WHERE expires_at IS NULL OR expires_at > now();
 `keys` 与 `links` 都为 0，才是没有剩余。任一不为 0 时，先重跑改键的语句，再重跑改链接的语句。`keys` 为 0 时也要先重跑改键：统计不含已过期的记录，而后继已过期、键仍是原文时，指向它的链接同样会被跳过。
 
 升级前的备份仍含原文，应按其中 token 的最长寿命保管或销毁。
+
+## 升级到契约套件 7.1.0（下一版本）
+
+`storagetest`、`sessiontest`、`keymgmttest` 由 `7.0.0` 升至 `7.1.0`。端口接口没有变化；三套件都增加了必跑用例，检查丢失后会放宽判断、漏掉撤销或影响密钥轮换的字段。
+
+适配器逐项清单：
+
+1. **字段完整往返。** 见下表。
+2. **区分空列表与 nil。** 只有 `RefreshToken.AuthorizedResourceGaps` 需要：空表示不许任何资源，nil 表示没有记录限制，两者都须原样读回。
+3. **并发更新。** 用例现在重复至少 200 轮，视延迟约需几秒到几十秒。用 `SERIALIZABLE` 或 `REPEATABLE READ` 的，须把序列化失败（SQLSTATE 40001）转成 `storage.ErrVersionConflict`。请在 CI 中加 `-race`；一次通过不能证明没有竞态。
+4. **旧记录。** 适配器以前丢过下表字段的，修正后须删除受影响的授权记录，或等其过期；密钥记录须停用并轮换，client 注册由宿主补回。
+5. **`ConformsTo()` 改返回 `7.1.0`**，session 与 keymgmt 的 store 也一样。`replaytest` 不变。
+
+比较规则：时间为整秒，以 `Equal` 比较；scope、资源、受众与声明不计次序；除第 2 项外不区分空与 nil；声明只比较类型与 JSON 值。按次序比较的只有 client 的各个列表，以及可选用例 `ScopesAndTimesRoundTrip` 中同意记录的 scope，两者以前就是如此。
+
+新增与由可选改为必跑的用例：
+
+| 用例 | 检查什么 | 不通过意味着 | 常见原因 |
+|---|---|---|---|
+| 授权码 `AuthorizationRestrictionsRoundTrip` | PKCE challenge 与方法、请求的资源、会话 | 不带 verifier 也能兑换；令牌对多余的资源有效；按会话撤销漏掉令牌 | 按字段映射列时漏列 |
+| refresh token `GrantRoundTrips` | 主体、会话、client、已授权的 scope 与资源，写入与更新之后 | 停用的用户仍能刷新；已撤回的 scope 仍能换出；按会话撤销漏掉令牌 | `UPDATE` 语句漏写列 |
+| refresh token `EmptyResourceRestrictionRoundTrips` | 空资源列表读回仍为空，不是 nil | 刷新时可以指明用户没有授权的资源 | 空数组存成 `NULL`；JSON 用了 `omitempty` |
+| refresh token `LifetimeUpdateRoundTrips` | 创建时间与寿命，写入与更新之后；按更新后的值回收 | 过期的 refresh token 又能使用；有效的记录被回收 | 派生的过期列只在插入时计算 |
+| refresh token `AccessTokenAudiencesRoundTrip` | 每个内嵌 access token 的受众 | 刷新后的令牌没有 `aud` | 只保存了默认项；自定义结构漏字段 |
+| refresh token `AccessTokenClaimsRoundTrip` | 每个内嵌 access token 的声明、`Type`、`Confirmation` | 刷新后的令牌失去密钥绑定，或由引用形式变成自包含形式、无法撤销 | 自定义结构漏字段；声明值存成文本 |
+| refresh token `ConcurrentUpdateSucceedsOnce` | 同一版本的并发更新恰一个成功，其余为 `ErrVersionConflict` | 同一个 refresh token 可以兑换两次 | 先读版本再写；40001 没有转换 |
+| reference token `ClaimsRoundTrip` | 声明，含多个同名声明与对象形式的 `cnf` | 绑定密钥的令牌可当普通 Bearer 使用；停用用户的令牌仍有效 | 对象存成字符串；同名声明只留一个 |
+| reference token `AudiencesRoundTrip` | 受众 | 隔离资源的令牌被其他资源接受，或全部被判为不活跃 | 漏列 |
+| CIBA `ExpirationAndResourcesRoundTrip` | 过期时间与资源，写入与更新之后 | 请求永不过期；令牌对全部资源有效 | 批准时的 `UPDATE` 漏写列 |
+| 用户同意 `ExpirationRoundTrips` | 过期时间，含 nil 与覆盖写，读取与列出 | 过期的同意不再询问用户 | 覆盖写时没有更新过期列 |
+| client 注册 `RegisterRoundTrip`、`UpdateWithExpectedRevision` | client 的全部字段 | 停用的 client 恢复可用；同意、证书绑定、请求对象等要求失效 | 没有使用 `storage.EncodeClient`；列比模型少 |
+| 密钥 `RecordRoundTrips` | 全部字段，经历四种阶段，`Get` 与 `List` | 签名密钥不再轮换；公钥从不退役；已停用的泄露密钥继续签名 | `UPDATE` 漏写阶段或时间；零值时间与 `NULL` 转换有误 |
+| 会话 `RecordRoundTrips` | 全部字段，创建与更新之后，读取与列出 | 会话永不过期；按用户登出漏掉会话 | `UpdateSession` 只写部分列 |
+
+可选用例（`WithMay(true)`）新增 `ReturnedCopyIsolated`、`EveryFilterCombinationMatchesExactly`、`RemainingFieldsRoundTrip`、`LargeIntegerClaimsRoundTrip`，建议全部通过；没有通过的，在适配器文档中写明。
+
+从 `6.0.0` 升级时，先完成下一节的全部步骤，再做以上各项，不必单独发布 `7.0.0` 的版本。
+
+宿主按相等比较 `ConformsTo()` 的，比较值变为 `7.1.0`。适配器发布对应版本之前，请留在当前使用的 wicket 版本；使用 wicket-pg `v0.5.0` 的，最高为 wicket `v0.17.0`。
 
 ## 升级到契约套件 7.0.0（v0.18.0）
 
