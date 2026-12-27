@@ -100,9 +100,11 @@ type UserSession interface {
 // arrives with IsActive set to true, so an IsActive that changes nothing lets
 // the user through. When the lookup of the user fails, for example because the
 // database is down, set IsActive to false and log the cause; otherwise disabled
-// users can sign in and refresh tokens for as long as the failure lasts. The
-// client then gets invalid_grant, so users may have to sign in again: retry a
-// brief failure first, and give the lookup a timeout of its own.
+// users can sign in and refresh tokens for as long as the failure lasts. Every
+// user then counts as disabled: the token endpoint answers invalid_grant,
+// userinfo invalid_token, and introspection active=false, so users may have to
+// sign in again. Retry a brief failure first, and give the lookup a timeout of
+// its own.
 type ProfileService interface {
 	GetProfileData(*contexts.ProfileDataRequestContext)
 	IsActive(*contexts.IsActiveContext)

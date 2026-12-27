@@ -47,7 +47,7 @@ Wicket 实现标准 OIDC/OAuth 2.0 协议端点，通过 `hosting.EndpointRouter
 - **开关只管自己的端点，不联动**。例如关闭 token 端点后，授权端点、设备授权端点、CIBA 端点仍可发起，但签发出的授权码、device code、`auth_req_id` 无处兑换；关闭 authorize 后，进行中的登录 / 同意流程回到 callback 时得到 404。
 - **开关由经组合根装配的 handler 执行**。以 `handlers.NewAuthorizeHandler`、`handlers.NewAuthorizeCallbackHandler`、`handlers.NewTokenHandler`、`handlers.NewIntrospectionHandler`、`handlers.NewBackchannelAuthenticationHandler` 这五个既有构造函数（已标 Deprecated）直接构造的 handler 不持有 options、不执行开关，开关设为 `false` 时仍照常服务；需要自建的 handler 执行开关时，改用接收 options 的 `handlers.NewAuthorizeHandlerWithOptions`、`handlers.NewAuthorizeCallbackHandlerWithOptions`、`handlers.NewTokenHandlerWithOptions`、`handlers.NewIntrospectionHandlerWithOptions`、`handlers.NewBackchannelAuthenticationHandlerWithOptions`。
 - 开关关闭时 discovery 文档的变化见下文"Discovery 文档结构"一节"按装配事实过滤"的说明。
-- **路径的比较**：先按百分号解码，再不区分大小写比较，因此 `/CONNECT/Token` 与 `/connect%2Ftoken` 都由令牌端点应答。代理或前置中间件按路径限流或限制来源时，宜只放行上表列出的写法；做不到时，须先解码并统一大小写再比较。
+- **路径的比较**：先按百分号解码，再不区分大小写比较，因此 `/CONNECT/Token` 与 `/connect%2Ftoken` 都由令牌端点应答。末尾多斜杠的写法不匹配，交给宿主的下一个 handler；例外是 `/.well-known/oauth-authorization-server/` 之下的路径，与 issuer 的路径不符时由 wicket 自己答 404。代理或前置中间件按路径限流或限制来源时，宜只放行上表列出的写法；做不到时，须先解码并统一大小写再比较。
 
 mTLS 别名（`/connect/mtls/*`）只在调用 `EnableClientCertificateAuthentication` 之后提供，未调用时请求落到宿主的下一个 handler（通常 404），见 [mTLS 客户端认证接入指南](./mtls-client-auth-guide.md)。
 
@@ -244,15 +244,15 @@ client 元数据（`models.ClientDPoPMetadata`，嵌入 `models.Client`）：
 #### 可信外部基址
 
 ```go
-cfg.SetDPoPExternalBaseUrl("https://as.example/auth") // 代理把 /auth 剥掉后转发给 wicket
+cfg.SetDPoPExternalBaseUrl("https://as.example") // TLS 终止于代理，wicket 收到的是 http://internal
 ```
 
 `(*di.ServerConfig).SetDPoPExternalBaseUrl(base string)` 声明客户端访问授权服务器所用的外部基址，`DPoPExternalBaseUrl()` 查询（未设置或 nil 配置返回 `""`，返回值已去尾斜杠）。默认不设置。规则：
 
 - 在 `Freeze()` 之后调用 panic；重复调用以最后一次为准。
-- 去首尾空白后为空串表示不设置；否则必须是绝对 `http` / `https` URL、host 非空，不得带 userinfo、query、fragment，不得为 opaque 形式，违者 panic（消息含 `SetDPoPExternalBaseUrl` 与原值）。基址可带路径前缀，尾斜杠归一（`https://as.example/auth/` 与 `https://as.example/auth` 等价），拼接结果不会出现 `//`。
+- 去首尾空白后为空串表示不设置；否则必须是绝对 `http` / `https` URL、host 非空，不得带 userinfo、query、fragment，不得为 opaque 形式，违者 panic（消息含 `SetDPoPExternalBaseUrl` 与原值）。尾斜杠归一（`https://as.example/` 与 `https://as.example` 等价），拼接结果不会出现 `//`。基址可以带路径，但它只加进期望的 `htu`，不会让 discovery 与登录跳转带上前缀，见「[不支持挂在子路径下](#不支持挂在子路径下)」。
 - 仅在 DPoP 启用时生效，作用于 token 端点、PAR 端点与 userinfo 端点的全部请求（`TokenHandler` / `PushedAuthorizationRequestHandler` / `UserInfoHandler` 的 `SetDPoPExternalBaseUrl`，由容器接线）。基址被原样信任，wicket 不核对请求是否真的来自该地址，宿主应保证它就是客户端所见的地址。
-- 对 mTLS 别名路由同样生效：期望值为基址 + 别名自身路径（如 `https://as.example/auth/connect/mtls/token`）。**限制**：别名使用独立主机（`MutualTls.DomainName`）时，客户端所见的别名 URL 位于另一主机，与"基址 + 别名路径"不符，这类 proof 会被拒；需要独立 mTLS 主机的部署不要设置基址，改让请求呈现正确的 scheme 与 host。
+- 对 mTLS 别名路由同样生效：期望值为基址 + 别名自身路径（如 `https://as.example/connect/mtls/token`）。**限制**：别名使用独立主机（`MutualTls.DomainName`）时，客户端所见的别名 URL 位于另一主机，与"基址 + 别名路径"不符，这类 proof 会被拒；需要独立 mTLS 主机的部署不要设置基址，改让请求呈现正确的 scheme 与 host。
 - 不影响 issuer、discovery、服务端 nonce 签发面与 `ServerUrls` 的推导，也不影响资源端 JWT Bearer handler（它用 `jwt.DPoPValidationConfig.RequestUri`）。代理部署下 issuer 与 discovery 中的端点地址仍按 wicket 收到的请求推导（如 `http://internal…`），不会随基址变成公网地址：issuer 可另行配置 `IssuerUri`；discovery 端点地址（以及未配置 `IssuerUri` 时的 issuer）可开启 [受信代理转发头](#受信代理转发头)，按代理写入的 `Forwarded` / `X-Forwarded-*` 推导 scheme 与 host。
 
 ### 绑定
@@ -1932,7 +1932,9 @@ client 用 `resource` 参数指明令牌要面向的 API 资源（其 `Name`，�
 
 各实例的时钟可以相差 60 秒以内：校验本服务器签发的令牌时，签发时间与生效时间容忍 60 秒，过期时间不容忍。
 
-**JWT 的长度上限。** wicket 不接受超过 `InputLengthRestrictions.Jwt`（默认 51200 字节）的 JWT，签发时却不拒绝。声明过多的令牌照常签发，并记一条 WARN `issued a JWT longer than this server accepts`；这样的访问令牌在本服务器的 userinfo 与内省都算无效，ID Token 不能用作 `id_token_hint`。应减少令牌里的声明，或改用 reference token；确需更长时调大该值，它同时放宽 request object 的上限，见「[表单大小](#表单大小)」。
+**JWT 的长度上限。** 访问令牌、ID Token 与 request object 的长度受 `InputLengthRestrictions.Jwt`（默认 51200 字节）限制，签发时却不拒绝。声明过多的令牌照常签发，并记一条 WARN `issued a JWT longer than this server accepts`；这样的访问令牌在本服务器的 userinfo 与内省都算无效，ID Token 不能用作 `id_token_hint`。应减少令牌里的声明，访问令牌也可改用 reference token；确需更长时调大该值，它同时放宽 request object 的上限，见「[表单大小](#表单大小)」。
+
+另有两个单独的上限，不随该值改变：授权端点与 CIBA 端点的 `id_token_hint` 用 `InputLengthRestrictions.IdTokenHint`（默认 4000），超过时签发不记 WARN；`client_assertion` 用 `clientassertion.Options.MaxAssertionBytes`（默认 16384），见 [private_key_jwt 接入指南](./private-key-jwt-guide.md)。
 
 ### 访问令牌的受众与 client 声明
 
