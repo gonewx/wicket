@@ -15,8 +15,12 @@ import (
 // request and userinfo endpoints then expect htu to name base, without its
 // trailing slashes, followed by the escaped path of the request, instead of
 // the URL derived from the TLS state and Host of the request. It serves a
-// deployment behind a proxy that terminates TLS or strips a path prefix
-// (https://as.example/auth forwarded to the server without /auth).
+// deployment behind a proxy that terminates TLS (https://as.example forwarded
+// to the server as http://internal).
+//
+// A path in base is only added to the expected htu. It does not make the server
+// work under a path prefix: the addresses in discovery and the redirects to the
+// login page do not get the prefix.
 //
 // The base applies to every request, the mutual TLS alias routes included
 // (base followed by the alias path); an alias on its own host

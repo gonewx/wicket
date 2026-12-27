@@ -1934,7 +1934,7 @@ client 用 `resource` 参数指明令牌要面向的 API 资源（其 `Name`，�
 
 **JWT 的长度上限。** 访问令牌、ID Token 与 request object 的长度受 `InputLengthRestrictions.Jwt`（默认 51200 字节）限制，签发时却不拒绝。声明过多的令牌照常签发，并记一条 WARN `issued a JWT longer than this server accepts`；这样的访问令牌在本服务器的 userinfo 与内省都算无效，ID Token 不能用作 `id_token_hint`。应减少令牌里的声明，访问令牌也可改用 reference token；确需更长时调大该值，它同时放宽 request object 的上限，见「[表单大小](#表单大小)」。
 
-另有两个单独的上限，不随该值改变：授权端点与 CIBA 端点的 `id_token_hint` 用 `InputLengthRestrictions.IdTokenHint`（默认 4000），超过时签发不记 WARN；`client_assertion` 用 `clientassertion.Options.MaxAssertionBytes`（默认 16384），见 [private_key_jwt 接入指南](./private-key-jwt-guide.md)。
+另有两个单独的上限，不随该值改变：授权端点与 CIBA 端点的 `id_token_hint` 用 `InputLengthRestrictions.IdTokenHint`（默认 4000），ID Token 超过它但未超过 `InputLengthRestrictions.Jwt` 时，签发不记 WARN；`client_assertion` 用 `clientassertion.Options.MaxAssertionBytes`（默认 16384），见 [private_key_jwt 接入指南](./private-key-jwt-guide.md)。
 
 ### 访问令牌的受众与 client 声明
 
