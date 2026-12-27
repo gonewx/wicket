@@ -294,7 +294,13 @@ func sendToLogin(req *validators_models.ValidatedAuthorizeRequest) *responses_mo
 
 func (g *AuthorizeInteractionResponseGenerator) refuseLogin(req *validators_models.ValidatedAuthorizeRequest, refusal error, why refusedLogin) *responses_models.InteractionResponse {
 	receipt := req.LoginReceiptState
-	g.logger.Warn("Authorization request refused, the required login did not take place",
+	// Anybody can open an address that says the login page was visited. That a
+	// user who is logged in is refused points at the login page.
+	level := slog.LevelInfo
+	if extensions.ClaimsPrincipalIsAuthenticated(req.Subject) {
+		level = slog.LevelWarn
+	}
+	g.logger.Log(context.Background(), level, "Authorization request refused, the required login did not take place",
 		slog.String("clientId", req.ClientId), slog.String("receipt", receipt),
 		slog.String("reason", why.reason), slog.String("advice", why.advice))
 	return &responses_models.InteractionResponse{Error: refusal}

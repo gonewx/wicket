@@ -214,7 +214,7 @@ func (s *RefreshTokenService) refuseConsumed(ctx context.Context, handle string,
 		if s.logger != nil {
 			attributes := []any{slog.String("clientId", token.ClientId)}
 			if token.SessionId != "" {
-				attributes = append(attributes, slog.String("sessionId", token.SessionId))
+				attributes = append(attributes, slog.String("sessionIdPrefix", sessionIdPrefix(token.SessionId)))
 			}
 			s.logger.Warn("Consumed refresh token presented again by its client; "+string(end), attributes...)
 		}

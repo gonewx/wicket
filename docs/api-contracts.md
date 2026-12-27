@@ -579,7 +579,7 @@ PAR 请求答协议错误后即被消费，client 须重新推送。
 
 ### 拒绝日志
 
-每次因为没有重新登录而拒绝，记一条 WARN `Authorization request refused, the required login did not take place`。属性 `receipt` 是回执的状态（`missing`、`repeated`、`not verified`、`issued for other parameters`、`valid`、`expired`），`reason` 是原因。日志含 `clientId`，不含用户标识、hint 与回执。
+每次因为没有重新登录而拒绝，记一条 `Authorization request refused, the required login did not take place`：有登录会话时为 WARN，说明登录页有问题；没有登录会话时为 INFO，任何人打开这样的地址都会触发。属性 `receipt` 是回执的状态（`missing`、`repeated`、`not verified`、`issued for other parameters`、`valid`、`expired`），`reason` 是原因。日志含 `clientId`，不含用户标识、hint 与回执。
 
 | `reason` | 宿主应检查 |
 | --- | --- |
@@ -600,6 +600,7 @@ PAR 请求答协议错误后即被消费，client 须重新推送。
 - 无效的 hint 立即答 `login_required`，`error_description` 为 `id_token_hint is not valid`，不送登录页。签名密钥已从验证公钥中移除的也算无效。**client 收到该错误后，应去掉 hint 再试。**
 - 推送时不验证 hint，进入授权端点时才验证。验证时的服务端故障，包括读不到验证公钥、配置了来源却没有公钥，答 500，不当作 hint 无效，PAR 请求不消费。
 - 完全没有密钥来源的部署（没有启用自动密钥管理，也没有配置签名凭据存储与验证公钥存储，例如只发引用令牌）没有签发过可验证的 ID Token，任何 hint 都算无效，答 `login_required`，日志 `reason` 为 `no_validation_key_source`。
+- hint 被拒时记一条 `Authorization request refused, its id_token_hint is not valid`：hint 本身无效时为 INFO；hint 由本服务端签发但没有 `sub`，或服务器没有验证密钥时为 WARN。
 - 不支持加密的 hint，也不支持 `claims` 参数中指定的 `sub`。宿主若让 ID Token 的 `sub` 与会话的 `sub` 不同，hint 永远不符，须让 client 停止发送。
 
 ### 时钟
@@ -1934,7 +1935,7 @@ orders.UserClaims = []string{"role"} // 授权了 orders 的 access token 带 ro
 
 | 情况 | 答复 |
 |------|------|
-| 提示不被支持、无效，或用户停用 | 400 `unknown_user_id`，不区分原因；日志记一条 WARN `Backchannel authentication hint refused`，属性为 `clientId` 与 `reason`（`hint_type_not_supported`、`id_token_hint_not_valid`、`id_token_hint_without_subject`、`user_not_active`），不含提示 |
+| 提示不被支持、无效，或用户停用 | 400 `unknown_user_id`，不区分原因；日志记一条 `Backchannel authentication hint refused`，client 要求 secret 时为 WARN，否则为 INFO（任何人都能以它的名义发请求），属性为 `clientId` 与 `reason`（`hint_type_not_supported`、`id_token_hint_not_valid`、`id_token_hint_without_subject`、`user_not_active`），不含提示 |
 | 验证提示时 client store 或验证公钥来源故障 | 500 固定体 |
 
 **自定义校验器**：实现 `validators.BackchannelAuthenticationUserValidator`，经 `SetBackchannelAuthenticationUserValidator` 注入。每次调用恰有一个提示。

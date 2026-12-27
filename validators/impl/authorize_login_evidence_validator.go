@@ -163,7 +163,13 @@ func (v *AuthorizeLoginEvidenceValidator) hintedSubject(ctx context.Context, req
 		}
 		reason = refused
 	}
-	v.logger.Warn("Authorization request refused, its id_token_hint is not valid",
+	// Anybody can send a hint that is not valid. One that is valid but names
+	// nobody, or a server without keys, is a matter of the configuration.
+	level := slog.LevelWarn
+	if reason == idTokenHintNotValid {
+		level = slog.LevelInfo
+	}
+	v.logger.Log(ctx, level, "Authorization request refused, its id_token_hint is not valid",
 		slog.String("clientId", request.ClientId), slog.String("reason", reason))
 	return "", validators_models.NewAuthorizeRequestValidationResultWithErr(request, wicket.AuthorizeErrorsLoginRequired, "id_token_hint is not valid")
 }

@@ -875,12 +875,12 @@ func TestRefreshTokenConsumptionWarnings(t *testing.T) {
 		if lines := strings.Count(output, "\n"); lines != 1 {
 			t.Fatalf("%d records, want one warning for the revocation:\n%s", lines, output)
 		}
-		for _, want := range []string{"level=WARN", "presented again", "clientId=client-a", "sessionId=session-1"} {
+		for _, want := range []string{"level=WARN", "presented again", "clientId=client-a", "sessionIdPrefix=sessio"} {
 			if !strings.Contains(output, want) {
 				t.Fatalf("warning lacks %q:\n%s", want, output)
 			}
 		}
-		requireNoHandle(t, output, redeemed, r1, r2)
+		requireNoHandle(t, output, redeemed, r1, r2, "session-1")
 	})
 
 	// The warning claims a revocation only when a token was revoked.

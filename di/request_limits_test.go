@@ -220,9 +220,9 @@ func TestFormBodyLimit(t *testing.T) {
 		}
 	}
 
-	line := linesWith(h.log.String(), "level=WARN", "hosting: request refused: its form is larger than the limit", "method=POST", "path=/connect/introspect")
+	line := linesWith(h.log.String(), "level=INFO", "hosting: request refused: its form is larger than the limit", "method=POST", "path=/connect/introspect")
 	if len(line) != 8 {
-		t.Errorf("%d warnings about introspection, want 8", len(line))
+		t.Errorf("%d records about introspection, want 8", len(line))
 	}
 	if strings.Contains(h.log.String(), "aaaaaaaa") {
 		t.Error("the log holds a part of a form")

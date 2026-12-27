@@ -217,7 +217,8 @@ func (v dpopVerdict) log(ctx context.Context, logger *slog.Logger) {
 	}
 	switch v.outcome {
 	case dpopProofInvalid, dpopNonceRequired:
-		logger.Warn("DPoP proof rejected", slog.String("reason", v.reason))
+		// Anybody can send a proof, and a public client replay its own.
+		logger.Info("DPoP proof rejected", slog.String("reason", v.reason))
 	case dpopUnavailable:
 		if v.registering {
 			logRegistrationFailure(ctx, logger, v.cause)

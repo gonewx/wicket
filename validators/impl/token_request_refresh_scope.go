@@ -32,7 +32,7 @@ func (s *TokenRequestValidator) refreshedResources(ctx context.Context, request 
 	requested := utils.Distinct(utils.ParseScopesString(parameter))
 	exceeding := utils.Except(requested, request.Scopes)
 	if len(parameter) > s.Options.InputLengthRestrictions.Scope || len(exceeding) > 0 {
-		s.Logger.Error("Scope of the refresh request exceeds the grant or the maximum length")
+		s.Logger.Info("Scope of the refresh request exceeds the grant or the maximum length")
 		refused := validators_models.NewResourceValidationResult()
 		refused.InvalidScopes = []string{parameter}
 		return refused, nil

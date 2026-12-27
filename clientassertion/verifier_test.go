@@ -12,6 +12,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lestrrat-go/jwx/v3/jwa"
+	"github.com/lestrrat-go/jwx/v3/jws"
+
 	"github.com/gonewx/wicket/replay"
 )
 
@@ -25,6 +28,16 @@ func mustReject(t *testing.T, f *fixture, err error) {
 	}
 	if calls := f.registry.callCount(); calls != 0 {
 		t.Fatalf("registry called %d times on a stateless rejection, want 0", calls)
+	}
+}
+
+// requireRejectionLevel checks the one record of a rejected assertion. Anybody
+// can send one that is not signed by the client, so only what the holder of
+// the key did, or a registration that has to be mended, is worth a warning.
+func requireRejectionLevel(t *testing.T, f *fixture, level string) {
+	t.Helper()
+	if logs := f.logs.String(); strings.Count(logs, "level=") != 1 || !strings.Contains(logs, "level="+level+" msg=\"client assertion rejected\"") {
+		t.Errorf("want one record at %s:\n%s", level, logs)
 	}
 }
 
@@ -85,6 +98,7 @@ func TestVerifyRejectsUnacceptableAlgorithms(t *testing.T) {
 			f := newFixture(tc.options)
 			principal := Principal{ID: "client", Jwks: keySet(t, tc.key)}
 			mustReject(t, f, f.verify(principal, tc.assertion(f)))
+			requireRejectionLevel(t, f, "INFO")
 		})
 	}
 
@@ -226,6 +240,7 @@ func TestVerifyAcceptsOnlyAListedIssuer(t *testing.T) {
 			if !strings.Contains(f.logs.String(), "reason="+tc.reason+" ") {
 				t.Fatalf("log %q, want the reason %s", f.logs.String(), tc.reason)
 			}
+			requireRejectionLevel(t, f, "WARN")
 		})
 	}
 }
@@ -321,6 +336,7 @@ func TestVerifyRequiresAStringAudience(t *testing.T) {
 			if !strings.Contains(f.logs.String(), "reason="+tc.reason+" ") {
 				t.Fatalf("log %q, want the reason %s", f.logs.String(), tc.reason)
 			}
+			requireRejectionLevel(t, f, "WARN")
 		})
 	}
 }
@@ -388,6 +404,7 @@ func TestVerifyRejectsAReplayedAssertion(t *testing.T) {
 	if err == nil || errors.Is(err, ErrAuthenticationUnavailable) {
 		t.Fatalf("second use: got %v, want an ordinary rejection", err)
 	}
+	requireRejectionLevel(t, f, "WARN")
 }
 
 func TestVerifyReportsARegistryFailureWithoutItsDetail(t *testing.T) {
@@ -454,6 +471,7 @@ func TestVerifyStructureRules(t *testing.T) {
 		t.Fatalf("test assertion too short: %d", len(valid))
 	}
 	mustReject(t, f, f.verify(principal, valid))
+	requireRejectionLevel(t, f, "INFO")
 
 	f = newFixture(Options{})
 	valid = key.sign(t, "ES256", f.claims("client"))
@@ -473,7 +491,20 @@ func TestVerifyStructureRules(t *testing.T) {
 		if g.registry.callCount() != 0 {
 			t.Fatalf("%s: registry called", name)
 		}
+		requireRejectionLevel(t, g, "INFO")
 	}
+
+	// The same reason after the signature was verified is the client's doing.
+	f = newFixture(Options{})
+	payload, err := jws.Sign([]byte("[]"), jws.WithKey(jwa.ES256(), key.private))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustReject(t, f, f.verify(principal, string(payload)))
+	if !strings.Contains(f.logs.String(), "reason="+reasonStructure+" ") {
+		t.Errorf("log %q, want the reason %s", f.logs.String(), reasonStructure)
+	}
+	requireRejectionLevel(t, f, "WARN")
 }
 
 func TestVerifyKeySelection(t *testing.T) {
@@ -532,6 +563,10 @@ func TestVerifyKeySelection(t *testing.T) {
 	t.Run("malformed inline key set", func(t *testing.T) {
 		f := newFixture(Options{})
 		mustReject(t, f, f.verify(Principal{ID: "client", Jwks: "{not json"}, first.sign(t, "ES256", f.claims("client"))))
+		if !strings.Contains(f.logs.String(), "reason="+reasonKeyRegistration+" ") {
+			t.Errorf("log %q, want the reason %s", f.logs.String(), reasonKeyRegistration)
+		}
+		requireRejectionLevel(t, f, "WARN")
 	})
 }
 

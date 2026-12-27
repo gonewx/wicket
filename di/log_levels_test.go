@@ -186,3 +186,42 @@ func TestCanceledRequestLogLevel(t *testing.T) {
 		}
 	}
 }
+
+// What a client is refused is no fault of the server. A hint of a client that
+// proved who it is is worth a look; anybody can send one for a public client.
+func TestRefusalLogLevel(t *testing.T) {
+	log := &recordedLog{}
+	requireLevel := func(message string, want slog.Level) {
+		t.Helper()
+		var found []recordedEntry
+		for _, record := range log.take() {
+			if record.message == message {
+				found = append(found, record)
+			}
+		}
+		if len(found) != 1 || found[0].level != want {
+			t.Errorf("%v, want one %q at %s", found, message, want)
+		}
+	}
+
+	h, _ := refreshServer(t, func(s *setup) { s.config.SetLogger(slog.New(log)) })
+	refreshToken := issueRefreshToken(t, h, "openid api.read offline_access")
+	log.take()
+	if code, body := post(h, "/connect/token", "grant_type", "refresh_token", "refresh_token", refreshToken, "scope", "openid billing.read"); code != 400 {
+		t.Errorf("a scope outside the grant: %d %v", code, body)
+	}
+	requireLevel("Scope of the refresh request exceeds the grant or the maximum length", slog.LevelInfo)
+
+	for public, want := range map[bool]slog.Level{true: slog.LevelInfo, false: slog.LevelWarn} {
+		h := tokenServer(t, func(s *setup) {
+			s.config.SetLogger(slog.New(log))
+			_ = s.client.SetAllowedGrantTypes([]string{wicket.GrantTypeBackchannelAuthentication})
+			s.client.RequireClientSecret = !public
+		})
+		log.take()
+		if code, body := post(h, "/connect/ciba", "scope", "openid", "login_hint", "alice"); code != 400 {
+			t.Errorf("login_hint: %d %v", code, body)
+		}
+		requireLevel("Backchannel authentication hint refused", want)
+	}
+}

@@ -99,14 +99,14 @@ func TestBackchannelRedemptionAsksWhetherTheUserIsActive(t *testing.T) {
 			subject:   cibaPrincipal([]any{"alice"}),
 			wantErr:   wicket.TokenErrorsInvalidGrant,
 			wantAsked: askedAboutAlice,
-			wantLog:   `level=ERROR msg="User has been disabled" subjectId=alice`,
+			wantLog:   `level=INFO msg="User has been disabled" subjectId=alice`,
 		},
 		"disabled user named by the second identity": {
 			profile:   disabled(),
 			subject:   cibaPrincipal(nil, []any{"alice"}),
 			wantErr:   wicket.TokenErrorsInvalidGrant,
 			wantAsked: askedAboutAlice,
-			wantLog:   `level=ERROR msg="User has been disabled" subjectId=alice`,
+			wantLog:   `level=INFO msg="User has been disabled" subjectId=alice`,
 		},
 		// The user is judged before the resource, which would otherwise be
 		// answered with invalid_target.
@@ -116,24 +116,24 @@ func TestBackchannelRedemptionAsksWhetherTheUserIsActive(t *testing.T) {
 			resource:  resourceOrders,
 			wantErr:   wicket.TokenErrorsInvalidGrant,
 			wantAsked: askedAboutAlice,
-			wantLog:   `level=ERROR msg="User has been disabled" subjectId=alice`,
+			wantLog:   `level=INFO msg="User has been disabled" subjectId=alice`,
 		},
 		"no principal": {
 			profile: &lookupProfileService{unknown: true},
 			wantErr: wicket.TokenErrorsInvalidGrant,
-			wantLog: `level=ERROR msg="Backchannel authentication request names no user" clientId=client`,
+			wantLog: `level=WARN msg="Backchannel authentication request names no user" clientId=client`,
 		},
 		"principal without a sub": {
 			profile: &lookupProfileService{unknown: true},
 			subject: cibaPrincipal(nil),
 			wantErr: wicket.TokenErrorsInvalidGrant,
-			wantLog: `level=ERROR msg="Backchannel authentication request names no user" clientId=client`,
+			wantLog: `level=WARN msg="Backchannel authentication request names no user" clientId=client`,
 		},
 		"sub that is not a string": {
 			profile: &lookupProfileService{unknown: true},
 			subject: cibaPrincipal([]any{7}),
 			wantErr: wicket.TokenErrorsInvalidGrant,
-			wantLog: `level=ERROR msg="Backchannel authentication request names no user" clientId=client`,
+			wantLog: `level=WARN msg="Backchannel authentication request names no user" clientId=client`,
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -159,19 +159,19 @@ func TestBackchannelRedemptionAsksWhetherTheUserIsActive(t *testing.T) {
 				t.Errorf("stored request has status %q and version %d, want approved and 1", stored.Status, stored.Version)
 			}
 			if test.wantLog == "" {
-				if strings.Contains(log, "level=ERROR") {
-					t.Errorf("log = %q, want no error", log)
+				if strings.Contains(log, "User has been disabled") || strings.Contains(log, "names no user") {
+					t.Errorf("log = %q, want no refusal", log)
 				}
 				return
 			}
 			var lines []string
 			for line := range strings.Lines(log) {
-				if strings.Contains(line, "level=ERROR") {
+				if strings.Contains(line, "User has been disabled") || strings.Contains(line, "names no user") {
 					lines = append(lines, strings.TrimSpace(line))
 				}
 			}
 			if len(lines) != 1 || !strings.HasSuffix(lines[0], test.wantLog) {
-				t.Errorf("error log = %q, want one line ending in %q", lines, test.wantLog)
+				t.Errorf("refusals = %q, want one line ending in %q", lines, test.wantLog)
 			}
 			if strings.Contains(log, "req-secret") || strings.Contains(log, "alice@example.com") {
 				t.Errorf("log repeats the auth_req_id or the login hint: %q", log)

@@ -174,6 +174,7 @@ introspection 认证的主体是 API 资源而不是 client。API 资源以其�
 
 - 会记录：client id（或 API 资源名）、`alg`、截断后的 `kid`、失败类别（如 `expired`、`audience`、`signature`、`replay`、`key_not_found`、`registry_unavailable`）、`jwks_uri` 的 scheme 与 host。
 - `aud` 相关的失败类别（WARN `client assertion rejected` 的 `reason`）：`issuer_not_listed` 表示本次请求的 issuer 不在 `Issuers` 内，是宿主或代理的配置问题，日志另以 `issuer` 写出该值（来自请求的 Host，最长 256 字节，不可打印的字符写成 `?`），可据此看出大小写、端口或转发的 Host 是否不同；`audience_array` 表示 `aud` 是数组而服务器只接受字符串，要改 client；`audience` 表示断言的 `aud` 不对，要改 client。
+- `client assertion rejected` 的级别：验签通过之后的原因（`expired`、`audience`、`replay` 等）为 WARN，说明持有私钥的 client 有问题；验签之前的原因（`signature`、`key_not_found`、`algorithm` 等）为 INFO，任何人都能触发。例外是 `key_registration`，它也是 WARN，表示这个 client 的 `Jwks` 或 `JwksUri` 登记有误，往往是唯一的线索。
 - 不会记录：断言原文及其任何一段、签名、`jti`、登记键、`client_secret`、取回的 JWKS 内容、`Authorization` 头，以及登记适配器返回的错误文本（只记其 Go 类型名）。
 
 ## 自建端点的宿主须知

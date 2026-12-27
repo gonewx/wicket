@@ -170,10 +170,17 @@ func TestIdentityTokenHintIsNotValid(t *testing.T) {
 						refused := s.start(hinted(hint, prompt))
 						s.requireLoginRequired(refused)
 						a.Equal("id_token_hint is not valid", refused.description)
-						warned := s.logs.find(slog.LevelWarn, "id_token_hint")
-						a.Len(warned, 1)
-						a.NotContains(warned[0].String(), "alice")
-						a.NotContains(warned[0].String(), hint)
+						// Anybody can send a hint that is not valid. One this
+						// server signed without a subject is its own fault.
+						level, other := slog.LevelInfo, slog.LevelWarn
+						if name == "no subject" || name == "empty subject" {
+							level, other = other, level
+						}
+						logged := s.logs.find(level, "id_token_hint")
+						a.Len(logged, 1)
+						a.Empty(s.logs.find(other, "id_token_hint"))
+						a.NotContains(logged[0].String(), "alice")
+						a.NotContains(logged[0].String(), hint)
 					}
 					a.Zero(s.logins)
 				})

@@ -75,7 +75,7 @@ func hasUnreadForm(r *http.Request) bool {
 }
 
 func (m *Middleware) refuseForm(w http.ResponseWriter, r *http.Request) {
-	m.closeLogger().Warn("hosting: request refused: its form is larger than the limit", "method", r.Method, "path", r.URL.Path)
+	m.closeLogger().Info("hosting: request refused: its form is larger than the limit", "method", r.Method, "path", r.URL.Path)
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusRequestEntityTooLarge)
 }

@@ -4,6 +4,7 @@
 package handlers
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -113,7 +114,7 @@ func (h *UserInfoHandler) processDPoP(w http.ResponseWriter, r *http.Request, to
 
 	proof, err := d.verifier.VerifyForResource(r.Header.Values(wicket.DPoPHeaderName), r.Method, requestEndpointUri(d.externalBase, r), token, d.clock.Now())
 	if err != nil {
-		h.logDPoPRejection(err.Error())
+		h.logDPoPRejection(slog.LevelInfo, err.Error())
 		return d.challenge(w, r, wicket.TokenErrorsInvalidDPoPProof, "")
 	}
 	if d.nonces != nil {
@@ -130,7 +131,7 @@ func (h *UserInfoHandler) processDPoP(w http.ResponseWriter, r *http.Request, to
 		return d.challenge(w, r, validationResult.Error, validationResult.Description)
 	}
 	if validationResult.TokenValidationResult == nil {
-		h.logDPoPRejection("no token claims")
+		h.logDPoPRejection(slog.LevelWarn, "no token claims")
 		return d.challenge(w, r, wicket.ProtectedResourceErrorsInvalidToken, "")
 	}
 	tokenClaims := validationResult.TokenValidationResult.Claims
@@ -142,10 +143,10 @@ func (h *UserInfoHandler) processDPoP(w http.ResponseWriter, r *http.Request, to
 	switch verdict {
 	case dpop.BindingNotBound:
 		// A confirmation that cannot be read is refused as not bound.
-		h.logDPoPRejection("token not bound to a proof key")
+		h.logDPoPRejection(slog.LevelWarn, "token not bound to a proof key")
 		return d.challenge(w, r, wicket.ProtectedResourceErrorsInvalidToken, "")
 	case dpop.BindingThumbprintMismatch:
-		h.logDPoPRejection("proof key does not match the token")
+		h.logDPoPRejection(slog.LevelWarn, "proof key does not match the token")
 		return d.challenge(w, r, wicket.ProtectedResourceErrorsInvalidToken, "")
 	}
 	if err := h.checkCertificateBinding(r, tokenClaims); err != nil {
@@ -156,7 +157,7 @@ func (h *UserInfoHandler) processDPoP(w http.ResponseWriter, r *http.Request, to
 	switch {
 	case err == nil:
 	case errors.Is(err, dpop.ErrReplayedProof):
-		h.logDPoPRejection("replay")
+		h.logDPoPRejection(slog.LevelWarn, "replay")
 		return d.challenge(w, r, wicket.TokenErrorsInvalidDPoPProof, "")
 	default:
 		if h.logger != nil {
@@ -198,7 +199,7 @@ func (h *UserInfoHandler) checkDPoPNonce(w http.ResponseWriter, r *http.Request,
 	if err != nil {
 		return true, h.dpopNonceUnavailable(w, r, err)
 	}
-	h.logDPoPRejection(reason)
+	h.logDPoPRejection(slog.LevelInfo, reason)
 	challenge := results.NewDPoPChallengeResult(wicket.TokenErrorsUseDPoPNonce, dpopNonceRequiredDescription, d.algorithms)
 	challenge.Nonce = nonce
 	return true, challenge.Execute(w, r)
@@ -223,7 +224,7 @@ func (h *UserInfoHandler) rejectBoundBearer(w http.ResponseWriter, r *http.Reque
 		return false, nil
 	}
 	if h.dpop != nil {
-		h.logDPoPRejection("bearer token bound to a proof key or with a malformed confirmation")
+		h.logDPoPRejection(slog.LevelWarn, "bearer token bound to a proof key or with a malformed confirmation")
 		return true, h.dpop.challenge(w, r, wicket.ProtectedResourceErrorsInvalidToken, "")
 	}
 	return true, results.NewProtectedResourceErrorResult(wicket.ProtectedResourceErrorsInvalidToken, "").Execute(w, r)
@@ -257,10 +258,12 @@ func (d *userInfoDPoP) challenge(w http.ResponseWriter, r *http.Request, code er
 	return results.NewDPoPChallengeResult(code, description, d.algorithms).Execute(w, r)
 }
 
-// logDPoPRejection records why a DPoP request was refused. Neither the
-// token nor the proof is part of the record.
-func (h *UserInfoHandler) logDPoPRejection(reason string) {
+// logDPoPRejection records why a DPoP request was refused: as a warning when
+// its token was valid, since a token without the key it is bound to may have
+// been stolen, and as information when only the proof was judged, since anybody
+// can send one. Neither the token nor the proof is part of the record.
+func (h *UserInfoHandler) logDPoPRejection(level slog.Level, reason string) {
 	if h.logger != nil {
-		h.logger.Warn("userinfo DPoP request rejected", slog.String("reason", reason))
+		h.logger.Log(context.Background(), level, "userinfo DPoP request rejected", slog.String("reason", reason))
 	}
 }

@@ -29,6 +29,17 @@ var script string
 // of New and has to change together with it.
 func Script() string { return script }
 
+// LoggableID returns the part of a session id that may be logged: its first
+// characters, enough to find the records of a session but not to use it. An id
+// so short that nothing would be left out yields nothing.
+func LoggableID(sessionID string) string {
+	const n = 6
+	if len(sessionID) <= n {
+		return ""
+	}
+	return sessionID[:n]
+}
+
 // BrowserState is the value of the state cookie for a session. It differs
 // between sessions and does not disclose the session id.
 func BrowserState(sessionID string) string {

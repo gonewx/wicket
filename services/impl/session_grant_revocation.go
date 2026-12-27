@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"strings"
 
+	"github.com/gonewx/wicket/internal/sessionstate"
 	"github.com/gonewx/wicket/internal/storeerr"
 	"github.com/gonewx/wicket/models/contexts"
 	"github.com/gonewx/wicket/services"
@@ -214,13 +215,7 @@ func (r *LogoutRefreshTokenRevoker) RevokeOnlineRefreshTokens(ctx context.Contex
 }
 
 // sessionIdPrefix is the part of a session id that may be logged.
-func sessionIdPrefix(sessionId string) string {
-	const n = 6
-	if len(sessionId) <= n {
-		return ""
-	}
-	return sessionId[:n]
-}
+func sessionIdPrefix(sessionId string) string { return sessionstate.LoggableID(sessionId) }
 
 // sessionSubjectChanged reports whether signing in newSubject on the session
 // record changes the session's subject: the record names a subject and the

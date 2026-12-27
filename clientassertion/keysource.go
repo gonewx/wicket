@@ -66,11 +66,30 @@ const (
 
 // rejection is a stateless validation failure. Its reason goes to the log,
 // never into a response.
-type rejection struct{ reason string }
+type rejection struct {
+	reason string
+	// signed reports that the signature had been verified: the holder of the
+	// key sent the assertion.
+	signed bool
+}
 
 func (r *rejection) Error() string { return "client assertion rejected" }
 
 func reject(reason string) error { return &rejection{reason: reason} }
+
+func rejectSigned(reason string) error { return &rejection{reason: reason, signed: true} }
+
+// rejectionLevel is the level a rejection is logged at. Anybody can send an
+// assertion the client did not sign. What the client signed is worth a
+// warning, and so is a faulty registration of its keys: often nothing else
+// tells why the client is refused.
+func rejectionLevel(err error) slog.Level {
+	var rejected *rejection
+	if errors.As(err, &rejected) && (rejected.signed || rejected.reason == reasonKeyRegistration) {
+		return slog.LevelWarn
+	}
+	return slog.LevelInfo
+}
 
 func rejectionReason(err error) string {
 	var rejected *rejection

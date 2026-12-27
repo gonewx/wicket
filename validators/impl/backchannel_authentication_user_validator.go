@@ -145,10 +145,16 @@ func identityTokenSubject(ctx context.Context, tokens validators.TokenValidator,
 	return "", idTokenHintWithoutSubject, nil
 }
 
-// refuse logs why the hint of validation is refused, without the hint.
+// refuse logs why the hint of validation is refused, without the hint. Anybody
+// can send one in the name of a client that needs no secret, so that is only
+// information.
 func (v *BackchannelAuthenticationUserValidator) refuse(validation *validators_models.BackchannelAuthenticationUserValidationContext, reason string) error {
 	if v.logger != nil {
-		v.logger.Warn("Backchannel authentication hint refused",
+		level := slog.LevelInfo
+		if validation.Client.RequireClientSecret {
+			level = slog.LevelWarn
+		}
+		v.logger.Log(context.Background(), level, "Backchannel authentication hint refused",
 			slog.String("clientId", validation.Client.ClientId), slog.String("reason", reason))
 	}
 	return wicket.BackchannelAuthenticationErrorsUnknownUserId

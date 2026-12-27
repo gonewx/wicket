@@ -18,14 +18,14 @@ import (
 func (s *TokenRequestValidator) backchannelRequestUserIsActive(request *storage_models.BackchannelAuthenticationRequest) bool {
 	subjectId := request.GrantSubjectId()
 	if subjectId == "" {
-		s.Logger.Error("Backchannel authentication request names no user", slog.String("clientId", s.validatedRequest.Client.ClientId))
+		s.Logger.Warn("Backchannel authentication request names no user", slog.String("clientId", s.validatedRequest.Client.ClientId))
 		return false
 	}
 
 	isActiveCtx := models_contexts.NewIsActiveContext(request.Subject, s.validatedRequest.Client, wicket.ProfileIsActiveCallersBackchannelAuthenticationValidation)
 	s.Profile.IsActive(isActiveCtx)
 	if !isActiveCtx.IsActive {
-		s.Logger.Error("User has been disabled", slog.String("subjectId", subjectId))
+		s.Logger.Info("User has been disabled", slog.String("subjectId", subjectId))
 	}
 	return isActiveCtx.IsActive
 }

@@ -861,7 +861,7 @@ func (s *loginScene) redeem(code string) map[string]any {
 
 // refusals are the records of the requests refused for want of a login.
 func (s *loginScene) refusals() []logRecord {
-	return s.logs.find(slog.LevelWarn, "required login")
+	return append(s.logs.find(slog.LevelInfo, "required login"), s.logs.find(slog.LevelWarn, "required login")...)
 }
 
 // lastRefusal is the receipt state and the reason of the latest refusal.

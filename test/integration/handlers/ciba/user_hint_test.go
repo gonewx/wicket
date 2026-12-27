@@ -894,6 +894,7 @@ func TestARefusedHintIsLoggedWithoutItsText(t *testing.T) {
 			require.Equal(t, 1, strings.Count(logs, "Backchannel authentication hint refused"), logs)
 			for line := range strings.Lines(logs) {
 				if strings.Contains(line, "Backchannel authentication hint refused") {
+					// client1 has a secret, so it is known who sent the hint.
 					require.Contains(t, line, "level=WARN")
 					require.Contains(t, line, "clientId=client1")
 					require.Contains(t, line, "reason="+reason)

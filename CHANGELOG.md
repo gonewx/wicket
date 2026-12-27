@@ -40,6 +40,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking**, **Security**: a client with a `TlsClientAuth*` field but another authentication method than `tls_client_auth` is invalid. It used to be accepted with its secret, or without any authentication when `RequireClientSecret` is false. Client registration refuses it with `invalid_client_metadata`.
 - A client assertion may expire up to `MaxAssertionLifetime` plus `ClockSkew` from now, so a client whose clock runs slightly ahead can use the full lifetime.
 - When a caller leaves before its request is answered, the failure is logged at INFO, or at WARN when the caller had waited for a second or longer. It used to be logged at ERROR. A failure of a store or a key is still logged at ERROR, whether the caller waits or not. These records carry `elapsedMs`.
+- "client assertion rejected", "userinfo DPoP request rejected" and the refusals of an authorization request for its `id_token_hint` or a required login stay at WARN when the signature, the token or the session was valid, and are logged at INFO otherwise. "client assertion rejected" also stays at WARN for the reason `key_registration`: the `Jwks` or `JwksUri` registered for the client is wrong. "Backchannel authentication hint refused" stays at WARN for clients that have to authenticate.
+- **Security**: logs no longer hold whole session ids. `sessionId` is now `sessionIdPrefix`, its first six characters.
 
 ### Fixed
 

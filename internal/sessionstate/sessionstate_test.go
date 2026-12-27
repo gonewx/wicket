@@ -117,6 +117,14 @@ func TestSessionStateIsEmptyWithoutRandom(t *testing.T) {
 	}
 }
 
+func TestLoggableID(t *testing.T) {
+	for id, want := range map[string]string{"": "", "abcdef": "", "abcdefg": "abcdef", "0123456789abcdef": "012345"} {
+		if got := LoggableID(id); got != want {
+			t.Errorf("LoggableID(%q) = %q, want %q", id, got, want)
+		}
+	}
+}
+
 type failingReader struct{}
 
 func (failingReader) Read([]byte) (int, error) { return 0, errors.New("no random source") }

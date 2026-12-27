@@ -69,9 +69,9 @@ func (v *Verifier) Verify(ctx context.Context, principal Principal, audience str
 	if err != nil {
 		reason := rejectionReason(err)
 		if reason == reasonIssuerNotListed {
-			v.logRejection(principal, header, reason, slog.String("issuer", loggableIssuer(audience)))
+			v.logRejection(principal, header, rejectionLevel(err), reason, slog.String("issuer", loggableIssuer(audience)))
 		} else {
-			v.logRejection(principal, header, reason)
+			v.logRejection(principal, header, rejectionLevel(err), reason)
 		}
 		return err
 	}
@@ -91,8 +91,8 @@ func (v *Verifier) Verify(ctx context.Context, principal Principal, audience str
 	case err == nil:
 		return nil
 	case errors.Is(err, replay.ErrDuplicateHandle):
-		v.logRejection(principal, header, reasonReplay)
-		return reject(reasonReplay)
+		v.logRejection(principal, header, slog.LevelWarn, reasonReplay)
+		return rejectSigned(reasonReplay)
 	default:
 		// The text of the underlying error may carry the registry key, so
 		// only its type is recorded.
@@ -176,56 +176,56 @@ func checkClaims(payload []byte, id string, audience string, now time.Time, opti
 	var claims map[string]json.RawMessage
 	decoder := json.NewDecoder(bytes.NewReader(payload))
 	if err := decoder.Decode(&claims); err != nil || claims == nil {
-		return time.Time{}, "", reject(reasonStructure)
+		return time.Time{}, "", rejectSigned(reasonStructure)
 	}
 
 	if issuer, ok := stringClaim(claims["iss"]); !ok || issuer != id {
-		return time.Time{}, "", reject(reasonIssuer)
+		return time.Time{}, "", rejectSigned(reasonIssuer)
 	}
 	if subject, ok := stringClaim(claims["sub"]); !ok || subject != id {
-		return time.Time{}, "", reject(reasonSubject)
+		return time.Time{}, "", rejectSigned(reasonSubject)
 	}
 	// An issuer taken from the request is only as trustworthy as its Host.
 	if len(options.Issuers) > 0 && !slices.Contains(options.Issuers, audience) {
-		return time.Time{}, "", reject(reasonIssuerNotListed)
+		return time.Time{}, "", rejectSigned(reasonIssuerNotListed)
 	}
 	if raw := claims["aud"]; options.RequireStringAudience && len(raw) > 0 && raw[0] == '[' {
-		return time.Time{}, "", reject(reasonAudienceArray)
+		return time.Time{}, "", rejectSigned(reasonAudienceArray)
 	}
 	if !soleAudience(claims["aud"], audience) {
-		return time.Time{}, "", reject(reasonAudience)
+		return time.Time{}, "", rejectSigned(reasonAudience)
 	}
 
 	skew := options.ClockSkew
 	expiresAt, present, ok := timeClaim(claims["exp"])
 	if !present || !ok {
-		return time.Time{}, "", reject(reasonExpired)
+		return time.Time{}, "", rejectSigned(reasonExpired)
 	}
 	if !now.Before(expiresAt.Add(skew)) {
-		return time.Time{}, "", reject(reasonExpired)
+		return time.Time{}, "", rejectSigned(reasonExpired)
 	}
 	if expiresAt.Sub(now) > options.MaxAssertionLifetime+skew {
-		return time.Time{}, "", reject(reasonLifetime)
+		return time.Time{}, "", rejectSigned(reasonLifetime)
 	}
 
 	notBefore, present, ok := timeClaim(claims["nbf"])
 	if present && (!ok || notBefore.After(now.Add(skew))) {
-		return time.Time{}, "", reject(reasonNotBefore)
+		return time.Time{}, "", rejectSigned(reasonNotBefore)
 	}
 
 	issuedAt, present, ok := timeClaim(claims["iat"])
 	if present {
 		if !ok || issuedAt.After(now.Add(skew)) {
-			return time.Time{}, "", reject(reasonIssuedAt)
+			return time.Time{}, "", rejectSigned(reasonIssuedAt)
 		}
 		if now.Sub(issuedAt) > options.MaxAssertionLifetime+skew {
-			return time.Time{}, "", reject(reasonIssuedAt)
+			return time.Time{}, "", rejectSigned(reasonIssuedAt)
 		}
 	}
 
 	identifier, ok := stringClaim(claims["jti"])
 	if !ok || identifier == "" || len(identifier) > maxAssertionIdBytes {
-		return time.Time{}, "", reject(reasonIdentifier)
+		return time.Time{}, "", rejectSigned(reasonIdentifier)
 	}
 	return expiresAt, identifier, nil
 }
@@ -280,7 +280,7 @@ func timeClaim(raw json.RawMessage) (value time.Time, present bool, ok bool) {
 
 // logRejection records why an assertion was rejected. The assertion, its
 // signature and its identifier are never part of the record.
-func (v *Verifier) logRejection(principal Principal, header *assertionHeader, reason string, details ...any) {
+func (v *Verifier) logRejection(principal Principal, header *assertionHeader, level slog.Level, reason string, details ...any) {
 	if v.logger == nil {
 		return
 	}
@@ -291,7 +291,7 @@ func (v *Verifier) logRejection(principal Principal, header *assertionHeader, re
 			attributes = append(attributes, slog.String("kid", truncate(*header.KeyId, maxLoggedKeyIdBytes)))
 		}
 	}
-	v.logger.Warn("client assertion rejected", append(attributes, details...)...)
+	v.logger.Log(context.Background(), level, "client assertion rejected", append(attributes, details...)...)
 }
 
 // loggableIssuer prepares the issuer of a request for the log. It may come
