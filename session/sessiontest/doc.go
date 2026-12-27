@@ -22,6 +22,10 @@
 // enhanced behavior such as optional parallel stress and are skipped by
 // default; pass WithMay(true) to run them.
 //
+// The MUST case RecordRoundTrips checks every field of a record, after its
+// creation and after an update, as read by session id and by subject. Times are
+// compared as instants, and an empty list of client ids is the same as nil.
+//
 // # Compliance credential
 //
 // SuiteVersion identifies the contract version this suite verifies. A

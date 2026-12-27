@@ -23,6 +23,10 @@
 // enhanced behavior and are skipped by default; pass WithMay(true) to run
 // them.
 //
+// The MUST case RecordRoundTrips checks every field of a record, after its
+// creation and after updates through the four phases, as returned by Get and
+// by List. Times are compared as instants; a zero time has to stay zero.
+//
 // # Compliance credential
 //
 // SuiteVersion identifies the contract version this suite verifies. A

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gonewx/wicket/internal/recordcheck"
 	"github.com/gonewx/wicket/session"
 )
 
@@ -541,6 +542,10 @@ func RunSessionStoreSuite(t *testing.T, newStore func() session.Store, opts ...O
 			t.Fatalf("Renewed = %v, want injected clock value %v", got.Renewed, fixedNow)
 		}
 	})
+	mustCase(t, "RecordRoundTrips", func(t *testing.T) {
+		t.Parallel()
+		checkRecordRoundTrips(t, newStore())
+	})
 	mustCase(t, "NoBackgroundGoroutines", func(t *testing.T) {
 		assertNoBackgroundGoroutines(t, newStore, func(store session.Store) {
 			_ = store.CreateSession(context.Background(), newSessionRecord("s1", "u1"))
@@ -693,6 +698,65 @@ func RunSessionStoreSuite(t *testing.T, newStore func() session.Store, opts ...O
 		}
 	})
 	cfg.maybeAssertConformsTo(t, "ConformsToCredential", newStore())
+}
+
+// fullSessionRecord sets every field, and changedSessionRecord is what an
+// update writes: other values for all but the ids and the creation.
+func fullSessionRecord() *session.Record {
+	return &session.Record{
+		SessionID:   "s1",
+		SubjectID:   "u1",
+		DisplayName: "Alice",
+		Created:     fixedPast,
+		Renewed:     fixedNow,
+		Expires:     fixedFuture,
+		ClientIDs:   []string{"c1", "c2"},
+	}
+}
+
+func changedSessionRecord() *session.Record {
+	rec := fullSessionRecord()
+	rec.DisplayName = "Alice Smith"
+	rec.Renewed = fixedNow.Add(time.Hour)
+	rec.Expires = fixedFuture.Add(time.Hour)
+	rec.ClientIDs = []string{"c2", "c3"}
+	return rec
+}
+
+// checkRecordRoundTrips checks every field after the creation and after an
+// update, as read by the session id and as listed by the subject. A session
+// that loses its expiry never expires, and one that loses its subject is
+// missed when the sessions of the user are listed or removed. The order of the
+// client ids has no meaning here.
+func checkRecordRoundTrips(t testing.TB, store session.Store) {
+	expect := func(when string, want *session.Record) {
+		t.Helper()
+		got, err := store.GetSession(context.Background(), want.SessionID)
+		if err != nil {
+			t.Fatalf("GetSession %s: %v", when, err)
+		}
+		for _, difference := range recordcheck.Differences(want, got) {
+			t.Errorf("GetSession %s: %s", when, difference)
+		}
+		listed, err := store.GetSessionsBySubjectID(context.Background(), want.SubjectID)
+		if err != nil {
+			t.Fatalf("GetSessionsBySubjectID %s: %v", when, err)
+		}
+		if len(listed) != 1 {
+			t.Fatalf("GetSessionsBySubjectID %s returned %d sessions, want 1", when, len(listed))
+		}
+		for _, difference := range recordcheck.Differences(want, listed[0]) {
+			t.Errorf("GetSessionsBySubjectID %s: %s", when, difference)
+		}
+	}
+	if err := store.CreateSession(context.Background(), fullSessionRecord()); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	expect("after the creation", fullSessionRecord())
+	if err := store.UpdateSession(context.Background(), changedSessionRecord()); err != nil {
+		t.Fatalf("update: %v", err)
+	}
+	expect("after the update", changedSessionRecord())
 }
 
 func newSessionRecord(sessionID, subjectID string) *session.Record {

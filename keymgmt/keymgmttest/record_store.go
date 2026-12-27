@@ -6,10 +6,12 @@ package keymgmttest
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/gonewx/wicket/internal/recordcheck"
 	"github.com/gonewx/wicket/keymgmt"
 )
 
@@ -298,6 +300,10 @@ func RunRecordStoreSuite(t *testing.T, newStore func() keymgmt.RecordStore, opts
 			t.Fatalf("stored record mutated through List result: id=%q material=%q", final.PublicID, final.PublicMaterial)
 		}
 	})
+	mustCase(t, "RecordRoundTrips", func(t *testing.T) {
+		t.Parallel()
+		checkRecordRoundTrips(t, newStore())
+	})
 	mustCase(t, "NoBackgroundGoroutines", func(t *testing.T) {
 		assertNoBackgroundGoroutines(t, newStore, func(store keymgmt.RecordStore) {
 			_ = store.Create(context.Background(), newKeyRecord("h1", "kid-1"))
@@ -343,6 +349,107 @@ func RunRecordStoreSuite(t *testing.T, newStore func() keymgmt.RecordStore, opts
 		}
 	})
 	cfg.maybeAssertConformsTo(t, "ConformsToCredential", newStore())
+}
+
+// fullKeyRecord sets every field but the version, which the store assigns.
+func fullKeyRecord() *keymgmt.Record {
+	created := time.Date(2026, 8, 1, 0, 0, 0, 0, time.UTC)
+	return &keymgmt.Record{
+		Handle:                   "h1",
+		PublicID:                 "kid-1",
+		Purpose:                  keymgmt.PurposeTokenSigning,
+		Algorithm:                "ES256",
+		Phase:                    keymgmt.PhaseCandidate,
+		Priority:                 3,
+		CreatedAt:                created,
+		NotBefore:                created.Add(24 * time.Hour),
+		NotAfter:                 created.Add(48 * time.Hour),
+		RetainUntil:              created.Add(72 * time.Hour),
+		PublicMaterial:           []byte("public-bytes\x00\xff"),
+		ProtectedPrivateMaterial: []byte("protected-bytes\x00\xff"),
+		Format:                   "format-1",
+	}
+}
+
+// keyRecordUpdates are the updates of the full record, in order. They change
+// the phase, the priority and the times, and clear times as well: a zero time
+// means that there is no such bound.
+func keyRecordUpdates() []*keymgmt.Record {
+	var updates []*keymgmt.Record
+	for i, phase := range []keymgmt.Phase{keymgmt.PhaseActive, keymgmt.PhaseRetained, keymgmt.PhaseRetired, keymgmt.PhaseCandidate} {
+		rec := fullKeyRecord()
+		later := time.Duration(i+1) * time.Hour
+		rec.Phase = phase
+		rec.Priority += i + 1
+		rec.NotBefore = rec.NotBefore.Add(later)
+		rec.NotAfter = rec.NotAfter.Add(later)
+		rec.RetainUntil = rec.RetainUntil.Add(later)
+		switch phase {
+		case keymgmt.PhaseActive:
+			rec.RetainUntil = time.Time{}
+		case keymgmt.PhaseRetired:
+			rec.NotBefore, rec.NotAfter = time.Time{}, time.Time{}
+		}
+		updates = append(updates, rec)
+	}
+	return updates
+}
+
+// checkRecordRoundTrips checks every field after the creation and after
+// updates through the four phases, as returned by Get and by List. The manager
+// decides by these fields alone: a key that loses NotAfter signs for ever, and
+// one that loses its phase or RetainUntil stays published for ever, also when
+// a host has taken a leaked key out of use.
+func checkRecordRoundTrips(t testing.TB, store keymgmt.RecordStore) {
+	expect := func(when string, want *keymgmt.Record) {
+		t.Helper()
+		got, err := store.Get(context.Background(), want.Handle)
+		if err != nil {
+			t.Fatalf("Get %s: %v", when, err)
+		}
+		for _, difference := range recordcheck.Differences(want, got) {
+			t.Errorf("Get %s: %s", when, difference)
+		}
+		listed, err := store.List(context.Background())
+		if err != nil {
+			t.Fatalf("List %s: %v", when, err)
+		}
+		at := slices.IndexFunc(listed, func(rec *keymgmt.Record) bool { return rec.Handle == want.Handle })
+		if at < 0 {
+			t.Fatalf("List %s does not return the record %s", when, want.Handle)
+		}
+		for _, difference := range recordcheck.Differences(want, listed[at]) {
+			t.Errorf("List %s: %s", when, difference)
+		}
+	}
+	if err := store.Create(context.Background(), fullKeyRecord()); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	want := fullKeyRecord()
+	want.Version = 1
+	expect("after the creation", want)
+	for i, want := range keyRecordUpdates() {
+		update := *want
+		version := uint64(i + 1)
+		if err := store.Update(context.Background(), &update, version); err != nil {
+			t.Fatalf("update to the phase %s: %v", want.Phase, err)
+		}
+		want.Version = version + 1
+		expect("after the update to the phase "+string(want.Phase), want)
+	}
+
+	unbounded := func() *keymgmt.Record {
+		rec := fullKeyRecord()
+		rec.Handle, rec.PublicID = "h2", "kid-2"
+		rec.NotBefore, rec.NotAfter, rec.RetainUntil = time.Time{}, time.Time{}, time.Time{}
+		return rec
+	}
+	if err := store.Create(context.Background(), unbounded()); err != nil {
+		t.Fatalf("create without times: %v", err)
+	}
+	want = unbounded()
+	want.Version = 1
+	expect("after a creation without times", want)
 }
 
 func newKeyRecord(handle, publicID string) *keymgmt.Record {
