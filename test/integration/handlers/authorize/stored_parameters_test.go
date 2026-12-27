@@ -64,9 +64,10 @@ func TestUnreadableStoredParametersAreAServerError(t *testing.T) {
 
 func TestMissingStoredParametersAreNamed(t *testing.T) {
 	for name, answer := range map[string]func() (*messages.Message[url.Values], error){
-		"not found": func() (*messages.Message[url.Values], error) { return nil, storage.ErrNotFound },
-		"nil":       func() (*messages.Message[url.Values], error) { return nil, nil },
-		"no data":   func() (*messages.Message[url.Values], error) { return messages.NewMessage[url.Values](nil), nil },
+		"not found":  func() (*messages.Message[url.Values], error) { return nil, storage.ErrNotFound },
+		"nil":        func() (*messages.Message[url.Values], error) { return nil, nil },
+		"no data":    func() (*messages.Message[url.Values], error) { return messages.NewMessage[url.Values](nil), nil },
+		"empty data": func() (*messages.Message[url.Values], error) { return messages.NewMessage(url.Values{}), nil },
 	} {
 		t.Run(name, func(t *testing.T) {
 			store := &failingValues{}
