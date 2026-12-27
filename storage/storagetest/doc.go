@@ -39,7 +39,9 @@
 // loss loosens a decision or hides a token from a revocation: without the
 // challenge a code is redeemed without a verifier, without the audiences a
 // token is accepted by other API resources, without the claims a token bound
-// to a key becomes a bearer token. The MAY case RemainingFieldsRoundTrip checks
+// to a key becomes a bearer token. The issuer of a claim is checked wherever
+// claims are saved: with another issuer a claim of the host is dropped on
+// refresh. The MAY case RemainingFieldsRoundTrip checks
 // the fields whose loss only makes a request fail or changes what is displayed.
 // An adapter should pass it, although it can claim compliance without it.
 //
@@ -47,9 +49,10 @@
 // as instants, so precision and zone do not matter. Scopes, resources,
 // audiences and claims have no order; the lists of a registered client and, in
 // the MAY case ScopesAndTimesRoundTrip, the scopes of a consent keep theirs. A
-// claim is its type and its value as JSON. An empty list is the same as nil
+// claim is its type, its value as JSON and its issuer. An empty list is the same as nil
 // with one exception: an empty AuthorizedResourceGaps of a refresh token says
-// that no resource is authorized, and nil that nothing is restricted.
+// that no resource is authorized, and nil that nothing is restricted. Neither
+// may be read back as the other.
 //
 // The case ConcurrentUpdateSucceedsOnce repeats a race for at least 200 rounds.
 // It finds only the races it provokes, more of them under the race detector: a

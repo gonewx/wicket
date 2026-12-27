@@ -23,6 +23,15 @@ func Failures(t testing.TB, run func(t testing.TB)) []string {
 	return recorder.messages
 }
 
+// RequireRecord ends the case when a store has returned nil without an error
+// for a record it holds. The case would dereference nil otherwise.
+func RequireRecord[T any](t testing.TB, record *T) {
+	t.Helper()
+	if record == nil {
+		t.Fatalf("the store returned nil and no error for a record it was given; want the %T", record)
+	}
+}
+
 type recorder struct {
 	testing.TB
 	messages []string

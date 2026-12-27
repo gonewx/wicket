@@ -72,6 +72,7 @@ func RunUserConsentStoreSuite(t *testing.T, newStore func() storage.UserConsentS
 		if err != nil {
 			t.Fatalf("Get: %v", err)
 		}
+		expectRecord(t, got)
 		if len(got.Scopes) != 1 || got.Scopes[0] != "scope-2" {
 			t.Fatalf("stored Scopes = %v, want [scope-2]", got.Scopes)
 		}
@@ -148,6 +149,7 @@ func RunUserConsentStoreSuite(t *testing.T, newStore func() storage.UserConsentS
 		}
 		clients := map[string]bool{}
 		for _, c := range got {
+			expectRecord(t, c)
 			clients[c.ClientId] = true
 		}
 		if !clients["client-a"] || !clients["client-b"] {
@@ -350,6 +352,7 @@ func checkConsentScopesAndTimes(t testing.TB, store storage.UserConsentStore) {
 	if err != nil {
 		t.Fatalf("Get: %v", err)
 	}
+	expectRecord(t, got)
 	if !slices.Equal(got.Scopes, []string{"openid", "api2", "profile"}) {
 		t.Fatalf("Scopes = %v, want [openid api2 profile]", got.Scopes)
 	}
@@ -363,6 +366,7 @@ func checkConsentScopesAndTimes(t testing.TB, store storage.UserConsentStore) {
 	if err != nil {
 		t.Fatalf("Get: %v", err)
 	}
+	expectRecord(t, got)
 	if !slices.Equal(got.Scopes, []string{"profile", "openid"}) {
 		t.Fatalf("Scopes = %v, want [profile openid]", got.Scopes)
 	}

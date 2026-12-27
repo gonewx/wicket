@@ -21,6 +21,8 @@ type fakeMedium struct {
 	flaw func(op string, record any)
 	// likeDatabase returns records the way a database may return them.
 	likeDatabase bool
+	// missing makes the operation op return nil instead of a record.
+	missing func(op string) bool
 }
 
 const (
@@ -33,6 +35,9 @@ const (
 
 // through returns the copy of record that op writes or returns.
 func through[T any](m *fakeMedium, op string, record *T) *T {
+	if m.missing != nil && m.missing(op) {
+		return nil
+	}
 	data, err := json.Marshal(record)
 	if err != nil {
 		panic(err)
@@ -47,6 +52,9 @@ func through[T any](m *fakeMedium, op string, record *T) *T {
 
 // throughClient is through for a registration, whose client has a codec.
 func throughClient(m *fakeMedium, op string, registration *models.ClientRegistration) (*models.ClientRegistration, error) {
+	if m.missing != nil && m.missing(op) {
+		return nil, nil
+	}
 	data, err := storage.EncodeClient(registration.Client)
 	if err != nil {
 		return nil, err

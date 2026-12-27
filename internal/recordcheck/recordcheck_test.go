@@ -4,6 +4,7 @@
 package recordcheck
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -71,7 +72,7 @@ func TestDifferencesAcceptsWhatACorrectStoreReturns(t *testing.T) {
 	got.At, got.Until = got.At.In(zone), &until
 	got.Scopes = []string{"b", "a", "b"}
 	got.Claims = []*claims.Claim{claim("level", float64(5)), claim("cnf", map[string]string{"jkt": "x"}), claim("scope", "b"), claim("scope", "a")}
-	got.Claims[0].Issuer, got.Claims[0].ValueType = "", "integer"
+	got.Claims[0].OriginalIssuer, got.Claims[0].ValueType = "", "integer"
 	got.Subject = principal(claim("level", float64(5)), claim("sub", "alice"))
 	require.Empty(t, Differences(full(), got))
 
@@ -114,6 +115,8 @@ func TestDifferencesReportsChangedValues(t *testing.T) {
 		"Claims has":           func(r *record) { r.Claims = append(r.Claims, claim("scope", "a")) },
 		"want the claim [cnf":  func(r *record) { r.Claims[2] = claim("cnf", `{"jkt":"x"}`) },
 		"want the claim [leve": func(r *record) { r.Claims[3] = claim("level", "5") },
+		`issuer "LOCAL AUTHOR`: func(r *record) { r.Claims[0].Issuer = "" },
+		`(string, issuer ""`:   func(r *record) { r.Subject.Claims()[0].Issuer = "" },
 	} {
 		got := full()
 		change(got)
@@ -169,4 +172,101 @@ func TestFailures(t *testing.T) {
 		}
 		t.Errorf("not reached")
 	}))
+}
+
+// The comparison knows the types of the claims package by name, so it does not
+// see a field one of them gains. Every other struct is compared field by field.
+// This table says what becomes of each field; the test below keeps it complete
+// and true.
+var claimTypeFields = []struct {
+	zero func() any // a new record of the type
+	// compared are the fields a store has to keep.
+	compared []string
+	// ignored are the others, each with the reason.
+	ignored map[string]string
+}{
+	{
+		zero:     func() any { return &claims.Claim{} },
+		compared: []string{"Type", "Value", "Issuer"},
+		ignored: map[string]string{
+			"ValueType":      "the core does not read it, and the JSON type of Value says the same",
+			"OriginalIssuer": "the core does not read it",
+		},
+	},
+	{
+		zero:     func() any { return &claims.ClaimsIdentity{} },
+		compared: []string{"claims"},
+		ignored: map[string]string{
+			"authenticationType": "the core does not ask a principal it read back whether it is authenticated",
+			"NameClaimType":      "the core looks claims up by their type",
+			"RoleClaimType":      "the core looks claims up by their type",
+		},
+	},
+	{
+		zero:     func() any { return &claims.ClaimsPrincipal{} },
+		compared: []string{"Identities"},
+	},
+}
+
+func TestEveryFieldOfAClaimIsComparedOrIgnoredForAReason(t *testing.T) {
+	t.Parallel()
+
+	for _, table := range claimTypeFields {
+		model := table.zero()
+		for _, name := range Fields(model) {
+			if _, ignored := table.ignored[name]; ignored == slices.Contains(table.compared, name) {
+				t.Errorf("%T has the field %s, which must be in one of the lists of claimTypeFields: "+
+					"when a store has to keep it, compare it in recordcheck.go and add it to compared; otherwise add it to ignored with the reason", model, name)
+			}
+		}
+		for name, reason := range table.ignored {
+			if reason == "" || !slices.Contains(Fields(model), name) {
+				t.Errorf("%T: ignored names %s, which has no reason or is no field", model, name)
+			}
+		}
+	}
+}
+
+func TestComparedFieldsOfAClaimAreCompared(t *testing.T) {
+	t.Parallel()
+
+	full := func() *claims.Claim {
+		return &claims.Claim{Type: "type", Value: "value", ValueType: "string", Issuer: "issuer", OriginalIssuer: "original"}
+	}
+	require.Empty(t, Unset(full(), &claims.Claim{}))
+	for _, name := range Fields(full()) {
+		lossy := full()
+		Reset(lossy, name, &claims.Claim{})
+		inList := Differences(&record{Claims: []*claims.Claim{full()}}, &record{Claims: []*claims.Claim{lossy}})
+		inSubject := Differences(&record{Subject: principal(full())}, &record{Subject: principal(lossy)})
+		if compared := slices.Contains(claimTypeFields[0].compared, name); compared != (len(inList) > 0) || compared != (len(inSubject) > 0) {
+			t.Errorf("compared names %s: %v, but a claim that lost it gives %v and %v", name, compared, inList, inSubject)
+		}
+	}
+}
+
+func TestClaimIssuers(t *testing.T) {
+	t.Parallel()
+
+	from := func(issuer, value string) *claims.Claim {
+		return claims.NewClaim(claims.WithClaimType("role"), claims.WithClaimValue(value), claims.WithClaimIssuer(issuer))
+	}
+	want := []*claims.Claim{from("a", "x"), from("b", "x"), from("a", "y")}
+	require.Empty(t, ClaimIssuers(want, []*claims.Claim{from("a", "y"), from("b", "x"), from("a", "x")}))
+	require.Empty(t, ClaimIssuers(want, nil), "missing claims are not reported")
+	require.Empty(t, ClaimIssuers(want, []*claims.Claim{nil, from("c", "z")}), "nor are others")
+	require.Equal(t, []string{`the claim role=x has the issuer "", want "b"`}, ClaimIssuers(want, []*claims.Claim{from("", "x"), from("a", "x"), from("a", "y")}))
+	require.Len(t, want, 3)
+	require.Equal(t, "b", want[1].Issuer)
+}
+
+func TestRequireRecord(t *testing.T) {
+	t.Parallel()
+
+	require.Empty(t, Failures(t, func(t testing.TB) { RequireRecord(t, full()) }))
+	require.Equal(t, []string{"the store returned nil and no error for a record it was given; want the *recordcheck.record"},
+		Failures(t, func(t testing.TB) {
+			RequireRecord(t, (*record)(nil))
+			t.Error("not reached")
+		}))
 }

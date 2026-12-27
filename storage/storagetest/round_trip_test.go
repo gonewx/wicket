@@ -5,12 +5,12 @@ package storagetest
 
 import (
 	"context"
-	"maps"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/gonewx/wicket/claims"
 	"github.com/gonewx/wicket/internal/recordcheck"
 	"github.com/gonewx/wicket/storage"
 	"github.com/gonewx/wicket/storage/models"
@@ -93,9 +93,16 @@ func TestEveryFieldBelongsToACase(t *testing.T) {
 		if fixtures.fields == nil {
 			continue
 		}
-		want := slices.Sorted(slices.Values(recordcheck.Fields(fixtures.defaults[0])))
-		if got := slices.Sorted(maps.Keys(fixtures.fields)); !slices.Equal(got, want) {
-			t.Errorf("fields of the %s with a case = %v, want %v", model, got, want)
+		fields := recordcheck.Fields(fixtures.defaults[0])
+		for _, field := range fields {
+			if _, known := fixtures.fields[field]; !known {
+				t.Errorf("the field %s of the %s has no case: name the case that checks it in round_trip.go, or notRequired", field, model)
+			}
+		}
+		for field := range fixtures.fields {
+			if !slices.Contains(fields, field) {
+				t.Errorf("round_trip.go names a case for %s, which is no field of the %s", field, model)
+			}
 		}
 	}
 }
@@ -230,6 +237,92 @@ func TestEveryFieldLossIsCaught(t *testing.T) {
 				return store
 			})
 	})
+}
+
+// expectIssuerLossCaught runs the required cases of a family on stores that
+// lose the issuer of the claims claimsOf finds in a record, in one operation.
+// A lost issuer reads back as none, or as the one claims.NewClaim gives a claim
+// that is made again from its type and value. The named case has to fail.
+func expectIssuerLossCaught[S any, R any](
+	t *testing.T,
+	cases []roundTripCase[S],
+	name string,
+	operations []string,
+	claimsOf func(record *R) []*claims.Claim,
+	newStore func(medium fakeMedium) S,
+) {
+	t.Helper()
+	at := slices.IndexFunc(cases, func(c roundTripCase[S]) bool { return c.name == name })
+	if at < 0 || !cases[at].must {
+		t.Fatalf("%s is not a required case", name)
+	}
+	for _, operation := range operations {
+		for _, lost := range []string{"", claims.DefaultIssuer} {
+			messages := failsOn(t, cases[at], newStore(fakeMedium{flaw: func(op string, record any) {
+				if op == operation {
+					for _, claim := range claimsOf(record.(*R)) {
+						claim.Issuer = lost
+					}
+				}
+			}}))
+			if len(messages) == 0 {
+				t.Errorf("%s accepts a store that returns the issuer %q for every claim in %s", name, lost, operation)
+			} else if !strings.Contains(messages[0], "issuer") {
+				t.Errorf("%s does not name the issuer: %s", name, messages[0])
+			}
+		}
+	}
+}
+
+func TestClaimIssuerLossIsCaught(t *testing.T) {
+	t.Parallel()
+
+	expectIssuerLossCaught(t, authorizationCodeRoundTrips, "ClaimIssuersRoundTrip", []string{opStore, opRead, opTake},
+		func(code *models.AuthorizationCode) []*claims.Claim { return code.Subject.Claims() },
+		func(medium fakeMedium) storage.AuthorizationCodeStore {
+			store := newFakeAuthorizationCodeStore()
+			store.medium = medium
+			return store
+		})
+	expectIssuerLossCaught(t, deviceFlowRoundTrips, "ClaimIssuersRoundTrip", []string{opStore, opUpdate, opRead, opTake},
+		func(code *models.DeviceCode) []*claims.Claim { return code.Subject.Claims() },
+		func(medium fakeMedium) storage.DeviceFlowStore {
+			store := newFakeDeviceFlowStore()
+			store.medium = medium
+			return store
+		})
+	expectIssuerLossCaught(t, backchannelRoundTrips, "ClaimIssuersRoundTrip", []string{opStore, opUpdate, opRead},
+		func(request *models.BackchannelAuthenticationRequest) []*claims.Claim {
+			return request.Subject.Claims()
+		},
+		func(medium fakeMedium) storage.BackchannelAuthenticationRequestStore {
+			store := newFakeBackchannelStore()
+			store.medium = medium
+			return store
+		})
+	expectIssuerLossCaught(t, referenceTokenRoundTrips, "ClaimsRoundTrip", []string{opStore, opRead},
+		func(token *models.Token) []*claims.Claim { return token.Claims },
+		func(medium fakeMedium) storage.ReferenceTokenStore {
+			store := newFakeReferenceTokenStore()
+			store.medium = medium
+			return store
+		})
+	newRefreshStore := func(medium fakeMedium) storage.RefreshTokenStore {
+		store := newFakeRefreshTokenStore()
+		store.medium = medium
+		return store
+	}
+	expectIssuerLossCaught(t, refreshTokenRoundTrips, "GrantRoundTrips", []string{opStore, opUpdate, opRead},
+		func(token *models.RefreshToken) []*claims.Claim { return token.Subject.Claims() }, newRefreshStore)
+	for _, resource := range []string{"", savedResource} {
+		expectIssuerLossCaught(t, refreshTokenRoundTrips, "AccessTokenClaimsRoundTrip", []string{opStore, opUpdate, opRead},
+			func(token *models.RefreshToken) []*claims.Claim {
+				if saved := token.AccessTokens[resource]; saved != nil {
+					return saved.Claims
+				}
+				return nil
+			}, newRefreshStore)
+	}
 }
 
 // A client field that is lost may read back as zero or as the value

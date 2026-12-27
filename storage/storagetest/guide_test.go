@@ -31,7 +31,7 @@ func TestStorageGuideNamesTheCases(t *testing.T) {
 	suites := map[string]string{
 		"授权码": "authorization-code", "refresh token": "refresh-token", "reference token": "reference-token",
 		"CIBA": "backchannel", "用户同意": "user-consent", "client 注册": "client-registration",
-		"密钥": "signing-key", "会话": "session",
+		"密钥": "signing-key", "会话": "session", "设备码": "device-flow",
 	}
 	passed := map[string]string{} // the output of each suite
 	name := regexp.MustCompile("`([A-Z]\\w+)`")
@@ -42,19 +42,21 @@ func TestStorageGuideNamesTheCases(t *testing.T) {
 			continue
 		}
 		cell, _, _ = strings.Cut(cell, " |")
-		family, _, _ := strings.Cut(cell, " `")
-		suite, ok := suites[family]
-		if !ok {
-			t.Errorf("the guide names an unknown family in %q", cell)
-			continue
-		}
-		if passed[suite] == "" {
-			passed[suite], _ = runChildSuite(t, "reference-"+suite+"-with-may")
-		}
-		for _, match := range name.FindAllStringSubmatch(cell, -1) {
-			listed[suite] = append(listed[suite], match[1])
-			if !strings.Contains(passed[suite], "--- PASS: "+childEntry+"/MUST/"+match[1]+" ") {
-				t.Errorf("the guide lists the required case %s of the %s suite, which does not run it", match[1], suite)
+		families, _, _ := strings.Cut(cell, " `")
+		for family := range strings.SplitSeq(families, "、") {
+			suite, ok := suites[family]
+			if !ok {
+				t.Errorf("the guide names an unknown family in %q", cell)
+				continue
+			}
+			if passed[suite] == "" {
+				passed[suite], _ = runChildSuite(t, "reference-"+suite+"-with-may")
+			}
+			for _, match := range name.FindAllStringSubmatch(cell, -1) {
+				listed[suite] = append(listed[suite], match[1])
+				if !strings.Contains(passed[suite], "--- PASS: "+childEntry+"/MUST/"+match[1]+" ") {
+					t.Errorf("the guide lists the required case %s of the %s suite, which does not run it", match[1], suite)
+				}
 			}
 		}
 	}
@@ -68,6 +70,7 @@ func TestStorageGuideNamesTheCases(t *testing.T) {
 		"authorization-code":  requiredCases(authorizationCodeRoundTrips),
 		"refresh-token":       requiredCases(refreshTokenRoundTrips),
 		"reference-token":     requiredCases(referenceTokenRoundTrips),
+		"device-flow":         requiredCases(deviceFlowRoundTrips),
 		"backchannel":         requiredCases(backchannelRoundTrips),
 		"user-consent":        requiredCases(userConsentRoundTrips),
 		"client-registration": requiredCases(clientRegistrationRoundTrips),

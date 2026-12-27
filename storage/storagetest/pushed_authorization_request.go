@@ -328,6 +328,7 @@ func RunPushedAuthorizationRequestStoreSuite(t *testing.T, newStore func() stora
 		if err != nil {
 			t.Fatalf("get: %v", err)
 		}
+		expectRecord(t, got)
 		expectPushedAuthorizationRequest(t, got, want)
 		got.Payload[0] ^= 0xff
 		got.ClientId = "changed"

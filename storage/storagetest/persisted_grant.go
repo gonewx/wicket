@@ -72,6 +72,7 @@ func RunPersistedGrantStoreSuite(t *testing.T, newStore func() storage.Persisted
 		if err != nil {
 			t.Fatalf("Get: %v", err)
 		}
+		expectRecord(t, got)
 		if string(got.Data) != "second" {
 			t.Fatalf("stored Data = %q, want %q", got.Data, "second")
 		}
@@ -148,14 +149,14 @@ func RunPersistedGrantStoreSuite(t *testing.T, newStore func() storage.Persisted
 		if err != nil {
 			t.Fatalf("GetAll: %v", err)
 		}
-		if len(got) != 1 || got[0].Key != "key-a" {
+		if len(got) != 1 || got[0] == nil || got[0].Key != "key-a" {
 			t.Fatalf("GetAll(subject-1) = %v, want only key-a", got)
 		}
 		got, err = store.GetAll(context.Background(), &storage.PersistedGrantFilter{ClientId: "client-b"})
 		if err != nil {
 			t.Fatalf("GetAll: %v", err)
 		}
-		if len(got) != 1 || got[0].Key != "key-b" {
+		if len(got) != 1 || got[0] == nil || got[0].Key != "key-b" {
 			t.Fatalf("GetAll(client-b) = %v, want only key-b", got)
 		}
 	})
@@ -350,7 +351,7 @@ func RunPersistedGrantStoreSuite(t *testing.T, newStore func() storage.Persisted
 		if err != nil {
 			t.Fatalf("GetAll: %v", err)
 		}
-		if len(got) != 1 || got[0].Key != "key-a" {
+		if len(got) != 1 || got[0] == nil || got[0].Key != "key-a" {
 			t.Fatalf("combined GetAll = %v, want only key-a", got)
 		}
 	})
@@ -476,6 +477,7 @@ func expectEveryFilterCombination(t testing.TB, store storage.PersistedGrantStor
 		}
 		got := make([]string, 0, len(listed))
 		for _, grant := range listed {
+			expectRecord(t, grant)
 			got = append(got, grant.Key)
 		}
 		slices.Sort(got)

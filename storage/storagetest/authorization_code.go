@@ -61,6 +61,7 @@ func RunAuthorizationCodeStoreSuite(t *testing.T, newStore func() storage.Author
 		if err != nil {
 			t.Fatalf("Get after collision: %v", err)
 		}
+		expectRecord(t, got)
 		if got.ClientId != "client-a" {
 			t.Fatalf("stored ClientId = %q, want original %q", got.ClientId, "client-a")
 		}
@@ -499,6 +500,7 @@ func checkCodeProofBinding(t testing.TB, store storage.AuthorizationCodeStore) {
 	if err != nil {
 		t.Fatalf("Get: %v", err)
 	}
+	expectRecord(t, got)
 	if got.DPoPKeyThumbprint != "code-key-thumbprint" {
 		t.Fatalf("Get DPoPKeyThumbprint = %q, want %q", got.DPoPKeyThumbprint, "code-key-thumbprint")
 	}
@@ -506,6 +508,7 @@ func checkCodeProofBinding(t testing.TB, store storage.AuthorizationCodeStore) {
 	if err != nil {
 		t.Fatalf("Take: %v", err)
 	}
+	expectRecord(t, taken)
 	if taken.DPoPKeyThumbprint != "code-key-thumbprint" {
 		t.Fatalf("Take DPoPKeyThumbprint = %q, want %q", taken.DPoPKeyThumbprint, "code-key-thumbprint")
 	}

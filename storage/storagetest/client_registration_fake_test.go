@@ -80,6 +80,9 @@ func (s *fakeClientRegistrationStore) FindClientById(ctx context.Context, client
 	if err != nil {
 		return nil, err
 	}
+	if registration == nil {
+		return nil, nil
+	}
 	return registration.Client, nil
 }
 

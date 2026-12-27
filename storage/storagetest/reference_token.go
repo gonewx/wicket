@@ -63,6 +63,7 @@ func RunReferenceTokenStoreSuite(t *testing.T, newStore func() storage.Reference
 		if err != nil {
 			t.Fatalf("Get after collision: %v", err)
 		}
+		expectRecord(t, got)
 		if got.ClientId != "client-a" {
 			t.Fatalf("stored ClientId = %q, want original %q", got.ClientId, "client-a")
 		}
@@ -471,6 +472,7 @@ func checkReferenceAudiences(t testing.TB, store storage.ReferenceTokenStore) {
 		if err != nil {
 			t.Fatalf("Get %s: %v", handle, err)
 		}
+		expectRecord(t, got)
 		expectAudiences(t, handle, got.Audiences, audiences)
 	}
 }

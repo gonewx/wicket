@@ -272,6 +272,7 @@ func RunClientRegistrationStoreSuite(t *testing.T, newStore func() storage.Clien
 		if err != nil {
 			t.Fatalf("FindClientById: %v", err)
 		}
+		expectRecord(t, client)
 		client.ClientSecrets[0].Value = "changed"
 
 		want := newClientRegistration("client-a")

@@ -214,6 +214,7 @@ var pushedAuthorizationRequestFields = fieldCases{
 var authorizationCodeRoundTrips = []roundTripCase[storage.AuthorizationCodeStore]{
 	{"AuthorizationRestrictionsRoundTrip", true, authorizationCodeRoundTrip("AuthorizationRestrictionsRoundTrip")},
 	{"ProofBindingRoundTrips", true, checkCodeProofBinding},
+	{"ClaimIssuersRoundTrip", true, checkCodeClaimIssuers},
 	{"ReturnedCopyIsolated", false, checkCodeCopies},
 	{remainingFields, false, authorizationCodeRoundTrip(remainingFields)},
 }
@@ -240,11 +241,13 @@ var referenceTokenRoundTrips = []roundTripCase[storage.ReferenceTokenStore]{
 }
 
 var deviceFlowRoundTrips = []roundTripCase[storage.DeviceFlowStore]{
+	{"ClaimIssuersRoundTrip", true, checkDeviceCodeClaimIssuers},
 	{remainingFields, false, checkDeviceCodeFields},
 }
 
 var backchannelRoundTrips = []roundTripCase[storage.BackchannelAuthenticationRequestStore]{
 	{"ExpirationAndResourcesRoundTrip", true, backchannelRoundTrip("ExpirationAndResourcesRoundTrip")},
+	{"ClaimIssuersRoundTrip", true, checkBackchannelClaimIssuers},
 	{remainingFields, false, backchannelRoundTrip(remainingFields)},
 }
 
@@ -281,8 +284,23 @@ func expectNoError(t testing.TB, what string, err error) {
 	}
 }
 
+// expectRecord ends the case when the store returned nil for a record it holds.
+func expectRecord[T any](t testing.TB, record *T) {
+	t.Helper()
+	recordcheck.RequireRecord(t, record)
+}
+
 func newClaim(claimType string, value any) *claims.Claim {
 	return claims.NewClaim(claims.WithClaimType(claimType), claims.WithClaimValue(value))
+}
+
+// upstreamIssuer issued one claim of every fixture. The other claims have the
+// issuer claims.NewClaim gives them, which a store must not give to all.
+const upstreamIssuer = "https://login.example"
+
+func newUpstreamClaim(claimType string, value any) *claims.Claim {
+	return claims.NewClaim(claims.WithClaimType(claimType), claims.WithClaimValue(value),
+		claims.WithClaimIssuer(upstreamIssuer), claims.WithClaimOriginalIssuer(upstreamIssuer))
 }
 
 func principalOf(list ...*claims.Claim) *claims.ClaimsPrincipal {
@@ -302,7 +320,7 @@ func fullPrincipal() *claims.ClaimsPrincipal {
 		newClaim(wicket.JwtClaimTypesSubject, "subject-1"),
 		newClaim(wicket.JwtClaimTypesAuthenticationTime, fixedNow.Unix()),
 		newClaim("role", "reader"),
-		newClaim("role", "writer"),
+		newUpstreamClaim("role", "writer"),
 	)
 }
 
@@ -340,7 +358,7 @@ func tokenClaims(thumbprint string, scopes ...string) []*claims.Claim {
 	for _, scope := range scopes {
 		list = append(list, newClaim(wicket.JwtClaimTypesScope, scope))
 	}
-	return list
+	return append(list, newUpstreamClaim("department", "sales"))
 }
 
 func fullToken() *models.Token {
@@ -513,9 +531,11 @@ func authorizationCodeRoundTrip(name string) func(t testing.TB, store storage.Au
 		expectNoError(t, "store", store.StoreAuthorizationCode(context.Background(), "handle-1", fullAuthorizationCode()))
 		got, err := store.GetAuthorizationCode(context.Background(), "handle-1")
 		expectNoError(t, "Get", err)
+		expectRecord(t, got)
 		expectFields(t, "Get", fullAuthorizationCode(), got, fields)
 		taken, err := store.TakeAuthorizationCode(context.Background(), "handle-1")
 		expectNoError(t, "Take", err)
+		expectRecord(t, taken)
 		expectFields(t, "Take", fullAuthorizationCode(), taken, fields)
 	}
 }
@@ -528,9 +548,7 @@ func refreshTokenRoundTrip(t testing.TB, store storage.RefreshTokenStore, stored
 		t.Helper()
 		got, err := store.GetRefreshToken(context.Background(), "handle-1")
 		expectNoError(t, "Get "+when, err)
-		if got == nil {
-			t.Fatalf("Get %s returned no record", when)
-		}
+		expectRecord(t, got)
 		check(when, want, got)
 		return got.Version
 	}
@@ -605,20 +623,75 @@ func referenceTokenRoundTrip(name string) func(t testing.TB, store storage.Refer
 		expectNoError(t, "store", store.StoreReferenceToken(context.Background(), "handle-1", fullToken()))
 		got, err := store.GetReferenceToken(context.Background(), "handle-1")
 		expectNoError(t, "Get", err)
+		expectRecord(t, got)
 		expectFields(t, "Get", fullToken(), got, referenceTokenFields.of(name))
 	}
 }
 
 func checkDeviceCodeFields(t testing.TB, store storage.DeviceFlowStore) {
 	fields := deviceCodeFields.of(remainingFields)
+	deviceCodeRoundTrip(t, store, func(when string, want, got *models.DeviceCode) {
+		t.Helper()
+		expectFields(t, when, want, got, fields)
+	})
+}
+
+// The claims of a subject name the party that issued them. The claims services
+// of a host may decide by it, and the core compares it when it carries claims
+// over to a refreshed token. A store that keeps the type and the value alone
+// makes every claim one of the local authority, or of nobody.
+//
+// The cases below look at the claims the store returns. Whether it returns them
+// all is for RemainingFieldsRoundTrip: a code or request without its subject is
+// refused.
+
+func expectClaimIssuers(t testing.TB, when string, want, got *claims.ClaimsPrincipal) {
+	t.Helper()
+	for _, difference := range recordcheck.ClaimIssuers(want.Claims(), got.Claims()) {
+		t.Errorf("%s: Subject: %s", when, difference)
+	}
+}
+
+func checkCodeClaimIssuers(t testing.TB, store storage.AuthorizationCodeStore) {
+	expectNoError(t, "store", store.StoreAuthorizationCode(context.Background(), "handle-1", fullAuthorizationCode()))
+	got, err := store.GetAuthorizationCode(context.Background(), "handle-1")
+	expectNoError(t, "Get", err)
+	expectRecord(t, got)
+	expectClaimIssuers(t, "Get", fullAuthorizationCode().Subject, got.Subject)
+	taken, err := store.TakeAuthorizationCode(context.Background(), "handle-1")
+	expectNoError(t, "Take", err)
+	expectRecord(t, taken)
+	expectClaimIssuers(t, "Take", fullAuthorizationCode().Subject, taken.Subject)
+}
+
+func checkDeviceCodeClaimIssuers(t testing.TB, store storage.DeviceFlowStore) {
+	deviceCodeRoundTrip(t, store, func(when string, want, got *models.DeviceCode) {
+		t.Helper()
+		expectClaimIssuers(t, when, want.Subject, got.Subject)
+	})
+}
+
+func checkBackchannelClaimIssuers(t testing.TB, store storage.BackchannelAuthenticationRequestStore) {
+	backchannelRequestRoundTrip(t, store, func(when string, want, got *models.BackchannelAuthenticationRequest) {
+		t.Helper()
+		expectClaimIssuers(t, when, want.Subject, got.Subject)
+	})
+}
+
+// deviceCodeRoundTrip stores a device code, updates it and takes it, and gives
+// what every read returns to check.
+func deviceCodeRoundTrip(t testing.TB, store storage.DeviceFlowStore, check func(when string, want, got *models.DeviceCode)) {
+	t.Helper()
 	read := func(when string, want *models.DeviceCode) int {
 		t.Helper()
 		byUser, err := store.FindByUserCode(context.Background(), "user-1")
 		expectNoError(t, "FindByUserCode "+when, err)
-		expectFields(t, "FindByUserCode "+when, want, byUser, fields)
+		expectRecord(t, byUser)
+		check("FindByUserCode "+when, want, byUser)
 		byDevice, err := store.FindByDeviceCode(context.Background(), "device-1")
 		expectNoError(t, "FindByDeviceCode "+when, err)
-		expectFields(t, "FindByDeviceCode "+when, want, byDevice, fields)
+		expectRecord(t, byDevice)
+		check("FindByDeviceCode "+when, want, byDevice)
 		return byUser.Version
 	}
 	expectNoError(t, "store", store.StoreDeviceAuthorization(context.Background(), "device-1", "user-1", fullDeviceCode()))
@@ -627,29 +700,41 @@ func checkDeviceCodeFields(t testing.TB, store storage.DeviceFlowStore) {
 	read("after update", changedDeviceCode())
 	taken, err := store.TakeByDeviceCode(context.Background(), "device-1")
 	expectNoError(t, "TakeByDeviceCode", err)
-	expectFields(t, "TakeByDeviceCode", changedDeviceCode(), taken, fields)
+	expectRecord(t, taken)
+	check("TakeByDeviceCode", changedDeviceCode(), taken)
 }
 
-// backchannelRoundTrip checks the fields of the named case, after the store
-// and after an update: an approval writes the whole request again.
+// backchannelRoundTrip checks the fields of the named case.
 //
 // A request without its expiration can be redeemed for ever, and one without
 // its resources yields tokens for every resource of the granted scopes.
 func backchannelRoundTrip(name string) func(t testing.TB, store storage.BackchannelAuthenticationRequestStore) {
 	return func(t testing.TB, store storage.BackchannelAuthenticationRequestStore) {
 		fields := backchannelRequestFields.of(name)
-		read := func(when string, want *models.BackchannelAuthenticationRequest) int {
+		backchannelRequestRoundTrip(t, store, func(when string, want, got *models.BackchannelAuthenticationRequest) {
 			t.Helper()
-			got, err := store.FindBackchannelAuthenticationRequest(context.Background(), "request-1")
-			expectNoError(t, "Find "+when, err)
-			expectFields(t, "Find "+when, want, got, fields)
-			return got.Version
-		}
-		expectNoError(t, "store", store.StoreBackchannelAuthenticationRequest(context.Background(), "request-1", fullBackchannelRequest()))
-		version := read("after store", fullBackchannelRequest())
-		expectNoError(t, "update", store.UpdateBackchannelAuthenticationRequest(context.Background(), "request-1", changedBackchannelRequest(), version))
-		read("after update", changedBackchannelRequest())
+			expectFields(t, when, want, got, fields)
+		})
 	}
+}
+
+// backchannelRequestRoundTrip stores a request and updates it, as an approval
+// writes the whole request again, and gives what a read returns after each to
+// check.
+func backchannelRequestRoundTrip(t testing.TB, store storage.BackchannelAuthenticationRequestStore, check func(when string, want, got *models.BackchannelAuthenticationRequest)) {
+	t.Helper()
+	read := func(when string, want *models.BackchannelAuthenticationRequest) int {
+		t.Helper()
+		got, err := store.FindBackchannelAuthenticationRequest(context.Background(), "request-1")
+		expectNoError(t, "Find "+when, err)
+		expectRecord(t, got)
+		check("Find "+when, want, got)
+		return got.Version
+	}
+	expectNoError(t, "store", store.StoreBackchannelAuthenticationRequest(context.Background(), "request-1", fullBackchannelRequest()))
+	version := read("after store", fullBackchannelRequest())
+	expectNoError(t, "update", store.UpdateBackchannelAuthenticationRequest(context.Background(), "request-1", changedBackchannelRequest(), version))
+	read("after update", changedBackchannelRequest())
 }
 
 // checkConsentExpiration checks that a consent keeps its expiration, or the
@@ -679,12 +764,14 @@ func expectConsentFields(t testing.TB, store storage.UserConsentStore, when stri
 	t.Helper()
 	got, err := store.GetUserConsent(context.Background(), want.SubjectId, want.ClientId)
 	expectNoError(t, "Get "+when, err)
+	expectRecord(t, got)
 	expectFields(t, "Get "+when, want, got, fields)
 	listed, err := store.GetAllUserConsents(context.Background(), want.SubjectId)
 	expectNoError(t, "GetAll "+when, err)
 	if len(listed) != 1 {
 		t.Fatalf("GetAll %s returned %d consents, want 1", when, len(listed))
 	}
+	expectRecord(t, listed[0])
 	expectFields(t, "GetAll "+when, want, listed[0], fields)
 }
 
@@ -697,12 +784,14 @@ func checkPersistedGrantFields(t testing.TB, store storage.PersistedGrantStore) 
 		expectNoError(t, "store", store.Store(context.Background(), step.grant()))
 		got, err := store.Get(context.Background(), "key-1")
 		expectNoError(t, "Get "+step.when, err)
+		expectRecord(t, got)
 		expectFields(t, "Get "+step.when, step.grant(), got, fields)
 		listed, err := store.GetAll(context.Background(), &storage.PersistedGrantFilter{SubjectId: "subject-1"})
 		expectNoError(t, "GetAll "+step.when, err)
 		if len(listed) != 1 {
 			t.Fatalf("GetAll %s returned %d grants, want 1", step.when, len(listed))
 		}
+		expectRecord(t, listed[0])
 		expectFields(t, "GetAll "+step.when, step.grant(), listed[0], fields)
 	}
 }
@@ -737,11 +826,13 @@ func checkCodeCopies(t testing.TB, store storage.AuthorizationCodeStore) {
 	expectNoError(t, "store", store.StoreAuthorizationCode(context.Background(), unchangedHandle, fullAuthorizationCode()))
 	want, err := store.GetAuthorizationCode(context.Background(), unchangedHandle)
 	expectNoError(t, "Get", err)
+	expectRecord(t, want)
 
 	change(written)
 	for _, when := range []string{"after changing the stored code", "after changing the code read back"} {
 		got, err := store.GetAuthorizationCode(context.Background(), changedHandle)
 		expectNoError(t, "Get", err)
+		expectRecord(t, got)
 		expectFields(t, when, want, got, authorizationCodeFields.required())
 		change(got)
 	}
@@ -787,11 +878,13 @@ func checkRefreshCopies(t testing.TB, store storage.RefreshTokenStore) {
 		expectNoError(t, step.when, step.write(unchangedHandle, step.token()))
 		want, err := store.GetRefreshToken(context.Background(), unchangedHandle)
 		expectNoError(t, "Get", err)
+		expectRecord(t, want)
 
 		change(written)
 		for _, when := range []string{"after changing the token given to the ", "after changing the token read back after the "} {
 			got, err := store.GetRefreshToken(context.Background(), changedHandle)
 			expectNoError(t, "Get", err)
+			expectRecord(t, got)
 			expectFields(t, when+step.when, want, got, refreshTokenFields.required())
 			change(got)
 		}
@@ -804,11 +897,13 @@ func checkReferenceCopies(t testing.TB, store storage.ReferenceTokenStore) {
 	expectNoError(t, "store", store.StoreReferenceToken(context.Background(), unchangedHandle, fullToken()))
 	want, err := store.GetReferenceToken(context.Background(), unchangedHandle)
 	expectNoError(t, "Get", err)
+	expectRecord(t, want)
 
 	changeToken(written)
 	for _, when := range []string{"after changing the stored token", "after changing the token read back"} {
 		got, err := store.GetReferenceToken(context.Background(), changedHandle)
 		expectNoError(t, "Get", err)
+		expectRecord(t, got)
 		expectFields(t, when, want, got, referenceTokenFields.required())
 		changeToken(got)
 	}
@@ -848,5 +943,6 @@ func checkReferenceLargeIntegers(t testing.TB, store storage.ReferenceTokenStore
 	expectNoError(t, "store", store.StoreReferenceToken(context.Background(), "handle-1", token()))
 	got, err := store.GetReferenceToken(context.Background(), "handle-1")
 	expectNoError(t, "Get", err)
+	expectRecord(t, got)
 	expectFields(t, "Get", token(), got, []string{"Claims"})
 }

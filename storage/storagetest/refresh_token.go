@@ -64,6 +64,7 @@ func RunRefreshTokenStoreSuite(t *testing.T, newStore func() storage.RefreshToke
 		if err != nil {
 			t.Fatalf("Get after collision: %v", err)
 		}
+		expectRecord(t, got)
 		if got.ClientId != "client-a" {
 			t.Fatalf("stored ClientId = %q, want original %q", got.ClientId, "client-a")
 		}
@@ -84,6 +85,7 @@ func RunRefreshTokenStoreSuite(t *testing.T, newStore func() storage.RefreshToke
 		if err != nil {
 			t.Fatalf("Get after conflict: %v", err)
 		}
+		expectRecord(t, got)
 		if got.ClientId != "client-a" {
 			t.Fatalf("stored ClientId = %q, want original %q", got.ClientId, "client-a")
 		}
@@ -99,6 +101,7 @@ func RunRefreshTokenStoreSuite(t *testing.T, newStore func() storage.RefreshToke
 		if err != nil {
 			t.Fatalf("Get: %v", err)
 		}
+		expectRecord(t, got)
 		if got.Version != 1 {
 			t.Fatalf("stored Version after store = %d, want 1", got.Version)
 		}
@@ -113,6 +116,7 @@ func RunRefreshTokenStoreSuite(t *testing.T, newStore func() storage.RefreshToke
 		if err != nil {
 			t.Fatalf("Get after update: %v", err)
 		}
+		expectRecord(t, got)
 		if got.Version != 2 {
 			t.Fatalf("stored Version after update = %d, want 2", got.Version)
 		}
@@ -536,6 +540,7 @@ func expectOneUpdate(t testing.TB, store storage.RefreshTokenStore, handle strin
 	if err != nil {
 		t.Fatalf("Get %s after updates: %v", handle, err)
 	}
+	expectRecord(t, got)
 	if got.Version != 2 {
 		t.Fatalf("stored Version of %s = %d, want 2", handle, got.Version)
 	}
@@ -651,6 +656,7 @@ func checkConsumedMark(t testing.TB, store storage.RefreshTokenStore) {
 	if err != nil {
 		t.Fatalf("Get after update: %v", err)
 	}
+	expectRecord(t, got)
 	if got.ConsumedTime == nil || !got.ConsumedTime.Equal(consumedAt) {
 		t.Fatalf("ConsumedTime = %v, want %v", got.ConsumedTime, consumedAt)
 	}
@@ -673,6 +679,7 @@ func checkLifetimeUpdate(t testing.TB, store storage.RefreshTokenStore) {
 	if err != nil {
 		t.Fatalf("Get after store: %v", err)
 	}
+	expectRecord(t, stored)
 	expectFields(t, "after store", newRefreshToken("client-a"), stored, refreshTokenFields.of("LifetimeUpdateRoundTrips"))
 	oldExpiry := stored.CreationTime.Add(time.Duration(stored.Lifetime) * time.Second)
 
@@ -688,6 +695,7 @@ func checkLifetimeUpdate(t testing.TB, store storage.RefreshTokenStore) {
 	if err != nil {
 		t.Fatalf("Get after update: %v", err)
 	}
+	expectRecord(t, got)
 	if !got.CreationTime.Equal(created) {
 		t.Fatalf("CreationTime = %v, want %v", got.CreationTime, created)
 	}
@@ -746,6 +754,7 @@ func checkAccessTokensAndProofBinding(t testing.TB, store storage.RefreshTokenSt
 	if err != nil {
 		t.Fatalf("Get after store: %v", err)
 	}
+	expectRecord(t, got)
 	assertRefreshAccessToken(t, "after store", got, "", "access-default-stored", wicket.AccessTokenTypeReference, true)
 	assertRefreshAccessToken(t, "after store", got, "https://api.example", "access-resource-stored", wicket.AccessTokenTypeReference, true)
 	if got.DPoPKeyThumbprint != "refresh-key-thumbprint" {
@@ -769,6 +778,7 @@ func checkAccessTokensAndProofBinding(t testing.TB, store storage.RefreshTokenSt
 	if err != nil {
 		t.Fatalf("Get after update: %v", err)
 	}
+	expectRecord(t, got)
 	assertRefreshAccessToken(t, "after update", got, "", "access-default-updated", wicket.AccessTokenTypeJwt, false)
 	assertRefreshAccessToken(t, "after update", got, "https://api.example", "access-resource-updated", wicket.AccessTokenTypeReference, true)
 	if got.DPoPKeyThumbprint != "refresh-key-thumbprint" {
@@ -776,34 +786,39 @@ func checkAccessTokensAndProofBinding(t testing.TB, store storage.RefreshTokenSt
 	}
 }
 
-// An empty, non-nil AuthorizedResourceGaps says that the user authorized
-// no resource, so a refresh may not name one; nil says that there was no
-// authorization step and restricts nothing. An adapter that reads the
-// empty list back as nil lifts the restriction.
+// checkEmptyResourceRestriction checks that an empty resource list and nil stay
+// different, after the store and after an update from one to the other. Empty
+// says that the user authorized no resource, so a refresh may not name one; nil
+// says that there was no authorization step and restricts nothing. An adapter
+// that reads the empty list back as nil lifts the restriction, and one that
+// reads nil back as the empty list refuses refreshes that name a resource.
 func checkEmptyResourceRestriction(t testing.TB, store storage.RefreshTokenStore) {
-	token := newRefreshToken("client-a")
-	token.AuthorizedResourceGaps = []string{}
-	if err := store.StoreRefreshToken(context.Background(), "handle-1", token); err != nil {
-		t.Fatalf("store: %v", err)
-	}
-	got, err := store.GetRefreshToken(context.Background(), "handle-1")
-	if err != nil {
-		t.Fatalf("Get after store: %v", err)
-	}
-	if got.AuthorizedResourceGaps == nil || len(got.AuthorizedResourceGaps) != 0 {
-		t.Fatalf("AuthorizedResourceGaps after store = %#v, want an empty non-nil slice", got.AuthorizedResourceGaps)
-	}
-	update := newRefreshToken("client-a")
-	update.AuthorizedResourceGaps = []string{}
-	if err := store.UpdateRefreshToken(context.Background(), "handle-1", update, got.Version); err != nil {
-		t.Fatalf("update: %v", err)
-	}
-	got, err = store.GetRefreshToken(context.Background(), "handle-1")
-	if err != nil {
-		t.Fatalf("Get after update: %v", err)
-	}
-	if got.AuthorizedResourceGaps == nil || len(got.AuthorizedResourceGaps) != 0 {
-		t.Fatalf("AuthorizedResourceGaps after update = %#v, want an empty non-nil slice", got.AuthorizedResourceGaps)
+	empty, none := []string{}, []string(nil)
+	for _, steps := range [][][]string{{empty, none, empty}, {none, empty, none}} {
+		handle := fmt.Sprintf("handle-%t", steps[0] == nil)
+		version := 0
+		for i, resources := range steps {
+			token := newRefreshToken("client-a")
+			token.AuthorizedResourceGaps = resources
+			when := "after store"
+			if i == 0 {
+				expectNoError(t, "store", store.StoreRefreshToken(context.Background(), handle, token))
+			} else {
+				when = "after update"
+				expectNoError(t, "update", store.UpdateRefreshToken(context.Background(), handle, token, version))
+			}
+			got, err := store.GetRefreshToken(context.Background(), handle)
+			expectNoError(t, "Get "+when, err)
+			expectRecord(t, got)
+			if len(got.AuthorizedResourceGaps) != 0 || (got.AuthorizedResourceGaps == nil) != (resources == nil) {
+				want := "an empty non-nil slice, which allows no resource"
+				if resources == nil {
+					want = "nil, which restricts nothing"
+				}
+				t.Fatalf("AuthorizedResourceGaps %s = %#v, want %s", when, got.AuthorizedResourceGaps, want)
+			}
+			version = got.Version
+		}
 	}
 }
 
@@ -826,6 +841,7 @@ func checkAccessTokenAudiences(t testing.TB, store storage.RefreshTokenStore) {
 		if err != nil {
 			t.Fatalf("Get %s: %v", when, err)
 		}
+		expectRecord(t, got)
 		for key, audiences := range want {
 			access := got.AccessTokens[key]
 			if access == nil {

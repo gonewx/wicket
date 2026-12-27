@@ -80,6 +80,7 @@ func RunRecordStoreSuite(t *testing.T, newStore func() keymgmt.RecordStore, opts
 		if err != nil {
 			t.Fatalf("Get after collision: %v", err)
 		}
+		recordcheck.RequireRecord(t, got)
 		if got.PublicID != "kid-1" {
 			t.Fatalf("stored PublicID = %q, want original %q", got.PublicID, "kid-1")
 		}
@@ -126,6 +127,7 @@ func RunRecordStoreSuite(t *testing.T, newStore func() keymgmt.RecordStore, opts
 		if err != nil {
 			t.Fatalf("Get: %v", err)
 		}
+		recordcheck.RequireRecord(t, got)
 		if got.Version != 1 {
 			t.Fatalf("stored Version = %d, want 1", got.Version)
 		}
@@ -155,6 +157,7 @@ func RunRecordStoreSuite(t *testing.T, newStore func() keymgmt.RecordStore, opts
 		if err != nil {
 			t.Fatalf("Get after conflict: %v", err)
 		}
+		recordcheck.RequireRecord(t, got)
 		if got.PublicID != "kid-1" {
 			t.Fatalf("stored PublicID = %q, want original %q", got.PublicID, "kid-1")
 		}
@@ -180,6 +183,7 @@ func RunRecordStoreSuite(t *testing.T, newStore func() keymgmt.RecordStore, opts
 		if err != nil {
 			t.Fatalf("Get after update: %v", err)
 		}
+		recordcheck.RequireRecord(t, got)
 		if got.Version != 2 {
 			t.Fatalf("stored Version after update = %d, want 2", got.Version)
 		}
@@ -214,10 +218,12 @@ func RunRecordStoreSuite(t *testing.T, newStore func() keymgmt.RecordStore, opts
 			t.Fatalf("List returned %d records, want 4 (retention until explicit delete)", len(listed))
 		}
 		for _, rec := range listed {
+			recordcheck.RequireRecord(t, rec)
 			got, err := store.Get(context.Background(), rec.Handle)
 			if err != nil {
 				t.Fatalf("Get(%s) after List: %v", rec.Handle, err)
 			}
+			recordcheck.RequireRecord(t, got)
 			if got.PublicID != rec.PublicID {
 				t.Fatalf("Get(%s).PublicID = %q, want %q", rec.Handle, got.PublicID, rec.PublicID)
 			}
@@ -269,6 +275,7 @@ func RunRecordStoreSuite(t *testing.T, newStore func() keymgmt.RecordStore, opts
 		if err != nil {
 			t.Fatalf("Get: %v", err)
 		}
+		recordcheck.RequireRecord(t, got)
 		got.PublicID = "mutated-id"
 		got.PublicMaterial[0] = 'X'
 		got.ProtectedPrivateMaterial[0] = 'Y'
@@ -276,6 +283,7 @@ func RunRecordStoreSuite(t *testing.T, newStore func() keymgmt.RecordStore, opts
 		if err != nil {
 			t.Fatalf("second Get: %v", err)
 		}
+		recordcheck.RequireRecord(t, again)
 		if again.PublicID != "kid-1" {
 			t.Fatalf("stored PublicID mutated by caller: %q", again.PublicID)
 		}
@@ -290,12 +298,14 @@ func RunRecordStoreSuite(t *testing.T, newStore func() keymgmt.RecordStore, opts
 		if err != nil {
 			t.Fatalf("List: %v", err)
 		}
+		recordcheck.RequireRecord(t, listed[0])
 		listed[0].PublicID = "listed-mutation"
 		listed[0].PublicMaterial[0] = 'Z'
 		final, err := store.Get(context.Background(), "h1")
 		if err != nil {
 			t.Fatalf("final Get: %v", err)
 		}
+		recordcheck.RequireRecord(t, final)
 		if final.PublicID != "kid-1" || string(final.PublicMaterial) != "public-bytes" {
 			t.Fatalf("stored record mutated through List result: id=%q material=%q", final.PublicID, final.PublicMaterial)
 		}
@@ -414,7 +424,7 @@ func checkRecordRoundTrips(t testing.TB, store keymgmt.RecordStore) {
 		if err != nil {
 			t.Fatalf("List %s: %v", when, err)
 		}
-		at := slices.IndexFunc(listed, func(rec *keymgmt.Record) bool { return rec.Handle == want.Handle })
+		at := slices.IndexFunc(listed, func(rec *keymgmt.Record) bool { return rec != nil && rec.Handle == want.Handle })
 		if at < 0 {
 			t.Fatalf("List %s does not return the record %s", when, want.Handle)
 		}

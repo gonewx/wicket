@@ -63,6 +63,7 @@ func RunBackchannelAuthenticationRequestStoreSuite(t *testing.T, newStore func()
 		if err != nil {
 			t.Fatalf("Find after collision: %v", err)
 		}
+		expectRecord(t, got)
 		if got.ClientId != "client-a" {
 			t.Fatalf("stored ClientId = %q, want original %q", got.ClientId, "client-a")
 		}
@@ -134,6 +135,7 @@ func RunBackchannelAuthenticationRequestStoreSuite(t *testing.T, newStore func()
 		if err != nil {
 			t.Fatalf("Find before update: %v", err)
 		}
+		expectRecord(t, read)
 		approved := *read
 		approved.Status = models.BackchannelAuthenticationRequestStatusApproved
 		if err := store.UpdateBackchannelAuthenticationRequest(context.Background(), "req-1", &approved, read.Version); err != nil {
@@ -143,6 +145,7 @@ func RunBackchannelAuthenticationRequestStoreSuite(t *testing.T, newStore func()
 		if err != nil {
 			t.Fatalf("Find after update: %v", err)
 		}
+		expectRecord(t, got)
 		if got.Status != models.BackchannelAuthenticationRequestStatusApproved {
 			t.Fatalf("stored Status = %q, want %q", got.Status, models.BackchannelAuthenticationRequestStatusApproved)
 		}
@@ -219,6 +222,7 @@ func RunBackchannelAuthenticationRequestStoreSuite(t *testing.T, newStore func()
 			if err != nil {
 				t.Fatalf("round %d find: %v", round, err)
 			}
+			expectRecord(t, read)
 			expected := read.Version
 			start := make(chan struct{})
 			errs := make([]error, takeConcurrency)
@@ -534,6 +538,7 @@ func findBackchannelRequest(t *testing.T, store storage.BackchannelAuthenticatio
 	if err != nil {
 		t.Fatalf("Find(%s): %v", requestID, err)
 	}
+	expectRecord(t, got)
 	record := *got
 	return &record
 }
@@ -557,6 +562,7 @@ func expectBackchannelRequests(t *testing.T, store storage.BackchannelAuthentica
 		if err != nil {
 			t.Fatalf("request %s outside the scope removed: %v", requestID, err)
 		}
+		expectRecord(t, got)
 		want := stored[requestID]
 		if got.Version != want.Version || got.Status != want.Status || got.ClientId != want.ClientId || got.GrantSubjectId() != want.GrantSubjectId() {
 			t.Fatalf("request %s outside the scope = version %d, status %q, client %q, user %q; want %d, %q, %q, %q", requestID,
@@ -607,6 +613,7 @@ func expectBackchannelRecord(t *testing.T, store storage.BackchannelAuthenticati
 	if err != nil {
 		t.Fatalf("Find(%s): %v", requestID, err)
 	}
+	expectRecord(t, got)
 	if got.Status != status || got.BindingMessage != bindingMessage || got.Version != version {
 		t.Fatalf("Find(%s) = status %q, binding message %q, version %d; want %q, %q, %d", requestID, got.Status, got.BindingMessage, got.Version, status, bindingMessage, version)
 	}

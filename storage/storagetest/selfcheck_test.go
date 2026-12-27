@@ -84,6 +84,14 @@ func dropEmptyResourceGaps(token *models.RefreshToken) {
 	}
 }
 
+// addEmptyResourceGaps stores nil as the empty list, as a column that must not
+// be null does.
+func addEmptyResourceGaps(token *models.RefreshToken) {
+	if token.AuthorizedResourceGaps == nil {
+		token.AuthorizedResourceGaps = []string{}
+	}
+}
+
 func dropAccessTokenAudiences(token *models.RefreshToken) {
 	for _, access := range token.AccessTokens {
 		access.Audiences = nil
@@ -225,6 +233,13 @@ var suiteDoubles = []suiteDouble{
 	{name: "refresh-drops-empty-resource-restriction-on-store", run: func(t *testing.T) {
 		RunRefreshTokenStoreSuite(t, func() storage.RefreshTokenStore { return newStoreLossyRefreshTokenStore(dropEmptyResourceGaps) }, WithMay(true))
 	}, rejectedBy: []string{"EmptyResourceRestrictionRoundTrips"}},
+	// The reverse: nil becomes the empty list, on both writes, only on the store
+	// or only on the update.
+	{name: "refresh-stores-nil-resource-restriction-as-empty", run: flawedRefresh(addEmptyResourceGaps, true), rejectedBy: []string{"EmptyResourceRestrictionRoundTrips"}},
+	{name: "refresh-stores-nil-resource-restriction-as-empty-on-store", run: func(t *testing.T) {
+		RunRefreshTokenStoreSuite(t, func() storage.RefreshTokenStore { return newStoreLossyRefreshTokenStore(addEmptyResourceGaps) })
+	}, rejectedBy: []string{"EmptyResourceRestrictionRoundTrips"}},
+	{name: "refresh-stores-nil-resource-restriction-as-empty-on-update", run: flawedRefresh(addEmptyResourceGaps, false), rejectedBy: []string{"EmptyResourceRestrictionRoundTrips"}},
 	// The case is not optional: such a double fails without the MAY cases too.
 	{name: "refresh-drops-empty-resource-restriction-without-may", run: flawedRefresh(dropEmptyResourceGaps, true), rejectedBy: []string{"EmptyResourceRestrictionRoundTrips"}},
 	// A refresh token double that loses the audiences of the saved access
@@ -526,7 +541,7 @@ func TestDoubleRunsSuite(t *testing.T) {
 	if name == "" {
 		return
 	}
-	for _, double := range suiteDoubles {
+	for _, double := range slices.Concat(suiteDoubles, nilRecordDoubles) {
 		if double.name == name {
 			double.run(t)
 			return

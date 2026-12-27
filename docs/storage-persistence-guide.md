@@ -503,7 +503,7 @@ PAR 存储的契约套件入口为 `storagetest.RunPushedAuthorizationRequestSto
 
 **删除不存在的句柄返回 nil。** 全部单句柄删除（`RemoveAuthorizationCode`、`RemoveRefreshToken`、`RemoveReferenceToken`、`RemoveUserConsent`、`PersistedGrantStore.Remove`、`DeviceFlowStore.RemoveByDeviceCode`、`RemoveBackchannelAuthenticationRequest`）对不存在或已删除的句柄必须返回 nil；`RemoveReferenceTokens(subjectId, clientId)` 零匹配同样返回 nil；它按 `Token.GrantSubjectId()`（第一个 `sub` 声明）匹配用户，`subjectId` 为空时匹配该 client 下没有用户的令牌，这与下文各批量删除方法对空参数的处理不同。并发重复撤销时，后到的请求会删一个已不存在的句柄，若适配器报错，撤销端点会以服务器错误应答。
 
-**refresh token 的空资源列表不是 nil。** `RefreshToken.AuthorizedResourceGaps` 为 nil 表示签发时没有授权步骤，刷新时可以指明任何允许的资源；非 nil 的空切片表示用户没有授权任何指明的资源，刷新时指明资源一律答 `invalid_target`。适配器须区分两者（如数组列用可空类型，nil 存为 `NULL`），把空切片读回为 nil 会放开这一限制。MUST 用例 `EmptyResourceRestrictionRoundTrips` 检查这一点。授权码与 CIBA 请求的 `RequestedResourceGaps` 不必区分，核心对两者同样处理。
+**refresh token 的空资源列表不是 nil。** `RefreshToken.AuthorizedResourceGaps` 为 nil 表示签发时没有授权步骤，刷新时可以指明任何允许的资源；非 nil 的空切片表示用户没有授权任何指明的资源，刷新时指明资源一律答 `invalid_target`。适配器须区分两者（如数组列用可空类型，nil 存为 `NULL`），把空切片读回为 nil 会放开这一限制，把 nil 读回为空切片会误拒指明资源的刷新。MUST 用例 `EmptyResourceRestrictionRoundTrips` 检查这两种情况。授权码与 CIBA 请求的 `RequestedResourceGaps` 不必区分，核心对两者同样处理。
 
 **令牌的受众须往返。** `Token.Audiences` 须原样保存，值区分大小写。内省按它判断隔离资源（`RequireResourceGap`）：reference token 的记录丢失它时，隔离资源的全部 reference token 都会被判为不活跃，发给隔离资源的令牌则可能被共用 scope 的其他资源接受。随 refresh token 保存的 access token 有同样的字段，刷新会沿用它。MUST 用例 `AudiencesRoundTrip` 检查 reference token，`AccessTokenAudiencesRoundTrip` 检查 refresh token 中保存的 access token（保存与更新之后）。
 
@@ -632,7 +632,7 @@ WHERE expires_at IS NULL OR expires_at > now();
 适配器逐项清单：
 
 1. **字段完整往返。** 见下表。
-2. **区分空列表与 nil。** 只有 `RefreshToken.AuthorizedResourceGaps` 需要：空表示不许任何资源，nil 表示没有记录限制，两者都须原样读回。
+2. **区分空列表与 nil。** 只有 `RefreshToken.AuthorizedResourceGaps` 需要：空表示不许任何资源，nil 表示没有记录限制，两者都须原样读回，互相改成对方都会被必跑用例拒绝。数组列须允许 `NULL`：设为 `NOT NULL` 的列会把 nil 存成空列表，带 `resource` 的刷新会被误拒。
 3. **并发更新。** 用例现在重复至少 200 轮，视延迟约需几秒到几十秒。请在 CI 中加 `-race`；一次通过不能证明没有竞态。序列化失败（SQLSTATE 40001，提交事务时也会报）按隔离级别处理：
    - `REPEATABLE READ`：带版本条件的更新遇到 40001，说明同一行已被并发事务改过，可以转成 `storage.ErrVersionConflict`。删除与取出遇到 40001 时，在存储内重试整个事务。
    - `SERIALIZABLE`：所有写操作（含插入、取出与删除）都可能因为别的行报 40001，这时记录的版本并没有变。须先在存储内重试整个事务，重试后版本确实不符，才返回 `storage.ErrVersionConflict`。直接转换会误报冲突，一次性 refresh token 会被当作已经兑换，用户须重新登录。
@@ -640,20 +640,21 @@ WHERE expires_at IS NULL OR expires_at > now();
 4. **旧记录。** 适配器以前丢过下表字段的，修正后须删除受影响的授权记录，或等其过期；密钥记录须停用并轮换，client 注册由宿主补回。
 5. **`ConformsTo()` 改返回 `7.1.0`**，session 与 keymgmt 的 store 也一样。`replaytest` 不变。
 
-比较规则：时间为整秒，以 `Equal` 比较；scope、资源、受众与声明不计次序；除第 2 项外不区分空与 nil；声明只比较类型与 JSON 值。按次序比较的只有 client 的各个列表，以及可选用例 `ScopesAndTimesRoundTrip` 中同意记录的 scope，两者以前就是如此。
+比较规则：时间为整秒，以 `Equal` 比较；scope、资源、受众与声明不计次序；除第 2 项外不区分空与 nil；声明比较类型、JSON 值与 `Issuer`，不比较 `ValueType` 与 `OriginalIssuer`。按次序比较的只有 client 的各个列表，以及可选用例 `ScopesAndTimesRoundTrip` 中同意记录的 scope，两者以前就是如此。
 
 新增与由可选改为必跑的用例：
 
 | 用例 | 检查什么 | 不通过意味着 | 常见原因 |
 |---|---|---|---|
 | 授权码 `AuthorizationRestrictionsRoundTrip` | PKCE challenge 与方法、请求的资源、会话 | 不带 verifier 也能兑换；令牌对多余的资源有效；按会话撤销漏掉令牌 | 按字段映射列时漏列 |
+| 授权码、设备码、CIBA `ClaimIssuersRoundTrip` | 主体中每个声明的 `Issuer`，写入与更新之后，读取与取出 | 宿主按声明来源做的判断出错 | 只存类型与值，读回时重建声明 |
 | refresh token `GrantRoundTrips` | 主体、会话、client、已授权的 scope 与资源，写入与更新之后 | 停用的用户仍能刷新；已撤回的 scope 仍能换出；按会话撤销漏掉令牌 | `UPDATE` 语句漏写列 |
-| refresh token `EmptyResourceRestrictionRoundTrips` | 空资源列表读回仍为空，不是 nil | 刷新时可以指明用户没有授权的资源 | 空数组存成 `NULL`；JSON 用了 `omitempty` |
+| refresh token `EmptyResourceRestrictionRoundTrips` | 空资源列表读回仍为空，nil 读回仍为 nil，写入与更新之后 | 空变成 nil：刷新时可以指明用户没有授权的资源；nil 变成空：带 `resource` 的刷新被误拒 | 空数组存成 `NULL`；JSON 用了 `omitempty`；列设为 `NOT NULL` |
 | refresh token `LifetimeUpdateRoundTrips` | 创建时间与寿命，写入与更新之后；按更新后的值回收 | 过期的 refresh token 又能使用；有效的记录被回收 | 派生的过期列只在插入时计算 |
 | refresh token `AccessTokenAudiencesRoundTrip` | 每个内嵌 access token 的受众 | 刷新后的令牌没有 `aud` | 只保存了默认项；自定义结构漏字段 |
-| refresh token `AccessTokenClaimsRoundTrip` | 每个内嵌 access token 的声明、`Type`、`Confirmation` | 刷新后的令牌失去密钥绑定，或由引用形式变成自包含形式、无法撤销 | 自定义结构漏字段；声明值存成文本 |
+| refresh token `AccessTokenClaimsRoundTrip` | 每个内嵌 access token 的声明（含 `Issuer`）、`Type`、`Confirmation` | 刷新后的令牌失去密钥绑定，或由引用形式变成自包含形式、无法撤销；丢失 `Issuer` 时，宿主 `ClaimsService` 补充的声明在刷新后消失 | 自定义结构漏字段；声明值存成文本 |
 | refresh token `ConcurrentUpdateSucceedsOnce` | 同一版本的并发更新恰一个成功，其余为 `ErrVersionConflict` | 同一个 refresh token 可以兑换两次 | 先读版本再写；40001 没有处理 |
-| reference token `ClaimsRoundTrip` | 声明，含多个同名声明与对象形式的 `cnf` | 绑定密钥的令牌可当普通 Bearer 使用；停用用户的令牌仍有效 | 对象存成字符串；同名声明只留一个 |
+| reference token `ClaimsRoundTrip` | 声明（含 `Issuer`），含多个同名声明与对象形式的 `cnf` | 绑定密钥的令牌可当普通 Bearer 使用；停用用户的令牌仍有效 | 对象存成字符串；同名声明只留一个 |
 | reference token `AudiencesRoundTrip` | 受众 | 隔离资源的令牌被其他资源接受，或全部被判为不活跃 | 漏列 |
 | CIBA `ExpirationAndResourcesRoundTrip` | 过期时间与资源，写入与更新之后 | 请求永不过期；令牌对全部资源有效 | 批准时的 `UPDATE` 漏写列 |
 | 用户同意 `ExpirationRoundTrips` | 过期时间，含 nil 与覆盖写，读取与列出 | 过期的同意不再询问用户 | 覆盖写时没有更新过期列 |

@@ -73,6 +73,7 @@ func RunDeviceFlowStoreSuite(t *testing.T, newStore func() storage.DeviceFlowSto
 		if err != nil {
 			t.Fatalf("FindByUserCode after collision: %v", err)
 		}
+		expectRecord(t, got)
 		if got.ClientId != "client-a" {
 			t.Fatalf("stored ClientId = %q, want original %q", got.ClientId, "client-a")
 		}
@@ -146,10 +147,12 @@ func RunDeviceFlowStoreSuite(t *testing.T, newStore func() storage.DeviceFlowSto
 		if err != nil {
 			t.Fatalf("FindByUserCode: %v", err)
 		}
+		expectRecord(t, byUser)
 		byDevice, err := store.FindByDeviceCode(context.Background(), "device-1")
 		if err != nil {
 			t.Fatalf("FindByDeviceCode: %v", err)
 		}
+		expectRecord(t, byDevice)
 		if byUser.ClientId != "client-a" || byDevice.ClientId != "client-a" {
 			t.Fatalf("dual lookup mismatch: user=%v device=%v", byUser, byDevice)
 		}
@@ -188,6 +191,7 @@ func RunDeviceFlowStoreSuite(t *testing.T, newStore func() storage.DeviceFlowSto
 		if err != nil {
 			t.Fatalf("FindByUserCode before update: %v", err)
 		}
+		expectRecord(t, pending)
 		authorized := newDeviceCode("client-a")
 		authorized.IsAuthorized = true
 		authorized.AuthorizedScopes = []string{"openid"}
@@ -198,6 +202,7 @@ func RunDeviceFlowStoreSuite(t *testing.T, newStore func() storage.DeviceFlowSto
 		if err != nil {
 			t.Fatalf("FindByUserCode after update: %v", err)
 		}
+		expectRecord(t, got)
 		if !got.IsAuthorized {
 			t.Fatal("updated record not authorized")
 		}
@@ -226,6 +231,7 @@ func RunDeviceFlowStoreSuite(t *testing.T, newStore func() storage.DeviceFlowSto
 		if err != nil {
 			t.Fatalf("FindByUserCode before update: %v", err)
 		}
+		expectRecord(t, pending)
 		if err := store.UpdateByUserCode(context.Background(), "user-1", updated, pending.Version); err != nil {
 			t.Fatalf("update: %v", err)
 		}
@@ -328,6 +334,7 @@ func RunDeviceFlowStoreSuite(t *testing.T, newStore func() storage.DeviceFlowSto
 			if err != nil {
 				t.Fatalf("round %d find: %v", round, err)
 			}
+			expectRecord(t, pending)
 			expected := pending.Version
 			start := make(chan struct{})
 			errs := make([]error, takeConcurrency)
@@ -494,6 +501,7 @@ func RunDeviceFlowStoreSuite(t *testing.T, newStore func() storage.DeviceFlowSto
 		if err != nil {
 			t.Fatalf("find user-s1-approved: %v", err)
 		}
+		expectRecord(t, pending)
 		if err := store.UpdateByUserCode(context.Background(), "user-s1-approved", approved, pending.Version); err != nil {
 			t.Fatalf("approve user-s1-approved: %v", err)
 		}
@@ -675,6 +683,7 @@ func storeSubjectDeviceCodes(t *testing.T, store storage.DeviceFlowStore) {
 		if err != nil {
 			t.Fatalf("find %s: %v", suffix, err)
 		}
+		expectRecord(t, pending)
 		approved := newSubjectDeviceCode(subjectId, clientId)
 		approved.IsAuthorized = true
 		approved.AuthorizedScopes = []string{"openid"}

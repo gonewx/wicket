@@ -78,6 +78,7 @@ func RunSessionStoreSuite(t *testing.T, newStore func() session.Store, opts ...O
 		if err != nil {
 			t.Fatalf("get after adds: %v", err)
 		}
+		recordcheck.RequireRecord(t, got)
 		if len(got.ClientIDs) != 2 || got.ClientIDs[0] != "c1" || got.ClientIDs[1] != "c2" {
 			t.Fatalf("ClientIDs = %v, want [c1 c2]", got.ClientIDs)
 		}
@@ -102,6 +103,7 @@ func RunSessionStoreSuite(t *testing.T, newStore func() session.Store, opts ...O
 		if err != nil {
 			t.Fatalf("get after update: %v", err)
 		}
+		recordcheck.RequireRecord(t, got)
 		if got.DisplayName != "renamed" {
 			t.Fatalf("DisplayName = %q, want %q", got.DisplayName, "renamed")
 		}
@@ -124,6 +126,7 @@ func RunSessionStoreSuite(t *testing.T, newStore func() session.Store, opts ...O
 		if err != nil {
 			t.Fatalf("get after collision: %v", err)
 		}
+		recordcheck.RequireRecord(t, got)
 		if got.SubjectID != "u1" {
 			t.Fatalf("stored SubjectID = %q, want original %q", got.SubjectID, "u1")
 		}
@@ -184,6 +187,7 @@ func RunSessionStoreSuite(t *testing.T, newStore func() session.Store, opts ...O
 		if err != nil {
 			t.Fatalf("renew expired session error = %v, want the renewed record", err)
 		}
+		recordcheck.RequireRecord(t, got)
 		stored, err := store.GetSession(context.Background(), "s1")
 		if err != nil {
 			t.Fatalf("get after renew: %v", err)
@@ -208,6 +212,7 @@ func RunSessionStoreSuite(t *testing.T, newStore func() session.Store, opts ...O
 		if err != nil {
 			t.Fatalf("get after mutating the returned record: %v", err)
 		}
+		recordcheck.RequireRecord(t, again)
 		if len(again.ClientIDs) != 1 || again.ClientIDs[0] != "c1" {
 			t.Fatalf("ClientIDs after mutating the returned record = %v, want [c1]", again.ClientIDs)
 		}
@@ -215,7 +220,7 @@ func RunSessionStoreSuite(t *testing.T, newStore func() session.Store, opts ...O
 		if err != nil {
 			t.Fatalf("subject query after renew: %v", err)
 		}
-		if len(listed) != 1 || listed[0].SessionID != "s1" {
+		if len(listed) != 1 || listed[0] == nil || listed[0].SessionID != "s1" {
 			t.Fatalf("subject query after renew = %v, want [s1]", listed)
 		}
 	})
@@ -233,6 +238,7 @@ func RunSessionStoreSuite(t *testing.T, newStore func() session.Store, opts ...O
 		if err != nil {
 			t.Fatalf("get: %v", err)
 		}
+		recordcheck.RequireRecord(t, read)
 		if err := store.AddClientID(context.Background(), "s1", "c2"); err != nil {
 			t.Fatalf("add c2: %v", err)
 		}
@@ -292,6 +298,7 @@ func RunSessionStoreSuite(t *testing.T, newStore func() session.Store, opts ...O
 		if err != nil {
 			t.Fatalf("get after touch: %v", err)
 		}
+		recordcheck.RequireRecord(t, got)
 		if got.SessionID != "s1" || got.SubjectID != "u1" || got.DisplayName != "Alice" || !got.Created.Equal(fixedPast) {
 			t.Fatalf("record = %+v, want SessionID, SubjectID, DisplayName and Created unchanged", got)
 		}
@@ -308,7 +315,7 @@ func RunSessionStoreSuite(t *testing.T, newStore func() session.Store, opts ...O
 		if err != nil {
 			t.Fatalf("subject query after touch: %v", err)
 		}
-		if len(listed) != 1 || listed[0].SessionID != "s1" {
+		if len(listed) != 1 || listed[0] == nil || listed[0].SessionID != "s1" {
 			t.Fatalf("subject query after touch = %v, want [s1]", listed)
 		}
 	})
@@ -327,6 +334,7 @@ func RunSessionStoreSuite(t *testing.T, newStore func() session.Store, opts ...O
 		if err != nil {
 			t.Fatalf("get: %v", err)
 		}
+		recordcheck.RequireRecord(t, read)
 		if err := store.AddClientID(context.Background(), "s1", "c2"); err != nil {
 			t.Fatalf("add c2: %v", err)
 		}
@@ -342,6 +350,7 @@ func RunSessionStoreSuite(t *testing.T, newStore func() session.Store, opts ...O
 		if err != nil {
 			t.Fatalf("get after touch: %v", err)
 		}
+		recordcheck.RequireRecord(t, got)
 		if len(got.ClientIDs) != 2 || got.ClientIDs[0] != "c1" || got.ClientIDs[1] != "c2" {
 			t.Fatalf("ClientIDs = %v, want [c1 c2] (client added after the read lost)", got.ClientIDs)
 		}
@@ -460,6 +469,7 @@ func RunSessionStoreSuite(t *testing.T, newStore func() session.Store, opts ...O
 			if err != nil {
 				t.Fatalf("read %d of expired session error = %v, want the record", round+1, err)
 			}
+			recordcheck.RequireRecord(t, got)
 			if got.SessionID != "s1" || got.SubjectID != "u1" || !got.Expires.Equal(fixedPast) {
 				t.Fatalf("read %d of expired session = %+v, want the stored record", round+1, got)
 			}
@@ -486,6 +496,7 @@ func RunSessionStoreSuite(t *testing.T, newStore func() session.Store, opts ...O
 			}
 			seen := make(map[string]bool, len(listed))
 			for _, rec := range listed {
+				recordcheck.RequireRecord(t, rec)
 				seen[rec.SessionID] = true
 			}
 			if len(listed) != 2 || !seen["expired"] || !seen["alive"] {
@@ -505,12 +516,22 @@ func RunSessionStoreSuite(t *testing.T, newStore func() session.Store, opts ...O
 		t.Parallel()
 		store := newStore()
 		coord := session.NewCoordinator(store, suiteClockAt, true)
+		// The coordinator relies on a store that returns a record or an error.
+		expectStored := func(sessionID string) {
+			t.Helper()
+			got, err := store.GetSession(context.Background(), sessionID)
+			if err != nil {
+				t.Fatalf("get %s: %v", sessionID, err)
+			}
+			recordcheck.RequireRecord(t, got)
+		}
 
 		expired := newSessionRecord("expired", "u1")
 		expired.Expires = fixedPast
 		if err := store.CreateSession(context.Background(), expired); err != nil {
 			t.Fatalf("create expired: %v", err)
 		}
+		expectStored("expired")
 		valid, err := coord.ValidateSession(context.Background(), "expired")
 		if err != nil {
 			t.Fatalf("validate expired: %v", err)
@@ -527,6 +548,7 @@ func RunSessionStoreSuite(t *testing.T, newStore func() session.Store, opts ...O
 		if err := store.CreateSession(context.Background(), alive); err != nil {
 			t.Fatalf("create alive: %v", err)
 		}
+		expectStored("alive")
 		valid, err = coord.ValidateSession(context.Background(), "alive")
 		if err != nil {
 			t.Fatalf("validate alive: %v", err)
@@ -538,6 +560,7 @@ func RunSessionStoreSuite(t *testing.T, newStore func() session.Store, opts ...O
 		if err != nil {
 			t.Fatalf("get after renewal: %v", err)
 		}
+		recordcheck.RequireRecord(t, got)
 		if !got.Renewed.Equal(fixedNow) {
 			t.Fatalf("Renewed = %v, want injected clock value %v", got.Renewed, fixedNow)
 		}
@@ -576,6 +599,7 @@ func RunSessionStoreSuite(t *testing.T, newStore func() session.Store, opts ...O
 		if err != nil {
 			t.Fatalf("get: %v", err)
 		}
+		recordcheck.RequireRecord(t, got)
 		if len(got.ClientIDs) != workers {
 			t.Fatalf("collected %d client ids, want %d (no loss under concurrency)", len(got.ClientIDs), workers)
 		}
@@ -613,6 +637,7 @@ func RunSessionStoreSuite(t *testing.T, newStore func() session.Store, opts ...O
 		if err != nil {
 			t.Fatalf("get: %v", err)
 		}
+		recordcheck.RequireRecord(t, got)
 		if len(got.ClientIDs) != workers {
 			t.Fatalf("collected %d client ids, want %d (renewal overwrote concurrent adds)", len(got.ClientIDs), workers)
 		}
@@ -658,6 +683,7 @@ func RunSessionStoreSuite(t *testing.T, newStore func() session.Store, opts ...O
 		if err != nil {
 			t.Fatalf("get: %v", err)
 		}
+		recordcheck.RequireRecord(t, got)
 		if len(got.ClientIDs) != workers {
 			t.Fatalf("collected %d client ids, want %d (touch overwrote concurrent adds)", len(got.ClientIDs), workers)
 		}
@@ -745,6 +771,7 @@ func checkRecordRoundTrips(t testing.TB, store session.Store) {
 		if len(listed) != 1 {
 			t.Fatalf("GetSessionsBySubjectID %s returned %d sessions, want 1", when, len(listed))
 		}
+		recordcheck.RequireRecord(t, listed[0])
 		for _, difference := range recordcheck.Differences(want, listed[0]) {
 			t.Errorf("GetSessionsBySubjectID %s: %s", when, difference)
 		}

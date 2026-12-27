@@ -7,9 +7,9 @@
 //
 // Two records are the same when a correct store may turn one into the other:
 // times are compared as instants, an empty slice or map is the same as nil, and
-// lists of strings and claims have no order. A claim is its type and its value
-// written as JSON, whatever Go type holds the value, and a principal is its
-// claims.
+// lists of strings and claims have no order. A claim is its type, its issuer and
+// its value written as JSON, whatever Go type holds the value, and a principal
+// is its claims. Every other struct is all its fields.
 package recordcheck
 
 import (
@@ -191,7 +191,7 @@ func (c *comparison) compareClaims(path string, want, got []*claims.Claim) {
 	left := slices.DeleteFunc(slices.Clone(got), func(claim *claims.Claim) bool { return claim == nil })
 	for _, wanted := range want {
 		at := slices.IndexFunc(left, func(claim *claims.Claim) bool {
-			return claim.Type == wanted.Type && exactjson.Same(claim.Value, wanted.Value)
+			return claim.Issuer == wanted.Issuer && sameTypeAndValue(claim, wanted)
 		})
 		if at < 0 {
 			c.found = append(c.found, fmt.Sprintf("%s = %s, want the claim %s", path, claimList(got), claimList{wanted}))
@@ -204,13 +204,44 @@ func (c *comparison) compareClaims(path string, want, got []*claims.Claim) {
 	}
 }
 
+func sameTypeAndValue(a, b *claims.Claim) bool {
+	return a != nil && b != nil && a.Type == b.Type && exactjson.Same(a.Value, b.Value)
+}
+
+// ClaimIssuers describes the claims of got that have the type and the value of
+// a claim of want, but another issuer. It does not report a claim that is
+// missing or that was not stored: Differences does.
+func ClaimIssuers(want, got []*claims.Claim) []string {
+	missing, left := slices.Clone(want), slices.Clone(got)
+	missing = slices.DeleteFunc(missing, func(wanted *claims.Claim) bool {
+		at := slices.IndexFunc(left, func(claim *claims.Claim) bool {
+			return sameTypeAndValue(claim, wanted) && claim.Issuer == wanted.Issuer
+		})
+		if at < 0 {
+			return false
+		}
+		left = slices.Delete(left, at, at+1)
+		return true
+	})
+	var out []string
+	for _, wanted := range missing {
+		at := slices.IndexFunc(left, func(claim *claims.Claim) bool { return sameTypeAndValue(claim, wanted) })
+		if at < 0 {
+			continue
+		}
+		out = append(out, fmt.Sprintf("the claim %s=%v has the issuer %q, want %q", wanted.Type, wanted.Value, left[at].Issuer, wanted.Issuer))
+		left = slices.Delete(left, at, at+1)
+	}
+	return out
+}
+
 type claimList []*claims.Claim
 
 func (l claimList) String() string {
 	parts := make([]string, 0, len(l))
 	for _, claim := range l {
 		if claim != nil {
-			parts = append(parts, fmt.Sprintf("%s=%v (%T)", claim.Type, claim.Value, claim.Value))
+			parts = append(parts, fmt.Sprintf("%s=%v (%T, issuer %q)", claim.Type, claim.Value, claim.Value, claim.Issuer))
 		}
 	}
 	return "[" + strings.Join(parts, ", ") + "]"
