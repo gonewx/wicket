@@ -106,7 +106,11 @@ func TestTokenRequestValidatorAuthorizationCodeLogCarriesNoCode(t *testing.T) {
 				if len(records) != 1 {
 					t.Fatalf("records of %q = %d, want 1: %s", tc.wantMessage, len(records), logs.String())
 				}
-				if want := renderLogRecord(format.newHandler, slog.LevelError, tc.wantMessage, tc.wantAttrs...); records[0] != want {
+				wantLevel := slog.LevelInfo
+				if tc.wantInfra {
+					wantLevel = slog.LevelError
+				}
+				if want := renderLogRecord(format.newHandler, wantLevel, tc.wantMessage, tc.wantAttrs...); records[0] != want {
 					t.Errorf("record = %s, want %s", records[0], want)
 				}
 

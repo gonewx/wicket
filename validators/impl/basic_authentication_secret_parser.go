@@ -51,13 +51,13 @@ func (p *BasicAuthenticationSecretParser) Parse(request *http.Request) (*models.
 
 	pair, err := base64.StdEncoding.DecodeString(parameter)
 	if err != nil {
-		p.logger.Warn("Malformed Basic Authentication credential.")
+		p.logger.Info("Malformed Basic Authentication credential.")
 		return nil, err
 	}
 
 	encodedId, encodedSecret, found := strings.Cut(string(pair), ":")
 	if !found {
-		p.logger.Warn("Malformed Basic Authentication credential.")
+		p.logger.Info("Malformed Basic Authentication credential.")
 		return nil, err
 	}
 
@@ -65,7 +65,7 @@ func (p *BasicAuthenticationSecretParser) Parse(request *http.Request) (*models.
 	clientId, idErr := url.QueryUnescape(encodedId)
 	secret, secretErr := url.QueryUnescape(encodedSecret)
 	if idErr != nil || secretErr != nil {
-		p.logger.Warn("Malformed Basic Authentication credential: the client id or secret is not form-urlencoded.")
+		p.logger.Info("Malformed Basic Authentication credential: the client id or secret is not form-urlencoded.")
 		return nil, nil
 	}
 
@@ -75,13 +75,13 @@ func (p *BasicAuthenticationSecretParser) Parse(request *http.Request) (*models.
 	}
 
 	if len(clientId) > p.options.InputLengthRestrictions.ClientId {
-		p.logger.Error("Client ID exceeds maximum length.")
+		p.logger.Info("Client ID exceeds maximum length.")
 		return nil, nil
 	}
 
 	if secret != "" {
 		if len(secret) > p.options.InputLengthRestrictions.ClientSecret {
-			p.logger.Error("Client secret exceeds maximum length.")
+			p.logger.Info("Client secret exceeds maximum length.")
 			return nil, nil
 		}
 

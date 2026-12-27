@@ -37,12 +37,12 @@ func (p *PostBodySecretParser) Parse(request *http.Request) (*models.ParsedSecre
 
 	mediaType, _, err := mime.ParseMediaType(request.Header.Get("Content-Type"))
 	if err != nil || mediaType != "application/x-www-form-urlencoded" {
-		p.logger.Error("Content type is not a form")
+		p.logger.Info("Content type is not a form")
 		return nil, nil
 	}
 
 	if err := request.ParseForm(); err != nil {
-		p.logger.Error("No secret in post body found")
+		p.logger.Info("No secret in post body found")
 		return nil, nil
 	}
 
@@ -53,18 +53,18 @@ func (p *PostBodySecretParser) Parse(request *http.Request) (*models.ParsedSecre
 
 	// client id must be present
 	if id == "" {
-		p.logger.Error("No secret in post body found")
+		p.logger.Info("No secret in post body found")
 		return nil, nil
 	}
 
 	if len(id) > p.options.InputLengthRestrictions.ClientId {
-		p.logger.Error("Client ID exceeds maximum length.")
+		p.logger.Info("Client ID exceeds maximum length.")
 		return nil, nil
 	}
 
 	if secret != "" {
 		if len(secret) > p.options.InputLengthRestrictions.ClientSecret {
-			p.logger.Error("Client secret exceeds maximum length.")
+			p.logger.Info("Client secret exceeds maximum length.")
 			return nil, nil
 		}
 

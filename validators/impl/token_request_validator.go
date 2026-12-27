@@ -103,19 +103,19 @@ func (s *TokenRequestValidator) ValidateRequest(ctx context.Context, parameters 
 
 	// check client protocol type
 	if s.validatedRequest.Client.ProtocolType != wicket.ProtocolTypesOpenIdConnect {
-		s.Logger.Error("Invalid protocol type for client")
+		s.Logger.Warn("Invalid protocol type for client")
 		return s.invalid(wicket.TokenErrorsInvalidClient, ""), nil
 	}
 
 	// check grant type
 	grantType := parameters.Get(wicket.TokenRequestGrantType)
 	if grantType == "" {
-		s.Logger.Error("Grant type is missing")
+		s.Logger.Info("Grant type is missing")
 		return s.invalid(wicket.TokenErrorsUnsupportedGrantType, ""), nil
 	}
 
 	if len(grantType) > s.Options.InputLengthRestrictions.GrantType {
-		s.Logger.Error("Grant type is too long")
+		s.Logger.Info("Grant type is too long")
 		return s.invalid(wicket.TokenErrorsUnsupportedGrantType, ""), nil
 	}
 
@@ -177,7 +177,7 @@ func (s *TokenRequestValidator) runValidation(ctx context.Context, validationFun
 	err = s.CustomRequestValidator.Validate(customValidationContext)
 	if err != nil || customValidationContext.Result.Error != nil {
 		if customValidationContext.Result.Error != nil {
-			s.Logger.Error("Custom token request validator", slog.String("error", customValidationContext.Result.Error.Error()))
+			s.Logger.Info("Custom token request validator", slog.String("error", customValidationContext.Result.Error.Error()))
 		} else {
 			s.Logger.Error("Custom token request validator error")
 			customValidationContext.Result.Error = wicket.TokenErrorsInvalidRequest
@@ -195,19 +195,19 @@ func (s *TokenRequestValidator) validateAuthorizationCodeRequest(ctx context.Con
 	// check if client is authorized for grant type
 	if !utils.Contains(s.validatedRequest.Client.AllowedGrantTypes(), wicket.GrantTypeAuthorizationCode) &&
 		!utils.Contains(s.validatedRequest.Client.AllowedGrantTypes(), wicket.GrantTypeHybrid) {
-		s.Logger.Error("Client not authorized for code flow")
+		s.Logger.Info("Client not authorized for code flow")
 		return s.invalid(wicket.TokenErrorsUnauthorizedClient, ""), nil
 	}
 
 	// validate authorization code
 	code := parameters.Get(wicket.TokenRequestCode)
 	if code == "" {
-		s.Logger.Error("Authorization code is missing")
+		s.Logger.Info("Authorization code is missing")
 		return s.invalid(wicket.TokenErrorsInvalidGrant, ""), nil
 	}
 
 	if len(code) > s.Options.InputLengthRestrictions.AuthorizationCode {
-		s.Logger.Error("Authorization code is too long")
+		s.Logger.Info("Authorization code is too long")
 		return s.invalid(wicket.TokenErrorsInvalidGrant, ""), nil
 	}
 
@@ -216,25 +216,25 @@ func (s *TokenRequestValidator) validateAuthorizationCodeRequest(ctx context.Con
 	authZcode, err := s.AuthorizationCodeStore.TakeAuthorizationCode(ctx, code)
 	if err != nil {
 		if errors.Is(err, storage.ErrNotFound) {
-			s.Logger.Error("Invalid authorization code")
+			s.Logger.Info("Invalid authorization code")
 			return s.invalid(wicket.TokenErrorsInvalidGrant, ""), nil
 		}
-		s.Logger.Error("Error loading authorization code", storeerr.Attr(err))
+		s.Logger.Log(ctx, storeerr.Level(ctx, err), "Error loading authorization code", storeerr.Attr(err), storeerr.Elapsed(ctx))
 		return nil, storeerr.Wrap("take authorization code", err)
 	}
 
 	// validate client binding
 	if authZcode.ClientId != s.validatedRequest.Client.ClientId {
-		s.Logger.Error("Client is trying to use a code from a different client")
+		s.Logger.Warn("Client is trying to use a code from a different client")
 		return s.invalid(wicket.TokenErrorsInvalidGrant, ""), nil
 	}
 	if !authorizationCodeProofBindingHolds(ctx, authZcode) {
-		s.Logger.Error("Authorization code is bound to a DPoP key the request did not prove")
+		s.Logger.Warn("Authorization code is bound to a DPoP key the request did not prove")
 		return s.invalid(wicket.TokenErrorsInvalidGrant, ""), nil
 	}
 
 	if authZcode.CreationTime.Add(time.Duration(authZcode.Lifetime) * time.Second).Before(s.Clock.Now()) {
-		s.Logger.Error("Authorization code expired")
+		s.Logger.Info("Authorization code expired")
 		return s.invalid(wicket.TokenErrorsInvalidGrant, ""), nil
 	}
 
@@ -245,7 +245,7 @@ func (s *TokenRequestValidator) validateAuthorizationCodeRequest(ctx context.Con
 
 	// validate code expiration
 	if authZcode.CreationTime.Add(time.Duration(s.validatedRequest.Client.AuthorizationCodeLifetime) * time.Second).Before(s.Clock.Now()) {
-		s.Logger.Error("Authorization code is expired")
+		s.Logger.Info("Authorization code is expired")
 		return s.invalid(wicket.TokenErrorsInvalidGrant, ""), nil
 	}
 
@@ -255,18 +255,18 @@ func (s *TokenRequestValidator) validateAuthorizationCodeRequest(ctx context.Con
 	// validate redirect_uri
 	redirectUri := parameters.Get(wicket.TokenRequestRedirectUri)
 	if redirectUri == "" {
-		s.Logger.Error("Redirect URI is missing")
+		s.Logger.Info("Redirect URI is missing")
 		return s.invalid(wicket.TokenErrorsUnauthorizedClient, ""), nil
 	}
 
 	if redirectUri != s.validatedRequest.AuthorizationCode.RedirectUri {
-		s.Logger.Error("Invalid redirect_uri")
+		s.Logger.Info("Invalid redirect_uri")
 		return s.invalid(wicket.TokenErrorsInvalidGrant, ""), nil
 	}
 
 	// validate scopes are present
 	if len(s.validatedRequest.AuthorizationCode.RequestedScopes) == 0 {
-		s.Logger.Error("Authorization code has no associated scopes")
+		s.Logger.Info("Authorization code has no associated scopes")
 		return s.invalid(wicket.TokenErrorsInvalidRequest, ""), nil
 	}
 
@@ -321,7 +321,7 @@ func (s *TokenRequestValidator) validateAuthorizationCodeRequest(ctx context.Con
 		s.validatedRequest.CodeVerifier = codeVerifier
 	} else {
 		if codeVerifier != "" {
-			s.Logger.Error("Unexpected code_verifier: This happens when the client is trying to use PKCE, but it is not enabled. Set RequirePkce to true.")
+			s.Logger.Warn("Unexpected code_verifier: This happens when the client is trying to use PKCE, but it is not enabled. Set RequirePkce to true.")
 			return s.invalid(wicket.TokenErrorsInvalidGrant, ""), nil
 		}
 	}
@@ -331,7 +331,7 @@ func (s *TokenRequestValidator) validateAuthorizationCodeRequest(ctx context.Con
 
 	s.Profile.IsActive(isActiveCtx)
 	if !isActiveCtx.IsActive {
-		s.Logger.Error("User has been disabled", slog.String("subjectId", extensions.GetSubjectIdFromPrincipal(s.validatedRequest.AuthorizationCode.Subject)))
+		s.Logger.Info("User has been disabled", slog.String("subjectId", extensions.GetSubjectIdFromPrincipal(s.validatedRequest.AuthorizationCode.Subject)))
 		return s.invalid(wicket.TokenErrorsInvalidGrant, ""), nil
 	}
 
@@ -345,7 +345,7 @@ func (s *TokenRequestValidator) validateClientCredentialsRequest(ctx context.Con
 
 	// check if client is authorized for grant type
 	if !utils.Contains(s.validatedRequest.Client.AllowedGrantTypes(), wicket.GrantTypeClientCredentials) {
-		s.Logger.Error("Client not authorized for client credentials flow, check the AllowedGrantTypes setting")
+		s.Logger.Info("Client not authorized for client credentials flow, check the AllowedGrantTypes setting")
 		return s.invalid(wicket.TokenErrorsUnauthorizedClient, ""), nil
 	}
 
@@ -359,12 +359,12 @@ func (s *TokenRequestValidator) validateClientCredentialsRequest(ctx context.Con
 	}
 
 	if len(s.validatedRequest.ValidatedResources.Resources.IdentityResources()) > 0 {
-		s.Logger.Error("Client cannot request OpenID scopes in client credentials flow", slog.String("clientId", s.validatedRequest.Client.ClientId))
+		s.Logger.Info("Client cannot request OpenID scopes in client credentials flow", slog.String("clientId", s.validatedRequest.Client.ClientId))
 		return s.invalid(wicket.TokenErrorsInvalidScope, ""), nil
 	}
 
 	if s.validatedRequest.ValidatedResources.Resources.OfflineAccess {
-		s.Logger.Error("Client cannot request a refresh token in client credentials flow", slog.String("clientId", s.validatedRequest.Client.ClientId))
+		s.Logger.Info("Client cannot request a refresh token in client credentials flow", slog.String("clientId", s.validatedRequest.Client.ClientId))
 		return s.invalid(wicket.TokenErrorsInvalidScope, ""), nil
 	}
 
@@ -378,7 +378,7 @@ func (s *TokenRequestValidator) validateResourceOwnerCredentialRequest(ctx conte
 
 	// check if client is authorized for grant type
 	if !utils.Contains(s.validatedRequest.Client.AllowedGrantTypes(), wicket.GrantTypePassword) {
-		s.Logger.Error("Client not authorized for resource owner password flow, check the AllowedGrantTypes setting", slog.String("clientId", s.validatedRequest.Client.ClientId))
+		s.Logger.Info("Client not authorized for resource owner password flow, check the AllowedGrantTypes setting", slog.String("clientId", s.validatedRequest.Client.ClientId))
 		return s.invalid(wicket.TokenErrorsUnauthorizedClient, ""), nil
 	}
 
@@ -396,13 +396,13 @@ func (s *TokenRequestValidator) validateResourceOwnerCredentialRequest(ctx conte
 	password := parameters.Get(wicket.TokenRequestPassword)
 
 	if userName == "" {
-		s.Logger.Error("Username is missing")
+		s.Logger.Info("Username is missing")
 		return s.invalid(wicket.TokenErrorsInvalidGrant, ""), nil
 	}
 
 	if len(userName) > s.Options.InputLengthRestrictions.UserName ||
 		len(password) > s.Options.InputLengthRestrictions.Password {
-		s.Logger.Error("Username or password is too long")
+		s.Logger.Info("Username or password is too long")
 		return s.invalid(wicket.TokenErrorsInvalidGrant, ""), nil
 	}
 
@@ -424,7 +424,7 @@ func (s *TokenRequestValidator) validateResourceOwnerCredentialRequest(ctx conte
 	if resourceOwnerContext.Result.Error != nil {
 		// protect against bad validator implementations
 		if errors.Is(resourceOwnerContext.Result.Error, wicket.TokenErrorsUnsupportedGrantType) {
-			s.Logger.Error("Resource owner password credential grant type not supported")
+			s.Logger.Info("Resource owner password credential grant type not supported")
 			return s.invalid(wicket.TokenErrorsUnsupportedGrantType, ""), nil
 		}
 
@@ -449,7 +449,7 @@ func (s *TokenRequestValidator) validateResourceOwnerCredentialRequest(ctx conte
 	s.Profile.IsActive(isActiveCtx)
 
 	if !isActiveCtx.IsActive {
-		s.Logger.Error("User has been disabled", slog.String("subjectId", extensions.GetSubjectIdFromPrincipal(resourceOwnerContext.Result.Subject)))
+		s.Logger.Info("User has been disabled", slog.String("subjectId", extensions.GetSubjectIdFromPrincipal(resourceOwnerContext.Result.Subject)))
 		return s.invalid(wicket.TokenErrorsInvalidGrant, ""), nil
 	}
 
@@ -466,12 +466,12 @@ func (s *TokenRequestValidator) validateRefreshTokenRequest(ctx context.Context,
 
 	refreshTokenHandle := parameters.Get(wicket.TokenRequestRefreshToken)
 	if refreshTokenHandle == "" {
-		s.Logger.Error("Refresh token is missing")
+		s.Logger.Info("Refresh token is missing")
 		return s.invalid(wicket.TokenErrorsInvalidRequest, ""), nil
 	}
 
 	if len(refreshTokenHandle) > s.Options.InputLengthRestrictions.RefreshToken {
-		s.Logger.Error("Refresh token is too long")
+		s.Logger.Info("Refresh token is too long")
 		return s.invalid(wicket.TokenErrorsInvalidGrant, ""), nil
 	}
 
@@ -479,10 +479,10 @@ func (s *TokenRequestValidator) validateRefreshTokenRequest(ctx context.Context,
 
 	if result.Error != nil {
 		if errors.Is(result.Error, storage.ErrNotFound) {
-			s.Logger.Error("Refresh token validation failed. aborting")
+			s.Logger.Info("Refresh token validation failed. aborting")
 			return s.invalid(wicket.TokenErrorsInvalidGrant, ""), nil
 		}
-		s.Logger.Error("Refresh token validation failed. infrastructure error")
+		s.Logger.Log(ctx, storeerr.Level(ctx, result.Error), "Refresh token validation failed. infrastructure error", storeerr.Elapsed(ctx))
 		return nil, result.Error
 	}
 
@@ -499,7 +499,7 @@ func (s *TokenRequestValidator) validateRefreshTokenRequest(ctx context.Context,
 		isActiveCtx := models_contexts.NewIsActiveContext(subject, s.validatedRequest.Client, wicket.ProfileIsActiveCallersRefreshTokenValidation)
 		s.Profile.IsActive(isActiveCtx)
 		if !isActiveCtx.IsActive {
-			s.Logger.Error("User has been disabled", slog.String("subjectId", extensions.GetSubjectIdFromPrincipal(subject)))
+			s.Logger.Info("User has been disabled", slog.String("subjectId", extensions.GetSubjectIdFromPrincipal(subject)))
 			return s.invalid(wicket.TokenErrorsInvalidGrant, ""), nil
 		}
 	}
@@ -510,7 +510,7 @@ func (s *TokenRequestValidator) validateRefreshTokenRequest(ctx context.Context,
 		// we had an original resource collection, so check current requested resource against it
 		if s.validatedRequest.RequestedResourceGap != "" &&
 			!utils.Contains(s.validatedRequest.RefreshToken.AuthorizedResourceGaps, s.validatedRequest.RequestedResourceGap) {
-			s.Logger.Error("Refresh token validation failed. requested resource gap not authorized")
+			s.Logger.Info("Refresh token validation failed. requested resource gap not authorized")
 			return s.invalid(wicket.TokenErrorsInvalidTarget, "Resource indicator does not match any resource gap in the original authorize request."), nil
 		}
 	} else {
@@ -537,7 +537,7 @@ func (s *TokenRequestValidator) validateRefreshTokenRequest(ctx context.Context,
 			// The returned text names only the error's type (DW-614).
 			return nil, &resourceStoreFailure{err: err}
 		}
-		s.Logger.Error("Resource validation failed. aborting", slog.String("error", err.Error()))
+		s.Logger.Info("Resource validation failed. aborting", slog.String("error", err.Error()))
 		return s.invalid(wicket.TokenErrorsInvalidGrant, ""), nil
 	}
 
@@ -563,25 +563,25 @@ func (s *TokenRequestValidator) validateDeviceCodeRequest(ctx context.Context, p
 
 	// resource gap not supported for device flow
 	if s.validatedRequest.RequestedResourceGap != "" {
-		s.Logger.Error("Resource indicator not supported for device flow")
+		s.Logger.Info("Resource indicator not supported for device flow")
 		return s.invalid(wicket.TokenErrorsInvalidTarget, ""), nil
 	}
 
 	// check if client is authorized for grant type
 	if !utils.Contains(s.validatedRequest.Client.AllowedGrantTypes(), wicket.GrantTypeDeviceCode) {
-		s.Logger.Error("Client not authorized for device flow")
+		s.Logger.Info("Client not authorized for device flow")
 		return s.invalid(wicket.TokenErrorsUnauthorizedClient, ""), nil
 	}
 
 	// validate device code parameter
 	deviceCode := parameters.Get(wicket.TokenRequestDeviceCode)
 	if deviceCode == "" {
-		s.Logger.Error("Device code is missing")
+		s.Logger.Info("Device code is missing")
 		return s.invalid(wicket.TokenErrorsInvalidRequest, ""), nil
 	}
 
 	if len(deviceCode) > s.Options.InputLengthRestrictions.DeviceCode {
-		s.Logger.Error("Device code is too long")
+		s.Logger.Info("Device code is too long")
 		return s.invalid(wicket.TokenErrorsInvalidGrant, ""), nil
 	}
 
@@ -593,7 +593,7 @@ func (s *TokenRequestValidator) validateDeviceCodeRequest(ctx context.Context, p
 
 	err := s.DeviceCodeValidator.Validate(ctx, deviceCodeContext)
 	if err != nil {
-		s.Logger.Error("Device code validation failed", storeerr.ErrorAttr(err))
+		s.Logger.Log(ctx, storeerr.Level(ctx, err), "Device code validation failed", storeerr.ErrorAttr(err), storeerr.Elapsed(ctx))
 		return nil, err
 	}
 
@@ -617,7 +617,7 @@ func (s *TokenRequestValidator) validateDeviceCodeRequest(ctx context.Context, p
 			// The returned text names only the error's type (DW-614).
 			return nil, &resourceStoreFailure{err: err}
 		}
-		s.Logger.Error("Resource validation failed. aborting", slog.String("error", err.Error()))
+		s.Logger.Info("Resource validation failed. aborting", slog.String("error", err.Error()))
 		return s.invalid(wicket.TokenErrorsInvalidGrant, ""), nil
 	}
 
@@ -703,13 +703,13 @@ func (s *TokenRequestValidator) validateExtensionGrantRequest(ctx context.Contex
 
 	// check if client is allowed to use grant type
 	if !utils.Contains(s.validatedRequest.Client.AllowedGrantTypes(), s.validatedRequest.GrantType) {
-		s.Logger.Error("Client does not have the custom grant type in the allowed list, therefore requested grant is not allowed", slog.String("clientId", s.validatedRequest.Client.ClientId))
+		s.Logger.Info("Client does not have the custom grant type in the allowed list, therefore requested grant is not allowed", slog.String("clientId", s.validatedRequest.Client.ClientId))
 		return s.invalid(wicket.TokenErrorsUnsupportedGrantType, ""), nil
 	}
 
 	// check if a validator is registered for the grant type
 	if !utils.Contains(s.ExtensionGrantValidator.GetAvailableGrantTypes(), s.validatedRequest.GrantType) {
-		s.Logger.Error("No validator is registered for the grant type", slog.String("grantType", s.validatedRequest.GrantType))
+		s.Logger.Warn("No validator is registered for the grant type", slog.String("grantType", s.validatedRequest.GrantType))
 		return s.invalid(wicket.TokenErrorsUnsupportedGrantType, ""), nil
 	}
 
@@ -731,7 +731,7 @@ func (s *TokenRequestValidator) validateExtensionGrantRequest(ctx context.Contex
 	}
 
 	if result.Error != nil {
-		s.Logger.Error("Invalid extension grant", slog.String("error", result.Error.Error()))
+		s.Logger.Info("Invalid extension grant", slog.String("error", result.Error.Error()))
 		return s.invalid(result.Error, result.Description), nil
 	}
 
@@ -742,7 +742,7 @@ func (s *TokenRequestValidator) validateExtensionGrantRequest(ctx context.Contex
 		s.Profile.IsActive(isActiveCtx)
 
 		if !isActiveCtx.IsActive {
-			s.Logger.Error("User has been disabled", slog.String("subjectId", extensions.GetSubjectIdFromPrincipal(result.Subject)))
+			s.Logger.Info("User has been disabled", slog.String("subjectId", extensions.GetSubjectIdFromPrincipal(result.Subject)))
 			return s.invalid(wicket.TokenErrorsInvalidGrant, ""), nil
 		}
 
@@ -759,7 +759,7 @@ func (s *TokenRequestValidator) validateExtensionGrantRequest(ctx context.Contex
 func (s *TokenRequestValidator) validateRequestedScopesAndResources(ctx context.Context, parameters url.Values, ignoreImplicitIdentityScopes bool, ignoreImplicitOfflineAccess bool) error {
 	scopes := parameters.Get(wicket.TokenRequestScope)
 	if len(scopes) > s.Options.InputLengthRestrictions.Scope {
-		s.Logger.Error("Scope parameter exceeds max allowed length")
+		s.Logger.Info("Scope parameter exceeds max allowed length")
 		return wicket.TokenErrorsInvalidScope
 	}
 	if scopes == "" {
@@ -799,14 +799,14 @@ func (s *TokenRequestValidator) validateRequestedScopesAndResources(ctx context.
 			scopes = strings.Join(utils.Distinct(clientAllowedScopes), " ")
 			s.Logger.Debug("Defaulting to", slog.String("scopes", scopes))
 		} else {
-			s.Logger.Error("No allowed scopes configured for client", slog.String("clientId", s.validatedRequest.Client.ClientId))
+			s.Logger.Warn("No allowed scopes configured for client", slog.String("clientId", s.validatedRequest.Client.ClientId))
 			return wicket.TokenErrorsInvalidScope
 		}
 	}
 
 	requestedScopes := utils.ParseScopesString(scopes)
 	if len(requestedScopes) == 0 {
-		s.Logger.Error("No scopes found in request")
+		s.Logger.Info("No scopes found in request")
 		return wicket.TokenErrorsInvalidScope
 	}
 
@@ -836,13 +836,13 @@ func (s *TokenRequestValidator) validateRequestedScopesAndResources(ctx context.
 	if !resourceValidationResult.Succeeded() {
 
 		if len(resourceValidationResult.InvalidResourceGaps) > 0 {
-			s.Logger.Error("Invalid resource gap")
+			s.Logger.Info("Invalid resource gap")
 			return wicket.TokenErrorsInvalidTarget
 		}
 		if len(resourceValidationResult.InvalidScopes) > 0 {
-			s.Logger.Error("Invalid scopes requested")
+			s.Logger.Info("Invalid scopes requested")
 		} else {
-			s.Logger.Error("Invalid scopes for client requested")
+			s.Logger.Info("Invalid scopes for client requested")
 		}
 
 		return wicket.TokenErrorsInvalidScope
@@ -857,28 +857,28 @@ func (s *TokenRequestValidator) validateRequestedScopesAndResources(ctx context.
 
 func (s *TokenRequestValidator) validateAuthorizationCodeWithProofKeyParameters(codeVerifier string, authZcode *storage_models.AuthorizationCode) *models.TokenRequestValidationResult {
 	if authZcode.CodeChallenge == "" || authZcode.CodeChallengeMethod == "" {
-		s.Logger.Error("Client is missing code challenge or code challenge method")
+		s.Logger.Info("Client is missing code challenge or code challenge method")
 		return s.invalid(wicket.TokenErrorsInvalidGrant, "")
 	}
 
 	if codeVerifier == "" {
-		s.Logger.Error("Missing code_verifier")
+		s.Logger.Info("Missing code_verifier")
 		return s.invalid(wicket.TokenErrorsInvalidGrant, "")
 	}
 
 	if len(codeVerifier) < s.Options.InputLengthRestrictions.CodeVerifierMinLength ||
 		len(codeVerifier) > s.Options.InputLengthRestrictions.CodeVerifierMaxLength {
-		s.Logger.Error("code_verifier is too short or too long")
+		s.Logger.Info("code_verifier is too short or too long")
 		return s.invalid(wicket.TokenErrorsInvalidGrant, "")
 	}
 
 	if !utils.Contains(wicket.SupportedCodeChallengeMethods, authZcode.CodeChallengeMethod) {
-		s.Logger.Error("Unsupported code challenge method")
+		s.Logger.Info("Unsupported code challenge method")
 		return s.invalid(wicket.TokenErrorsInvalidGrant, "")
 	}
 
 	if !s.validateCodeVerifierAgainstCodeChallenge(codeVerifier, authZcode.CodeChallenge, authZcode.CodeChallengeMethod) {
-		s.Logger.Error("Transformed code verifier does not match code challenge", slog.String("codeChallengeMethod", authZcode.CodeChallengeMethod))
+		s.Logger.Warn("Transformed code verifier does not match code challenge", slog.String("codeChallengeMethod", authZcode.CodeChallengeMethod))
 
 		return s.invalid(wicket.TokenErrorsInvalidGrant, "")
 	}

@@ -52,7 +52,7 @@ func (v *DeviceCodeValidator) Validate(ctx context.Context, validation *validato
 		return err
 	}
 	if err != nil || deviceCode == nil {
-		v.logger.Error("Invalid device code")
+		v.logger.Info("Invalid device code")
 		validation.Result = validators_models.NewTokenRequestValidationResult(
 			validation.Request,
 			validators_models.WithTokenRequestValidationResultError(wicket.TokenErrorsInvalidGrant),
@@ -62,7 +62,7 @@ func (v *DeviceCodeValidator) Validate(ctx context.Context, validation *validato
 
 	// validate client binding
 	if deviceCode.ClientId != validation.Request.Client.ClientId {
-		v.logger.Error("Client 0 is trying to use a device code from client 1", slog.String("client0", validation.Request.Client.ClientId), slog.String("client1", deviceCode.ClientId))
+		v.logger.Warn("Client 0 is trying to use a device code from client 1", slog.String("client0", validation.Request.Client.ClientId), slog.String("client1", deviceCode.ClientId))
 		validation.Result = validators_models.NewTokenRequestValidationResult(
 			validation.Request,
 			validators_models.WithTokenRequestValidationResultError(wicket.TokenErrorsInvalidGrant),
@@ -74,9 +74,9 @@ func (v *DeviceCodeValidator) Validate(ctx context.Context, validation *validato
 
 	if err != nil || shouldSlowDown {
 		if err != nil {
-			v.logger.Error("Device code throttling failed, answering slow_down", slog.String("client", deviceCode.ClientId), storeerr.ErrorAttr(err))
+			v.logger.Log(ctx, storeerr.Level(ctx, err), "Device code throttling failed, answering slow_down", slog.String("client", deviceCode.ClientId), storeerr.ErrorAttr(err), storeerr.Elapsed(ctx))
 		} else {
-			v.logger.Error("Client is polling too fast", slog.String("client", deviceCode.ClientId))
+			v.logger.Info("Client is polling too fast", slog.String("client", deviceCode.ClientId))
 		}
 		validation.Result = validators_models.NewTokenRequestValidationResult(
 			validation.Request,
@@ -87,7 +87,7 @@ func (v *DeviceCodeValidator) Validate(ctx context.Context, validation *validato
 
 	// validate lifetime
 	if deviceCode.CreationTime.Add(time.Duration(deviceCode.Lifetime) * time.Second).Before(v.systemClock.Now()) {
-		v.logger.Error("Expired device code")
+		v.logger.Info("Expired device code")
 		validation.Result = validators_models.NewTokenRequestValidationResult(
 			validation.Request,
 			validators_models.WithTokenRequestValidationResultError(wicket.TokenErrorsExpiredToken),
@@ -97,7 +97,7 @@ func (v *DeviceCodeValidator) Validate(ctx context.Context, validation *validato
 
 	// denied
 	if deviceCode.IsAuthorized && len(deviceCode.AuthorizedScopes) == 0 {
-		v.logger.Error("No scopes authorized for device authorization. Access denied")
+		v.logger.Info("No scopes authorized for device authorization. Access denied")
 		validation.Result = validators_models.NewTokenRequestValidationResult(
 			validation.Request,
 			validators_models.WithTokenRequestValidationResultError(wicket.TokenErrorsAccessDenied),
@@ -119,7 +119,7 @@ func (v *DeviceCodeValidator) Validate(ctx context.Context, validation *validato
 
 	v.profile.IsActive(isActiveCtx)
 	if !isActiveCtx.IsActive {
-		v.logger.Error("User has been disabled:", slog.String("subjectId", extensions.GetSubjectIdFromPrincipal(deviceCode.Subject)))
+		v.logger.Info("User has been disabled:", slog.String("subjectId", extensions.GetSubjectIdFromPrincipal(deviceCode.Subject)))
 		validation.Result = validators_models.NewTokenRequestValidationResult(
 			validation.Request,
 			validators_models.WithTokenRequestValidationResultError(wicket.TokenErrorsInvalidGrant),
@@ -136,7 +136,7 @@ func (v *DeviceCodeValidator) Validate(ctx context.Context, validation *validato
 		return err
 	}
 	if err != nil {
-		v.logger.Error("Device code was already redeemed")
+		v.logger.Info("Device code was already redeemed")
 		validation.Result = validators_models.NewTokenRequestValidationResult(
 			validation.Request,
 			validators_models.WithTokenRequestValidationResultError(wicket.TokenErrorsInvalidGrant),

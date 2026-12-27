@@ -50,7 +50,7 @@ func (v *ClientSecretValidator) Validate(req *http.Request) *models.ClientSecret
 
 	parsedSecret, err := v.parser.Parse(req)
 	if err != nil || parsedSecret == nil {
-		v.logger.Error("No client identifier found")
+		v.logger.Info("No client identifier found")
 
 		fail.Error = wicket.TokenErrorsInvalidRequest
 		return fail
@@ -59,12 +59,12 @@ func (v *ClientSecretValidator) Validate(req *http.Request) *models.ClientSecret
 	// load client
 	client, err := extensions.FindEnabledClientById(req.Context(), v.clients, parsedSecret.Id)
 	if err != nil && !extensions.IsClientRejected(err) {
-		v.logger.Error("Client store failed while loading client", slog.String("clientId", parsedSecret.Id), storeerr.ErrorAttr(err))
+		v.logger.Log(req.Context(), storeerr.Level(req.Context(), err), "Client store failed while loading client", slog.String("clientId", parsedSecret.Id), storeerr.ErrorAttr(err), storeerr.Elapsed(req.Context()))
 		fail.Error = fmt.Errorf("%w: %w", clientassertion.ErrAuthenticationUnavailable, err)
 		return fail
 	}
 	if err != nil || client == nil {
-		v.logger.Error("No client with id '{clientId}' found. aborting", slog.String("clientId", parsedSecret.Id))
+		v.logger.Info("No client with id '{clientId}' found. aborting", slog.String("clientId", parsedSecret.Id))
 		return fail
 	}
 
@@ -74,7 +74,7 @@ func (v *ClientSecretValidator) Validate(req *http.Request) *models.ClientSecret
 	} else {
 		secretValidationResult, err := v.validator.Validate(client.ClientSecrets, parsedSecret)
 		if err != nil || secretValidationResult == nil || !secretValidationResult.Success {
-			v.logger.Error("Client secret validation failed for client", slog.String("clientId", client.ClientId))
+			v.logger.Info("Client secret validation failed for client", slog.String("clientId", client.ClientId))
 
 			return fail
 		}

@@ -39,18 +39,18 @@ const (
 var deviceLogFormats = []struct {
 	name       string
 	newHandler func(io.Writer, *slog.HandlerOptions) slog.Handler
-	record     func(message string, protocolType string) string
+	record     func(level slog.Level, message string, protocolType string) string
 }{
 	{
 		name: "json",
 		newHandler: func(w io.Writer, opts *slog.HandlerOptions) slog.Handler {
 			return slog.NewJSONHandler(w, opts)
 		},
-		record: func(message string, protocolType string) string {
+		record: func(level slog.Level, message string, protocolType string) string {
 			if protocolType != "" {
-				return fmt.Sprintf(`{"level":"ERROR","msg":%q,"protocolType":%q,"clientId":%q}`, message, protocolType, deviceLogClientId)
+				return fmt.Sprintf(`{"level":%q,"msg":%q,"protocolType":%q,"clientId":%q}`, level, message, protocolType, deviceLogClientId)
 			}
-			return fmt.Sprintf(`{"level":"ERROR","msg":%q,"clientId":%q}`, message, deviceLogClientId)
+			return fmt.Sprintf(`{"level":%q,"msg":%q,"clientId":%q}`, level, message, deviceLogClientId)
 		},
 	},
 	{
@@ -58,11 +58,11 @@ var deviceLogFormats = []struct {
 		newHandler: func(w io.Writer, opts *slog.HandlerOptions) slog.Handler {
 			return slog.NewTextHandler(w, opts)
 		},
-		record: func(message string, protocolType string) string {
+		record: func(level slog.Level, message string, protocolType string) string {
 			if protocolType != "" {
-				return fmt.Sprintf("level=ERROR msg=%q protocolType=%s clientId=%s", message, protocolType, deviceLogClientId)
+				return fmt.Sprintf("level=%s msg=%q protocolType=%s clientId=%s", level, message, protocolType, deviceLogClientId)
 			}
-			return fmt.Sprintf("level=ERROR msg=%q clientId=%s", message, deviceLogClientId)
+			return fmt.Sprintf("level=%s msg=%q clientId=%s", level, message, deviceLogClientId)
 		},
 	},
 }
@@ -94,16 +94,16 @@ func dropDeviceLogTime(groups []string, attr slog.Attr) slog.Attr {
 	return attr
 }
 
-// Every refusal of a device authorization request that is logged at error
-// level names the client and carries neither the posted secret, the parsed
+// Every record of a refused device authorization request names the client and carries neither the posted secret, the parsed
 // credential nor anything of the client beyond its id.
-func TestDeviceAuthorizationRequestValidatorErrorLogCarriesNoCredentials(t *testing.T) {
+func TestDeviceAuthorizationRequestValidatorRefusalLogCarriesNoCredentials(t *testing.T) {
 	t.Parallel()
 
 	cases := []struct {
 		name         string
 		scope        string
 		prepare      func(client *storage_models.Client, options *config_options.WicketOptions)
+		wantLevel    slog.Level
 		wantMessage  string
 		wantProtocol string
 		wantErr      error
@@ -114,6 +114,7 @@ func TestDeviceAuthorizationRequestValidatorErrorLogCarriesNoCredentials(t *test
 			prepare: func(client *storage_models.Client, _ *config_options.WicketOptions) {
 				client.ProtocolType = wicket.ProtocolTypesSaml2p
 			},
+			wantLevel:    slog.LevelWarn,
 			wantMessage:  "Invalid protocol type for OIDC authorize endpoint",
 			wantProtocol: wicket.ProtocolTypesSaml2p,
 			wantErr:      wicket.AuthorizeErrorsUnauthorizedClient,
@@ -126,12 +127,14 @@ func TestDeviceAuthorizationRequestValidatorErrorLogCarriesNoCredentials(t *test
 					panic(err)
 				}
 			},
+			wantLevel:   slog.LevelInfo,
 			wantMessage: "Client does not allow device flow",
 			wantErr:     wicket.AuthorizeErrorsUnauthorizedClient,
 		},
 		{
 			name:        "no scope and no allowed scopes",
 			prepare:     func(client *storage_models.Client, _ *config_options.WicketOptions) { client.AllowedScopes = nil },
+			wantLevel:   slog.LevelWarn,
 			wantMessage: "No allowed scopes configured for client",
 			wantErr:     wicket.AuthorizeErrorsInvalidScope,
 		},
@@ -141,12 +144,14 @@ func TestDeviceAuthorizationRequestValidatorErrorLogCarriesNoCredentials(t *test
 			prepare: func(_ *storage_models.Client, options *config_options.WicketOptions) {
 				options.InputLengthRestrictions.Scope = 10
 			},
+			wantLevel:   slog.LevelInfo,
 			wantMessage: "Scope too long",
 			wantErr:     wicket.AuthorizeErrorsInvalidRequest,
 		},
 		{
 			name:        "identity scope without openid",
 			scope:       "profile",
+			wantLevel:   slog.LevelInfo,
 			wantMessage: "Identity related scope requests, but no openid scope",
 			wantErr:     wicket.AuthorizeErrorsInvalidScope,
 		},
@@ -209,7 +214,7 @@ func TestDeviceAuthorizationRequestValidatorErrorLogCarriesNoCredentials(t *test
 				if len(records) != 1 {
 					t.Fatalf("records of %q = %d, want 1: %s", tc.wantMessage, len(records), logs.String())
 				}
-				if want := format.record(tc.wantMessage, tc.wantProtocol); records[0] != want {
+				if want := format.record(tc.wantLevel, tc.wantMessage, tc.wantProtocol); records[0] != want {
 					t.Errorf("record = %s, want %s", records[0], want)
 				}
 

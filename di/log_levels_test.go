@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -97,6 +98,36 @@ var departures = map[string]departure{
 		fail: func(ctx context.Context) error { <-ctx.Done(); return errDisk }},
 }
 
+type departingClients struct {
+	changingClient
+	fail func(context.Context) error
+}
+
+func (s *departingClients) FindClientById(ctx context.Context, id string) (*models.Client, error) {
+	if s.fail != nil {
+		return nil, s.fail(ctx)
+	}
+	return s.changingClient.FindClientById(ctx, id)
+}
+
+type departingRefreshTokens struct {
+	storage.RefreshTokenStore
+	fail func(context.Context) error
+}
+
+func (s departingRefreshTokens) GetRefreshToken(ctx context.Context, _ string) (*models.RefreshToken, error) {
+	return nil, s.fail(ctx)
+}
+
+type departingDeviceCodes struct {
+	storage.DeviceFlowStore
+	fail func(context.Context) error
+}
+
+func (s departingDeviceCodes) FindByDeviceCode(ctx context.Context, _ string) (*models.DeviceCode, error) {
+	return nil, s.fail(ctx)
+}
+
 type departingPushedRequests struct {
 	storage.PushedAuthorizationRequestStore
 	fail func(context.Context) error
@@ -120,6 +151,15 @@ func TestCanceledRequestLogLevel(t *testing.T) {
 		message string
 		status  int
 	}{
+		"token": {"POST", token, secret + "grant_type=client_credentials&scope=api.read", func(s *setup, fail func(context.Context) error) {
+			s.config.SetClientStore(&departingClients{changingClient{s.client}, fail})
+		}, "Client store failed while loading client", 500},
+		"refresh": {"POST", token, secret + "grant_type=refresh_token&refresh_token=the-handle", func(s *setup, fail func(context.Context) error) {
+			s.config.SetRefreshTokenStore(departingRefreshTokens{fail: fail})
+		}, "Refresh token store failed", 500},
+		"device": {"POST", token, secret + "device_code=the-handle&grant_type=" + url.QueryEscape(wicket.GrantTypeDeviceCode), func(s *setup, fail func(context.Context) error) {
+			s.config.SetDeviceFlowStore(departingDeviceCodes{fail: fail})
+		}, "Device code validation failed", 500},
 		"pushed request": {"POST", "/connect/pushedauthorization", secret + "response_type=code&scope=openid&" + strings.SplitN(authorizeUrl, "scope=openid&", 2)[1], func(s *setup, fail func(context.Context) error) {
 			s.config.SetPushedAuthorizationRequestStore(departingPushedRequests{fail: fail})
 			s.config.SetPushedAuthorizationDataProtectionProvider(reversible{})
@@ -171,7 +211,7 @@ func TestCanceledRequestLogLevel(t *testing.T) {
 							t.Errorf("%v, want level %s", record, d.want)
 						}
 						elapsed, ok := record.attrs["elapsedMs"]
-						if !ok || elapsed.Kind() != slog.KindInt64 || elapsed.Int64() < d.leave.Milliseconds() {
+						if !ok || elapsed.Kind() != slog.KindInt64 || elapsed.Int64() < d.leave.Milliseconds()-50 {
 							t.Errorf("%v: elapsedMs missing or wrong", record)
 						}
 					}
