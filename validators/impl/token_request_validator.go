@@ -520,7 +520,7 @@ func (s *TokenRequestValidator) validateRefreshTokenRequest(ctx context.Context,
 	}
 
 	// resource and scope validation
-	validatedResources, err := s.ResourceValidator.ValidateRequestedResources(
+	validatedResources, err := s.refreshedResources(
 		ctx,
 		&validators_models.ResourceValidationRequest{
 			Client:       s.validatedRequest.Client,

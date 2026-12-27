@@ -31,6 +31,8 @@ type setup struct {
 	options  *config_options.WicketOptions
 	client   *models.Client
 	resource *models.ApiResource
+	// more are API resources next to resource.
+	more []*models.ApiResource
 }
 
 func tokenServer(t testing.TB, configure func(*setup)) http.Handler {
@@ -60,7 +62,7 @@ func tokenServer(t testing.TB, configure func(*setup)) http.Handler {
 	s.config.SetApiScopes([]*models.ApiScope{scope("api.read"), scope("loose")})
 	s.config.SetIdentityScopes([]*models.IdentityResource{models.IdentityResourcesOpenId()})
 	configure(s)
-	s.config.SetApiResources([]*models.ApiResource{s.resource})
+	s.config.SetApiResources(append([]*models.ApiResource{s.resource}, s.more...))
 	if s.config.Clients() == nil && s.config.ClientStore() == nil {
 		s.config.SetClients([]*models.Client{s.client})
 	}

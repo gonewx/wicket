@@ -711,7 +711,7 @@ cfg.Freeze()
 
 ### 轮换
 
-- 新句柄的记录继承旧记录的全部授权内容：subject、scope、resource、`SessionId`、`CreationTime`、`Lifetime`、DPoP 绑定（`DPoPKeyThumbprint`）以及本次换发的 access token。绝对方式下寿命不因轮换延长；滑动方式下本次兑换先按滑动规则延长寿命，新记录与被标记为已消费的旧记录都带延长后的 `Lifetime`（见 [refresh token 寿命](#refresh-token-寿命)）。绑定到 DPoP 密钥的 refresh token 轮换后仍绑定同一密钥。
+- 新句柄的记录继承旧记录的全部授权内容：subject、scope、resource、`SessionId`、`CreationTime`、`Lifetime`、DPoP 绑定（`DPoPKeyThumbprint`）以及本次换发的 access token（[缩小了 scope 或有 scope 撤下](#刷新时缩小-scope)时为原先保存的）。绝对方式下寿命不因轮换延长；滑动方式下本次兑换先按滑动规则延长寿命，新记录与被标记为已消费的旧记录都带延长后的 `Lifetime`（见 [refresh token 寿命](#refresh-token-寿命)）。绑定到 DPoP 密钥的 refresh token 轮换后仍绑定同一密钥。
 - 写入顺序：先存新记录，再以兑换时读到的版本号更新旧记录（`UpdateRefreshToken` 的 `expectedVersion`）。存新记录失败时旧 token 原封不动，响应 5xx，client 可重试。更新旧记录时 store 报告了冲突与缺失之外的错误：标记模式下先重读旧记录，若它已以本次的新句柄标记为已消费（写入实际已生效），照常返回新句柄；否则移除新记录并响应 5xx。删除模式下无法分辨写入是否生效，一律移除新记录并响应 5xx；若写入其实已生效，旧句柄已被消费，client 须重新授权。ID token 在写回之前签发：签发失败（签名密钥不可用等）时响应 5xx，不存新记录，旧记录原样保留，client 可用同一句柄重试。
 - 并发兑换同一句柄恰一个成功；其余得 `invalid_grant`，并移除各自预写的新记录（移除失败只记日志）。
 - 错误契约：`services.RefreshTokenService.UpdateRefreshToken` 在记录已被兑换为新句柄，或自校验后已被撤销、删除时，返回包裹 `storage.ErrVersionConflict` 的错误；令牌端点以 `errors.Is(err, storage.ErrVersionConflict)` 判定并答 `invalid_grant`。宿主自定义 `RefreshTokenService` 须遵守此契约，否则此类兑换会被答成 5xx 而非 `invalid_grant`。
@@ -1580,7 +1580,7 @@ v0.23.0 及更早版本默认使用 `kid` 最小的凭据。`Freeze` 发现第�
 | client credentials、密码授权 | 能，令牌请求带一个 `resource` |
 | 设备码 | 不支持 `resource`，只能减少 scope |
 | refresh token，授权时带过 `resource` | 能，刷新时带其中一个 |
-| refresh token，授权时只用 scope | 不能，须让列表有共同算法，或由用户重新授权 |
+| refresh token，授权时只用 scope | 能，刷新时用 `scope` 去掉冲突资源的 scope；要保留全部 scope，须让列表有共同算法 |
 
 ## 自动签名密钥管理（默认关闭）
 
@@ -1732,6 +1732,23 @@ grant_type=authorization_code
 - 客户端认证失败（RFC 6749 §5.2）：认证结果为 `invalid_client` 且请求带 `Authorization` 头时，返回 **401**、`{"error":"invalid_client"}`（不含 `error_description`），带 `WWW-Authenticate`（Basic 方案或无法识别的方案为 `Basic realm="wicket"`，其他方案回写方案名）。三个认证器（共享密钥、`private_key_jwt`、mTLS）与 `RequireClientCredentialsAuthentication()` 的拒绝都适用；`RequireNonce` 下带 `DPoP` 头的请求同时带新 `DPoP-Nonce`。以下仍为 **400**：凭据在请求体或缺失（未带 `Authorization` 头）时的 `invalid_client`；客户端认证阶段的 `invalid_request`（请求中解析不出 client：`Authorization: Basic`（方案名不区分大小写）的 base64 无效时一律如此；缺 `:` 或 client id 为空的 Basic 头视为未带凭据，转而读取请求体，请求体也没有 client 时才落到这里，否则按请求体凭据认证，失败时因带 `Authorization` 头而答 401）；认证成功之后由请求校验或令牌签发产出的 `invalid_client`（如 client 的协议类型不符）。认证基础设施不可用 → 500 固定体，不看 `Authorization` 头。上述 401 与 400 响应都是 `application/json`，带 `Cache-Control: no-store` 等禁止缓存的头。
 - 授权码只能兑换一次：授权码在兑换时被原子取出，再次兑换得 400 `invalid_grant`。已知限制：再次兑换不撤销第一次兑换已签发的令牌（RFC 6749 §4.1.2 对此为 SHOULD）。JWT access token 没有服务端状态，在到期前仍然有效；OpenID 一致性套件的 `attempt-reuse-authorization-code-after-one-second` 模块因此记 WARNING。
 
+#### 刷新时缩小 scope
+
+刷新请求可以带 `scope`，取原授权的一部分（RFC 6749 §6）：
+
+| 请求 | 结果 |
+| --- | --- |
+| 不带 `scope` | 原授权的全部 |
+| 原授权的一部分 | 本次的 access token 只含这些 scope、相应的受众与声明；不含 `openid` 时不返回 ID Token |
+| 含原授权之外的 scope | 400 `invalid_scope`，refresh token 不会被用掉 |
+| 同时带 `resource`，而该资源没有剩下任何 scope | 400 `invalid_target` |
+
+缩小只对本次有效。refresh token 保留完整授权，下一次不带 `scope` 又得到全部；各种消费处置下都一样。
+
+client 可以放心使用的范围是当初签发响应里的 `scope`。签发时带了 `resource` 的，它可能比 client 请求的少；密码授权的原授权也随之变小，授权码流程的则不变。
+
+原授权中有 scope 被撤下（client 不再允许，或已停用）时，刷新照常进行，只是不含它，响应的 `scope` 写明实际范围；加回后又能得到。撤下期间签发的 access token 不会存为以后刷新的起点，因此某个资源若还没有保存过令牌，在 scope 加回之前，它的令牌每次刷新都重新装配，声明取当时的值，与对它开启 `UpdateAccessTokenClaimsOnRefresh` 相同。除 `offline_access` 外没有剩下 scope，或 client 不再允许 `offline_access` 时，答 `invalid_grant`，用户须重新登录。
+
 ### 资源指示（RFC 8707）
 
 client 用 `resource` 参数指明令牌要面向的 API 资源（其 `Name`，绝对 URI）。授权请求、PAR、request object 与 CIBA 请求可带多个，令牌请求只带一个；设备授权不支持。`ApiResource.RequireResourceGap=true` 的资源（下称隔离资源）只在令牌请求指明它时才进入令牌的受众。
@@ -1778,7 +1795,7 @@ client 用 `resource` 参数指明令牌要面向的 API 资源（其 `Name`，�
 
 **`RequireResourceGap` 目前的限制**：
 
-- 开启隔离不改变已保存的受众：未开启 `UpdateAccessTokenClaimsOnRefresh` 时，刷新沿用随 refresh token 保存的 `aud`，只去掉不再授予的 scope（宿主的 `TokenService` 自行加入的 scope 保留）。开启隔离后应[撤销旧授权](#按用户撤销授权)，或为 client 打开 `UpdateAccessTokenClaimsOnRefresh`。
+- 开启隔离不改变已保存的受众：未开启 `UpdateAccessTokenClaimsOnRefresh` 时，刷新沿用随 refresh token 保存的 `aud`，只去掉不再授予的 scope（宿主的 `TokenService` 自行加入的 scope 保留）；请求自己[缩小 scope](#刷新时缩小-scope) 时才去掉该资源。开启隔离后应[撤销旧授权](#按用户撤销授权)，或为 client 打开 `UpdateAccessTokenClaimsOnRefresh`。
 - 已签发的 JWT access token 有效到过期。
 - 在本地验证 JWT 的资源服务器不经过内省，须自己检查 `aud`。
 - 两个非隔离资源之间不检查受众：共用 scope 时，发给其中一个的令牌，另一个内省也得 `active=true`。
@@ -1800,7 +1817,7 @@ client 用 `resource` 参数指明令牌要面向的 API 资源（其 `Name`，�
 
 - `access_token` 的形态由 client 的 `AccessTokenType` 决定，取值为 `wicket.AccessTokenTypeJwt`（默认）或 `wicket.AccessTokenTypeReference`。取 Jwt 时是自包含的 JWT；取 Reference 时是由 64 个大写十六进制字符组成的不透明句柄（不含 `.`），令牌本身写入 `ReferenceTokenStore`。两种形态下 `token_type`、`expires_in`、`scope`、`refresh_token` 的规则相同，`id_token` 恒为 JWT。授权端点在 `response_type` 含 `token` 时签发的 access token 同样随该配置为句柄。
 - 句柄可经内省查询（有效时 `active=true`）、可用于 userinfo、可由所属 client 在撤销端点立即撤销；撤销 refresh token 时，同一用户、同一 client 的全部句柄一并失效（范围按用户与 client 计，含该用户在同一 client 下其他登录取得的句柄）。refresh 换发每次签发新句柄，不撤销此前签发的句柄。资源侧不能在本地验证句柄，须改用内省；`auth/jwt` 的 bearer 认证方案只接受 JWT，不接受句柄。
-- refresh 换发的形态与所属 client 按兑换时 client 的当前配置决定：`UpdateAccessTokenClaimsOnRefresh` 关闭时，换发仍复用随 refresh token 保存的 access token 模型（声明取自保存值，再按兑换时的登记收窄，见「[令牌里的用户声明](#令牌里的用户声明)」），但其 `AccessTokenType` 与 `ClientId` 取当前 client 的值；开启时每次换发按当前配置重新装配。因此 client 改为 Reference 后，此前（含升级前）签发的 refresh token 下一次兑换即换得句柄，本地验证 JWT 的资源服务器此后会收到句柄、须改用内省；client 改回 Jwt 时同理换得 JWT。切换不追溯已签发的令牌：已签发的 JWT 在过期前继续有效且不可撤销，已入库的句柄在过期或被撤销前继续有效。复用保存模型时 `jti` 是否签发同样按兑换时 client 当前的 `IncludeJwtId` 决定：开启时每次换发生成新的 `jti`，关闭时换发的令牌不带 `jti`（保存模型上此前签发留下的 `jti` 不进令牌）；JWT 与句柄（及其内省结果）相同。换发只改签发出去的副本：`UpdateAccessTokenClaimsOnRefresh` 关闭时，随 refresh token 保存的模型（含声明、`jti` 与各字段）原样写回；开启时写回重新装配的模型。
+- refresh 换发的形态与所属 client 按兑换时 client 的当前配置决定：`UpdateAccessTokenClaimsOnRefresh` 关闭时，换发仍复用随 refresh token 保存的 access token 模型（声明取自保存值，再按兑换时的登记收窄，见「[令牌里的用户声明](#令牌里的用户声明)」），但其 `AccessTokenType` 与 `ClientId` 取当前 client 的值；开启时每次换发按当前配置重新装配。因此 client 改为 Reference 后，此前（含升级前）签发的 refresh token 下一次兑换即换得句柄，本地验证 JWT 的资源服务器此后会收到句柄、须改用内省；client 改回 Jwt 时同理换得 JWT。切换不追溯已签发的令牌：已签发的 JWT 在过期前继续有效且不可撤销，已入库的句柄在过期或被撤销前继续有效。复用保存模型时 `jti` 是否签发同样按兑换时 client 当前的 `IncludeJwtId` 决定：开启时每次换发生成新的 `jti`，关闭时换发的令牌不带 `jti`（保存模型上此前签发留下的 `jti` 不进令牌）；JWT 与句柄（及其内省结果）相同。换发只改签发出去的副本：`UpdateAccessTokenClaimsOnRefresh` 关闭时，随 refresh token 保存的模型（含声明、`jti` 与各字段）原样写回；开启时写回重新装配的模型，但本次[缩小了 scope 或有 scope 撤下](#刷新时缩小-scope)时，仍写回原先保存的。
 - 签发句柄时 `ReferenceTokenStore` 写入失败则不签发任何令牌（不退回 JWT），端点按基础设施错误返回非 200 与固定文本；store 的错误文本不进入响应与 wicket 日志，wicket 只记录 client id、故障分类与错误类型，具体原因须由宿主的 store 自行记录（其错误文本与日志不应包含句柄或记录内容）。access token 入库后同一请求的后续步骤失败时，已入库的记录不回滚，其句柄从未交出。
 
 - 自定义令牌请求校验器在 `Result.CustomResponse` 中给出的字段与标准字段并列输出。标准字段总是优先；没有签发的 `id_token`、`refresh_token` 不能由自定义字段给出，`error`、`error_description`、`error_uri` 不出现在成功响应中。

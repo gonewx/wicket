@@ -73,7 +73,7 @@ func TestTokenRequestValidationRefreshTokenInvalid(t *testing.T) {
 			},
 			wantErr: wicket.TokenErrorsInvalidTarget,
 		},
-		"invalid scopes reported by resource validation surface as invalid_scope": {
+		"a grant without a valid scope is rejected": {
 			clientId: "roclient",
 			options:  []tokenGrantOption{withGrantResourceValidator(grantTestFailingResources([]string{"scope1"}, nil))},
 			parameters: func(t *testing.T, f *tokenGrantFixture) url.Values {
@@ -81,7 +81,7 @@ func TestTokenRequestValidationRefreshTokenInvalid(t *testing.T) {
 				values.Set(wicket.TokenRequestResource, "urn:api1")
 				return values
 			},
-			wantErr: wicket.TokenErrorsInvalidScope,
+			wantErr: wicket.TokenErrorsInvalidGrant,
 		},
 		"invalid resources reported by resource validation surface as invalid_target": {
 			clientId: "roclient",

@@ -92,8 +92,8 @@ func (f *scene) issueOffline(t *testing.T, scope string) answer {
 	return got
 }
 
-// A refresh token authorized by scope alone keeps its audience, so nothing the
-// client sends resolves a conflict.
+// A refresh token authorized by scope alone keeps its audience, so only a
+// narrower scope resolves a conflict.
 func TestRefreshTokenWaitsUntilTheListsAgree(t *testing.T) {
 	t.Parallel()
 
@@ -110,10 +110,8 @@ func TestRefreshTokenWaitsUntilTheListsAgree(t *testing.T) {
 			requireInvalidTarget(t, f.refreshWith(t, handle, ""))
 			f.requireConflictLogged(t, codeClient, 1)
 			requireInvalidTarget(t, f.refreshWith(t, handle, "c"))
-			if !update {
-				requireInvalidTarget(t, f.tokens(t, codeClient, "", url.Values{"grant_type": {"refresh_token"}, "refresh_token": {handle}, "scope": {"openid c"}}))
-				f.requireConflictLogged(t, codeClient, 1)
-			}
+			requireSigned(t, "ES384", f.tokens(t, codeClient, "", url.Values{"grant_type": {"refresh_token"}, "refresh_token": {handle}, "scope": {"openid c"}}))
+			f.requireConflictLogged(t, codeClient, 0)
 
 			f.api("d").AllowedAccessTokenSigningAlgorithms = []string{"RS256", "ES384"}
 			requireSigned(t, "ES384", f.refreshWith(t, handle, ""))

@@ -190,7 +190,7 @@ func (g *TokenResponseGenerator) handleRefreshTokenRequest(ctx context.Context, 
 		if err != nil {
 			return nil, err
 		}
-		storedAccessToken = accessToken
+		storedAccessToken = accessTokenToKeep(request.ValidatedRequest, accessToken, storedAccessToken)
 	} else {
 		accessToken, err = g.reissuedAccessToken(ctx, request.ValidatedRequest, accessToken)
 		if err != nil {
@@ -211,7 +211,7 @@ func (g *TokenResponseGenerator) handleRefreshTokenRequest(ctx context.Context, 
 	if err != nil {
 		return nil, err
 	}
-	request.ValidatedRequest.RefreshToken.SetAccessToken(storedAccessToken, request.ValidatedRequest.RequestedResourceGap)
+	keepAccessToken(request.ValidatedRequest, storedAccessToken)
 
 	idToken, err := g.CreateIdTokenFromRefreshTokenRequest(ctx, request.ValidatedRequest, accessTokenString)
 	if err != nil {
@@ -517,7 +517,7 @@ func selectedResourceGaps(value string) []string {
 }
 
 func (g *TokenResponseGenerator) CreateIdTokenFromRefreshTokenRequest(ctx context.Context, request *validators_models.ValidatedTokenRequest, newAccessToken string) (string, error) {
-	if utils.Contains(request.RefreshToken.AuthorizedScopes, wicket.StandardScopesOpenId) {
+	if refreshReturnsIdentityToken(request) {
 		tokenRequest := &responses_models.TokenCreationRequest{
 			Subject:            request.RefreshToken.Subject,
 			ValidatedResources: request.ValidatedResources,

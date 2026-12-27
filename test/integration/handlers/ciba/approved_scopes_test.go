@@ -117,7 +117,8 @@ func TestApprovedScopesLimitTokens(t *testing.T) {
 	require.NotEmpty(t, first.refreshToken)
 	wider := renewal(first.refreshToken)
 	wider.Set("scope", "openid s1 s2 offline_access")
-	require.Equal(t, first.scopes, f.requireIssued(t, wider).scopes, "a refresh cannot widen the approval")
+	f.requireTokenRequestError(t, wider, "invalid_scope")
+	require.Equal(t, first.scopes, f.requireIssued(t, renewal(first.refreshToken)).scopes, "a refresh cannot widen the approval")
 
 	id = f.accepted(t, "openid s1 s2 offline_access", nil)
 	require.NoError(t, f.approve(id, "openid", "s2"))

@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking**: `ClearClaimActions` removes the claim actions. It did nothing. If you call it for a Google or Facebook login and map `NameIdentifier` yourself, **the identifier of your users changes, or their logins fail,** unless you map the same field as the default. See Upgrading.
 - **Breaking**, **Security**: the JWT bearer handler refuses tokens with a `crit` header (RFC 7515 section 4.1.11) with `ErrTokenCriticalHeader`. It supports no extension. It also refuses a token inside a token: it used to unwrap it and check the headers of the outer one only. The content of a token must be exactly one JSON object; anything after the object used to be ignored.
 - The README, the project overview and the storage persistence guide state the current PostgreSQL adapter: `github.com/gonewx/wicket-pg` v0.6.0 targets wicket v0.27.0 (suite `7.1.0`), and v0.5.0 serves wicket v0.15.0 through v0.17.0. Upgrading from v0.5.0 needs downtime: stop every v0.5.0 instance before migration `000008`. The guide also says that the SQL statements for `RotatedTo` find nothing in wicket-pg, whose records SQL cannot read: a count of 0 does not mean that no plain-text links are left.
+- **Breaking**: a refresh request may narrow the scope with the `scope` parameter (RFC 6749 section 6). The access token, its audience and its claims are narrowed for that request only; the refresh token keeps the whole grant. Without `openid` no identity token is returned. A scope outside the grant is refused with `invalid_scope` and does not spend the refresh token. The parameter used to be ignored.
+- **Breaking**: a refresh leaves out scopes the client can no longer be granted and returns the remaining ones in `scope`. It used to fail with `invalid_scope` until the scope was restored. When nothing but `offline_access` is left, or the client may no longer use `offline_access`, the answer is `invalid_grant`.
 - **Breaking**: scopes that belong to no enabled API resource are listed in `ValidatedResources.Resources.ApiScopes()`, without their user claims, so that consent pages show them. They were granted without being shown. `response_type=id_token` refuses such a scope like any other API scope, and `response_type=token` accepts it alone.
 - **Breaking**: when the authorization parameters store fails, the authorize callback answers with a server error, and the same address works once the store is back. A handle that is not found is named on the error page and logged at INFO, because anyone can cause it; a failing store is logged at ERROR. Both used to be reported as an invalid `client_id`.
 
@@ -64,9 +66,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 2. If you check only whether a claim of an external login exists, compare its value: `false` now yields a claim with the value `false`. Fields with numbers and paths that count, such as `roles.#`, yield new claims too.
 3. If you read numbers or booleans from claims made of a list, expect strings. Turn text back into a boolean before you put a claim such as `email_verified` into a token of your own.
 4. If your issuer writes a `crit` header or puts a token inside a token, have it stop, or provide a `SecurityTokenValidator` that handles it.
-5. If your consent page lists `ApiScopes()`, it may show more scopes. Users whose remembered consent lacks them are asked once more.
-6. If a client uses `response_type=id_token` and asks for a scope that belongs to no API resource, remove that scope from the request, or use a `response_type` that returns an access token. Adding the scope to an API resource does not help: `id_token` alone never allows API scopes.
-7. If you implement `AuthorizationParametersMessageStore`, return `storage.ErrNotFound` or a nil message from `Read` for a handle that is unknown, expired or cannot be decoded. Any other error is answered with 500. `ProtectedDataMessageStore` returns other errors for a handle it cannot decode; translate them if you wrap it or follow its example.
+5. **Before** you upgrade, find the clients that a refresh will treat differently. On v0.27.0, register the validator below with `SetCustomTokenRequestValidator` and let it run for as long as your clients take to refresh once. It changes no answer and logs no token. If you already have such a validator, call this one from it. `validators_contexts` is an alias for the import `github.com/gonewx/wicket/validators/contexts`.
+   - `scopes_outside_grant`: these requests will be refused with `invalid_scope`. Clients should not name more than the `scope` of the response to the original grant. That can be less than the client asked for although the user refused nothing: a token request with `resource` may be granted only the scopes of that resource, and a client that then repeats its fixed list is refused. Leave `scope` out to get the whole grant.
+   - `no_id_token`: these requests will get no identity token. Add `openid`, or leave `scope` out.
+
+   ```go
+   type refreshScopeReport struct{ logger *slog.Logger }
+
+   func (r refreshScopeReport) Validate(c *validators_contexts.CustomTokenRequestValidationContext) error {
+   	request := c.Result.ValidatedRequest
+   	requested := strings.Fields(request.Raw.Get("scope"))
+   	if request.GrantType != wicket.GrantTypeRefreshToken || request.RefreshToken == nil || len(requested) == 0 {
+   		return nil
+   	}
+   	granted := request.RefreshToken.AuthorizedScopes
+   	var refused []string
+   	for _, scope := range requested {
+   		if !slices.Contains(granted, scope) {
+   			refused = append(refused, scope)
+   		}
+   	}
+   	noIdToken := slices.Contains(granted, "openid") && !slices.Contains(requested, "openid")
+   	if len(refused) > 0 || noIdToken {
+   		r.logger.Warn("refresh request is affected by the upgrade",
+   			"client_id", request.ClientId, "scopes_outside_grant", refused, "no_id_token", noIdToken)
+   	}
+   	return nil
+   }
+
+   // cfg.SetCustomTokenRequestValidator(refreshScopeReport{logger: logger})
+   ```
+
+6. If your consent page lists `ApiScopes()`, it may show more scopes. Users whose remembered consent lacks them are asked once more.
+7. If a client uses `response_type=id_token` and asks for a scope that belongs to no API resource, remove that scope from the request, or use a `response_type` that returns an access token. Adding the scope to an API resource does not help: `id_token` alone never allows API scopes.
+8. If you implement `AuthorizationParametersMessageStore`, return `storage.ErrNotFound` or a nil message from `Read` for a handle that is unknown, expired or cannot be decoded. Any other error is answered with 500. `ProtectedDataMessageStore` returns other errors for a handle it cannot decode; translate them if you wrap it or follow its example.
 
 ## [0.27.0] - 2026-12-26
 

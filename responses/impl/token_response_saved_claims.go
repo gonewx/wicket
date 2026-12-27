@@ -32,8 +32,10 @@ func (g *TokenResponseGenerator) reissuedAccessToken(ctx context.Context, reques
 	}
 	issued := *saved
 	issued.Claims = withoutUngrantedScopes(released, request)
-	issued.Audiences = slices.Clone(saved.Audiences)
-	issued.AllowedSigningAlgorithms, err = g.reissuedAlgorithms(ctx, request, saved.Audiences)
+	if issued.Audiences, err = g.grantedAudiences(ctx, request, saved.Audiences); err != nil {
+		return nil, err
+	}
+	issued.AllowedSigningAlgorithms, err = g.reissuedAlgorithms(ctx, request, issued.Audiences)
 	if err != nil {
 		return nil, err
 	}
