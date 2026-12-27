@@ -200,7 +200,7 @@ func TestRegistrationUnderTheHighSecurityProfile(t *testing.T) {
 	require.Equal(t, http.StatusBadRequest, conflicting.status, conflicting.raw)
 	require.Equal(t, "invalid_client_metadata", conflicting.field("error"))
 
-	compliant := register(t, host, `{"token_endpoint_auth_method":"private_key_jwt","jwks":{"keys":[]},"dpop_bound_access_tokens":true,
+	compliant := register(t, host, `{"token_endpoint_auth_method":"private_key_jwt","jwks":{"keys":[{"kty":"EC","crv":"P-256","x":"a","y":"b"}]},"dpop_bound_access_tokens":true,
 		"require_pushed_authorization_requests":true,"redirect_uris":["https://app.example/cb"]}`, "")
 	require.Equal(t, http.StatusCreated, compliant.status, compliant.raw)
 	// The registered client passes the host's own read path, which checks

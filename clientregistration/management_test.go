@@ -247,7 +247,7 @@ func TestReadOfAClientWithoutSecret(t *testing.T) {
 	t.Parallel()
 	tests := map[string]string{
 		"public":          `{"token_endpoint_auth_method":"none","redirect_uris":["https://app.example/cb"]}`,
-		"private_key_jwt": `{"token_endpoint_auth_method":"private_key_jwt","jwks":{"keys":[]},"grant_types":["client_credentials"]}`,
+		"private_key_jwt": `{"token_endpoint_auth_method":"private_key_jwt","jwks":{"keys":[{"kty":"EC","crv":"P-256","x":"a","y":"b"}]},"grant_types":["client_credentials"]}`,
 		"tls_client_auth": `{"token_endpoint_auth_method":"tls_client_auth","tls_client_auth_subject_dn":"CN=app","grant_types":["client_credentials"]}`,
 	}
 	for name, body := range tests {
@@ -680,7 +680,7 @@ func TestUpdateKeepsWhatTheServerManages(t *testing.T) {
 		f := newFixture(t, fixtureOptions{features: allFeatures})
 		c := f.registerClient(t, secretClientMetadata)
 		r := f.update(t, c.clientId, bearer(c.token), `{"client_id":"`+c.clientId+`","grant_types":["client_credentials"],
-			"token_endpoint_auth_method":"private_key_jwt","jwks":{"keys":[]}}`)
+			"token_endpoint_auth_method":"private_key_jwt","jwks":{"keys":[{"kty":"EC","crv":"P-256","x":"a","y":"b"}]}}`)
 		requireInformation(t, r)
 		client := f.registration(t, c.clientId).Client
 		if len(client.ClientSecrets) != 0 || client.TokenEndpointAuthMethod != "private_key_jwt" {
@@ -821,7 +821,7 @@ func TestUpdateRefusals(t *testing.T) {
 	t.Parallel()
 	profile := allFeatures
 	profile.highSecurityProfile = true
-	compliant := `"token_endpoint_auth_method":"private_key_jwt","jwks":{"keys":[]},"dpop_bound_access_tokens":true,
+	compliant := `"token_endpoint_auth_method":"private_key_jwt","jwks":{"keys":[{"kty":"EC","crv":"P-256","x":"a","y":"b"}]},"dpop_bound_access_tokens":true,
 		"require_pushed_authorization_requests":true,"redirect_uris":["https://app.example/cb"]`
 
 	tests := map[string]struct {
@@ -851,9 +851,9 @@ func TestUpdateRefusals(t *testing.T) {
 		"unsupported grant type":               {body: `"grant_types":["password"]`, code: "invalid_client_metadata"},
 		"invalid redirect uri":                 {body: `"redirect_uris":["https://app.example/cb#x"]`, code: "invalid_redirect_uri"},
 		"software statement":                   {body: `"software_statement":"x","grant_types":["client_credentials"]`, code: "unapproved_software_statement"},
-		"feature not enabled":                  {body: `"token_endpoint_auth_method":"private_key_jwt","jwks":{"keys":[]},"grant_types":["client_credentials"]`, code: "invalid_client_metadata"},
+		"feature not enabled":                  {body: `"token_endpoint_auth_method":"private_key_jwt","jwks":{"keys":[{"kty":"EC","crv":"P-256","x":"a","y":"b"}]},"grant_types":["client_credentials"]`, code: "invalid_client_metadata"},
 		"profile conflict":                     {features: profile, register: `{` + compliant + `}`, body: `"token_endpoint_auth_method":"client_secret_basic","dpop_bound_access_tokens":true,"redirect_uris":["https://app.example/cb"]`, code: "invalid_client_metadata"},
-		"profile conflict, replaced validator": {features: profile, validator: true, register: `{` + compliant + `}`, body: `"token_endpoint_auth_method":"private_key_jwt","jwks":{"keys":[]},"redirect_uris":["https://app.example/cb"]`, code: "invalid_client_metadata"},
+		"profile conflict, replaced validator": {features: profile, validator: true, register: `{` + compliant + `}`, body: `"token_endpoint_auth_method":"private_key_jwt","jwks":{"keys":[{"kty":"EC","crv":"P-256","x":"a","y":"b"}]},"redirect_uris":["https://app.example/cb"]`, code: "invalid_client_metadata"},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {

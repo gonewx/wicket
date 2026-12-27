@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `TokenValidationParameters.ValidTypes` and `ValidAlgorithms` choose the token types and signing algorithms the JWT bearer handler accepts.
 - `ServerConfig.SetMaxFormBodySize` sets the largest form the endpoints read, between 128 KiB and 10 MiB.
+- `clientregistration.Options.MaxRedirectUris` limits the redirect URIs of a registered client. The default is 100.
 - `KeyMaterialService.RestrictKeys` leaves out signing credentials and validation keys the caller refuses.
 - A validation key may be a `jwk.Key`.
 
@@ -27,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking**, **Security**: a validation key that is no public key, or does not fit its algorithm, is neither published nor used. One such key used to make the key set, introspection and user information endpoints answer 500. A warning names the key id and the reason.
 - **Breaking**: `Freeze` fails when the host sets a nil store that a request would panic on, and names every such call: an interface that holds a nil pointer, or nil without `AllowInMemoryFallback`. Nil keeps its meaning where it works today: with the fallback declared, for `SetClientStore` and `SetAuthorizationParametersMessageStore`, and where the feature that needs the store is off. The grant stores and the distributed cache count as needed even if their endpoints are off.
 - **Breaking**, **Security**: the endpoints read forms of at most 1 MiB and answer 413 to larger ones, before the client is authenticated.
+- **Breaking**, **Security**: client registration refuses a `jwks` without keys, with private or symmetric keys or with a member given twice, a `backchannel_logout_uri` that is not an absolute http or https URI or has a fragment or user information, an http one for a client without authentication, and more than 100 `redirect_uris`. Registered clients keep working; an update has to meet the new rules.
 
 ### Fixed
 
@@ -57,6 +59,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 7. If a signing credential store may take more than five seconds, or 30 with the high security profile, make it answer faster, for example from a cache.
 8. Pass a store, or declare `AllowInMemoryFallback`, where `Freeze` reports nil.
 9. If you raised `InputLengthRestrictions.Jwt`, check that `SetMaxFormBodySize` leaves room for it.
+10. If clients register more than 100 redirect URIs, set `MaxRedirectUris`.
 
 ## [0.26.0] - 2026-12-26
 

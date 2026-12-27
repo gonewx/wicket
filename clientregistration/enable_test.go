@@ -84,6 +84,16 @@ func TestEnable(t *testing.T) {
 			})
 		})
 	})
+	t.Run("a negative number of redirect URIs panics", func(t *testing.T) {
+		t.Parallel()
+		cfg := di.NewServerConfig()
+		text := panicText(t, func() {
+			clientregistration.Enable(cfg, clientregistration.Options{Admission: clientregistration.OpenRegistration(), MaxRedirectUris: -1})
+		})
+		if text != "clientregistration.Enable: MaxRedirectUris is negative" || cfg.ClientRegistrationEnabled() {
+			t.Fatalf("panic %q", text)
+		}
+	})
 	t.Run("a nil configuration panics", func(t *testing.T) {
 		t.Parallel()
 		panicText(t, func() { clientregistration.Enable(nil, open) })

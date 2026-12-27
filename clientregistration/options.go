@@ -63,14 +63,22 @@ type Options struct {
 	// WicketOptions.Validation.InvalidRedirectUriPrefixes (the default list
 	// when that list is empty), such as javascript: or data:, is refused.
 	RefusePrivateNetworkUris bool
+	// MaxRedirectUris is how many redirect_uris a client may register. More
+	// are refused with invalid_redirect_uri. Zero stands for
+	// DefaultMaxRedirectUris; Enable panics for a negative number.
+	MaxRedirectUris int
 }
+
+// DefaultMaxRedirectUris is how many redirect_uris a client may register while
+// Options.MaxRedirectUris is zero.
+const DefaultMaxRedirectUris = 100
 
 // Enable enables dynamic client registration on cfg with options: the
 // client registration endpoint is served and discovery advertises it. The
 // client registration store seam becomes required, whether or not
 // AllowInMemoryFallback is declared. It panics without an admission policy,
-// for a default scope that is not allowed, after Freeze and when called a
-// second time.
+// for a default scope that is not allowed, for a negative MaxRedirectUris, after
+// Freeze and when called a second time.
 func Enable(cfg *di.ServerConfig, options Options) {
 	if cfg == nil {
 		panic("clientregistration.Enable requires a server configuration")
@@ -83,12 +91,16 @@ func Enable(cfg *di.ServerConfig, options Options) {
 			panic(fmt.Sprintf("clientregistration.Enable: default scope %q is not an allowed scope", scope))
 		}
 	}
+	if options.MaxRedirectUris < 0 {
+		panic("clientregistration.Enable: MaxRedirectUris is negative")
+	}
 	declared := Options{
 		Admission:                options.Admission,
 		AllowedScopes:            slices.Clone(options.AllowedScopes),
 		DefaultScopes:            slices.Clone(options.DefaultScopes),
 		PublicClientCors:         options.PublicClientCors,
 		RefusePrivateNetworkUris: options.RefusePrivateNetworkUris,
+		MaxRedirectUris:          options.MaxRedirectUris,
 	}
 	cfg.EnableClientRegistration(func(services di.ClientRegistrationServices) (hosting.EndpointHandler, error) {
 		return newHandler(services, declared), nil

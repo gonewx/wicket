@@ -1064,6 +1064,7 @@ cfg.Freeze()
 | `DefaultScopes` | 注册请求未带 `scope` 时取的值 |
 | `PublicClientCors` | 默认 false。为 true 时，`token_endpoint_auth_method` 为 `none` 的 client 以其 http/https `redirect_uris` 的 origin 通过 CORS 检查（见下文 **CORS**），须同时调用 `EnableCors` 才起作用；开放注册下打开即让任何注册方能使任意 origin 通过 CORS。只在注册与更新时生效：改变开关不影响已存储 client 的 `AllowedCorsOrigins`，直到该 client 下一次 PUT 或宿主在库内改记录 |
 | `RefusePrivateNetworkUris` | 默认 false。为 true 时注册与更新（PUT）检查 `jwks_uri`、`backchannel_logout_uri`、`client_uri`、`logo_uri`，并对 wicket 自建的外呼 client 开启地址过滤（见下文 **外呼地址过滤**）。高安全档位开启时不论本开关均生效 |
+| `MaxRedirectUris` | 一个 client 最多登记的 `redirect_uris` 条数，默认 100；超出答 400 `invalid_redirect_uri`。负数使 `Enable` panic |
 
 **准入策略**（`clientregistration.Admission`）：handler 从 `Authorization: Bearer <token>` 取初始访问令牌（无该头或不是 Bearer 方案时为空串）交给策略。
 
@@ -1109,14 +1110,14 @@ cfg.Freeze()
 | `response_types` | 不存储 | 只接受 `code`；省略时随 grant 推出；显式提交且与 grant 不一致（RFC 7591 §2.1）→ `invalid_client_metadata`；推出为空集时回显省略该成员 |
 | `scope` | `AllowedScopes` | 空格分隔；缺省（含 `null`）取 `DefaultScopes`；每个值须在 `AllowedScopes` 内；给出但为空串或只含空白 → 无 scope 的 client（`AllowedScopes` 为空，响应省略 `scope` 成员），注册与 PUT 相同 |
 | `client_name`、`client_uri`、`logo_uri` | `ClientName`、`ClientUri`、`LogoUri` | 字符串；`client_uri`、`logo_uri` 非空时以 `redirect_uris` 的生效前缀表中任一前缀开头（同样的大小写与预处理规则，如 `javascript:`、`DATA:`、`" javascript:x"`、`"java\tscript:x"`）→ 400 `invalid_client_metadata`，描述以成员名开头，不写存储；不论 `RefusePrivateNetworkUris` 与档位，注册与 PUT 相同。不要求绝对 URI 或 https（那是 **外呼地址过滤** 的职责） |
-| `jwks`、`jwks_uri` | `Jwks`（紧凑 JSON 文本）、`JwksUri` | `jwks` 须为 JSON 对象；两者不得同给 |
+| `jwks`、`jwks_uri` | `Jwks`（紧凑 JSON 文本）、`JwksUri` | `jwks` 须为 JSON 对象，`keys` 至少一把密钥，每把有 `kty`；含私钥成员、对称密钥或重复的成员名时拒绝，描述只写第几把；两者不得同给 |
 | `token_endpoint_auth_signing_alg` | `TokenEndpointAuthSigningAlgorithms=[v]` | 字符串 |
 | `tls_client_auth_subject_dn`、`tls_client_auth_san_dns`/`_uri`/`_ip`/`_email` | 对应 `TlsClientAuth*` | 字符串。`tls_client_auth_subject_dn` 须是 RFC 4514 主题名，最长 8192 字节，一个 RDN 最多 32 个属性；无法解析或超出上限 → `invalid_client_metadata`；写法见 [mTLS 接入指南](mtls-client-auth-guide.md#匹配规则) |
 | `tls_client_certificate_bound_access_tokens` | `TlsClientCertificateBoundAccessTokens` | 布尔，缺省 false |
 | `dpop_bound_access_tokens` | `RequireDPoP` | 布尔，缺省 false |
 | `require_pushed_authorization_requests` | `RequirePushedAuthorizationRequests` | 布尔，缺省 false |
 | `initiate_login_uri` | `InitiateLoginUri` | 字符串 |
-| `backchannel_logout_uri`、`backchannel_logout_session_required` | `BackChannelLogoutUri`、`BackChannelLogoutSessionRequired` | 前者非空时与 `client_uri`、`logo_uri` 一样按生效前缀表拒绝（400 `invalid_client_metadata`，任何装配下均生效，不论开关与档位）；后者缺省 false（OIDC Back-Channel Logout §2.2），不取 `NewClient()` 的 true |
+| `backchannel_logout_uri`、`backchannel_logout_session_required` | `BackChannelLogoutUri`、`BackChannelLogoutSessionRequired` | 前者非空时与 `client_uri`、`logo_uri` 一样按生效前缀表拒绝（400 `invalid_client_metadata`，任何装配下均生效，不论开关与档位）；非空时须为带主机的绝对 http 或 https 地址，不含 fragment 与用户信息；`token_endpoint_auth_method` 为 `none` 时须为 https；后者缺省 false（OIDC Back-Channel Logout §2.2），不取 `NewClient()` 的 true |
 | `backchannel_authentication_request_signing_alg` | `BackchannelAuthenticationRequestSigningAlgorithm` | 字符串（CIBA Core 1.0 §4），非字符串 → `invalid_client_metadata`（`… is not a string`）；注册与 PUT 相同，PUT 省略即清空；值非空时回显，空时省略。取值由 client 配置校验器检查（DCR 不另写规则）：只在启用非对称 request object（`RequireAsymmetricRequestObjects()` 或高安全档位）时可登记，且须属于服务器接受的集合（档位下只有 PS256、ES256），否则 400 `invalid_client_metadata`，描述为校验器消息；宿主替换配置校验器时该检查随之替换。DCR 不开放 CIBA grant（`grant_types` 仍只收上表三项），该成员只是登记算法 |
 
 其余字段取 `models.NewClient()` 的默认值，`Enabled=true`、`RequireConsent=true`（注册的 client 一律需用户同意，该字段不是协议元数据，不接受、不回显）。默认装配的 `ConsentService`（`services/impl.ConsentService`）经容器的 `storage.UserConsentStore` 记住用户的同意决定：client 的 `AllowRememberConsent`（`NewClient()` 默认 `true`）为真且用户在同意页勾选“记住同意”（`ConsentResponse.RememberConsent`）时，按 subject+client 存下所同意的 scope，`ConsentLifetime`（秒）非空时记录在 `CreationTime`+寿命后过期（恰在过期时刻仍有效，过期记录在下次判定时尽力删除）；未勾选时删除已记住的同意。此后同一用户对该 client 的授权请求只要所请求的 scope 都在记住的集合内，就不进同意页，带 `prompt=none` 时也直接成功；请求超出记住的集合、含 `offline_access` 或参数化 scope、记录缺失或过期时仍进同意页，`prompt=none` 下得 `consent_required`。读取同意存储失败（非 `storage.ErrNotFound`）时授权请求不回调 client，而是以错误 `server_error` 重定向到错误页，存储错误只在服务端以 Warn 级别记录日志，日志中的错误文本为 `read user consent: <存储错误的 Go 类型>`，不含存储错误原文（DW-614）。客户端 PUT 更新不清除已记住的同意，只有 DELETE 经 `ClientGrantRevoker` 级联删除。宿主在库内把该 client 的 `RequireConsent` 改为 `false` 可完全跳过同意页，但下一次 PUT 更新会恢复为 `true`。高安全档位开启时 `AuthorizationCodeLifetime` 取档位上限 60 秒，其余默认值本已满足档位。
@@ -1197,6 +1198,10 @@ cfg.Freeze()
 ### 未支持
 
 RAT 轮换；`client_secret` 过期（恒为 0）；软件声明；`tos_uri`、`policy_uri`、`contacts`、`software_id`、`software_version` 等其余成员（忽略，不存储、不回显）。未开启外呼地址过滤（见上文「外呼地址过滤」）时，开放注册的 `backchannel_logout_uri` 可指向任意地址。
+
+### 已登记的 client
+
+`jwks`、`backchannel_logout_uri` 与 `redirect_uris` 条数的规则只在注册与更新时检查。以前登记的 client 照常工作，更新时须满足；读取它们会原样返回旧的 `jwks`，其中有私钥或没有密钥时，原样提交更新答 400。
 
 ## 检查会话页（OpenID Connect Session Management 1.0）
 

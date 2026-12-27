@@ -19,7 +19,7 @@ func profileMetadata(t *testing.T, clientId, uri string) string {
 	t.Helper()
 	metadata := map[string]any{
 		"token_endpoint_auth_method":            "private_key_jwt",
-		"jwks":                                  map[string]any{"keys": []any{}},
+		"jwks":                                  json.RawMessage(`{"keys":[` + publicEcKey + `]}`),
 		"dpop_bound_access_tokens":              true,
 		"require_pushed_authorization_requests": true,
 		"redirect_uris":                         []string{uri},

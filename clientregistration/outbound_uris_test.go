@@ -53,7 +53,7 @@ func outboundMetadata(t *testing.T, member, value string) string {
 		member:                                  value,
 	}
 	if member != memberJwksUri {
-		metadata["jwks"] = map[string]any{"keys": []any{}}
+		metadata["jwks"] = json.RawMessage(`{"keys":[` + publicEcKey + `]}`)
 	}
 	raw, err := json.Marshal(metadata)
 	if err != nil {

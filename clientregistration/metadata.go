@@ -205,7 +205,7 @@ func clientFromMetadata(request metadataRequest, options Options, highSecurityPr
 	if err := checkResponseTypes(request, grantTypes); err != nil {
 		return nil, err
 	}
-	if err := mapRedirectUris(request, client, grantTypes, highSecurityProfile, invalidRedirectUriPrefixes); err != nil {
+	if err := mapRedirectUris(request, client, options, grantTypes, highSecurityProfile, invalidRedirectUriPrefixes); err != nil {
 		return nil, err
 	}
 	if err := mapScope(request, client, options); err != nil {
@@ -221,6 +221,9 @@ func clientFromMetadata(request metadataRequest, options Options, highSecurityPr
 		return nil, err
 	}
 	if err := checkUriSchemes(client, invalidRedirectUriPrefixes); err != nil {
+		return nil, err
+	}
+	if err := checkLogoutUri(client); err != nil {
 		return nil, err
 	}
 	if options.RefusePrivateNetworkUris || highSecurityProfile {
@@ -252,6 +255,31 @@ func checkUriSchemes(client *models.Client, refusedPrefixes []string) *registrat
 		if member.value != "" && redirecturi.HasRefusedPrefix(member.value, refusedPrefixes) {
 			return invalidMetadata("%s uses a refused scheme", member.name)
 		}
+	}
+	return nil
+}
+
+// checkLogoutUri refuses a backchannel_logout_uri that is not an absolute http
+// or https URI with a host, or has a fragment or user information. A client
+// without authentication may not use http (OpenID Connect Back-Channel Logout
+// 1.0 section 2.2).
+func checkLogoutUri(client *models.Client) *registrationError {
+	value := client.BackChannelLogoutUri
+	if value == "" {
+		return nil
+	}
+	parsed, err := url.Parse(value)
+	if err != nil || !redirecturi.IsAbsolute(value) || parsed.Scheme != "http" && parsed.Scheme != "https" {
+		return invalidMetadata("%s must be an absolute http or https URI without a fragment", memberBackchannelLogoutUri)
+	}
+	if redirecturi.HasForbiddenCharacter(value) {
+		return invalidMetadata("%s contains a character that has to be percent-encoded", memberBackchannelLogoutUri)
+	}
+	if redirecturi.HasUserInformation(value) {
+		return invalidMetadata("%s contains user information", memberBackchannelLogoutUri)
+	}
+	if parsed.Scheme == "http" && !client.RequireClientSecret {
+		return invalidMetadata("%s must use https for a client without authentication", memberBackchannelLogoutUri)
 	}
 	return nil
 }
@@ -380,7 +408,7 @@ func checkResponseTypes(request metadataRequest, grantTypes []string) *registrat
 // loopback host (RFC 9700 section 2.6), which is localhost only without the
 // high security profile. A client of the authorization code grant must
 // register at least one.
-func mapRedirectUris(request metadataRequest, client *models.Client, grantTypes []string, highSecurityProfile bool, invalidRedirectUriPrefixes []string) *registrationError {
+func mapRedirectUris(request metadataRequest, client *models.Client, options Options, grantTypes []string, highSecurityProfile bool, invalidRedirectUriPrefixes []string) *registrationError {
 	httpHosts := "127.0.0.1, [::1] or localhost"
 	if highSecurityProfile {
 		httpHosts = "127.0.0.1 or [::1]"
@@ -388,6 +416,13 @@ func mapRedirectUris(request metadataRequest, client *models.Client, grantTypes 
 	values, _, err := request.strings(memberRedirectUris)
 	if err != nil {
 		return &registrationError{code: wicket.ClientRegistrationErrorsInvalidRedirectUri, description: err.description}
+	}
+	limit := options.MaxRedirectUris
+	if limit == 0 {
+		limit = DefaultMaxRedirectUris
+	}
+	if len(values) > limit {
+		return invalidRedirectUri("%s holds %d values, more than %d", memberRedirectUris, len(values), limit)
 	}
 	for _, value := range values {
 		if strings.Contains(value, "#") {
@@ -440,8 +475,8 @@ func mapScope(request metadataRequest, client *models.Client, options Options) *
 	return nil
 }
 
-// mapKeys maps jwks, which must be a JSON object, and jwks_uri; they must
-// not both be present (RFC 7591 section 2).
+// mapKeys maps jwks, which must be a JWK Set of public keys, and jwks_uri; they
+// must not both be present (RFC 7591 section 2).
 func mapKeys(request metadataRequest, client *models.Client) *registrationError {
 	if request.has(memberJwks) && request.has(memberJwksUri) {
 		return invalidMetadata("%s and %s must not both be present", memberJwks, memberJwksUri)
@@ -455,6 +490,9 @@ func mapKeys(request metadataRequest, client *models.Client) *registrationError 
 		if err := json.Compact(&compact, raw); err != nil {
 			return invalidMetadata("%s is not a JSON object", memberJwks)
 		}
+		if err := checkPublicKeys(raw, document["keys"]); err != nil {
+			return err
+		}
 		if hasOversizedRsaKey(document["keys"]) {
 			return invalidMetadata("%s holds an RSA key of more than %d bits", memberJwks, maxRsaModulusBits)
 		}
@@ -466,6 +504,65 @@ func mapKeys(request metadataRequest, client *models.Client) *registrationError 
 	}
 	client.JwksUri = jwksUri
 	return nil
+}
+
+// privateKeyMembers are the members that hold private or symmetric keys (RFC
+// 7518 section 6, RFC 8037 section 2; priv is that of the AKP key type).
+var privateKeyMembers = []string{"d", "p", "q", "dp", "dq", "qi", "oth", "k", "priv"}
+
+// checkPublicKeys refuses a JWK Set without keys, or with a private or symmetric
+// key (OpenID Connect Dynamic Client Registration 1.0 section 2). keys is its
+// keys member. A type of key it does not know is accepted (RFC 7517 section 5).
+// A member given twice is refused because only the last one is looked at, while
+// set is stored as it is. The descriptions hold nothing of a key.
+func checkPublicKeys(set, keys json.RawMessage) *registrationError {
+	if duplicate, err := hasDuplicateMember(json.NewDecoder(bytes.NewReader(set))); err != nil || duplicate {
+		return invalidMetadata("%s holds an object with a member given twice", memberJwks)
+	}
+	var members []json.RawMessage
+	if json.Unmarshal(keys, &members) != nil || len(members) == 0 {
+		return invalidMetadata("%s holds no array keys with at least one key", memberJwks)
+	}
+	for i, member := range members {
+		var key map[string]json.RawMessage
+		var keyType string
+		if json.Unmarshal(member, &key) != nil || json.Unmarshal(key["kty"], &keyType) != nil || keyType == "" {
+			return invalidMetadata("%s: key %d is not an object with a kty", memberJwks, i+1)
+		}
+		private := func(name string) bool { _, ok := key[name]; return ok }
+		if keyType == "oct" || slices.ContainsFunc(privateKeyMembers, private) {
+			return invalidMetadata("%s: key %d is a private or symmetric key", memberJwks, i+1)
+		}
+	}
+	return nil
+}
+
+// hasDuplicateMember reads one JSON value and reports whether an object in it,
+// at any depth, has two members of the same name. Names are compared unescaped.
+func hasDuplicateMember(decoder *json.Decoder) (bool, error) {
+	token, err := decoder.Token()
+	if err != nil {
+		return false, err
+	}
+	delimiter, ok := token.(json.Delim)
+	if !ok {
+		return false, nil
+	}
+	names := map[json.Token]bool{}
+	for decoder.More() {
+		if delimiter == '{' {
+			name, err := decoder.Token()
+			if err != nil || names[name] {
+				return true, err
+			}
+			names[name] = true
+		}
+		if duplicate, err := hasDuplicateMember(decoder); err != nil || duplicate {
+			return duplicate, err
+		}
+	}
+	_, err = decoder.Token() // the end of the object or array
+	return false, err
 }
 
 // maxRsaModulusBits is the largest RSA modulus a registered key may have, the

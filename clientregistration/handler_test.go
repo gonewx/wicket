@@ -216,6 +216,8 @@ type fixtureOptions struct {
 	publicClientCors bool
 	// refusePrivateNetworkUris turns Options.RefusePrivateNetworkUris on.
 	refusePrivateNetworkUris bool
+	// maxRedirectUris is Options.MaxRedirectUris.
+	maxRedirectUris int
 	// validation is the host's validation options; nil leaves the default
 	// ones.
 	validation *config_options.ValidationOptions
@@ -257,6 +259,7 @@ func newFixture(t *testing.T, o fixtureOptions) *fixture {
 			DefaultScopes:            []string{"api"},
 			PublicClientCors:         o.publicClientCors,
 			RefusePrivateNetworkUris: o.refusePrivateNetworkUris,
+			MaxRedirectUris:          o.maxRedirectUris,
 		}),
 	}
 }
@@ -717,7 +720,7 @@ func TestRegistrationMapsTheMetadata(t *testing.T) {
 
 func TestRegistrationUnderTheHighSecurityProfile(t *testing.T) {
 	t.Parallel()
-	compliant := `{"token_endpoint_auth_method":"private_key_jwt","jwks":{"keys":[]},"dpop_bound_access_tokens":true,
+	compliant := `{"token_endpoint_auth_method":"private_key_jwt","jwks":{"keys":[{"kty":"EC","crv":"P-256","x":"a","y":"b"}]},"dpop_bound_access_tokens":true,
 		"require_pushed_authorization_requests":true,"redirect_uris":["https://app.example/cb"]}`
 	profile := allFeatures
 	profile.highSecurityProfile = true
@@ -746,7 +749,7 @@ func TestRegistrationUnderTheHighSecurityProfile(t *testing.T) {
 	})
 	conflicting := map[string]string{
 		"secret client":  `{"token_endpoint_auth_method":"client_secret_basic","dpop_bound_access_tokens":true,"redirect_uris":["https://app.example/cb"]}`,
-		"no sender lock": `{"token_endpoint_auth_method":"private_key_jwt","jwks":{"keys":[]},"redirect_uris":["https://app.example/cb"]}`,
+		"no sender lock": `{"token_endpoint_auth_method":"private_key_jwt","jwks":{"keys":[{"kty":"EC","crv":"P-256","x":"a","y":"b"}]},"redirect_uris":["https://app.example/cb"]}`,
 	}
 	for name, body := range conflicting {
 		t.Run("conflict refused by the shared validator: "+name, func(t *testing.T) {
@@ -796,7 +799,7 @@ func TestRegistrationRefusesInvalidMetadata(t *testing.T) {
 		"tls_client_auth without a subject":          {features: allFeatures, body: `{"token_endpoint_auth_method":"tls_client_auth","grant_types":["client_credentials"]}`, code: "invalid_client_metadata"},
 		"initiate_login_uri not https":               {body: `{"initiate_login_uri":"http://app.example/login","grant_types":["client_credentials"]}`, code: "invalid_client_metadata"},
 		"signing alg without private_key_jwt":        {features: allFeatures, body: `{"token_endpoint_auth_signing_alg":"ES256","grant_types":["client_credentials"]}`, code: "invalid_client_metadata"},
-		"jwks and jwks_uri":                          {features: allFeatures, body: `{"token_endpoint_auth_method":"private_key_jwt","jwks":{"keys":[]},"jwks_uri":"https://app.example/jwks","grant_types":["client_credentials"]}`, code: "invalid_client_metadata"},
+		"jwks and jwks_uri":                          {features: allFeatures, body: `{"token_endpoint_auth_method":"private_key_jwt","jwks":{"keys":[{"kty":"EC","crv":"P-256","x":"a","y":"b"}]},"jwks_uri":"https://app.example/jwks","grant_types":["client_credentials"]}`, code: "invalid_client_metadata"},
 		"jwks not an object":                         {body: `{"jwks":"keys","grant_types":["client_credentials"]}`, code: "invalid_client_metadata"},
 		"software statement":                         {body: `{"software_statement":"eyJhbGciOiJub25lIn0.e30.","redirect_uris":["https://app.example/cb"]}`, code: "unapproved_software_statement"},
 		"scope not allowed":                          {body: `{"scope":"api admin","grant_types":["client_credentials"]}`, code: "invalid_client_metadata"},
