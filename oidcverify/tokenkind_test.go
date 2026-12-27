@@ -88,3 +88,12 @@ func expectExactly(t *testing.T, err error, all []error, want ...error) {
 		}
 	}
 }
+
+func TestNewVerifierRequiresAClock(t *testing.T) {
+	t.Parallel()
+
+	cfg := ProviderConfig{Issuer: testIssuer, Audience: testAudience, JWKSURI: "https://idp.example.com/jwks"}
+	if v, err := NewVerifier(t.Context(), cfg, nil); err == nil || v != nil {
+		t.Errorf("NewVerifier without a clock = %v, %v, want an error", v, err)
+	}
+}

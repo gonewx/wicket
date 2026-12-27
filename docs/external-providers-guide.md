@@ -659,7 +659,10 @@ verifier, err := oidcverify.NewVerifier(ctx, cfg, clock)
 - 至少配置一个发行者（否则 `at least one issuer must be configured`）；
 - 至少配置一个受众（否则 `at least one audience must be configured`）；
 - 每个条目去除首尾空白后不得为空（否则 `issuer entries must not be empty (index N)` / `audience entries must not be empty (index N)`）；
-- 每个条目不得带首尾空白（否则 `issuer entries must not have leading or trailing whitespace (index N)` / `audience entries must not have leading or trailing whitespace (index N)`）。
+- 每个条目不得带首尾空白（否则 `issuer entries must not have leading or trailing whitespace (index N)` / `audience entries must not have leading or trailing whitespace (index N)`）；
+- `JWKSURI` 须能解析且带方案，`http`/`https` 地址须带主机或端口；
+- 时钟不得为 nil；
+- `ClockSkew` 不得为负。
 
 上述规则只校验、不改写：带首尾空白的值不会被自动裁剪，须由调用方传入规范值。
 

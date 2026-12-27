@@ -5,8 +5,10 @@ package oidcverify
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -51,7 +53,8 @@ type ProviderConfig struct {
 	// Audiences lists the accepted audiences; a token matching any of
 	// them passes. When non-empty it takes precedence and Audience is
 	// ignored and not validated; set only one of the two.
-	Audiences     []string
+	Audiences []string
+	// ClockSkew is the tolerance for exp, nbf and iat; zero means 5 minutes.
 	ClockSkew     time.Duration
 	NonceRequired bool
 }
@@ -188,7 +191,8 @@ type inflight struct {
 // after strings.TrimSpace, or when an entry has leading or trailing whitespace
 // (which Verify's exact comparison could never match). Degenerate configs such
 // as AppleConfig(""), AppleConfig(" web ") and GoogleConfig() are therefore
-// rejected here rather than on every Verify.
+// rejected here rather than on every Verify. So are a JWKSURI that no request can
+// be made to, a nil clock and a negative ClockSkew.
 //
 // ctx bounds the construction only: ending it later does not affect the
 // verifier. The verifier keeps background goroutines that refresh the JWKS;
@@ -232,6 +236,16 @@ func newVerifier(ctx context.Context, cfg ProviderConfig, clock services.SystemC
 		if trimmed != aud {
 			return nil, fmt.Errorf("oidcverify: audience entries must not have leading or trailing whitespace (index %d)", i)
 		}
+	}
+
+	if err := validateJWKSURI(cfg.JWKSURI); err != nil {
+		return nil, err
+	}
+	if clock == nil {
+		return nil, errors.New("oidcverify: clock must not be nil")
+	}
+	if cfg.ClockSkew < 0 {
+		return nil, errors.New("oidcverify: ClockSkew must not be negative")
 	}
 
 	if cfg.ClockSkew == 0 {
@@ -285,6 +299,24 @@ func newVerifier(ctx context.Context, cfg ProviderConfig, clock services.SystemC
 		lifetime:    lifetime,
 		end:         end,
 	}, nil
+}
+
+// validateJWKSURI refuses addresses no request can be made to. A host may have
+// taught http.DefaultTransport further schemes, so those are left alone. An
+// address without a host name, only a port, means this machine. The errors leave
+// the address out, since it may carry credentials.
+func validateJWKSURI(uri string) error {
+	parsed, err := url.Parse(uri)
+	if err != nil {
+		return errors.New("oidcverify: JWKSURI is not a valid URL")
+	}
+	if parsed.Scheme == "" {
+		return errors.New("oidcverify: JWKSURI must be an absolute URL such as https://idp.example.com/jwks")
+	}
+	if (parsed.Scheme == "http" || parsed.Scheme == "https") && parsed.Host == "" {
+		return errors.New("oidcverify: JWKSURI has no host")
+	}
+	return nil
 }
 
 // Close stops the background refresh of the JWKS. Calls to Verify under way

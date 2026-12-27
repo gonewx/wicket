@@ -691,6 +691,15 @@ func TestNewVerifierRejectsDegenerateConfig(t *testing.T) {
 		return cfg
 	}
 
+	with := func(change func(*ProviderConfig)) ProviderConfig {
+		cfg := withLocalJWKS(AppleConfig("com.example.app"))
+		change(&cfg)
+		return cfg
+	}
+	withURI := func(uri string) ProviderConfig {
+		return with(func(c *ProviderConfig) { c.JWKSURI = uri })
+	}
+
 	tests := []struct {
 		name    string
 		cfg     ProviderConfig
@@ -740,6 +749,14 @@ func TestNewVerifierRejectsDegenerateConfig(t *testing.T) {
 			wantErr: "issuer entries must not have leading or trailing whitespace (index 1)",
 		},
 		{name: "apple padded audience", cfg: AppleConfig("web\n"), wantErr: "leading or trailing whitespace (index 0)"},
+		{name: "no JWKS URI", cfg: withURI(""), wantErr: "must be an absolute URL"},
+		{name: "relative JWKS URI", cfg: withURI("/jwks"), wantErr: "must be an absolute URL"},
+		{name: "JWKS URI without a scheme", cfg: withURI("//idp.example.com/jwks"), wantErr: "must be an absolute URL"},
+		{name: "JWKS URI without a host", cfg: withURI("https:///jwks"), wantErr: "no host"},
+		{name: "JWKS URI with one slash", cfg: withURI("https:/idp.example.com/jwks"), wantErr: "no host"},
+		{name: "JWKS URI with only user information", cfg: withURI("https://user:hunter2@/jwks"), wantErr: "no host"},
+		{name: "unparseable JWKS URI", cfg: withURI("https://user:hunter2@idp example.com"), wantErr: "not a valid URL"},
+		{name: "negative clock skew", cfg: with(func(c *ProviderConfig) { c.ClockSkew = -time.Second }), wantErr: "ClockSkew must not be negative"},
 		{name: "apple valid", cfg: withLocalJWKS(AppleConfig("com.example.app"))},
 		{name: "google valid", cfg: withLocalJWKS(GoogleConfig("web", "ios"))},
 	}
@@ -769,6 +786,9 @@ func TestNewVerifierRejectsDegenerateConfig(t *testing.T) {
 			}
 			if !strings.HasPrefix(err.Error(), "oidcverify:") {
 				t.Errorf("error = %q, want oidcverify: prefix", err.Error())
+			}
+			if strings.Contains(err.Error(), "hunter2") {
+				t.Errorf("error = %q repeats the JWKS URI", err.Error())
 			}
 		})
 	}

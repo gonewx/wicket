@@ -5,16 +5,69 @@ package oidcverify
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
 )
+
+// Every way to write an address that a request can be made to is accepted.
+func TestVerifyWithEveryUsableJWKSURI(t *testing.T) {
+	t.Parallel()
+
+	env := newTestEnv(t)
+	set := publicSetFor(t, env.privKey, env.kid)
+	// An address without a host name may lead to either loopback address.
+	listener, err := net.Listen("tcp", ":0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(set)
+	}))
+	_ = srv.Listener.Close()
+	srv.Listener = listener
+	srv.Start()
+	t.Cleanup(srv.Close)
+	_, port, err := net.SplitHostPort(listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	token := env.signToken(t, nil)
+	for _, uri := range []string{
+		"http://127.0.0.1:PORT/jwks",
+		"HTTP://127.0.0.1:PORT/jwks",
+		"http://:PORT/jwks",
+		"http://:PORT",
+		"http://localhost:PORT/jwks",
+		"http://user:password@127.0.0.1:PORT/jwks",
+		"http://127.0.0.1:PORT/jwks?p=b2c_1_signin",
+		"http://127.0.0.1:PORT/jwks#keys",
+	} {
+		t.Run(strings.ReplaceAll(uri, "/", "|"), func(t *testing.T) {
+			t.Parallel()
+			expectVerified(t, env.newVerifier(t, ProviderConfig{JWKSURI: strings.Replace(uri, "PORT", port, 1)}), token)
+		})
+	}
+}
+
+// Schemes beyond http and https are left to http.DefaultTransport, which a host
+// may have taught them.
+func TestNewVerifierLeavesOtherSchemesAlone(t *testing.T) {
+	t.Parallel()
+
+	env := newTestEnv(t)
+	env.newVerifier(t, ProviderConfig{JWKSURI: "custom:///jwks"})
+}
 
 type transportFunc func(*http.Request) (*http.Response, error)
 
