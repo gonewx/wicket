@@ -633,7 +633,10 @@ WHERE expires_at IS NULL OR expires_at > now();
 
 1. **字段完整往返。** 见下表。
 2. **区分空列表与 nil。** 只有 `RefreshToken.AuthorizedResourceGaps` 需要：空表示不许任何资源，nil 表示没有记录限制，两者都须原样读回。
-3. **并发更新。** 用例现在重复至少 200 轮，视延迟约需几秒到几十秒。用 `SERIALIZABLE` 或 `REPEATABLE READ` 的，须把序列化失败（SQLSTATE 40001）转成 `storage.ErrVersionConflict`。请在 CI 中加 `-race`；一次通过不能证明没有竞态。
+3. **并发更新。** 用例现在重复至少 200 轮，视延迟约需几秒到几十秒。请在 CI 中加 `-race`；一次通过不能证明没有竞态。序列化失败（SQLSTATE 40001，提交事务时也会报）按隔离级别处理：
+   - `REPEATABLE READ`：带版本条件的更新遇到 40001，说明同一行已被并发事务改过，可以转成 `storage.ErrVersionConflict`。删除与取出遇到 40001 时，在存储内重试整个事务。
+   - `SERIALIZABLE`：所有写操作（含插入、取出与删除）都可能因为别的行报 40001，这时记录的版本并没有变。须先在存储内重试整个事务，重试后版本确实不符，才返回 `storage.ErrVersionConflict`。直接转换会误报冲突，一次性 refresh token 会被当作已经兑换，用户须重新登录。
+   - 重试次数用完仍失败的，原样返回错误，不要包成 `ErrVersionConflict` 或 `ErrNotFound`。
 4. **旧记录。** 适配器以前丢过下表字段的，修正后须删除受影响的授权记录，或等其过期；密钥记录须停用并轮换，client 注册由宿主补回。
 5. **`ConformsTo()` 改返回 `7.1.0`**，session 与 keymgmt 的 store 也一样。`replaytest` 不变。
 
@@ -649,7 +652,7 @@ WHERE expires_at IS NULL OR expires_at > now();
 | refresh token `LifetimeUpdateRoundTrips` | 创建时间与寿命，写入与更新之后；按更新后的值回收 | 过期的 refresh token 又能使用；有效的记录被回收 | 派生的过期列只在插入时计算 |
 | refresh token `AccessTokenAudiencesRoundTrip` | 每个内嵌 access token 的受众 | 刷新后的令牌没有 `aud` | 只保存了默认项；自定义结构漏字段 |
 | refresh token `AccessTokenClaimsRoundTrip` | 每个内嵌 access token 的声明、`Type`、`Confirmation` | 刷新后的令牌失去密钥绑定，或由引用形式变成自包含形式、无法撤销 | 自定义结构漏字段；声明值存成文本 |
-| refresh token `ConcurrentUpdateSucceedsOnce` | 同一版本的并发更新恰一个成功，其余为 `ErrVersionConflict` | 同一个 refresh token 可以兑换两次 | 先读版本再写；40001 没有转换 |
+| refresh token `ConcurrentUpdateSucceedsOnce` | 同一版本的并发更新恰一个成功，其余为 `ErrVersionConflict` | 同一个 refresh token 可以兑换两次 | 先读版本再写；40001 没有处理 |
 | reference token `ClaimsRoundTrip` | 声明，含多个同名声明与对象形式的 `cnf` | 绑定密钥的令牌可当普通 Bearer 使用；停用用户的令牌仍有效 | 对象存成字符串；同名声明只留一个 |
 | reference token `AudiencesRoundTrip` | 受众 | 隔离资源的令牌被其他资源接受，或全部被判为不活跃 | 漏列 |
 | CIBA `ExpirationAndResourcesRoundTrip` | 过期时间与资源，写入与更新之后 | 请求永不过期；令牌对全部资源有效 | 批准时的 `UPDATE` 漏写列 |
