@@ -501,6 +501,7 @@ PAR 存储的契约套件入口为 `storagetest.RunPushedAuthorizationRequestSto
 **会话从主库读。** `session.Store.GetSession` 须读到已提交的最新记录，不能读缓存或落后的副本。读到旧记录时，已删除的会话可能仍被当作有效。
 宿主删除会话后又用相同标识重建时，读到旧记录还会使新会话漏记 client，登出时不会通知它。
 适配器本身直接查询数据库时，以下两种部署仍可能读到旧记录，而适配器发现不了：数据库代理自动读写分离，把读请求分给副本；宿主自己在存储外面包了一层缓存或读写分离。请让会话的读取绕开它们。
+`Renewed` 不满一分钟时核心不调用 `TouchSession`，不能靠它的 `ErrSessionNotFound` 发现已删除的会话，也不能靠它延长记录的保存期限。
 
 **超时由调用方决定。** 每个 store 方法首参为 `context.Context`，适配器不得自设超时覆盖。你在 HTTP handler 里设的 deadline 会一路传到数据库查询。
 

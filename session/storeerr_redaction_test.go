@@ -44,7 +44,7 @@ func TestStoreErrRedactionCoordinatorValidateSession(t *testing.T) {
 				SessionID: sessionID,
 				SubjectID: "subject",
 				Created:   now,
-				Renewed:   now,
+				Renewed:   now.Add(-time.Hour),
 				Expires:   now.Add(time.Hour),
 			}); err != nil {
 				t.Fatalf("create session: %v", err)

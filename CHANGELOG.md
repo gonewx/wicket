@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The end session callback sends its page before it delivers back-channel logout tokens, so one relying party that does not answer no longer keeps the front-channel logout of the others waiting for up to five seconds. Online refresh tokens are still revoked first, and the response still ends only after the delivery. The page arrives as late as before when a middleware wraps the `http.ResponseWriter` without `Flush` or `Unwrap`, as `http.TimeoutHandler` does.
 - Signing on to a client the session already holds no longer calls `session.Store.AddClientID`.
 - The default logger, used until you call `ServerConfig.SetLogger`, logs at INFO instead of DEBUG.
+- `session.Coordinator.ValidateSession`, which runs for each userinfo and introspection request with a token of a session, calls `session.Store.TouchSession` only when `Renewed` is a minute or more old. `Renewed` may lag by up to a minute. Deleted and expired sessions are still refused at once, provided that `session.Store.GetSession` reads the latest committed record.
 
 ### Fixed
 
@@ -27,7 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 #### Before you upgrade
 
-1. If you supply your own `session.Store`, make sure that `GetSession` reads the latest committed record, from the primary and not from a cache or a lagging replica.
+1. If you supply your own `session.Store`, make sure that `GetSession` reads the latest committed record, from the primary and not from a cache or a lagging replica. Otherwise a deleted session may be accepted for up to a minute, so an access token still passes userinfo and introspection after the user signed out.
 
 2. If you delete a session and create it again with the same identifier, a cache or a lagging replica behind `GetSession` may leave a client out of the new session, which is then not notified at logout.
 
@@ -37,6 +38,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 2. If a reverse proxy buffers responses, turn that off for `/connect/endsession/callback`. Otherwise the page still arrives late.
 3. If code of yours, such as a test, requests the end session callback, read the response body to its end before you check that relying parties were notified.
 4. If you count sign-ons by the calls of `AddClientID` in your session store, count them elsewhere: a sign-on to a client the session already holds no longer calls it.
+
+5. If you remove idle sessions by `Renewed`, allow one more minute.
 
 #### Logs and monitoring
 
