@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/gonewx/wicket/dp"
@@ -129,6 +130,14 @@ func signingKid(t *testing.T, m *Manager) string {
 		t.Fatalf("%d signing candidates, want 1", len(signing))
 	}
 	return signing[0].Credential.Kid
+}
+
+// inKeyBubble runs test in parallel with others and with a clock of its own, so
+// that a slow machine does not use up the second a caller waits for a refresh.
+func inKeyBubble(t *testing.T, test func(t *testing.T)) {
+	t.Helper()
+	t.Parallel()
+	synctest.Test(t, test)
 }
 
 // callEvery signs every gap for total and returns the number of failures.

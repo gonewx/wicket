@@ -25,6 +25,7 @@ import (
 	"github.com/gonewx/wicket/storage"
 	storage_models "github.com/gonewx/wicket/storage/models"
 	test_common "github.com/gonewx/wicket/test/common"
+	"github.com/gonewx/wicket/tokens"
 )
 
 type fakeLogoutNotifications struct {
@@ -139,9 +140,16 @@ func deliveringOptions() *config_options.WicketOptions {
 	return options
 }
 
+// readyKey signs with a stored key: generating one would take from the deadline
+// of the delivery.
+type readyKey struct{ services.KeyMaterialService }
+
+func (readyKey) GetSigningCredentials(context.Context, []string) (*tokens.SigningCredentials, error) {
+	return test_common.LoadSigningCredentials()
+}
+
 func newDeliveryFixture(requests ...*services.BackchannelLogoutRequest) *deliveryFixture {
-	keys := NewKeyMaterialService(nil, nil, rs256Manager(), nil)
-	creator := NewTokenCreationService(keys, test_common.NewStubClock(), config_options.NewWicketOptions(), nil)
+	creator := NewTokenCreationService(readyKey{}, test_common.NewStubClock(), config_options.NewWicketOptions(), nil)
 	clients := mapClientStore{}
 	for _, request := range requests {
 		clients[request.ClientId] = logoutClient(request.ClientId)

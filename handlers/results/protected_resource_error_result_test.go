@@ -77,7 +77,7 @@ func TestProtectedResourceErrorResultOnTheWire(t *testing.T) {
 			}))
 			defer server.Close()
 
-			response, err := http.Get(server.URL)
+			response, err := server.Client().Get(server.URL)
 			if err != nil {
 				t.Fatalf("GET: %v", err)
 			}

@@ -10,12 +10,13 @@ import (
 
 	"github.com/gonewx/wicket"
 	config_options "github.com/gonewx/wicket/config/options"
+	"github.com/gonewx/wicket/services"
 	services_memory "github.com/gonewx/wicket/services/memory"
 	storage_memory "github.com/gonewx/wicket/storage/memory"
 	storage_models "github.com/gonewx/wicket/storage/models"
 )
 
-func newThrottlingService(t *testing.T, client *storage_models.Client, interval int) *DistributedDeviceFlowThrottlingService {
+func newThrottlingService(t *testing.T, client *storage_models.Client, interval int, clock services.SystemClock) *DistributedDeviceFlowThrottlingService {
 	t.Helper()
 	clients, err := storage_memory.NewMemoryClientStore([]*storage_models.Client{client})
 	if err != nil {
@@ -26,7 +27,7 @@ func newThrottlingService(t *testing.T, client *storage_models.Client, interval 
 	return NewDistributedDeviceFlowThrottlingService(
 		services_memory.NewMemoryDistributedCache(),
 		clients,
-		NewSystemClock(),
+		clock,
 		options,
 	)
 }
@@ -62,7 +63,7 @@ func TestDeviceFlowThrottlingSlowsDownSecondPoll(t *testing.T) {
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			service := newThrottlingService(t, throttlingClient(tc.pollingInterval), tc.optionsInterval)
+			service := newThrottlingService(t, throttlingClient(tc.pollingInterval), tc.optionsInterval, NewSystemClock())
 			record := throttlingRecord()
 
 			first, err := service.ShouldSlowDown(context.Background(), "device-code-1", record)
@@ -79,7 +80,7 @@ func TestDeviceFlowThrottlingSlowsDownSecondPoll(t *testing.T) {
 
 // Polls of distinct device codes are throttled independently.
 func TestDeviceFlowThrottlingIsPerDeviceCode(t *testing.T) {
-	service := newThrottlingService(t, throttlingClient(intPointer(5)), 5)
+	service := newThrottlingService(t, throttlingClient(intPointer(5)), 5, NewSystemClock())
 	record := throttlingRecord()
 
 	for _, code := range []string{"device-code-1", "device-code-2"} {
@@ -92,13 +93,14 @@ func TestDeviceFlowThrottlingIsPerDeviceCode(t *testing.T) {
 
 // A poll after the interval has elapsed is let through again.
 func TestDeviceFlowThrottlingAllowsPollAfterInterval(t *testing.T) {
-	service := newThrottlingService(t, throttlingClient(intPointer(1)), 5)
+	clock := &throttlingClock{at: time.Now()}
+	service := newThrottlingService(t, throttlingClient(intPointer(1)), 5, clock)
 	record := throttlingRecord()
 
 	if slow, err := service.ShouldSlowDown(context.Background(), "device-code-1", record); err != nil || slow {
 		t.Fatalf("first poll = (%v, %v), want (false, nil)", slow, err)
 	}
-	time.Sleep(1100 * time.Millisecond)
+	clock.at = clock.at.Add(time.Second)
 	if slow, err := service.ShouldSlowDown(context.Background(), "device-code-1", record); err != nil || slow {
 		t.Fatalf("poll after the interval = (%v, %v), want (false, nil)", slow, err)
 	}

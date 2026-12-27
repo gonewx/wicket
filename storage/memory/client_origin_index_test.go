@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"math/rand/v2"
 	"runtime"
 	"slices"
@@ -70,10 +71,17 @@ func TestSharedOriginDecodesOneClient(t *testing.T) {
 	if err != nil || !allowed || decoded != 1 {
 		t.Fatalf("allowed %v after %d clients, %v", allowed, decoded, err)
 	}
+	// Allocations of the rest of the process and buffers that the race detector
+	// drops from a sync.Pool only add to the count, so the least of many lookups
+	// is closest to the truth. Work done by only some lookups would not show.
 	work := func(store *MemoryClientRegistrationStore) float64 {
-		return testing.AllocsPerRun(20, func() {
-			_, _ = store.AnyClientAllowsOrigin(context.Background(), "https://shared.example", accepting)
-		})
+		least := math.Inf(1)
+		for range 50 {
+			least = min(least, testing.AllocsPerRun(1, func() {
+				_, _ = store.AnyClientAllowsOrigin(context.Background(), "https://shared.example", accepting)
+			}))
+		}
+		return least
 	}
 	few := NewMemoryClientRegistrationStore()
 	for i := range 10 {

@@ -904,26 +904,27 @@ func TestOneUnripeCandidateIsEnough(t *testing.T) {
 	t.Parallel()
 
 	t.Run("short-lived candidate of the host", func(t *testing.T) {
-		t.Parallel()
-		clock := newFakeClock()
-		store := newSimStore(clock)
-		seedRecord(t, store, ring(1), AlgES256, func(r *Record) {
-			r.CreatedAt = clock.Now().Add(-89 * day)
-			r.NotAfter = clock.Now().Add(12 * time.Hour)
+		inKeyBubble(t, func(t *testing.T) {
+			clock := newFakeClock()
+			store := newSimStore(clock)
+			seedRecord(t, store, ring(1), AlgES256, func(r *Record) {
+				r.CreatedAt = clock.Now().Add(-89 * day)
+				r.NotAfter = clock.Now().Add(12 * time.Hour)
+			})
+			seedRecord(t, store, ring(1), AlgES256, func(r *Record) {
+				r.Phase = PhaseCandidate
+				r.CreatedAt = clock.Now()
+				r.NotBefore = clock.Now().Add(day)
+				r.NotAfter = clock.Now().Add(day)
+			})
+			before := store.created()
+			if failures := callEvery(newDefaultsManager(store, clock, ring(1)), clock, 5*time.Minute, 3*day); failures != 0 {
+				t.Fatalf("signing failed %d times", failures)
+			}
+			if got := store.created() - before; got != 1 {
+				t.Fatalf("%d keys created, want 1", got)
+			}
 		})
-		seedRecord(t, store, ring(1), AlgES256, func(r *Record) {
-			r.Phase = PhaseCandidate
-			r.CreatedAt = clock.Now()
-			r.NotBefore = clock.Now().Add(day)
-			r.NotAfter = clock.Now().Add(day)
-		})
-		before := store.created()
-		if failures := callEvery(newDefaultsManager(store, clock, ring(1)), clock, 5*time.Minute, 3*day); failures != 0 {
-			t.Fatalf("signing failed %d times", failures)
-		}
-		if got := store.created() - before; got != 1 {
-			t.Fatalf("%d keys created, want 1", got)
-		}
 	})
 
 	for name, tc := range map[string]struct {
@@ -934,18 +935,19 @@ func TestOneUnripeCandidateIsEnough(t *testing.T) {
 		"cache time close to the rotation interval": {rotation: 2 * time.Hour, cache: time.Hour, skew: 5 * time.Minute, most: 35},
 	} {
 		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			clock := newFakeClock()
-			store := newSimStore(clock)
-			cfg := defaultsConfig()
-			cfg.RotationInterval, cfg.CacheTTL, cfg.ClockSkew = tc.rotation, tc.cache, tc.skew
-			m := NewManager(cfg, store, ring(1), clock, rand.Reader, quietLogger())
-			if failures := callEvery(m, clock, 5*time.Minute, 2*day); failures != 0 {
-				t.Fatalf("signing failed %d times", failures)
-			}
-			if got := store.created(); got > tc.most {
-				t.Fatalf("%d keys created in two days, want at most %d", got, tc.most)
-			}
+			inKeyBubble(t, func(t *testing.T) {
+				clock := newFakeClock()
+				store := newSimStore(clock)
+				cfg := defaultsConfig()
+				cfg.RotationInterval, cfg.CacheTTL, cfg.ClockSkew = tc.rotation, tc.cache, tc.skew
+				m := NewManager(cfg, store, ring(1), clock, rand.Reader, quietLogger())
+				if failures := callEvery(m, clock, 5*time.Minute, 2*day); failures != 0 {
+					t.Fatalf("signing failed %d times", failures)
+				}
+				if got := store.created(); got > tc.most {
+					t.Fatalf("%d keys created in two days, want at most %d", got, tc.most)
+				}
+			})
 		})
 	}
 }

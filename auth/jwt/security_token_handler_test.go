@@ -149,7 +149,7 @@ func TestValidateLifetimeFalse(t *testing.T) {
 	tests := map[string]struct {
 		token   string
 		params  func() *authjwt.TokenValidationParameters
-		wantErr bool
+		wantErr error
 	}{
 		"expired token passes when lifetime validation is disabled": {
 			token: issueToken(t, key, func(tok jwxjwt.Token) {
@@ -160,7 +160,6 @@ func TestValidateLifetimeFalse(t *testing.T) {
 				p.ValidateLifetime = false
 				return p
 			},
-			wantErr: false,
 		},
 		"not-yet-valid token passes when lifetime validation is disabled": {
 			token: issueToken(t, key, func(tok jwxjwt.Token) {
@@ -171,7 +170,6 @@ func TestValidateLifetimeFalse(t *testing.T) {
 				p.ValidateLifetime = false
 				return p
 			},
-			wantErr: false,
 		},
 		"issuer mismatch is still rejected": {
 			token: issueToken(t, key, func(tok jwxjwt.Token) {
@@ -182,7 +180,7 @@ func TestValidateLifetimeFalse(t *testing.T) {
 				p.ValidateLifetime = false
 				return p
 			},
-			wantErr: true,
+			wantErr: jwxjwt.InvalidIssuerError(),
 		},
 		"audience mismatch is still rejected": {
 			token: issueToken(t, key, func(tok jwxjwt.Token) {
@@ -193,7 +191,7 @@ func TestValidateLifetimeFalse(t *testing.T) {
 				p.ValidateLifetime = false
 				return p
 			},
-			wantErr: true,
+			wantErr: jwxjwt.InvalidAudienceError(),
 		},
 		"valid token passes normally": {
 			token: issueToken(t, key, nil),
@@ -202,7 +200,6 @@ func TestValidateLifetimeFalse(t *testing.T) {
 				p.ValidateLifetime = false
 				return p
 			},
-			wantErr: false,
 		},
 	}
 
@@ -210,11 +207,7 @@ func TestValidateLifetimeFalse(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			_, _, err := handler.ValidateToken(tc.token, tc.params())
-			if tc.wantErr {
-				require.Error(t, err)
-			} else {
-				require.NoError(t, err)
-			}
+			require.ErrorIs(t, err, tc.wantErr)
 		})
 	}
 }
@@ -228,23 +221,22 @@ func TestValidateLifetimeTrue(t *testing.T) {
 
 	tests := map[string]struct {
 		token   string
-		wantErr bool
+		wantErr error
 	}{
 		"valid token passes": {
-			token:   issueToken(t, key, nil),
-			wantErr: false,
+			token: issueToken(t, key, nil),
 		},
 		"expired token is rejected": {
 			token: issueToken(t, key, func(tok jwxjwt.Token) {
 				_ = tok.Set(jwxjwt.ExpirationKey, time.Now().Add(-10*time.Minute))
 			}),
-			wantErr: true,
+			wantErr: jwxjwt.TokenExpiredError(),
 		},
 		"not-yet-valid token is rejected": {
 			token: issueToken(t, key, func(tok jwxjwt.Token) {
 				_ = tok.Set(jwxjwt.NotBeforeKey, time.Now().Add(10*time.Minute))
 			}),
-			wantErr: true,
+			wantErr: jwxjwt.TokenNotYetValidError(),
 		},
 	}
 
@@ -252,11 +244,7 @@ func TestValidateLifetimeTrue(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			_, _, err := handler.ValidateToken(tc.token, baseParams(t, key))
-			if tc.wantErr {
-				require.Error(t, err)
-			} else {
-				require.NoError(t, err)
-			}
+			require.ErrorIs(t, err, tc.wantErr)
 		})
 	}
 }
@@ -276,7 +264,7 @@ func TestClockInjection(t *testing.T) {
 		token        string
 		validateLife bool
 		clockNow     time.Time
-		wantErr      bool
+		wantErr      error
 	}{
 		"clock set before expiry passes with lifetime enabled": {
 			token: issueToken(t, key, func(tok jwxjwt.Token) {
@@ -285,7 +273,6 @@ func TestClockInjection(t *testing.T) {
 			}),
 			validateLife: true,
 			clockNow:     fixedNow,
-			wantErr:      false,
 		},
 		"clock set after expiry fails with lifetime enabled": {
 			token: issueToken(t, key, func(tok jwxjwt.Token) {
@@ -294,7 +281,7 @@ func TestClockInjection(t *testing.T) {
 			}),
 			validateLife: true,
 			clockNow:     fixedNow,
-			wantErr:      true,
+			wantErr:      jwxjwt.TokenExpiredError(),
 		},
 		"clock set after expiry passes with lifetime disabled": {
 			token: issueToken(t, key, func(tok jwxjwt.Token) {
@@ -303,7 +290,6 @@ func TestClockInjection(t *testing.T) {
 			}),
 			validateLife: false,
 			clockNow:     fixedNow,
-			wantErr:      false,
 		},
 	}
 
@@ -318,11 +304,7 @@ func TestClockInjection(t *testing.T) {
 			params.Clock = clock
 
 			_, _, err := handler.ValidateToken(tc.token, params)
-			if tc.wantErr {
-				require.Error(t, err)
-			} else {
-				require.NoError(t, err)
-			}
+			require.ErrorIs(t, err, tc.wantErr)
 		})
 	}
 }
@@ -339,22 +321,21 @@ func TestClockSkew(t *testing.T) {
 	tests := map[string]struct {
 		expOffset time.Duration
 		skew      time.Duration
-		wantErr   bool
+		wantErr   error
 	}{
 		"expired within skew passes": {
 			expOffset: -2 * time.Minute,
 			skew:      5 * time.Minute,
-			wantErr:   false,
 		},
 		"expired beyond skew fails": {
 			expOffset: -10 * time.Minute,
 			skew:      5 * time.Minute,
-			wantErr:   true,
+			wantErr:   jwxjwt.TokenExpiredError(),
 		},
 		"zero skew with expired token fails": {
 			expOffset: -1 * time.Minute,
 			skew:      0,
-			wantErr:   true,
+			wantErr:   jwxjwt.TokenExpiredError(),
 		},
 	}
 
@@ -370,11 +351,7 @@ func TestClockSkew(t *testing.T) {
 			params.ClockSkew = tc.skew
 
 			_, _, err := handler.ValidateToken(token, params)
-			if tc.wantErr {
-				require.Error(t, err)
-			} else {
-				require.NoError(t, err)
-			}
+			require.ErrorIs(t, err, tc.wantErr)
 		})
 	}
 }

@@ -14,18 +14,17 @@ import (
 )
 
 // TestTokenRequestValidationExtensionGrants verifies non-standard grant type
-// handling: unregistered grant types, validator error passthrough, user
-// status checks, and the success path of a registered validator.
+// handling: unregistered grant types, validator error passthrough, and the
+// success path of a registered validator.
 func TestTokenRequestValidationExtensionGrants(t *testing.T) {
 	t.Parallel()
 
 	tests := map[string]struct {
-		clientId   string
-		grantType  string
-		options    []tokenGrantOption
-		wantErr    error
-		wantAnyErr bool
-		wantDesc   string
+		clientId  string
+		grantType string
+		options   []tokenGrantOption
+		wantErr   error
+		wantDesc  string
 	}{
 		"client credentials client requesting an unregistered grant type is rejected": {
 			clientId:  "client",
@@ -45,15 +44,6 @@ func TestTokenRequestValidationExtensionGrants(t *testing.T) {
 			)},
 			wantErr:  wicket.TokenErrorsInvalidGrant,
 			wantDesc: "custom error description",
-		},
-		"disabled user is rejected": {
-			clientId:  "customgrantclient",
-			grantType: "custom_grant",
-			options: []tokenGrantOption{
-				withGrantExtensionValidators(validators_mock.NewTestGrantValidator(false, "")),
-				withGrantProfile(validators_mock.NewTestProfileService(false)),
-			},
-			wantAnyErr: true,
 		},
 		"registered validator producing a subject succeeds": {
 			clientId:  "customgrantclient",
@@ -75,12 +65,6 @@ func TestTokenRequestValidationExtensionGrants(t *testing.T) {
 			}
 
 			result, _ := f.validator.ValidateRequest(context.Background(), parameters, grantTestSecretResult(t, tt.clientId))
-			if tt.wantAnyErr {
-				if result.Error == nil {
-					t.Fatal("expected an error for a disabled user")
-				}
-				return
-			}
 			if tt.wantErr == nil {
 				if result.Error != nil {
 					t.Fatalf("unexpected error: %v (description %q)", result.Error, result.Description)

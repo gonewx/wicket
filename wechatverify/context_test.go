@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -33,13 +34,15 @@ func (b interruptedBody) Read(p []byte) (int, error) {
 func TestContextEndsDuringACall(t *testing.T) {
 	t.Parallel()
 
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	answer := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Answer") != "" {
 			_ = http.NewResponseController(w).Flush()
 		}
 		<-r.Context().Done()
-	}))
-	t.Cleanup(srv.Close)
+		// Returning would complete the response, which may reach the client
+		// before the end of its context does.
+		panic(http.ErrAbortHandler)
+	})
 
 	const timeout = 200 * time.Millisecond
 	cause := errors.New("the host's reason")
@@ -83,45 +86,51 @@ func TestContextEndsDuringACall(t *testing.T) {
 				}
 				t.Run(callName+"/"+ctxName+"/"+phase, func(t *testing.T) {
 					t.Parallel()
-					ctx, end := tc.start()
-					defer end()
-					began := false
-					transport := roundTripFunc(func(r *http.Request) (*http.Response, error) {
-						if !reading {
-							time.AfterFunc(timeout/4, end)
-							return http.DefaultTransport.RoundTrip(r)
+					// In a bubble time stands still during a computation, so a slow
+					// machine does not let a timeout end before the response begins.
+					synctest.Test(t, func(t *testing.T) {
+						srv := httptest.NewTestServer(t, answer)
+						network := srv.Client().Transport
+						ctx, end := tc.start()
+						defer end()
+						began := false
+						transport := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+							if !reading {
+								time.AfterFunc(timeout/4, end)
+								return network.RoundTrip(r)
+							}
+							r = r.Clone(r.Context())
+							r.Header.Set("Answer", "yes")
+							resp, err := network.RoundTrip(r)
+							if err == nil {
+								resp.Body = interruptedBody{resp.Body, func() {
+									began = true
+									end()
+									<-ctx.Done()
+								}}
+							}
+							return resp, err
+						})
+						c, err := NewClient(Config{
+							AppID: "app", AppSecret: testSecret, HTTPClient: &http.Client{Transport: transport},
+							Endpoint: srv.URL, RefreshEndpoint: srv.URL, UserInfoEndpoint: srv.URL,
+						})
+						if err != nil {
+							t.Fatal(err)
 						}
-						r = r.Clone(r.Context())
-						r.Header.Set("Answer", "yes")
-						resp, err := http.DefaultTransport.RoundTrip(r)
-						if err == nil {
-							resp.Body = interruptedBody{resp.Body, func() {
-								began = true
-								end()
-								<-ctx.Done()
-							}}
+						err = call(ctx, c)
+						if began != reading {
+							t.Fatalf("the response was read: %v, want %v (error %v)", began, reading, err)
 						}
-						return resp, err
+						for _, sentinel := range []error{context.Canceled, context.DeadlineExceeded} {
+							if errors.Is(err, sentinel) != (sentinel == tc.want) {
+								t.Errorf("error %v, want only %v", err, tc.want)
+							}
+						}
+						if errors.Is(err, ErrRetryable) != (tc.want == context.DeadlineExceeded) {
+							t.Errorf("error %v, want it retryable only after a deadline", err)
+						}
 					})
-					c, err := NewClient(Config{
-						AppID: "app", AppSecret: testSecret, HTTPClient: &http.Client{Transport: transport},
-						Endpoint: srv.URL, RefreshEndpoint: srv.URL, UserInfoEndpoint: srv.URL,
-					})
-					if err != nil {
-						t.Fatal(err)
-					}
-					err = call(ctx, c)
-					if began != reading {
-						t.Fatalf("the response was read: %v, want %v (error %v)", began, reading, err)
-					}
-					for _, sentinel := range []error{context.Canceled, context.DeadlineExceeded} {
-						if errors.Is(err, sentinel) != (sentinel == tc.want) {
-							t.Errorf("error %v, want only %v", err, tc.want)
-						}
-					}
-					if errors.Is(err, ErrRetryable) != (tc.want == context.DeadlineExceeded) {
-						t.Errorf("error %v, want it retryable only after a deadline", err)
-					}
 				})
 			}
 		}
