@@ -170,7 +170,7 @@ func readUser(ctx *oauthcore.CreatingTicketContext[*oauthcore.Options]) error {
 
 `AddOAuthLogin` 默认使用 PKCE。提供者因此拒绝请求时，用 `o.SetUsePkce(false)` 关闭。
 
-**用户标识**：`AddOAuthLogin` 的登录必须在 `OnCreatingTicket` 里加上 `NameIdentifier` 或 `sub` 声明，值是字符串，取提供者给用户的固定标识，不要用邮箱或姓名。没有它，登录失败，谁也不会登录。`NameIdentifier` 与 `sub` 只从字符串读取；提供者的标识是数字时，去掉 `addLogins` 里对应的 claim action，在 `readUser` 检查标识之前自己转换：
+**用户标识**：`AddOAuthLogin` 的登录必须在 `OnCreatingTicket` 里加上 `NameIdentifier` 或 `sub` 声明，值是字符串，取提供者给用户的固定标识，不要用邮箱或姓名。没有它，登录失败，谁也不会登录。`NameIdentifier` 与 `sub` 默认只收字符串；提供者的标识是数字时，去掉 `addLogins` 里对应的 claim action，在 `readUser` 检查标识之前自己转换：
 
 ```go
 var user struct {
@@ -187,6 +187,8 @@ if user.Id != "" {
 	))
 }
 ```
+
+也可以在映射的路径里明确转换，例如 `oauth.NewJsonKeyClaimAction(claims.NameIdentifier, "id.@tostr")`。这是宿主自己的选择，wicket 不再检查原来的类型。只转换确定为数字的固定标识：布尔值，以及路径里直接写出的固定文本（如 `!"x"`），会让许多用户得到同一个标识，登进同一个账号，不能用作标识。
 
 **其他声明**：`NewJsonKeyClaimAction` 与 `NewJsonSubKeyClaimAction` 把数字和布尔值写成字符串，数字保留原来的写法；列表的每个值各成一条声明；单个对象与 `null` 不产生声明。键名先按原样查找，例如 `https://example.com/role`；没有同名成员时按路径解析，例如 `picture.data.url`。布尔值为 `false` 时也有声明，请比较值，不要只看有没有。把 `email_verified` 一类的声明写进自己签发的令牌前，须还原成布尔值。提供者若允许用户自定义顶层字段名，标识与角色不要用带点的键名。
 

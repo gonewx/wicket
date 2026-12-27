@@ -21,9 +21,12 @@ import (
 // Members of exactly these names come first, also when their value is null.
 // When there are none, the names are read as one path in the syntax of gjson.
 //
-// A claim that identifies the user takes text only, also from a list: a number
-// or a boolean there is more likely a wrong field, and all users would share
-// the value "true".
+// By default a claim that identifies the user takes text only, also from a
+// list: a number or a boolean there is more likely a wrong field, and all users
+// would share the value "true". The result of a path counts, so a host that
+// writes a conversion into it, such as id.@tostr, chooses to turn a number into
+// an identifier. A boolean or a literal must not be used that way: it gives many
+// users the same identifier.
 func claimValue(claimType string, userData string, names ...string) any {
 	if !gjson.Valid(userData) {
 		return nil

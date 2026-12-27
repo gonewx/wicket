@@ -77,7 +77,7 @@ func TestClaimActionValues(t *testing.T) {
 	}
 }
 
-func TestUserIdentifierIsReadFromTextOnly(t *testing.T) {
+func TestUserIdentifierIsReadFromTextByDefault(t *testing.T) {
 	t.Parallel()
 
 	for _, claimType := range []string{claims.NameIdentifier, wicket.JwtClaimTypesSubject} {
@@ -91,5 +91,16 @@ func TestUserIdentifierIsReadFromTextOnly(t *testing.T) {
 			require.Equal(t, want, claimValues(claimType, data, "id"), data)
 			require.Equal(t, want, claimValues(claimType, `{"user":`+data+`}`, "user", "id"), data)
 		}
+	}
+}
+
+// TestConversionOfTheHostMakesANumberAnIdentifier keeps what a host asks for
+// when it writes a conversion into the path.
+func TestConversionOfTheHostMakesANumberAnIdentifier(t *testing.T) {
+	t.Parallel()
+
+	for _, claimType := range []string{claims.NameIdentifier, wicket.JwtClaimTypesSubject} {
+		require.Equal(t, []any{"9007199254740993"}, claimValues(claimType, `{"id":9007199254740993}`, "id.@tostr"))
+		require.Equal(t, []any{"42"}, claimValues(claimType, `{"user":{"id":42}}`, "user", "id.@tostr"))
 	}
 }

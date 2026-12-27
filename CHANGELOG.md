@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **Breaking**: `NewJsonKeyClaimAction` and `NewJsonSubKeyClaimAction` add claims for numbers and booleans, as text: a number keeps the digits it was written with. They used to be dropped, or kept as `float64` and `bool` inside a list. A null in a list no longer adds a claim, and neither does data that is not valid JSON. The claims `NameIdentifier` and `sub` are still read from text only.
+- **Breaking**: `NewJsonKeyClaimAction` and `NewJsonSubKeyClaimAction` add claims for numbers and booleans, as text: a number keeps the digits it was written with. They used to be dropped, or kept as `float64` and `bool` inside a list. A null in a list no longer adds a claim, and neither does data that is not valid JSON. By default the claims `NameIdentifier` and `sub` still take text only; a conversion you write into the path, such as `id.@tostr`, keeps working.
 - **Breaking**: `ClearClaimActions` removes the claim actions. It did nothing. If you call it for a Google or Facebook login and map `NameIdentifier` yourself, **the identifier of your users changes, or their logins fail,** unless you map the same field as the default. See Upgrading.
 - **Breaking**, **Security**: the JWT bearer handler refuses tokens with a `crit` header (RFC 7515 section 4.1.11) with `ErrTokenCriticalHeader`. It supports no extension. It also refuses a token inside a token: it used to unwrap it and check the headers of the outer one only. The content of a token must be exactly one JSON object; anything after the object used to be ignored.
 
