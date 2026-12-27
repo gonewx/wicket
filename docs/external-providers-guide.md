@@ -316,15 +316,121 @@ opts.SetAppSecret("your-facebook-app-secret")
 
 ### 集成示例
 
+处理器不获取元数据，密钥、签发者与受众都由宿主提供。在进程启动时建立一次选项，由所有请求共用。以下代码使用这些导入：
+
 ```go
-cfg.SetAuthenticationHandlerProvider(wicket.JwtBearerAuthenticationScheme, func(p godi.Provider) auth.Handler {
-    return jwt.NewHandler(
-        godi.GetRequired[optspkg.OptionsMonitor[*jwt.Options]](p),
-        godi.GetRequired[*slog.Logger](p),
-        godi.GetRequired[services.SystemClock](p),
-    )
-})
+import (
+	"context"
+	"crypto"
+	"log/slog"
+	"net/http"
+	"time"
+
+	"github.com/gonewx/godi"
+	"github.com/lestrrat-go/httprc/v3"
+	"github.com/lestrrat-go/jwx/v3/jwa"
+	"github.com/lestrrat-go/jwx/v3/jwk"
+
+	"github.com/gonewx/wicket"
+	"github.com/gonewx/wicket/auth"
+	"github.com/gonewx/wicket/auth/jwt"
+	"github.com/gonewx/wicket/di"
+	optspkg "github.com/gonewx/wicket/di/options"
+	"github.com/gonewx/wicket/services"
+	svcimpl "github.com/gonewx/wicket/services/impl"
+)
 ```
+
+```go
+// issuerKeys fetches the keys of the issuer and keeps them current until ctx ends.
+func issuerKeys(ctx context.Context, jwksURL string) (jwk.Set, error) {
+	cache, err := jwk.NewCache(ctx, httprc.NewClient())
+	if err != nil {
+		return nil, err
+	}
+	// Register waits for the first download; do not let it wait forever.
+	registerCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	err = cache.Register(registerCtx, jwksURL,
+		jwk.WithMinInterval(5*time.Minute), jwk.WithMaxInterval(time.Hour))
+	if err != nil {
+		return nil, err
+	}
+	return cache.CachedSet(jwksURL)
+}
+
+func bearerOptions(issuer, audience string, keys jwk.Set) optspkg.OptionsMonitor[*jwt.Options] {
+	configure := func(o *jwt.Options) error {
+		o.Audience = audience
+		o.IncludeBearerChallenge = true
+		o.TokenValidationParameters.ValidIssuer = issuer
+		o.TokenValidationParameters.Keys = keys
+		o.TokenValidationParameters.RequireExpirationTime = true
+		return nil
+	}
+	return optspkg.NewOptionsMonitor(optspkg.NewOptionsFactory(
+		[]optspkg.ConfigureOptions[*jwt.Options]{
+			optspkg.NewConfigureNameOptions(wicket.JwtBearerAuthenticationScheme, configure),
+		}, nil, nil))
+}
+
+func requireBearer(options optspkg.OptionsMonitor[*jwt.Options], logger *slog.Logger, next http.Handler) http.Handler {
+	scheme := auth.NewScheme(wicket.JwtBearerAuthenticationScheme, "handler")
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		handler := jwt.NewHandler(options, logger, svcimpl.SystemClock{})
+		if err := handler.Initialize(r, w, scheme); err != nil {
+			http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+			return
+		}
+		result, err := handler.Authenticate()
+		if err != nil || result == nil || !result.Succeeded() {
+			if err := handler.Challenge(nil); err != nil {
+				http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+			}
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+```
+
+`issuerKeys` 的 `ctx` 须在整个进程期间有效，取消后不再刷新密钥。首次下载最多等 10 秒，失败时返回错误，应结束启动。`logger` 不可为 nil。`next` 需要用户信息时，把 `result.Principal` 放进请求的 context。用法：`requireBearer(bearerOptions(issuer, "orders", keys), logger, api)`。
+
+在 wicket 服务器进程内验证自己签发的令牌时，不要经 HTTP 取自己的 JWKS：启动时服务器还没有开始监听，只会等到超时。直接把签名凭据的公钥放进 `Keys`：
+
+```go
+// ownKeys holds the public key of the signing credential of this process.
+func ownKeys(public crypto.PublicKey, keyID string, algorithm jwa.SignatureAlgorithm) (jwk.Set, error) {
+	key, err := jwk.Import(public)
+	if err != nil {
+		return nil, err
+	}
+	if err := key.Set(jwk.KeyIDKey, keyID); err != nil {
+		return nil, err
+	}
+	if err := key.Set(jwk.AlgorithmKey, algorithm); err != nil {
+		return nil, err
+	}
+	keys := jwk.NewSet()
+	return keys, keys.AddKey(key)
+}
+```
+
+`keyID` 与 `algorithm` 须和签名凭据一致。换签名密钥时由宿主更新这个集合；启用自动密钥管理时密钥会定期更换，同样需要更新，否则换钥后令牌会被拒。然后让容器使用同一份选项：
+
+```go
+func useBearerOptions(cfg *di.ServerConfig, options optspkg.OptionsMonitor[*jwt.Options]) {
+	cfg.SetAuthenticationHandlerProvider(wicket.JwtBearerAuthenticationScheme, func(p godi.Provider) auth.Handler {
+		return jwt.NewHandler(
+			options,
+			godi.GetRequired[*slog.Logger](p),
+			godi.GetRequired[services.SystemClock](p),
+		)
+	})
+}
+```
+
+不要从容器取 `OptionsMonitor[*jwt.Options]`：那份选项没有密钥，会拒绝所有令牌。自备的选项不受高安全档位影响，需要的开关请自行打开。
 
 ### 事件钩子
 
@@ -353,7 +459,7 @@ JWT Handler 支持事件回调（通过 `jwt.Events`）：
 
 开启 `IncludeBearerChallenge` 且 `IncludeErrorDetails` 为 true 时，质询会查询本请求的认证结果：先质询、未先认证的宿主会因此触发 `OnMessageReceived` 并运行 validator。
 
-高安全档位（`ServerConfig.EnableHighSecurityProfile()`）开启时，容器物化的 `jwt.Options`（`OptionsMonitor[*jwt.Options]`）自动置 `IncludeBearerChallenge = true`（每次物化时读取档位），容器默认构造的 handler 与上文集成示例那样从容器取选项的 handler 都随之生效；不经容器取选项、使用自有选项手工构造的 handler 不受影响。
+高安全档位（`ServerConfig.EnableHighSecurityProfile()`）开启时，容器物化的 `jwt.Options`（`OptionsMonitor[*jwt.Options]`）自动置 `IncludeBearerChallenge = true`（每次物化时读取档位），容器默认构造的 handler 随之生效；不经容器取选项、使用自有选项手工构造的 handler 不受影响。
 
 ### 要求过期时间（`RequireExpirationTime`）
 

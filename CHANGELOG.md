@@ -24,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Security**: with `RefreshTokenMarkedOnRedemption`, presenting a redeemed refresh token again revokes the tokens issued after it even when the client disconnects or the request times out. Nothing was revoked in that case, and with a long chain of redemptions every further attempt could fail in the same way. The revocation now runs for up to 10 seconds. If that is not enough, the request is answered with a server error and the next attempt continues where this one stopped. Refreshes that keep updating the newest token no longer make the revocation give up. Allow for more than 12 seconds when you shut a server down gracefully. `http.Server.Shutdown` does not wait for a revocation whose request `http.TimeoutHandler` has already answered.
 - The warning about a redeemed refresh token presented again no longer says that none was revoked when no valid one is left or a later one was not found; in the latter case it says that this attempt revoked none. An earlier attempt may have revoked it although the store reported an error.
 - The JWT bearer handler accepts tokens without a `kid` and asymmetric keys without an `alg`, unless their `key_ops` lack `verify`. A symmetric key still needs an `alg`. At most 10 keys that fit the token are tried; with more, the token is refused.
+- The JWT bearer example in the external providers guide used options without keys, so every token was refused.
 
 ### Upgrading
 

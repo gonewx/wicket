@@ -1438,7 +1438,7 @@ cfg.Freeze()
 
 `WicketOptions` 在构建根容器时就已物化，早于宿主调用开关；因此档位只在物化时登记该值，303 与 `iss` 两项在 `Freeze` 时置真，consent 答案有效期与 `JwtRequestClockSkew` 也在 `Freeze` 时写入。
 
-档位对资源端 JWT Bearer handler（`auth/jwt`）只有一项作用：容器物化的 `jwt.Options`（经 `OptionsMonitor[*jwt.Options]` 取得，容器默认构造的 handler 与按集成示例从容器取选项的 handler 都用它）的 `IncludeBearerChallenge` 被置为 true，质询 401 带 RFC 6750 `WWW-Authenticate: Bearer` 头（认证失败时带 `error="invalid_token"`，见 [外部提供者指南 · Bearer 质询](./external-providers-guide.md#bearer-质询includebearerchallenge)）；宿主手工构造、不经容器取选项（使用自有选项）的 handler 不受影响，档位也不代开其他开关。资源服务器应自行收紧：建议开启 `TokenValidationParameters.RequireExpirationTime`（拒绝无 `exp` 的 token）；使用 DPoP 校验时设置 `DPoPValidationConfig.RequireDPoP`（只接受 DPoP 方案），不启用 DPoP 校验时设置 `jwt.Options.RejectDPoPBoundBearerTokens`（拒绝以 Bearer 出示的 DPoP 绑定 token），见 [资源端 JWT Bearer handler](#资源端-jwt-bearer-handler)。
+档位对资源端 JWT Bearer handler（`auth/jwt`）只有一项作用：容器物化的 `jwt.Options`（经 `OptionsMonitor[*jwt.Options]` 取得，容器默认构造的 handler 用它）的 `IncludeBearerChallenge` 被置为 true，质询 401 带 RFC 6750 `WWW-Authenticate: Bearer` 头（认证失败时带 `error="invalid_token"`，见 [外部提供者指南 · Bearer 质询](./external-providers-guide.md#bearer-质询includebearerchallenge)）；宿主手工构造、不经容器取选项（使用自有选项）的 handler 不受影响，档位也不代开其他开关。资源服务器应自行收紧：建议开启 `TokenValidationParameters.RequireExpirationTime`（拒绝无 `exp` 的 token）；使用 DPoP 校验时设置 `DPoPValidationConfig.RequireDPoP`（只接受 DPoP 方案），不启用 DPoP 校验时设置 `jwt.Options.RejectDPoPBoundBearerTokens`（拒绝以 Bearer 出示的 DPoP 绑定 token），见 [资源端 JWT Bearer handler](#资源端-jwt-bearer-handler)。
 
 档位的「浏览器重定向 303」只覆盖协议端点，不覆盖 auth 包的外部登录重定向（回调成功、`access_denied`、外部登录失败、默认质询跳转），档位也不会代开该项；启用档位的宿主建议同时调用 `SetExternalLoginSeeOtherRedirects(true)`，详见 [外部提供者指南 · 外部登录重定向使用 303 See Other](./external-providers-guide.md#外部登录重定向使用-303-see-other)。
 
