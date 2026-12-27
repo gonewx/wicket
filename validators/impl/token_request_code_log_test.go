@@ -5,6 +5,7 @@ package impl
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -30,9 +31,20 @@ func TestTokenRequestValidatorAuthorizationCodeLogCarriesNoCode(t *testing.T) {
 		creation    time.Duration
 		lifetime    int
 		wantInfra   bool
+		redeemer    string
+		wantLevel   slog.Level
 		wantMessage string
 		wantAttrs   []slog.Attr
 	}{
+		{
+			name:        "code of another client",
+			handle:      "aclog-token-log-foreign-code-handle-sentinel",
+			store:       true,
+			lifetime:    60,
+			redeemer:    "codeclient.pkce",
+			wantLevel:   slog.LevelWarn,
+			wantMessage: "Client is trying to use a code from a different client",
+		},
 		{
 			name:        "code not found",
 			handle:      "aclog-token-log-missing-code-handle-sentinel",
@@ -43,6 +55,7 @@ func TestTokenRequestValidatorAuthorizationCodeLogCarriesNoCode(t *testing.T) {
 			handle:      "aclog-token-log-infra-code-handle-sentinel",
 			failingTake: true,
 			wantInfra:   true,
+			wantLevel:   slog.LevelError,
 			wantMessage: "Error loading authorization code",
 			wantAttrs:   []slog.Attr{slog.String("errorType", fmt.Sprintf("%T", errTakeUnavailable))},
 		},
@@ -88,7 +101,7 @@ func TestTokenRequestValidatorAuthorizationCodeLogCarriesNoCode(t *testing.T) {
 					f.validator.AuthorizationCodeStore = &scriptedTakeStore{takeErr: errTakeUnavailable}
 				}
 
-				result, err := f.validator.ValidateRequest(context.Background(), redemptionParameters(tc.handle, code), grantTestSecretResult(t, "codeclient"))
+				result, err := f.validator.ValidateRequest(context.Background(), redemptionParameters(tc.handle, code), grantTestSecretResult(t, cmp.Or(tc.redeemer, "codeclient")))
 				if tc.wantInfra {
 					if !errors.Is(err, errTakeUnavailable) {
 						t.Fatalf("error = %v, want %v", err, errTakeUnavailable)
@@ -106,11 +119,7 @@ func TestTokenRequestValidatorAuthorizationCodeLogCarriesNoCode(t *testing.T) {
 				if len(records) != 1 {
 					t.Fatalf("records of %q = %d, want 1: %s", tc.wantMessage, len(records), logs.String())
 				}
-				wantLevel := slog.LevelInfo
-				if tc.wantInfra {
-					wantLevel = slog.LevelError
-				}
-				if want := renderLogRecord(format.newHandler, wantLevel, tc.wantMessage, tc.wantAttrs...); records[0] != want {
+				if want := renderLogRecord(format.newHandler, tc.wantLevel, tc.wantMessage, tc.wantAttrs...); records[0] != want {
 					t.Errorf("record = %s, want %s", records[0], want)
 				}
 

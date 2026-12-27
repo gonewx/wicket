@@ -291,6 +291,34 @@ func TestReplayRevocationKeepsProgressOnStoreFailure(t *testing.T) {
 	}
 }
 
+// The revocation runs apart from the request, so a store that stops it has
+// failed, also when the caller has left and the store calls it a cancellation.
+func TestReplayRevocationFailureIsAnErrorAfterTheCallerLeft(t *testing.T) {
+	t.Parallel()
+	const records = 5
+	for form, hashed := range chainForms(records) {
+		t.Run(form, func(t *testing.T) {
+			t.Parallel()
+			c := newTokenChain(t, records, hashed)
+			ctx, cancel := context.WithCancel(holderContext)
+			defer cancel()
+			c.store.beforeGet = func(_ context.Context, key string) error {
+				if key != c.key(3) {
+					return nil
+				}
+				cancel()
+				return context.Canceled
+			}
+
+			outcome, err := c.replay(t, ctx, c.marking())
+
+			require.Equal(t, outcomeServerError, outcome)
+			require.ErrorIs(t, err, context.Canceled)
+			require.Equal(t, 1, strings.Count(c.logs.String(), "level=ERROR msg=\"Refresh token store failed\""), c.logs.String())
+		})
+	}
+}
+
 // Replays of one token at once end with the newest token revoked, whichever of
 // them gets there first.
 func TestParallelReplays(t *testing.T) {

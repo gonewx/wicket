@@ -56,6 +56,12 @@ func TestFailuresOfTheServerAreLoggedAtError(t *testing.T) {
 				_, err := v.ValidateAccessToken(context.Background(), "a.b.c", "")
 				require.ErrorIs(t, err, failure)
 			},
+			"No validate keys": func(t *testing.T, logger *slog.Logger) {
+				v := createTokenValidator(withTokenValidatorKeys(hintKeys{err: failure}))
+				v.logger = logger
+				_, err := v.ValidateIdentityToken(context.Background(), "a.b.c", "roclient", true)
+				require.ErrorIs(t, err, failure)
+			},
 			"id_token_hint cannot be validated": func(t *testing.T, logger *slog.Logger) {
 				v := NewAuthorizeLoginEvidenceValidator(acceptedRequest{}, hintKeys{err: failure}, []byte("key"), &hintTokens{}, nil, nil, config_options.NewWicketOptions(), logger)
 				v.ServeWithoutValidationKeySource()
