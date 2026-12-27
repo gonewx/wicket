@@ -47,6 +47,12 @@ func (h *authorizeBaseHandler) consumePushedBeforeIssue(ctx context.Context, req
 	case err == nil:
 		return nil, nil
 	case pushedConsumptionRefused(err):
+		description := "The pushed request was already used or removed"
+		if errors.Is(err, pushedauth.ErrClientRejected) {
+			// Rarely, the request was pushed by another client.
+			description = "The client of the pushed request is no longer accepted"
+		}
+		h.logRefusal(ctx, request, wicket.AuthorizeErrorsInvalidRequest, description)
 		return h.errorResult(request, wicket.AuthorizeErrorsInvalidRequest, ""), nil
 	default:
 		return nil, fmt.Errorf("consume pushed authorization request: %w", err)

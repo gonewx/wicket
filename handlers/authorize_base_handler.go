@@ -65,6 +65,7 @@ func (h *authorizeBaseHandler) dispatch(ctx context.Context, validation *validat
 		if err := validationFailure(validation); err != nil {
 			return nil, err
 		}
+		h.logRefusal(ctx, validation.ValidatedRequest, validation.Error, validation.Description)
 		return h.pushedErrorResult(ctx, validation.ValidatedRequest, validation.Error, validation.Description)
 	}
 
@@ -106,6 +107,23 @@ func (h *authorizeBaseHandler) dispatch(ctx context.Context, validation *validat
 		return h.pushedErrorResult(ctx, request, err, "")
 	}
 	return results.NewAuthorizeResult(response), nil
+}
+
+// logRefusal logs why request is refused before any response is issued. The
+// browser is sent to the error page of the host, so the client never learns
+// the reason. A nil request names no client.
+func (h *authorizeBaseHandler) logRefusal(ctx context.Context, request *validators_models.ValidatedAuthorizeRequest, err error, description string) {
+	if h.logger == nil {
+		return
+	}
+	clientId := ""
+	if request != nil {
+		clientId = request.ClientId
+	}
+	h.logger.InfoContext(ctx, "authorization request refused",
+		slog.String("clientId", clientId),
+		slog.Any("error", err),
+		slog.String("description", description))
 }
 
 // validationFailure reports a validation result that failed on server

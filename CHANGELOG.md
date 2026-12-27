@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- An authorization request refused for its parameters is logged once at INFO as "authorization request refused", with the client id, the error and its description. Most of these refusals, such as an unregistered `redirect_uri`, a missing code challenge or an invalid scope, used to be logged at DEBUG or not at all. A pushed request that was already used or removed, or whose client is no longer accepted, when the response is about to be issued is logged the same way.
+
 ### Changed
 
 - Issuing a JWT longer than `InputLengthRestrictions.Jwt` is logged at WARN: `issued a JWT longer than this server accepts`, with the type of the token, the client, the length and the limit. The token is still issued, but the userinfo and introspection endpoints take such an access token for invalid, and such an ID token cannot be used as `id_token_hint`. Issue fewer claims, use reference tokens, or raise the limit. At the authorization and CIBA endpoints an `id_token_hint` is also limited by `InputLengthRestrictions.IdTokenHint`. Logout tokens are not reported.
@@ -27,6 +31,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 1. If your own middleware wraps the `http.ResponseWriter`, implement `Unwrap() http.ResponseWriter`. If it holds back the body or the headers, implement `Flush` as well, so that what it holds is sent.
 2. If a reverse proxy buffers responses, turn that off for `/connect/endsession/callback`. Otherwise the page still arrives late.
 3. If code of yours, such as a test, requests the end session callback, read the response body to its end before you check that relying parties were notified.
+
+#### Logs and monitoring
+
+1. Expect one more INFO record, "authorization request refused", for each refused authorization request. A refusal that was already logged, such as one for an invalid `id_token_hint`, now has two records.
 
 ## [0.28.0] - 2026-12-27
 

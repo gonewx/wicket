@@ -798,6 +798,17 @@ refresh token 签发时记下创建时刻（`RefreshToken.CreationTime`）与按
 
 授权回调收到的同意 cookie 解不开时，只记 INFO `Error unprotecting message cookie`，因为任何人都能发来这样的 cookie。数据保护密钥丢失、配错或各实例不一致时也只有这一条，用户会反复看到同意页。遇到同意页反复出现，请查这条日志。
 
+授权端点因请求参数拒绝，或推送的请求在签发前已被用过或删除、其客户端已不可用时，每次记一条 INFO `authorization request refused`，带 `clientId`、`error` 与 `description`。未知客户端、`id_token_hint` 无效等情形原来已有的记录仍在，所以一次拒绝可能有两条，带 `prompt=none` 与失效 hint 的轮询也是如此。`prompt=none` 时用户没有登录、用户拒绝同意，都是正常结果，不记这一条。
+
+其他端点有些拒绝只有 DEBUG，或没有日志，原因在响应的 `error` 与 `error_description` 里，例如：
+
+- 参数缺失、重复或出现在 URL 里；
+- 推送授权请求（PAR）被拒，包括 `client_id` 与认证的客户端不符；
+- 动态注册的元数据无效；
+- 设备授权与 CIBA 的 scope 无效，客户端未获准使用 CIBA；
+- 撤销端点不支持的令牌类型；
+- 访问 userinfo 没有带令牌。
+
 ### 从 v0.27.0 升级
 
 1. 日志器只收 WARN 以上的宿主，今后看不到请求被拒的原因。需要时改为收 INFO。
