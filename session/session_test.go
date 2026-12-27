@@ -676,3 +676,30 @@ func TestMemoryStoreUpdateClearingSubjectReindexes(t *testing.T) {
 		t.Fatalf("new subject should have 1 session, got %d", len(list))
 	}
 }
+
+// nilRecordStore returns neither a record nor an error, which the port does
+// not allow.
+type nilRecordStore struct {
+	Store
+	touched bool
+}
+
+func (s *nilRecordStore) GetSession(context.Context, string) (*Record, error) { return nil, nil }
+
+func (s *nilRecordStore) TouchSession(context.Context, string, time.Time) error {
+	s.touched = true
+	return nil
+}
+
+func TestCoordinatorTakesANilRecordForAMissingSession(t *testing.T) {
+	t.Parallel()
+
+	store := &nilRecordStore{}
+	valid, err := NewCoordinator(store, newTestClock(), true).ValidateSession(context.Background(), "s1")
+	if valid || err != nil {
+		t.Fatalf("ValidateSession = %v, %v; want false, nil", valid, err)
+	}
+	if store.touched {
+		t.Fatal("a session without a record was touched")
+	}
+}

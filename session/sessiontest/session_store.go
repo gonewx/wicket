@@ -516,7 +516,8 @@ func RunSessionStoreSuite(t *testing.T, newStore func() session.Store, opts ...O
 		t.Parallel()
 		store := newStore()
 		coord := session.NewCoordinator(store, suiteClockAt, true)
-		// The coordinator relies on a store that returns a record or an error.
+		// The coordinator takes nil for a session that does not exist, so a
+		// store that returns it for one it holds is reported here.
 		expectStored := func(sessionID string) {
 			t.Helper()
 			got, err := store.GetSession(context.Background(), sessionID)

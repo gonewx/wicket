@@ -119,6 +119,9 @@ func (c *Coordinator) ValidateSession(ctx context.Context, sessionID string) (bo
 		}
 		return false, storeerr.Wrap("get session", err)
 	}
+	if rec == nil {
+		return false, nil
+	}
 
 	now := c.clock.Now()
 	if rec.IsExpired(now) {
