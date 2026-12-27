@@ -83,26 +83,28 @@ pkgs="$(GOWORK=off mise exec -- go list ./... | grep -vE '/tests/e2e(/|$)')" && 
 
 ## 持续集成
 
-GitHub Actions（`.github/workflows/ci.yml`）在每次 push 与 pull request 上自动承载门禁，作为合并阻塞条件。CI 为干净检出，覆盖范围如下（`tests/e2e` 整包只在本地执行）：
+GitHub Actions（`.github/workflows/ci.yml`）在推送分支与 pull request 时运行 `gates`、`race` 两个并行 job，推送 tag 不触发。仓库没有设必需检查，GitHub 不会拦下变红的提交，因此约定：CI 变红即须先修好，再做别的改动；没有全绿的提交不得打 tag。CI 为干净检出，覆盖范围如下（`tests/e2e` 整包只在本地执行）：
 
 | 阶段 | 内容 |
 |------|------|
 | 工具链 | mise 安装 `mise.toml` pin 的版本（当前 `go = "1.27"`，解析为已安装的最新 1.27.x 补丁版；`node = "24.14.0"` 只供测试使用），不使用运行器自带 Go |
+| 依赖整洁 | `go mod tidy -diff` 无输出（只打印差异，不改文件）；失败时本地执行 `go mod tidy` 后提交 |
 | 漂移门禁 | `go generate ./...` 后 `git status --porcelain` 必须为空 |
 | 构建 | `go build ./...` |
-| 全量测试 | `go test $pkgs`，`$pkgs` 为 `go list ./...` 排除 `tests/e2e` 整包后的包列表（为空即失败），见下；不带 `-tags=integration`，带该标签的测试不在 CI 运行 |
-| 竞态测试 | `go test -race ./di/... ./dynamicscheme/... ./auth/core/... ./keymgmt/...`（与全量测试同一步骤） |
+| 全量测试 | `go test -shuffle=on $pkgs`，`$pkgs` 为 `go list ./...` 排除 `tests/e2e` 整包后的包列表（为空即失败），见下；不带 `-tags=integration`，带该标签的测试不在 CI 运行。测试顺序随机，失败时用日志里的种子 `-shuffle=<种子>` 重现，修掉测试间的依赖，不去掉该参数 |
+| 竞态测试 | `go test -race -shuffle=on $pkgs`，范围同全量测试；单独的 `race` job，时限 20 分钟。偶发失败须找出原因，不靠重跑了事 |
 | 检查会话页脚本 | 按名执行 `./test/integration/handlers/checksession/` 的 `TestCheckSessionScript` 与 `TestCheckSessionFlow`（名单见 `ci.yml` 的 `CHECK_SESSION_SCRIPT_TESTS`），用 Node 执行服务端实际下发的页面脚本。先确认 PATH 上的 Node 就是 `mise.toml` 固定的版本，再调用 `run-named-tests.sh`，任何层级的跳过即失败。全量测试中的同名测试缺 Node 时只会跳过，不作为依据 |
 | 协议回归 | `tests/protocol`（协议/契约回归：CIBA、resource indicator、OIDC 外部令牌校验、存储/会话/密钥一致性套件、写语义、运维契约、日志契约、工具链守卫等）——不读证据仓，随全量测试在 CI 执行 |
 | 按名门禁 | `tests/e2e` 中 29 个无证据仓依赖的测试，分三步以 `-v -count=1 -run '^...$'` 精确执行：slog 容器门禁 `TestSlogContainerAttributeGateE2E`、`TestSlogContainerAttributeGateDiscriminatesE2E`；From 注释门禁自证 `TestApacheFromCommentGateDetectsViolationsE2E`（只在临时目录夹具上验证检测器，不扫描本仓）；其余 26 个（名单见 `ci.yml` 的 `E2E_REMAINING_TESTS`，其中仅 `TestCommitMessagesUseNeutralTerminologyE2E` 读取本仓完整 git 历史，依赖检出的 `fetch-depth: 0`）。三步都调用 `.github/scripts/run-named-tests.sh <package> <TestName>...`：执行前先逐名断言测试存在，执行后再逐名断言输出含该测试的顶层 `--- PASS:` 行，并断言输出没有任何层级的 `--- SKIP:` 行：名单为空、名字不存在、`go test` 失败，或名单内任一测试未执行、它或其任一子测试被跳过（`t.Skip`），均使该步失败；测试执行过后，一并列出缺 PASS 的测试名与被跳过的测试全名 |
 | 按名归类检查 | 三步之前调用 `.github/scripts/check-test-lists.sh <package> <LIST_VARIABLE>...`（名单以环境变量名传入），断言 `go test -list . ./tests/e2e/` 列出的每个顶层测试（Test/Fuzz/Example）恰属执行名单（`ci.yml` 中 `gates` job 的 `E2E_SLOG_TESTS`、`E2E_FROM_COMMENT_TESTS`、`E2E_REMAINING_TESTS`，即三步实际引用的变量）或排除名单 `E2E_EXCLUDED_TESTS`（依赖证据仓的测试）之一；未归类、重复、失效的名字一次全部列出并失败，`go test -list` 失败或列表为空亦失败。新增测试须在无证据仓的全新克隆中实跑核对后补入其一 |
 | 门禁脚本验证 | `tests/cigate`（在临时模块夹具上执行 `run-named-tests.sh` 与 `check-test-lists.sh`，验证其接受与拒绝的各种情形；需要 `bash` 与 `go`，缺少即失败）——不读证据仓、不联网，随全量测试在 CI 执行 |
-| 编译覆盖 | `go vet ./tests/e2e/...`（不执行测试，无需证据仓） |
-| 血缘门禁 | `GOWORK=off mise exec -- go test ./tests/e2e/...`（整包，含溯源与命名卫生）——**整包在本地发布窗口执行，CI 对该包只执行上述按名门禁（及编译覆盖）** |
+| 静态检查 | `go vet ./...`，含 `tests/e2e`（只编译不执行，无需证据仓） |
+| 漏洞检查 | `.github/workflows/vulncheck.yml` 每周执行 `govulncheck`，可手动触发；不随提交运行，由发版人查看（见「[打 tag 前核对清单](#打-tag-前核对清单)」第 7 项） |
+| 血缘门禁 | `GOWORK=off mise exec -- go test ./tests/e2e/...`（整包，含溯源与命名卫生）——**整包在本地发布窗口执行，CI 对该包只执行上述按名门禁（及静态检查）** |
 
 表中由 CI 执行的命令不带 `GOWORK=off`：CI 的干净检出没有 `go.work`。本地复现这些命令时须加 `GOWORK=off`，并经 `mise exec --` 调用（见「构建命令」）。
 
-**证据仓兄弟布局：** `tests/e2e` 的溯源类测试要求私有证据仓检出为本仓的兄弟目录（名称约定见 `tests/e2e/source_provenance_ledger_test.go` 的 `evidenceRepositoryRoot`；需要完整 git 历史，非 shallow），找不到即失败、无降级。不在兄弟位置时（如 bmad-loop 的 worktree 内），设环境变量 `WICKET_EVIDENCE_ROOT` 指向证据仓检出（必须是绝对路径，且目录内含溯源台账），例如 `WICKET_EVIDENCE_ROOT=/abs/path/to/evidence GOWORK=off mise exec -- go test ./tests/e2e/...`；变量已设但为相对路径或目录内无台账时直接失败，不回退兄弟路径。**该证据仓凭据与历史均不进入 CI**：CI 不检出证据仓，全量测试显式排除 `tests/e2e` 整包；血缘门禁整包在本地发布窗口（如发版前）执行。CI 侧对该包只按名执行 29 个无证据仓依赖的测试（见上表「按名门禁」），并保留编译级覆盖（`go vet ./tests/e2e/...`）以捕获包内 API 漂移导致的编译断裂。
+**证据仓兄弟布局：** `tests/e2e` 的溯源类测试要求私有证据仓检出为本仓的兄弟目录（名称约定见 `tests/e2e/source_provenance_ledger_test.go` 的 `evidenceRepositoryRoot`；需要完整 git 历史，非 shallow），找不到即失败、无降级。不在兄弟位置时（如 bmad-loop 的 worktree 内），设环境变量 `WICKET_EVIDENCE_ROOT` 指向证据仓检出（必须是绝对路径，且目录内含溯源台账），例如 `WICKET_EVIDENCE_ROOT=/abs/path/to/evidence GOWORK=off mise exec -- go test ./tests/e2e/...`；变量已设但为相对路径或目录内无台账时直接失败，不回退兄弟路径。**该证据仓凭据与历史均不进入 CI**：CI 不检出证据仓，全量测试显式排除 `tests/e2e` 整包；血缘门禁整包在本地发布窗口（如发版前）执行。CI 侧对该包只按名执行 29 个无证据仓依赖的测试（见上表「按名门禁」），并由静态检查（`go vet ./...`）捕获包内 API 漂移导致的编译断裂。
 
 **CI 与本地门禁的关系：** CI 为干净检出，不受本地工具态目录影响；本地主工作树可能含工具态伪影（例如 `.rnix/` 下的缓存文件），个别命名规范类测试的跳过目录集较窄，可能据此误伤。本地需要全量验证时，用 `git worktree add` 建干净 worktree、在兄弟位置放置证据仓（或设 `WICKET_EVIDENCE_ROOT`）后复跑上述命令（含 `GOWORK=off mise exec -- go test ./tests/e2e/...` 血缘门禁）。
 
@@ -159,12 +161,14 @@ GitHub Actions（`.github/workflows/ci.yml`）在每次 push 与 pull request �
 
 第 4–6 项的 go 命令一律加 `GOWORK=off` 前缀：主检出可能存在 `go.work`（`use ( . ../godi )`），不加时 `go build`/`go test` 会把 `github.com/gonewx/godi` 解析到本地 `../godi`，而非 `go.mod` 锁定的版本，核对的就不是将要发布的依赖组合。（外层 `go generate ./...` 加载包时同样读取 `go.work`，故第 4 项也统一加前缀；`di/root.go` 的 `//go:generate` 指令内自带的 `GOWORK=off` 只作用于生成器本身。）
 
-1. **锁定待打 tag 的提交：** 该提交即 `origin/main` 的当前提交——`git fetch origin` 后 `git rev-parse HEAD` 等于 `git rev-parse origin/main`，且该提交的 CI 已绿。以下各项均在该提交上执行，核对通过后直接在其上打 tag；核对期间若出现新提交，须从本项重来。
+1. **锁定待打 tag 的提交：** 该提交即 `origin/main` 的当前提交——`git fetch origin` 后 `git rev-parse HEAD` 等于 `git rev-parse origin/main`，且该提交在 `main` 上的 `ci` 运行已全绿（`gates` 与 `race` 两个 job）；推送 tag 不会再跑一次 CI。以下各项均在该提交上执行，核对通过后直接在其上打 tag；核对期间若出现新提交，须从本项重来。
 2. **工作树干净：** `git status --porcelain` 为空。
 3. **CHANGELOG 已定版：** `CHANGELOG.md` 的 `[Unreleased]` 已改为 `[X.Y.Z] - 日期` 条目（含底部链接 `[X.Y.Z]: https://github.com/gonewx/wicket/releases/tag/vX.Y.Z`），在新的 `[X.Y.Z] - 日期` 条目上方重新加一个空的 `## [Unreleased]` 标题，并把 `[Unreleased]:` 定义（位于最新 `[X.Y.Z]:` 定义行正上方）的比较基点由上一版本改为 `vX.Y.Z`，即 `[Unreleased]: https://github.com/gonewx/wicket/compare/vX.Y.Z...HEAD`；以上已随该提交合入。
-4. **生成零漂移：** 执行 `GOWORK=off mise exec -- go generate ./...` 后 `git status --porcelain` 仍为空（同「提交前门禁」的漂移门禁）。生成器必须是 `go.mod` 中 `tool github.com/gonewx/godi/cmd/godi-gen` 指令锁定的版本——`di/root.go` 的 `//go:generate` 经 `go tool godi-gen` 调用即为该版本；不得改用 PATH 上另行安装的 godi-gen 手工生成，否则会以漂移产物发布。
+4. **依赖整洁与生成零漂移：** 先执行 `GOWORK=off mise exec -- go mod tidy -diff`，须无输出；再执行 `GOWORK=off mise exec -- go generate ./...` 后 `git status --porcelain` 仍为空（同「提交前门禁」的漂移门禁）。生成器必须是 `go.mod` 中 `tool github.com/gonewx/godi/cmd/godi-gen` 指令锁定的版本——`di/root.go` 的 `//go:generate` 经 `go tool godi-gen` 调用即为该版本；不得改用 PATH 上另行安装的 godi-gen 手工生成，否则会以漂移产物发布。
 5. **构建与测试全绿：** `GOWORK=off mise exec -- go build ./...`、`GOWORK=off mise exec -- go test ./...`、`GOWORK=off mise exec -- go test -tags=integration ./...`（带 `//go:build integration` 的集成测试不在 `go test ./...` 与 CI 中运行）；工具链变更后的首轮验证遵守「缓存纪律」。
 6. **血缘门禁：** 在发布窗口本地执行 `GOWORK=off mise exec -- go test ./tests/e2e/...`（前提与干净 worktree 做法见「持续集成」）。
+7. **漏洞检查：** 用 `gh run list --workflow vulncheck.yml --limit 1` 查看最近一次运行，须在 8 天内且成功。已过期、没有运行、工作流已被停用（公开仓库 60 天没有活动时 GitHub 会停用定时任务），或此后改过 `go.mod` 的，手动触发一次。有漏洞就升级依赖或 Go 版本；确认不影响本库的，在发版说明写明理由。
+8. **第三方动作：** 对照工作流里注明的版本，用 `git ls-remote --tags https://github.com/<仓库>` 查看有无新版本。要升级的另行提交（提交哈希与版本注释一起改），并从第 1 项重来；没有安全修复的可以留到发版之后。
 
 ### 打 tag
 

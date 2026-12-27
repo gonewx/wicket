@@ -1,12 +1,15 @@
-# CI 承载：构建门禁（生成物漂移检查 + 构建）与全量测试（含 tests/protocol
-# 协议/契约回归）。tests/e2e（仓库溯源与命名卫生）的溯源类测试依赖本仓外的
+# CI 承载：构建门禁（依赖整洁 + 生成物漂移检查 + 构建 + 静态检查）与全量测试
+# （含 tests/protocol 协议/契约回归），全量测试另在 race job 带竞态检测再跑一遍。
+# tests/e2e（仓库溯源与命名卫生）的溯源类测试依赖本仓外的
 # 私有证据档案，整包不在 CI 运行，在本地发布窗口执行；CI 只按名单独执行其中
 # 29 个无证据仓依赖的测试（见下方说明）。
 # 工具链版本由 mise.toml pin，不使用运行器自带版本。
 name: ci
 
 on:
+  # 只写 branches 时推送 tag 不触发；'**' 也匹配含斜杠的分支名。
   push:
+    branches: ['**']
   pull_request:
 
 permissions:
@@ -80,7 +83,7 @@ jobs:
         TestSourceProvenanceLedgerE2E
     steps:
       - name: Check out the repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: wicket
           # 提交信息门禁 TestCommitMessagesUseNeutralTerminologyE2E 读取完整 git 历史。
@@ -89,13 +92,18 @@ jobs:
       # 溯源类 e2e 血缘门禁依赖本仓外的私有证据档案（本地兄弟目录，
       # 凭据与历史均不进入 CI），tests/e2e 整包不在 CI 运行，在本地发布窗口
       # 执行；其中 29 个无证据仓依赖的测试由下方步骤按名单独执行。
-      # CI 另覆盖生成物漂移、构建与全量测试；全量测试不含 tests/e2e，也不含
+      # CI 另覆盖依赖整洁、生成物漂移、构建、静态检查与全量测试；全量测试不含 tests/e2e，也不含
       # 带 integration 标签的测试。
 
       - name: Install the pinned toolchain via mise
-        uses: jdx/mise-action@v4
+        uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4.3.0
         with:
           working_directory: wicket
+
+      # 只打印差异，不改文件；有差异即失败。
+      - name: Check that go.mod and go.sum are tidy
+        working-directory: wicket
+        run: go mod tidy -diff
 
       - name: Install the DI generator (version derived from go.mod)
         working-directory: wicket
@@ -128,6 +136,7 @@ jobs:
       # go test $pkgs 执行；tests/cigate（按名门禁与归类检查脚本的验证）同样由其执行。
       # 锚定整包路径（含未来子包），避免子串误配（如未来 tests/e2e-extra）；
       # go list 为空则显式失败，防静默绿。
+      # -shuffle=on 打乱测试顺序；失败时用日志里的种子 -shuffle=<种子> 重现。
       - name: Run all tests
         working-directory: wicket
         run: |
@@ -136,8 +145,7 @@ jobs:
             echo "no packages to test (go list empty); failing loudly"
             exit 1
           fi
-          go test $pkgs
-          go test -race ./di/... ./dynamicscheme/... ./auth/core/... ./keymgmt/...
+          go test -shuffle=on $pkgs
 
       # 上一步中这些测试在缺 Node 时只会跳过；这里按名执行，跳过即失败，
       # 并确认所用 Node 就是 mise.toml 固定的版本。
@@ -187,9 +195,33 @@ jobs:
         run: bash .github/scripts/run-named-tests.sh ./tests/e2e/ $E2E_REMAINING_TESTS
 
       # tests/e2e 整包在本地发布窗口执行（依赖兄弟证据仓，凭据不进 CI），
-      # CI 只按名执行上面三步的 29 个测试；对整包另保留编译级覆盖：
-      # go build 不编译 _test.go，go vet 可捕获该包因 API 漂移导致的编译断裂
-      # （不执行测试，无需证据仓）。
-      - name: Compile lineage gates (vet)
+      # CI 只按名执行上面三步的 29 个测试。go build 不编译 _test.go，此步骤对全部包
+      # 做静态检查，也捕获 tests/e2e 因 API 漂移导致的编译断裂（不执行测试，无需证据仓）。
+      - name: Vet all packages
         working-directory: wicket
-        run: go vet ./tests/e2e/...
+        run: go vet ./...
+
+  # 与 gates 并行。范围同其全量测试；这些测试不读 git 历史，浅克隆即可。
+  race:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: wicket
+
+      - name: Install the pinned toolchain via mise
+        uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4.3.0
+        with:
+          working_directory: wicket
+
+      - name: Run all tests with the race detector
+        working-directory: wicket
+        run: |
+          pkgs="$(go list ./... | grep -vE '/tests/e2e(/|$)')"
+          if [ -z "$pkgs" ]; then
+            echo "no packages to test (go list empty); failing loudly"
+            exit 1
+          fi
+          go test -race -shuffle=on $pkgs
