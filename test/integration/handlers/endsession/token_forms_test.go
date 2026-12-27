@@ -38,7 +38,6 @@ func TestFormsOfALogoutHint(t *testing.T) {
 			pipeline := integration_common.NewWicketPipeline()
 			log := host.Configure(pipeline)
 			configureEndSessionPipeline(t, pipeline)
-			t.Cleanup(pipeline.TestServer.Close)
 			require.NoError(t, pipeline.Login("bob"))
 			issued, key := issueIdentityToken(t, pipeline, "client1"), pipeline.ServerTokenKey(t)
 			pipeline.BrowserClient.AllowAutoRedirect = false
@@ -64,7 +63,6 @@ func TestFormsOfALogoutHint(t *testing.T) {
 // header.
 func TestWhiteSpaceAroundALogoutHint(t *testing.T) {
 	pipeline := newEndSessionPipeline(t)
-	t.Cleanup(pipeline.TestServer.Close)
 	require.NoError(t, pipeline.Login("bob"))
 	issued, key := issueIdentityToken(t, pipeline, "client1"), pipeline.ServerTokenKey(t)
 	pipeline.BrowserClient.AllowAutoRedirect = false

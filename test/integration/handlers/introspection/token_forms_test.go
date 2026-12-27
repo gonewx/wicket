@@ -30,7 +30,6 @@ func TestFormsOfAnIntrospectedToken(t *testing.T) {
 		t.Run(host.Name, func(t *testing.T) {
 			var log *integration_common.LogText
 			pipeline := newIntrospectionPipelineWith(t, func(p *integration_common.WicketPipeline) { log = host.Configure(p) })
-			t.Cleanup(pipeline.TestServer.Close)
 			issued, key := clientCredentialsToken(t, pipeline, "client1", "api1"), pipeline.ServerTokenKey(t)
 			for _, form := range integration_common.TokenForms() {
 				token, accepted := form.Of(key, issued), form.Verdict == integration_common.TokenAccepted
@@ -53,7 +52,6 @@ func TestFormsOfAnIntrospectedToken(t *testing.T) {
 
 func TestWhiteSpaceAroundAnIntrospectedToken(t *testing.T) {
 	pipeline := newIntrospectionPipeline(t)
-	t.Cleanup(pipeline.TestServer.Close)
 	issued, key := clientCredentialsToken(t, pipeline, "client1", "api1"), pipeline.ServerTokenKey(t)
 	for _, form := range integration_common.TokenForms() {
 		if form.Verdict != integration_common.TokenWithCrit && form.Verdict != integration_common.TokenWithOtherContent && form.Name != "as it is" {
@@ -77,7 +75,6 @@ func TestFormIsNotTheReasonForOtherTokens(t *testing.T) {
 		log = host.Configure(p)
 		p.Clients[1].AccessTokenType = wicket.AccessTokenTypeReference
 	})
-	t.Cleanup(pipeline.TestServer.Close)
 
 	reference := clientCredentialsToken(t, pipeline, "client2", "api1")
 	require.NotContains(t, reference, ".")

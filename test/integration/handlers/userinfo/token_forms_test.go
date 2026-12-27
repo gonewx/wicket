@@ -35,7 +35,6 @@ func TestFormsOfAnAccessToken(t *testing.T) {
 			t.Run(host.Name+"/"+place, func(t *testing.T) {
 				var log *integration_common.LogText
 				pipeline := newUserInfoPipelineWith(t, func(p *integration_common.WicketPipeline) { log = host.Configure(p) })
-				t.Cleanup(pipeline.TestServer.Close)
 				issued, key := passwordToken(t, pipeline), pipeline.ServerTokenKey(t)
 				for _, form := range integration_common.TokenForms() {
 					token, accepted := form.Of(key, issued), form.Verdict == integration_common.TokenAccepted
@@ -61,7 +60,6 @@ func TestFormsOfAnAccessToken(t *testing.T) {
 
 func TestWhiteSpaceAroundAnAccessToken(t *testing.T) {
 	pipeline := newUserInfoPipeline(t)
-	t.Cleanup(pipeline.TestServer.Close)
 	issued, key := passwordToken(t, pipeline), pipeline.ServerTokenKey(t)
 	for place, send := range tokenPlaces {
 		for _, form := range integration_common.TokenForms() {

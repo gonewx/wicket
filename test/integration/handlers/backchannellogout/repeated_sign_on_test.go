@@ -37,8 +37,7 @@ func TestRepeatedSignOnWritesTheClientOnce(t *testing.T) {
 	pipeline.Clients = []*storage_models.Client{relyingPartyClient("rp1", rp)}
 	pipeline.IdentityScopes = append(pipeline.IdentityScopes, storage_models.IdentityResourcesOpenId())
 	pipeline.BackChannelLogoutHttpClient = http.DefaultClient
-	pipeline.Initialize()
-	t.Cleanup(pipeline.TestServer.Close)
+	pipeline.Start(t)
 	pipeline.Options.ServerSideSessions.Enabled = true
 	pipeline.Options.ServerSideSessions.CookieSecure = false
 
