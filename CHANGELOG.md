@@ -31,6 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An `idp:` value in `acr_values` that the client does not allow is removed wherever it stands. Unless it came first, users were sent back to the login page after every login.
 - `GetAuthorizationContext` accepts a return address that carries the parameters itself although an authorization parameters store is set, as the authorize callback does.
 - When the client store fails while tokens are issued, the log names the type of the error instead of saying that the client does not exist.
+- `wechatverify` keeps `context.Canceled` and `context.DeadlineExceeded` when the context ends while the response is read, and at any time when the context was given a cause. A cancelled call used to be reported as retryable.
 
 ### Upgrading
 

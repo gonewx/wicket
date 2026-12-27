@@ -209,17 +209,8 @@ func (v *verifier) roundTrip(ctx context.Context, c providerCall) ([]byte, time.
 
 	resp, err := v.client.Do(req)
 	if err != nil {
-		// A context failure is reported before anything else, because its
-		// sentinel is what lets a caller tell its own abort apart from an
-		// upstream fault. These errors carry no URL, so they are the one
-		// transport failure that can be wrapped rather than flattened.
-		switch {
-		case errors.Is(err, context.Canceled):
-			// The caller withdrew the request. Retrying is not merely
-			// unhelpful here, it contradicts the instruction.
-			return nil, time.Time{}, fmt.Errorf("%w: %s aborted by caller", context.Canceled, c.name)
-		case errors.Is(err, context.DeadlineExceeded):
-			return nil, time.Time{}, fmt.Errorf("%w: %w", ErrRetryable, context.DeadlineExceeded)
+		if ctxErr := contextFailure(ctx, err, c); ctxErr != nil {
+			return nil, time.Time{}, ctxErr
 		}
 
 		// Any other transport failure returns a *url.Error whose message
@@ -248,10 +239,35 @@ func (v *verifier) roundTrip(ctx context.Context, c providerCall) ([]byte, time.
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
 	if err != nil {
+		if ctxErr := contextFailure(ctx, err, c); ctxErr != nil {
+			return nil, time.Time{}, ctxErr
+		}
 		return nil, time.Time{}, fmt.Errorf("%w: cannot read %s response: %s",
 			ErrRetryable, c.name, c.redact.apply(err.Error()))
 	}
 	return body, received, nil
+}
+
+// contextFailure returns the error for a request or a read of its response that
+// a context or timeout ended, and nil if err has another cause. Its sentinel is
+// what lets a caller tell its own abort apart from an upstream fault, so it is
+// looked for before anything else. ctx is asked first, because err holds the
+// cause given to a context instead of its sentinel; err alone tells of a timeout
+// of the client. The result carries no text of err, which may quote the URL.
+func contextFailure(ctx context.Context, err error, c providerCall) error {
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		err = ctxErr
+	}
+	switch {
+	case errors.Is(err, context.Canceled):
+		// The caller withdrew the request. Retrying is not merely
+		// unhelpful here, it contradicts the instruction.
+		return fmt.Errorf("%w: %s aborted by caller", context.Canceled, c.name)
+	case errors.Is(err, context.DeadlineExceeded):
+		return fmt.Errorf("%w: %w", ErrRetryable, context.DeadlineExceeded)
+	default:
+		return nil
+	}
 }
 
 // decodeResponse decodes body into target. The provider serves its payloads
