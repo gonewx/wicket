@@ -35,7 +35,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 #### Before you upgrade
 
 1. If you supply your own `session.Store`, make sure that `GetSession` reads the latest committed record, from the primary and not from a cache or a lagging replica. Otherwise a deleted session may be accepted for up to a minute, so an access token still passes userinfo and introspection after the user signed out.
-
 2. If you delete a session and create it again with the same identifier, a cache or a lagging replica behind `GetSession` may leave a client out of the new session, which is then not notified at logout.
 3. **Before** you upgrade, check whether a client signs its request objects with a `crit` header, puts one signed token inside another, or sends anything after the JSON object. Have it stop: such requests are refused after the upgrade, and there is no switch. If you cannot see the code of a client, try its requests in a test environment. After the upgrade, the INFO message `request JWT validation failure` names the reason, except for backchannel authentication requests, which log nothing.
 4. If you sign tokens yourself with the keys and the issuer of the server, make sure they have no `crit` header and hold one JSON object. Otherwise they become inactive with the upgrade.
@@ -43,22 +42,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 #### Code and configuration to change with the upgrade
 
-1. If your own middleware wraps the `http.ResponseWriter`, implement `Unwrap() http.ResponseWriter`. If it holds back the body or the headers, implement `Flush` as well, so that what it holds is sent.
-2. If a reverse proxy buffers responses, turn that off for `/connect/endsession/callback`. Otherwise the page still arrives late.
-3. If code of yours, such as a test, requests the end session callback, read the response body to its end before you check that relying parties were notified.
-4. If you count sign-ons by the calls of `AddClientID` in your session store, count them elsewhere: a sign-on to a client the session already holds no longer calls it.
-
-5. If you remove idle sessions by `Renewed`, allow one more minute.
-6. If a validator of yours reads a database or a remote service, return `validators.ErrUnavailable`, or an error that wraps it, when that fails: `fmt.Errorf("load user: %w", errors.Join(validators.ErrUnavailable, err))`. A token validator sets it as `Error`. Without this change everything works as before, and a failure still looks like an invalid token, request or password to the client.
-7. Look for validators that return or wrap `wicket.AuthorizeErrorsServerError`. The endpoints now answer 500, even when the error wraps a refusal as well. Use a `wicket.TokenErrors…`, `wicket.AuthorizeErrors…` or `wicket.ProtectedResourceErrors…` value alone to refuse a request.
-8. If you take `validators.TokenValidator` out of the container, check the error first, do not assert it to `*validators_impl.TokenValidator`, and use `godi.GetRequired` instead of `godi.GetServices`.
-9. If you take `validators.TokenRequestValidator` out of the container, or build it or `TokenValidator` yourself, a failure is not turned into an error for you. `Result.Error` may then hold `validators.ErrUnavailable`: answer it with a server error.
-10. If you build the request object validator with `NewJwtRequestValidator` instead of using the one of the container, it refuses neither a `crit` header nor such content. Wrap it in `NewRegisteredKeysRequestObjectValidator`, which also changes how the key is chosen: it reads `Jwks`, certificates and, if you allow it, `JwksUri`, ignores expired secrets, and tries at most 10 keys. "验签密钥" in `docs/api-contracts.md` has the rules and an example. A `TokenValidator` built with `NewTokenValidator` does not make these checks for the tokens of the server either.
+6. If your own middleware wraps the `http.ResponseWriter`, implement `Unwrap() http.ResponseWriter`. If it holds back the body or the headers, implement `Flush` as well, so that what it holds is sent.
+7. If a reverse proxy buffers responses, turn that off for `/connect/endsession/callback`. Otherwise the page still arrives late.
+8. If code of yours, such as a test, requests the end session callback, read the response body to its end before you check that relying parties were notified.
+9. If you count sign-ons by the calls of `AddClientID` in your session store, count them elsewhere: a sign-on to a client the session already holds no longer calls it.
+10. If you remove idle sessions by `Renewed`, allow one more minute.
+11. If a validator of yours reads a database or a remote service, return `validators.ErrUnavailable`, or an error that wraps it, when that fails: `fmt.Errorf("load user: %w", errors.Join(validators.ErrUnavailable, err))`. A token validator sets it as `Error`. Without this change everything works as before, and a failure still looks like an invalid token, request or password to the client.
+12. Look for validators that return or wrap `wicket.AuthorizeErrorsServerError`. The endpoints now answer 500, even when the error wraps a refusal as well. Use a `wicket.TokenErrors…`, `wicket.AuthorizeErrors…` or `wicket.ProtectedResourceErrors…` value alone to refuse a request.
+13. If you take `validators.TokenValidator` out of the container, check the error first, do not assert it to `*validators_impl.TokenValidator`, and use `godi.GetRequired` instead of `godi.GetServices`.
+14. If you take `validators.TokenRequestValidator` out of the container, or build it or `TokenValidator` yourself, a failure is not turned into an error for you. `Result.Error` may then hold `validators.ErrUnavailable`: answer it with a server error.
+15. If you build the request object validator with `NewJwtRequestValidator` instead of using the one of the container, it refuses neither a `crit` header nor such content. Wrap it in `NewRegisteredKeysRequestObjectValidator`, which also changes how the key is chosen: it reads `Jwks`, certificates and, if you allow it, `JwksUri`, ignores expired secrets, and tries at most 10 keys. "验签密钥" in `docs/api-contracts.md` has the rules and an example. A `TokenValidator` built with `NewTokenValidator` does not make these checks for the tokens of the server either.
 
 #### Logs and monitoring
 
-1. If you have not set a logger and need the DEBUG records, set one before `Freeze`: `cfg.SetLogger(slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{AddSource: true, Level: slog.LevelDebug})))`. They are many and may name users, so use them during development only.
-2. Expect one more INFO record, "authorization request refused", for each refused authorization request. A refusal that was already logged, such as one for an invalid `id_token_hint`, now has two records.
+16. If you have not set a logger and need the DEBUG records, set one before `Freeze`: `cfg.SetLogger(slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{AddSource: true, Level: slog.LevelDebug})))`. They are many and may name users, so use them during development only.
+17. Expect one more INFO record, "authorization request refused", for each refused authorization request. A refusal that was already logged, such as one for an invalid `id_token_hint`, now has two records.
 
 ## [0.28.0] - 2026-12-27
 
