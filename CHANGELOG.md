@@ -31,6 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Security**: where connections to non-public addresses are refused, IPv4-translated IPv6 addresses (`::ffff:0:0:0/96`) are judged by the IPv4 address they carry.
 - `phoneverify` reads at most 1 MiB of a response.
 - `oidcverify`: when a provider changes its key, logins that arrive together share one refresh of the keys. All but the first used to fail. Tokens whose key is already known do not wait for it.
+- `oidcverify`: after the process was suspended, the first verification fetches the keys again if the refresh is overdue. It waits for the new keys for at most two seconds, then goes on with the ones it has.
 - `oidcverify`: an ID token without a `kid` is verified when the provider publishes exactly one key usable for RS256. It used to fail always.
 - `oidcverify`: closing a verifier while `Verify` runs no longer panics. When the first keys were being fetched at that moment, the panic ended the process. `Verify` fails with `ErrVerifierClosed` instead.
 
