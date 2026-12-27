@@ -143,7 +143,7 @@ func (v *EndSessionRequestValidator) Validate(ctx context.Context, parameters ur
 	uilocales := parameters.Get(wicket.EndSessionRequestUiLocales)
 	if uilocales != "" {
 		if len(uilocales) > v.options.InputLengthRestrictions.UiLocale {
-			v.logger.Warn("UI locale too long. It will be ignored.", slog.String("clientId", validatedRequest.ClientId), slog.Bool("hasPostLogoutRedirectUri", validatedRequest.PostLogOutUri != ""))
+			v.logger.Info("UI locale too long. It will be ignored.", slog.String("clientId", validatedRequest.ClientId), slog.Bool("hasPostLogoutRedirectUri", validatedRequest.PostLogOutUri != ""))
 		} else {
 			validatedRequest.UiLocales = uilocales
 		}

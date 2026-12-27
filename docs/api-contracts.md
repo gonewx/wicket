@@ -395,7 +395,7 @@ request object 经 `request`、`request_uri` 或推送（PAR）传来时，规�
 - 只在外层出现的参数若出现多次，答 `invalid_request`，其中有空值也算；`resource` 除外。检查在校验之后，自定义校验器已登记的 `jti` 不会撤回，client 改正后应使用新的 request object。
 - 除 `resource` 外，参数须写成单个字符串或数字，不要写成数组。
 - 数字按十进制展开读取：`max_age` 可写 `2592000`，也可写 `3000.0`。非整数、负数、布尔值和超出 64 位整数范围的值答 `invalid_request`（`Invalid max_age`）。
-- 因 `null` 或空数组被拒时，回答与其他无效的 request object 相同。服务端记一条 WARN，含 `clientId` 与参数名 `parameter`，不含参数值。
+- 因 `null` 或空数组被拒时，回答与其他无效的 request object 相同。服务端记一条 WARN，含 `clientId` 与参数名 `parameter`，不含参数值。只有签名有效的 request object 才会走到这项检查，所以是 WARN；签名无效的记 INFO `request JWT validation failure`。
 - `null` 与空数组只在 request object 是 JWS 时检查，内置的 `JwtRequestValidator` 只接受 JWS。**宿主自定义的 `validators.JwtRequestValidator` 若接受加密等其他格式，须自己处理**：成员的值为 `null` 或空数组时返回错误，否则外层的同名参数会被采用。
 - 对象是服务端按 `request_uri` 抓取的，凡本文写明答 `invalid_request_object` 的情形都改答 `invalid_request_uri`，不带描述，见「[按引用取 request object](#按引用取-request-objectrequest_uri)」。
 
@@ -426,7 +426,7 @@ request object 经 `request`、`request_uri` 或推送（PAR）传来时，规�
 - 全进程同时最多抓取 64 个，同一 client 最多 16 个，超过的立即失败。上限不可调。
 - 开启 `StrictJarValidation` 时，响应的媒体类型须为 `application/oauth-authz-req+jwt`。建议 client 总是这样返回。
 
-**回答**：抓取失败，或抓到的不是可接受的 request object，一律答 `invalid_request_uri`，不带描述。原因见 ERROR 日志 `request_uri fetch failure` 与 `request JWT validation failure`；达到并发上限时为 WARN `request_uri not fetched, too many fetches are under way`，每分钟最多一条，`refused` 是其间被拒的次数。
+**回答**：抓取失败，或抓到的不是可接受的 request object，一律答 `invalid_request_uri`，不带描述。原因见 INFO 日志 `request_uri fetch failure` 与 `request JWT validation failure`；达到并发上限时为 WARN `request_uri not fetched, too many fetches are under way`，每分钟最多一条，`refused` 是其间被拒的次数。
 
 对解密或验签失败的对象，RFC 9101 §6.1、§6.2 规定答 `invalid_request_object`。这里**有意不同**：回答不应透露某个地址有没有返回内容。经 `request` 参数或推送端点传来的对象仍按标准答 `invalid_request_object`。
 
@@ -767,6 +767,29 @@ refresh token 签发时记下创建时刻（`RefreshToken.CreationTime`）与按
 - 判定顺序：查不到 → 已消费（按重放处置，见上节）→ 非本 client 出示 → 补记旧记录（见下文）→ 过期。其他 client 出示过期 token 得到与出示任何他人 token 相同的 `invalid_grant`，不透露是否过期。
 - 时钟：服务经 `SetConsumption` 或 `(*services/impl.RefreshTokenService).SetClock(clock)` 得到时钟时用它（组合根总会注入），未注入时用墙钟；判过期在任何情况下都生效。`SetClock(nil)` panic。只注入时钟不会开启轮换。
 - `CreationTime` 为零值的既有记录（v0.7.0 之前、v0.6.1 以外的版本签发）：首次成功兑换时补记，`CreationTime` 取当前时刻，`Lifetime` 按 client 当前配置算出，随本次兑换写回；兑换在请求校验阶段被拒（scope、resource、DPoP 绑定等）时不写回；签发 access token、ID token 的失败都发生在写回之前，不写回，记录仍为零值。但在补记之前宿主调用 `RemoveExpired` 会把这类记录当作已过期删除，迁移办法见 [存储持久化指南 · 既有 refresh token 记录的迁移](./storage-persistence-guide.md#既有-refresh-token-记录的迁移)。
+
+## 日志级别
+
+| 级别 | 含义 | 建议 |
+|---|---|---|
+| ERROR | 存储、密钥、配置或宿主代码出错，服务器不能完成工作 | 告警 |
+| WARN | 仍在服务，但配置要处理；或凭据被不该持有它的一方出示；或客户端等了 1 秒以上才离开 | 定期查看 |
+| INFO | 请求被拒及其原因；客户端很快离开 | 排查时查看 |
+| DEBUG | 成功与中间步骤，可能含用户标识与地址 | 开发时使用 |
+
+日志不含令牌、授权码、secret 与口令。会话标识只记前 6 个字符（`sessionIdPrefix`）。日志原文不属于兼容性承诺，今后可能改变。
+
+### 从 v0.27.0 升级
+
+1. 日志器只收 WARN 以上的宿主，今后看不到请求被拒的原因。需要时改为收 INFO。
+2. 按 ERROR 计数的告警会安静许多，阈值应当调低。
+3. 请监视令牌端点 400、401 的数量，以及所有端点 500 的数量。secret 猜测、各实例的数据保护密钥不一致、验证密钥配错，现在主要表现为 4xx 增多，原因记在 INFO。
+4. 按“级别＋原文”匹配的规则，把级别改为 INFO，或不再限定级别。
+5. 读取 `sessionId` 属性的规则改读 `sessionIdPrefix`。
+6. `request_uri fetch failure` 现在是 INFO。宿主自己的出站网络或代理出故障时也只有这一条，启用了 `request_uri` 的宿主请统计它的数量。
+7. 验证密钥少了一把时没有 ERROR，只有 INFO `JWT token validation error`。ERROR `No validate keys` 只表示读取密钥失败。
+8. 请监视内省与令牌端点的延迟，或统计带 `elapsedMs` 的 INFO。调用方的超时短于 1 秒时，存储变慢也只记 INFO。
+9. `SetCustomTokenValidator` 的校验器用自己的错误正常拒绝令牌时，每次都会记一条 ERROR。请改设 `wicket.ProtectedResourceErrors` 开头的错误值，或包装它。包装时 userinfo 按那个错误回答，状态码可能是 403 或 400。
 
 ## 存储错误脱敏（DW-614）
 

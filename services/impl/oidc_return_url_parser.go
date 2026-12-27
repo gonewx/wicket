@@ -93,7 +93,7 @@ func (p *OidcReturnUrlParser) Parse(ctx context.Context, returnUrl string) (*mes
 	if result.ValidationResult != nil && result.Error != nil {
 		// A request that no longer validates is no authorization request:
 		// the login page must not be handed a partial one.
-		p.logger.Warn("Authorization request in return URL is not valid",
+		p.logger.Info("Authorization request in return URL is not valid",
 			slog.String("error", result.Error.Error()),
 			slog.String("errorDescription", result.Description))
 

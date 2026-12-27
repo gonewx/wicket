@@ -61,7 +61,7 @@ func TestEndSessionRequestValidatorLogCarriesNoRequest(t *testing.T) {
 			tokenSubject:    endSessionLogSubject,
 			withRedirectUri: true,
 			longUiLocales:   true,
-			wantLevel:       slog.LevelWarn,
+			wantLevel:       slog.LevelInfo,
 			wantMessage:     "UI locale too long. It will be ignored.",
 			wantAttrs: []slog.Attr{
 				slog.String("clientId", endSessionLogClientId),

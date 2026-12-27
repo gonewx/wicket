@@ -105,9 +105,13 @@ func TestAuthorizeRequestValidatorLoadClientTriage(t *testing.T) {
 				t.Fatalf("result carries the store error: %v %q", result.Error, result.Description)
 			}
 			record := logs.String()
-			if !strings.Contains(record, "level=ERROR") || !strings.Contains(record, tc.wantMessage) ||
+			level := "INFO"
+			if errors.Is(tc.wantErr, wicket.AuthorizeErrorsServerError) {
+				level = "ERROR"
+			}
+			if !strings.Contains(record, "level="+level+" ") || !strings.Contains(record, tc.wantMessage) ||
 				!strings.Contains(record, "clientId="+clientId) {
-				t.Fatalf("log = %q, want an error record %q for the client", record, tc.wantMessage)
+				t.Fatalf("log = %q, want a record %q at %s for the client", record, tc.wantMessage, level)
 			}
 			// DW-614: the store error reaches the log as its Go type
 			// under errorType, never its text.

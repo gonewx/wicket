@@ -62,19 +62,19 @@ func (s *ProtectedDataMessageStore[T]) Read(ctx context.Context, value string) (
 
 	b, err := base64.URLEncoding.DecodeString(value)
 	if err != nil {
-		s.Logger.Error("Exception reading protected message", slog.String("err", err.Error()))
+		s.Logger.Info("Exception reading protected message", slog.String("err", err.Error()))
 		return nil, fmt.Errorf("Exception reading protected message: %w", err)
 	}
 
 	b, err = s.Protector.Unprotect(b)
 	if err != nil {
-		s.Logger.Error("Exception unprotected message", slog.String("err", err.Error()))
+		s.Logger.Info("Exception unprotected message", slog.String("err", err.Error()))
 		return nil, err
 	}
 
 	err = json.Unmarshal(b, &message)
 	if err != nil {
-		s.Logger.Error("Exception reading protected message", slog.String("err", err.Error()))
+		s.Logger.Info("Exception reading protected message", slog.String("err", err.Error()))
 		return nil, fmt.Errorf("Exception reading protected message: %w", err)
 	}
 

@@ -173,6 +173,9 @@ func TestCanceledRequestLogLevel(t *testing.T) {
 		"device": {"POST", token, secret + "device_code=the-handle&grant_type=" + url.QueryEscape(wicket.GrantTypeDeviceCode), func(s *setup, fail func(context.Context) error) {
 			s.config.SetDeviceFlowStore(departingDeviceCodes{fail: fail})
 		}, "Device code validation failed", 500},
+		"authorize": {"GET", strings.TrimPrefix(authorizeUrl, "https://issuer.example"), "", func(s *setup, fail func(context.Context) error) {
+			s.config.SetClientStore(&departingClients{changingClient{s.client}, fail})
+		}, "Client store failed while loading client", 500},
 		"pushed request": {"POST", "/connect/pushedauthorization", secret + "response_type=code&scope=openid&" + strings.SplitN(authorizeUrl, "scope=openid&", 2)[1], func(s *setup, fail func(context.Context) error) {
 			s.config.SetPushedAuthorizationRequestStore(departingPushedRequests{fail: fail})
 			s.config.SetPushedAuthorizationDataProtectionProvider(reversible{})

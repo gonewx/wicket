@@ -44,6 +44,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Security**: logs no longer hold whole session ids. `sessionId` is now `sessionIdPrefix`, its first six characters.
 - An error of the validator set with `SetCustomTokenValidator` that is not a protocol error, or no result at all, is logged at ERROR by its type, and the token is refused with `invalid_token`. The text of the error is no longer logged. A validator that refuses tokens with errors of its own should set one of the `wicket.ProtectedResourceErrors…` values instead.
 - An error of that validator that wraps a protocol error reaches the caller of the userinfo endpoint as that error. It used to be answered as 401 `invalid_token`. `insufficient_scope` is now answered with 403, `invalid_request` with 400, and an expired token with a description.
+- **Breaking**: a refused request is logged at INFO, no longer at ERROR or WARN. A logger that keeps only WARN and above no longer shows why a request was refused. ERROR now means that a store, a key, the configuration or code of the host failed. WARN means that the configuration needs attention, that a credential was presented by a party that should not hold it, or that a caller left after waiting for a second or longer. The words of the messages are the same.
 
 ### Fixed
 
@@ -171,6 +172,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
    		c.TlsClientAuthSubjectDn+c.TlsClientAuthSanDns+c.TlsClientAuthSanUri+c.TlsClientAuthSanIp+c.TlsClientAuthSanEmail != ""
    }
    ```
+23. If your logger keeps only WARN and above, it no longer shows why a request was refused. Keep INFO where you need the reasons.
+24. Lower the thresholds of alerts that count ERROR records. There are far fewer now.
+25. Watch the number of 400 and 401 answers of the token endpoint, and of 500 answers of every endpoint. Guessed secrets, data protection keys that differ between instances and wrong validation keys now show mainly as more 4xx answers; the reasons are at INFO.
+26. In rules that match a level and a message, change the level to INFO or leave it out. Rules that read the attribute `sessionId` must read `sessionIdPrefix`.
+27. If you enabled `request_uri`, count the INFO records `request_uri fetch failure`. A failure of your own outbound network or proxy leaves no other record.
+28. A missing validation key leaves no ERROR, only `JWT token validation error` at INFO. The ERROR `No validate keys` only means that the keys could not be read.
+29. Watch the latency of the introspection and token endpoints, or count INFO records with `elapsedMs`. When callers give up in less than a second, a slow store is logged at INFO only.
+30. If the validator you set with `SetCustomTokenValidator` refuses tokens with errors of its own, each refusal is logged at ERROR. Set a `wicket.ProtectedResourceErrors…` value, or an error that wraps one. The userinfo endpoint answers a wrapped error with its own status, which may be 403 or 400.
 
 ## [0.27.0] - 2026-12-26
 
