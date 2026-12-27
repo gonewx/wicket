@@ -4,6 +4,7 @@
 package oidcverify
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/rsa"
@@ -12,6 +13,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"runtime"
 	"sync"
 	"testing"
@@ -540,11 +542,32 @@ func TestCloseBeforeTheCooldownIsCheckedDoesNotBlock(t *testing.T) {
 	})
 }
 
-// The goroutine of a refresh ends with it. The test counts all goroutines and so
-// does not run in parallel.
+// bubbleGoroutines returns how many goroutines the bubble of the caller has, once
+// all of them wait. Unlike runtime.NumGoroutine it leaves out those of the test
+// binary and of other tests, which come and go at any time.
+func bubbleGoroutines(t *testing.T) int {
+	t.Helper()
+	synctest.Wait()
+	stacks := make([]byte, 1<<20)
+	for {
+		n := runtime.Stack(stacks, true)
+		if n < len(stacks) {
+			stacks = stacks[:n]
+			break
+		}
+		stacks = make([]byte, 2*len(stacks))
+	}
+	// The caller comes first. The header of a goroutine ends in its bubble.
+	bubble := regexp.MustCompile(`^goroutine \d+ .*(, synctest bubble \d+)\]:`).FindSubmatch(stacks)
+	if bubble == nil {
+		t.Fatalf("no bubble in the stack of the test: %.200s", stacks)
+	}
+	return bytes.Count(stacks, append(bubble[1], "]:\n"...))
+}
+
+// The goroutine of a refresh ends with it.
 func TestRefreshesLeaveNoGoroutineBehind(t *testing.T) {
-	env := newTestEnv(t)
-	synctest.Test(t, func(t *testing.T) {
+	inBubble(t, func(t *testing.T, env *testEnv) {
 		v, jwks := newScriptedVerifier(t, env)
 		refresh := func(period int) {
 			t.Helper()
@@ -553,12 +576,12 @@ func TestRefreshesLeaveNoGoroutineBehind(t *testing.T) {
 			synctest.Sleep(time.Second)
 		}
 		refresh(0)
-		before := runtime.NumGoroutine()
+		before := bubbleGoroutines(t)
 		for period := range 20 {
 			refresh(period + 1)
 		}
 		jwks.expectRequests(t, 22)
-		if after := runtime.NumGoroutine(); after > before {
+		if after := bubbleGoroutines(t); after != before {
 			t.Errorf("goroutines went from %d to %d in 20 refreshes", before, after)
 		}
 	})
