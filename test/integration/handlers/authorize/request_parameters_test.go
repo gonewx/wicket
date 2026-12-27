@@ -4,14 +4,21 @@
 package authorize
 
 import (
+	"encoding/base64"
+	"encoding/json"
 	"net/http"
 	"net/url"
+	"strings"
 	"testing"
 
+	"github.com/gonewx/godi"
 	"github.com/stretchr/testify/require"
 
 	"github.com/gonewx/wicket"
+	config_options "github.com/gonewx/wicket/config/options"
+	"github.com/gonewx/wicket/di"
 	storage_models "github.com/gonewx/wicket/storage/models"
+	"github.com/gonewx/wicket/utils"
 )
 
 func TestAuthorizeRequestRefusesRepeatedParameters(t *testing.T) {
@@ -80,6 +87,46 @@ func TestStateIsReturnedUnchanged(t *testing.T) {
 			require.NotContains(t, location.Query(), "state")
 		})
 	}
+}
+
+// The hash covers the state as the client sent it, white space included.
+func TestStateHashCoversTheUnchangedState(t *testing.T) {
+	emitHash := func(root *di.Root) {
+		godi.GetRequired[*config_options.WicketOptions](root).EmitStateHash = true
+	}
+	inBubble(t, sceneOptions{configure: emitHash}, func(t *testing.T, s *loginScene) {
+		s.authenticate("alice")
+		for _, state := range []string{"plain", " padded ", "tab\t", " "} {
+			want, err := utils.CreateHashClaimValue(state, "ES256")
+			require.NoError(t, err)
+			result := s.start(url.Values{"state": {state}})
+			s.requireCode(result)
+			require.Equal(t, want, s.redeem(result.code)["s_hash"], "%q", state)
+		}
+	})
+
+	// The authorization endpoint hashes the same value.
+	hybrid := sceneOptions{configure: emitHash, client: func(c *storage_models.Client) {
+		require.NoError(t, c.SetAllowedGrantTypes(wicket.GrantTypesHybrid))
+	}}
+	inBubble(t, hybrid, func(t *testing.T, s *loginScene) {
+		s.authenticate("alice")
+		result := s.start(url.Values{"response_type": {"code id_token"}, "state": {" padded "}})
+		s.requirePage(result, "client")
+		location, err := url.Parse(result.location)
+		require.NoError(t, err)
+		fragment, err := url.ParseQuery(location.EscapedFragment())
+		require.NoError(t, err)
+		parts := strings.Split(fragment.Get("id_token"), ".")
+		require.Len(t, parts, 3)
+		payload, err := base64.RawURLEncoding.DecodeString(parts[1])
+		require.NoError(t, err)
+		claims := map[string]any{}
+		require.NoError(t, json.Unmarshal(payload, &claims))
+		want, err := utils.CreateHashClaimValue(" padded ", "ES256")
+		require.NoError(t, err)
+		require.Equal(t, want, claims["s_hash"])
+	})
 }
 
 func TestRestrictedIdentityProviderIsRemovedWhereverItStands(t *testing.T) {
