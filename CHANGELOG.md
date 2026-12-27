@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.27.0] - 2026-12-26
+
 ### Added
 
 - `TokenValidationParameters.ValidTypes` and `ValidAlgorithms` choose the token types and signing algorithms the JWT bearer handler accepts.
@@ -54,20 +56,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Upgrading
 
-1. Set `Audience` (or `TokenValidationParameters.ValidAudience`) on the JWT bearer options. Without it, tokens whose `typ` is `JWT` or missing are now refused with 401. This includes hosts that check the audience only with `WithAudience` in `ValidateOptions`: the handler cannot see that check, so move the value to `Audience`. If you cannot set an audience, list every type your issuer writes in `TokenValidationParameters.ValidTypes`, such as `[]string{"at+jwt", "JWT"}`; an empty string stands for a missing type. The list replaces the default, so `at+jwt` is refused unless it is listed. Identity tokens may then be accepted too, so keep the check with `WithAudience`. A warning in the log that starts with "a JWT bearer token was refused" names this cause.
-2. If you changed `AccessTokenJwtType` to a value of your own, set `ValidTypes` of your resource servers to it. The list replaces the default, so include `at+jwt` while such tokens are still in use.
-3. If your tokens have no `sub` but a private claim named like `claims.NameIdentifier`, have the issuer write `sub`, or add the claim in `OnTokenValidated`.
-4. If `phoneverify.PhoneAuthConfig.Endpoint` names a gateway that redirects, set it to the final address.
-5. If a type of yours embeds `wechatverify.Config` or `phoneverify.PhoneAuthConfig` and has its own `String` or `Error` method, `fmt` now prints the configuration, without its secret, instead of your text, and an error loses its reason. Make the configuration a named field, or implement `Format` on your type.
-6. Check that every signing credential fits its algorithm. Replace one that does not before you upgrade:
+1. If you compare `ConformsTo()` with the suite version, update the storage adapter together with wicket. Until the adapter has a release for 7.1.0, stay on the wicket version you use now; with wicket-pg v0.5.0 that is v0.17.0 at most.
+2. Check that every signing credential fits its algorithm. Replace one that does not before you upgrade:
    1. Publish the public key of a new credential and wait until clients and APIs have loaded it.
    2. Add the new credential and remove the old one from the signing credential stores. Keep the old public key in the validation key store, unless it is an RSA key below 2048 bits.
    3. Wait until the tokens signed with the old key have expired, then remove its public key. Tokens that are still valid are refused after the upgrade.
-7. If a signing credential store may take more than five seconds, or 30 with the high security profile, make it answer faster, for example from a cache.
-8. Pass a store, or declare `AllowInMemoryFallback`, where `Freeze` reports nil.
-9. If you raised `InputLengthRestrictions.Jwt`, check that `SetMaxFormBodySize` leaves room for it.
-10. If clients register more than 100 redirect URIs, set `MaxRedirectUris`.
-11. If you compare `ConformsTo()` with the suite version, update the storage adapter together with wicket. Until the adapter has a release for 7.1.0, stay on the wicket version you use now; with wicket-pg v0.5.0 that is v0.17.0 at most.
+3. Set `Audience` (or `TokenValidationParameters.ValidAudience`) on the JWT bearer options. Without it, tokens whose `typ` is `JWT` or missing are now refused with 401. This includes hosts that check the audience only with `WithAudience` in `ValidateOptions`: the handler cannot see that check, so move the value to `Audience`. If you cannot set an audience, list every type your issuer writes in `TokenValidationParameters.ValidTypes`, such as `[]string{"at+jwt", "JWT"}`; an empty string stands for a missing type. The list replaces the default, so `at+jwt` is refused unless it is listed. Identity tokens may then be accepted too, so keep the check with `WithAudience`. A warning in the log that starts with "a JWT bearer token was refused" names this cause.
+4. If you changed `AccessTokenJwtType` to a value of your own, set `ValidTypes` of your resource servers to it. The list replaces the default, so include `at+jwt` while such tokens are still in use.
+5. If your tokens have no `sub` but a private claim named like `claims.NameIdentifier`, have the issuer write `sub`, or add the claim in `OnTokenValidated`.
+6. If `phoneverify.PhoneAuthConfig.Endpoint` names a gateway that redirects, set it to the final address.
+7. If a type of yours embeds `wechatverify.Config` or `phoneverify.PhoneAuthConfig` and has its own `String` or `Error` method, `fmt` now prints the configuration, without its secret, instead of your text, and an error loses its reason. Make the configuration a named field, or implement `Format` on your type.
+8. If a signing credential store may take more than five seconds, or 30 with the high security profile, make it answer faster, for example from a cache.
+9. Pass a store, or declare `AllowInMemoryFallback`, where `Freeze` reports nil.
+10. If you raised `InputLengthRestrictions.Jwt`, check that `SetMaxFormBodySize` leaves room for it.
+11. If clients register more than 100 redirect URIs, set `MaxRedirectUris`.
 12. Adapter authors: follow "升级到契约套件 7.1.0" in the storage guide. If your adapter lost one of the fields above, delete the affected grants or let them expire, and retire and rotate the affected signing keys.
 13. If your code asserts claim values to `float64`, handle `int64`, `uint64` and `json.Number` too.
 
@@ -986,7 +988,8 @@ Revoking the grants of a user:
 - The authorize endpoint (`/connect/authorize`), the authorize callback (`/connect/authorize/callback`) and the pushed authorization request endpoint (`/connect/pushedauthorization`) no longer answer a client store failure while loading the client as `unauthorized_client`. A client that is absent, disabled or has an invalid configuration is still refused with `unauthorized_client`; any other client store error is logged at error level (client id and error) and the request is answered with a fixed 500 response (body `Internal Server Error\n`, no protocol error, no detail of the failure). On the authorize endpoint and the callback the pushed authorization request is not consumed and the consent answer is kept, so the same `request_uri` or callback completes once the store is back; on the pushed authorization request endpoint nothing is stored. The 0.5.0 entry stating that "every credential redemption and introspection path now tells a rejected client from a client store failure" covered only credential redemption and introspection, not these endpoints.
 - Introspection (`/connect/introspect`) and userinfo (`/connect/userinfo`) no longer answer a reference token store read failure as an invalid token (`{"active":false}` / 401 `invalid_token`), and introspection, userinfo and the end session `id_token_hint` check no longer answer a validation key the server cannot assemble into the verification key set (an unknown signing algorithm, or a key `jwk.Import` does not accept) as an invalid token. Both are now logged at error level and answered with a fixed 500 response (body `Internal Server Error\n`, no protocol error, no detail of the failure). A missing reference handle is still an invalid token, and token failures (signature, `typ`, issuer, audience, lifetime) keep their invalid or expired token answer. Behaviour change for hosts with their own `ReferenceTokenStore`: `GetReferenceToken` must report a missing handle as `storage.ErrNotFound` (wrapping is fine) or `nil, nil`; any other error now yields 500. The token validator now checks the lifetime (`exp`, `nbf`, `iat`) of the JWT access tokens and identity token hints it validates (introspection, userinfo, end session) against the injected `services.SystemClock` instead of the wall clock, as reference token lifetime already was, with the jwx default skew; with the default clock nothing changes.
 
-[Unreleased]: https://github.com/gonewx/wicket/compare/v0.26.0...HEAD
+[Unreleased]: https://github.com/gonewx/wicket/compare/v0.27.0...HEAD
+[0.27.0]: https://github.com/gonewx/wicket/releases/tag/v0.27.0
 [0.26.0]: https://github.com/gonewx/wicket/releases/tag/v0.26.0
 [0.25.0]: https://github.com/gonewx/wicket/releases/tag/v0.25.0
 [0.24.0]: https://github.com/gonewx/wicket/releases/tag/v0.24.0
