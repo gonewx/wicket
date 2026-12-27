@@ -23,9 +23,13 @@ func TestClaimKeepsLargeIntegersThroughJSON(t *testing.T) {
 		"small int": {value: 5, want: float64(5)},
 		"fraction":  {value: 1.5, want: 1.5},
 		"exponent":  {value: 1e21, want: 1e21},
-		"string":    {value: "9007199254740993", want: "9007199254740993"},
-		"bool":      {value: true, want: true},
-		"nil":       {},
+		// encoding/json writes a float below 1e21 without an exponent, with the
+		// fewest digits that identify it.
+		"float as int64":  {value: float64(1 << 60), want: int64(1152921504606847000)},
+		"float as number": {value: 1e20, want: json.Number("100000000000000000000")},
+		"string":          {value: "9007199254740993", want: "9007199254740993"},
+		"bool":            {value: true, want: true},
+		"nil":             {},
 		"nested": {
 			value: map[string]any{"ids": []int64{1, 1<<53 + 1}},
 			want:  map[string]any{"ids": []any{float64(1), int64(1<<53 + 1)}},

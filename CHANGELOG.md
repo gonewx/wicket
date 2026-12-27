@@ -32,7 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking**: the contract suites `storagetest`, `sessiontest` and `keymgmttest` are version 7.1.0. No port changed. The suites now require that a store keeps every field whose loss would loosen a decision or hide a token from a revocation: the PKCE challenge, resources and session of an authorization code; the subject, session, scopes, resources and lifetime of a refresh token and the type, audiences and claims of its access tokens; the audiences and claims of a reference token; the expiration and resources of a CIBA request; the expiration of a consent; every field of a registered client, a session and a signing key. An empty `AuthorizedResourceGaps` of a refresh token has to stay different from nil.
 - The case for concurrent refresh token updates repeats for at least 200 rounds.
 - New optional cases cover independent copies, every combination of persisted grant filters, the remaining fields and large integer claims.
-- **Breaking**: a claim whose value is an integer beyond 2^53 is read back from JSON as `int64`, `uint64` or `json.Number` instead of `float64`. Smaller integers and fractions stay `float64`, also for a store that decodes with `UseNumber`. A struct that embeds `claims.Claim` without a field name inherits its `UnmarshalJSON`.
+- **Breaking**: a claim whose value is an integer beyond 2^53 is read back from JSON as `int64`, `uint64` or `json.Number` instead of `float64`. Smaller integers and fractions stay `float64`, also for a store that decodes with `UseNumber`. A `float64` beyond 2^53 and below 1e21 is written to JSON as an integer and so changes its type too: `float64(1e20)` is read back as `json.Number`. A struct that embeds `claims.Claim` without a field name inherits its `UnmarshalJSON`.
 
 ### Fixed
 
@@ -48,7 +48,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `oidcverify`: after the process was suspended, the first verification fetches the keys again if the refresh is overdue. It waits for the new keys for at most two seconds, then goes on with the ones it has.
 - `oidcverify`: an ID token without a `kid` is verified when the provider publishes exactly one key usable for RS256. It used to fail always.
 - `oidcverify`: closing a verifier while `Verify` runs no longer panics. When the first keys were being fetched at that moment, the panic ended the process. `Verify` fails with `ErrVerifierClosed` instead.
-- Integer claims beyond 2^53 keep their value when a token is refreshed from a store that uses JSON, and in the introspection of JWT access tokens. They used to become another number, and a claim of a host's `ClaimsService` was dropped on refresh. The validator set with `SetCustomTokenValidator` is given the exact values too.
+- Integer claims beyond 2^53 keep their value when a token is refreshed from a store that uses JSON, and in the introspection of JWT access tokens. They used to become another number, and a claim of a host's `ClaimsService` was dropped on refresh. The validator set with `SetCustomTokenValidator` is given the exact values too. Integers that an earlier version has already rounded in stored tokens cannot be restored: they stay rounded, or are dropped on refresh when the host gives the exact value, until the user signs in again.
 - The in-memory authorization code store no longer shares `Properties` with its callers.
 
 ### Upgrading
