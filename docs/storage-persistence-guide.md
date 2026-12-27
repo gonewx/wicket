@@ -143,6 +143,8 @@ cfg.AllowInMemoryFallback()
 - 未注入 `AuthorizationParametersMessageStore`：不在服务端保存授权参数。
 - 未注入 `ClientStore`：client 来自 `SetClients` / `SetClientsProvider` 的静态列表，由内存实现提供。经 `SetClientRegistrationStore` 注入的值同时填充这条缝，此时不记 WARN。
 
+实现 `AuthorizationParametersMessageStore` 时，句柄不存在、已过期或解不开，`Read` 须返回 `storage.ErrNotFound` 或 nil 消息，授权回调据此显示错误页，并记一条 INFO（匿名请求就能触发，所以不用 WARN）。其他错误都视为存储故障，记 ERROR，端点答 500，用户可稍后重试同一地址。把参数加密放进句柄的实现尤其要注意：句柄来自浏览器，解密失败不能当作故障返回，否则任何人改一下地址就能让端点答 500。`storage/impl/protected_data_message_store.go` 的 `ProtectedDataMessageStore` 遇到解不开的句柄返回普通错误，照它编写或包装它时，要把这些错误转成 `storage.ErrNotFound`。
+
 ### 注入 client store
 
 client 默认经 `SetClients` 静态列表喂入。需要运行期增删 client（如存数据库）时，改用注入缝：

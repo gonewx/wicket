@@ -13,12 +13,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking**: `ClearClaimActions` removes the claim actions. It did nothing. If you call it for a Google or Facebook login and map `NameIdentifier` yourself, **the identifier of your users changes, or their logins fail,** unless you map the same field as the default. See Upgrading.
 - **Breaking**, **Security**: the JWT bearer handler refuses tokens with a `crit` header (RFC 7515 section 4.1.11) with `ErrTokenCriticalHeader`. It supports no extension. It also refuses a token inside a token: it used to unwrap it and check the headers of the outer one only. The content of a token must be exactly one JSON object; anything after the object used to be ignored.
 - The README, the project overview and the storage persistence guide state the current PostgreSQL adapter: `github.com/gonewx/wicket-pg` v0.6.0 targets wicket v0.27.0 (suite `7.1.0`), and v0.5.0 serves wicket v0.15.0 through v0.17.0. Upgrading from v0.5.0 needs downtime: stop every v0.5.0 instance before migration `000008`. The guide also says that the SQL statements for `RotatedTo` find nothing in wicket-pg, whose records SQL cannot read: a count of 0 does not mean that no plain-text links are left.
+- **Breaking**: when the authorization parameters store fails, the authorize callback answers with a server error, and the same address works once the store is back. A handle that is not found is named on the error page and logged at INFO, because anyone can cause it; a failing store is logged at ERROR. Both used to be reported as an invalid `client_id`.
 
 ### Fixed
 
 - `NewJsonKeyClaimAction` and `NewJsonSubKeyClaimAction` find members whose name contains a dot or another special character, such as `https://example.com/role`. A name that matches no member is still read as a path.
 - When `Challenge`, `Forbid`, `SignIn` or `SignOut` follows another authentication call in the same request, it writes to the response writer it is given. It used to write to that of the first call. A handler of your own may have `Initialize` called more than once in a request.
 - Handlers of external logins that share their options between requests no longer cause a data race.
+- `GetAuthorizationContext` accepts a return address that carries the parameters itself although an authorization parameters store is set, as the authorize callback does.
+- When the client store fails while tokens are issued, the log names the type of the error instead of saying that the client does not exist.
 
 ### Upgrading
 
@@ -58,6 +61,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 2. If you check only whether a claim of an external login exists, compare its value: `false` now yields a claim with the value `false`. Fields with numbers and paths that count, such as `roles.#`, yield new claims too.
 3. If you read numbers or booleans from claims made of a list, expect strings. Turn text back into a boolean before you put a claim such as `email_verified` into a token of your own.
 4. If your issuer writes a `crit` header or puts a token inside a token, have it stop, or provide a `SecurityTokenValidator` that handles it.
+5. If you implement `AuthorizationParametersMessageStore`, return `storage.ErrNotFound` or a nil message from `Read` for a handle that is unknown, expired or cannot be decoded. Any other error is answered with 500. `ProtectedDataMessageStore` returns other errors for a handle it cannot decode; translate them if you wrap it or follow its example.
 
 ## [0.27.0] - 2026-12-26
 

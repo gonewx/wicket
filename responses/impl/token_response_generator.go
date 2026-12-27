@@ -131,7 +131,7 @@ func (g *TokenResponseGenerator) handleAuthorizationCodeRequest(ctx context.Cont
 			client, err = extensions.FindEnabledClientById(ctx, g.clients, request.ValidatedRequest.ClientId)
 		}
 		if err != nil || client == nil {
-			return nil, errors.New("Client does not exist anymore.")
+			return nil, clientLoadFailure(err)
 		}
 
 		tokenRequest := &responses_models.TokenCreationRequest{
@@ -272,7 +272,7 @@ func (g *TokenResponseGenerator) handleDeviceCodeRequest(ctx context.Context, re
 			client, err = extensions.FindEnabledClientById(ctx, g.clients, request.ValidatedRequest.ClientId)
 		}
 		if err != nil || client == nil {
-			return nil, errors.New("Client does not exist anymore.")
+			return nil, clientLoadFailure(err)
 		}
 
 		tokenRequest := &responses_models.TokenCreationRequest{
@@ -433,7 +433,7 @@ func (g *TokenResponseGenerator) createAccessToken(ctx context.Context, request 
 			client, err = extensions.FindEnabledClientById(ctx, g.clients, request.AuthorizationCode.ClientId)
 		}
 		if err != nil || client == nil {
-			return "", nil, errors.New("Client does not exist anymore.")
+			return "", nil, clientLoadFailure(err)
 		}
 
 		tokenRequest.Subject = request.AuthorizationCode.Subject
@@ -449,7 +449,7 @@ func (g *TokenResponseGenerator) createAccessToken(ctx context.Context, request 
 				client, err = extensions.FindEnabledClientById(ctx, g.clients, request.BackchannelAuthenticationRequest.ClientId)
 			}
 			if err != nil || client == nil {
-				return "", nil, errors.New("Client does not exist anymore.")
+				return "", nil, clientLoadFailure(err)
 			}
 			tokenRequest.Subject = request.BackchannelAuthenticationRequest.Subject
 			authorizedScopes = request.BackchannelAuthenticationRequest.RequestedScopes
@@ -464,7 +464,7 @@ func (g *TokenResponseGenerator) createAccessToken(ctx context.Context, request 
 				}
 
 				if err != nil || client == nil {
-					return "", nil, errors.New("Client does not exist anymore.")
+					return "", nil, clientLoadFailure(err)
 				}
 
 				tokenRequest.Subject = request.DeviceCode.Subject

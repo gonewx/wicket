@@ -202,14 +202,14 @@ func TestAuthorizeCallbackHandlerRecoverParameters(t *testing.T) {
 	handler := &AuthorizeCallbackHandler{parameters: test_common.NewQueryStringAuthorizationParametersMessageStore()}
 
 	req, values := callbackRequest()
-	if got := handler.recoverParameters(req); got.Encode() != values.Encode() {
+	if got, err := handler.recoverParameters(req); err != nil || got.Encode() != values.Encode() {
 		t.Fatalf("recovered without handle = %q, want inline %q", got.Encode(), values.Encode())
 	}
 
 	stored := url.Values{wicket.AuthorizeRequestClientId: {"stored-client"}}
 	target := "https://wicket.test" + wicket.ProtocolRoutePathsAuthorizeCallback + "?" +
 		url.Values{wicket.AuthorizationParamsStoreMessageStoreIdParameterName: {stored.Encode()}}.Encode()
-	if got := handler.recoverParameters(httptest.NewRequest(http.MethodGet, target, nil)); got.Encode() != stored.Encode() {
+	if got, err := handler.recoverParameters(httptest.NewRequest(http.MethodGet, target, nil)); err != nil || got.Encode() != stored.Encode() {
 		t.Fatalf("recovered with handle = %q, want stored %q", got.Encode(), stored.Encode())
 	}
 }

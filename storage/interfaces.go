@@ -112,6 +112,12 @@ type MessageStore[T any] interface {
 // redirects. Message data is either self-contained in a protected payload or
 // held by the client, so the store keeps no server-side lifecycle and carries
 // no reclamation method.
+//
+// Read returns ErrNotFound or a nil message for a handle that is unknown,
+// expired or cannot be decoded: the handle comes from the browser, and the
+// request then ends on the error page. Any other error counts as a failure of
+// the store and is answered with a server error, after which the same address
+// can be tried again.
 type AuthorizationParametersMessageStore interface {
 	Write(ctx context.Context, message *messages.Message[url.Values]) (string, error)
 	Read(ctx context.Context, handle string) (*messages.Message[url.Values], error)

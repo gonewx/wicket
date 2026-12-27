@@ -4,6 +4,7 @@
 package handlers
 
 import (
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -126,7 +127,16 @@ func (h *AuthorizeCallbackHandler) Process(w http.ResponseWriter, r *http.Reques
 // so a replayed callback cannot reuse it. An expired answer is deleted as well
 // and the pipeline resumes without an answer.
 func (h *AuthorizeCallbackHandler) result(r *http.Request) (endpointResult, error) {
-	values := h.recoverParameters(r)
+	values, err := h.recoverParameters(r)
+	if err != nil {
+		return nil, err
+	}
+	if values == nil {
+		if h.base.logger != nil {
+			h.base.logger.Info("The stored authorization request was not found; it may have expired")
+		}
+		return h.base.errorResult(nil, wicket.AuthorizeErrorsInvalidRequest, "The stored authorization request was not found"), nil
+	}
 	key := consentRequestKey(h.base.session.GetUser(), values)
 
 	message, err := h.consent.Read(r.Context(), key)
@@ -200,16 +210,26 @@ func (h *AuthorizeCallbackHandler) consentAnswerExpired(message *messages.Messag
 // A callback that carries no handle keeps its inline parameters even when a
 // store is configured — reading an empty handle could otherwise yield an
 // empty-but-valid message that silently blanks the real parameters.
-func (h *AuthorizeCallbackHandler) recoverParameters(r *http.Request) url.Values {
+//
+// It returns nil when the store does not know the handle. A store that fails
+// is a server error, so the same callback can be retried.
+func (h *AuthorizeCallbackHandler) recoverParameters(r *http.Request) (url.Values, error) {
 	values := r.URL.Query()
-	if h.parameters != nil {
-		if storeId := values.Get(wicket.AuthorizationParamsStoreMessageStoreIdParameterName); storeId != "" {
-			if message, err := h.parameters.Read(r.Context(), storeId); err == nil && message != nil && message.Data != nil {
-				values = message.Data
-			}
-		}
+	if h.parameters == nil {
+		return values, nil
 	}
-	return values
+	storeId := values.Get(wicket.AuthorizationParamsStoreMessageStoreIdParameterName)
+	if storeId == "" {
+		return values, nil
+	}
+	message, err := h.parameters.Read(r.Context(), storeId)
+	if err != nil && !errors.Is(err, storage.ErrNotFound) {
+		return nil, storeerr.Wrap("read authorization parameters message", err)
+	}
+	if err != nil || message == nil || len(message.Data) == 0 {
+		return nil, nil
+	}
+	return message.Data, nil
 }
 
 // consentRequestKey derives the stable storage key for a subject's consent

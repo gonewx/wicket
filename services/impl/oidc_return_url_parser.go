@@ -64,8 +64,7 @@ func (p *OidcReturnUrlParser) Parse(ctx context.Context, returnUrl string) (*mes
 	}
 
 	parameters := url.Query()
-	if p.authorizationParametersMessageStore != nil {
-		messageStoreId := parameters.Get(wicket.AuthorizationParamsStoreMessageStoreIdParameterName)
+	if messageStoreId := parameters.Get(wicket.AuthorizationParamsStoreMessageStoreIdParameterName); messageStoreId != "" && p.authorizationParametersMessageStore != nil {
 		entry, err := p.authorizationParametersMessageStore.Read(ctx, messageStoreId)
 		if err != nil {
 			return nil, storeerr.Wrap("read authorization parameters message", err)
