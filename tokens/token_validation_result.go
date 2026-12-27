@@ -42,8 +42,8 @@ func createDictionaryFromClaims(claims []*claimspkg.Claim) map[string]any {
 
 		// If there is an existing value, append to it.
 		if existingValue, ok := dictionary[claim.Type]; ok {
-			if existingValue, arrtype := existingValue.([]any); arrtype {
-				dictionary[claim.Type] = append(existingValue, claim.Value)
+			if values, arrtype := existingValue.([]any); arrtype {
+				dictionary[claim.Type] = append(values, claim.Value)
 			} else {
 				dictionary[claim.Type] = []any{existingValue, claim.Value}
 			}

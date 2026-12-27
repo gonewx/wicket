@@ -66,6 +66,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - With mutual TLS client authentication, a `client_id` above the length limit no longer reaches the client store.
 - A successful authentication of an API resource was logged at ERROR. It is now logged at DEBUG.
 - An error of the validator set with `SetCustomTokenValidator` whose type cannot be compared, such as a slice, no longer makes the userinfo endpoint panic.
+- `TokenValidationResult.Claims` lost the first value of a claim type given more than once.
 
 ### Upgrading
 
