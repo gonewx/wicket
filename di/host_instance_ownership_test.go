@@ -301,6 +301,7 @@ var noHostInstance = map[string]string{
 	"SetIdentityScopes":                                  "configuration data",
 	"SetIdentityScopesProvider":                          "configuration data",
 	"SetLogger":                                          "a *slog.Logger, which has no Close",
+	"SetMaxFormBodySize":                                 "a number",
 	"SetRefreshTokenConsumption":                         "a mode",
 	"SetRevokeGrantsOnSessionSubjectChange":              "a switch",
 	"SetRevokeOnlineRefreshTokensOnLogout":               "a switch",

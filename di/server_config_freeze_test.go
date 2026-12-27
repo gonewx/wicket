@@ -119,6 +119,7 @@ var serverConfigMutators = []serverConfigMutator{
 	{"SetIdentityScopesProvider", func(c *ServerConfig) {
 		c.SetIdentityScopesProvider(func() []*storage_models.IdentityResource { return nil })
 	}},
+	{"SetMaxFormBodySize", func(c *ServerConfig) { c.SetMaxFormBodySize(hosting.DefaultMaxFormBodyBytes) }},
 	{"SetPersistedGrantStore", func(c *ServerConfig) { c.SetPersistedGrantStore(nil) }},
 	{"SetPersistedGrantStoreProvider", func(c *ServerConfig) {
 		c.SetPersistedGrantStoreProvider(func() storage.PersistedGrantStore { return nil })

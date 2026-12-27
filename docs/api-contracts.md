@@ -598,6 +598,10 @@ PAR 请求答协议错误后即被消费，client 须重新推送。
 - 知道 client 标识的人都能让授权端点签一次名。应在授权端点前按来源限流，并用 ES256 或 RSA-2048；用远程签名服务时，注意它与签发令牌共用配额。
 - returnUrl 因回执变长：RSA-2048 签名时，普通请求约 900 个字符，带 request object 的约 1500 个。对长度敏感的部署可用 `AuthorizationParametersMessageStore`。
 
+### 表单大小
+
+端点最多读取 1 MiB 的表单，超出答 413，响应体为空，发生在客户端认证之前，已关闭的端点也一样。用 `ServerConfig.SetMaxFormBodySize` 可设为 128 KiB 至 10 MiB。调大 `InputLengthRestrictions.Jwt` 时请确认表单上限仍够用。动态注册使用 JSON，另有自己的 1 MiB 上限。前置中间件用 `http.MaxBytesReader` 设更小的上限时同样答 413；它若先解析了表单，须自己限制大小。
+
 自行构造 `AuthorizeInteractionResponseGenerator` 的宿主，须调用 `RecordLoginEntry`，并用 `NewAuthorizeLoginEvidenceValidator` 包装请求校验器，否则没有上述保证。没有任何密钥来源的，另须对该校验器调用 `ServeWithoutValidationKeySource`，否则带 hint 的请求答 500。
 
 ## 登录票据的声明

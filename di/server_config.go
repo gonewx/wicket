@@ -112,6 +112,9 @@ type ServerConfig struct {
 	// with, by the name of the setter, see nil_stores.go.
 	hostValues map[string]any
 
+	// requestLimits limits what the endpoints read, see request_limits.go.
+	requestLimits hosting.RequestLimits
+
 	authenticationHandlerProviders map[string]func(godi.Provider) auth.Handler
 
 	// externalLogins are the logins added with AddGoogleLogin and the like, see

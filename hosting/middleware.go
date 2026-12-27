@@ -66,6 +66,9 @@ func (m *Middleware) Use(next http.Handler) http.Handler {
 		if access, ok := godi.Get[*CrossOriginAccess](scope); ok && access.answer(w, r, scope) {
 			return
 		}
+		if !m.limitForm(w, r, scope) {
+			return
+		}
 		// Only requests to the server's own endpoints: a handler of the host may
 		// run for as long as it likes and has to see every change of the
 		// signing credentials.

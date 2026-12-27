@@ -19,4 +19,5 @@ var (
 	_ = registerBackchannelAuthenticationDecision
 	_ = registerCrossOriginAccess
 	_ = registerExternalLogins
+	_ = registerRequestLimits
 )

@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `TokenValidationParameters.ValidTypes` and `ValidAlgorithms` choose the token types and signing algorithms the JWT bearer handler accepts.
+- `ServerConfig.SetMaxFormBodySize` sets the largest form the endpoints read, between 128 KiB and 10 MiB.
 - `KeyMaterialService.RestrictKeys` leaves out signing credentials and validation keys the caller refuses.
 - A validation key may be a `jwk.Key`.
 
@@ -25,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking**: `Freeze` always reads the signing credential stores of the host, all at the same time, and waits at most five seconds for each. A store that cannot be read or does not answer in time does not stop the server. With the high security profile it does, after 30 seconds; there used to be no limit.
 - **Breaking**, **Security**: a validation key that is no public key, or does not fit its algorithm, is neither published nor used. One such key used to make the key set, introspection and user information endpoints answer 500. A warning names the key id and the reason.
 - **Breaking**: `Freeze` fails when the host sets a nil store that a request would panic on, and names every such call: an interface that holds a nil pointer, or nil without `AllowInMemoryFallback`. Nil keeps its meaning where it works today: with the fallback declared, for `SetClientStore` and `SetAuthorizationParametersMessageStore`, and where the feature that needs the store is off. The grant stores and the distributed cache count as needed even if their endpoints are off.
+- **Breaking**, **Security**: the endpoints read forms of at most 1 MiB and answer 413 to larger ones, before the client is authenticated.
 
 ### Fixed
 
@@ -54,6 +56,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
    3. Wait until the tokens signed with the old key have expired, then remove its public key. Tokens that are still valid are refused after the upgrade.
 7. If a signing credential store may take more than five seconds, or 30 with the high security profile, make it answer faster, for example from a cache.
 8. Pass a store, or declare `AllowInMemoryFallback`, where `Freeze` reports nil.
+9. If you raised `InputLengthRestrictions.Jwt`, check that `SetMaxFormBodySize` leaves room for it.
 
 ## [0.26.0] - 2026-12-26
 

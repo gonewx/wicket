@@ -223,8 +223,9 @@ var rootTypeIndex = map[reflect.Type]int{
 	reflect.TypeFor[validators.ApiSecretValidator]():                                 165,
 	reflect.TypeFor[services.ReturnUrlParser]():                                      166,
 	reflect.TypeFor[*handlers.PushedAuthorizationRequestHandler]():                   167,
-	reflect.TypeFor[*wechatverify.Config]():                                          168,
-	reflect.TypeFor[auth.Handler]():                                                  169,
+	reflect.TypeFor[*hosting.RequestLimits]():                                        168,
+	reflect.TypeFor[*wechatverify.Config]():                                          169,
+	reflect.TypeFor[auth.Handler]():                                                  170,
 }
 
 // Root is the generated singleton container: every singleton is one of its fields.
@@ -3789,6 +3790,17 @@ func (r *Root) newRefreshTokenService__2() services.RefreshTokenService {
 	return v
 }
 
+func (r *Root) NewPtr_RequestLimits() *hosting.RequestLimits {
+	if r.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
+	v := (func(p godi.Provider) *hosting.RequestLimits {
+		return &godi.GetRequired[*ServerConfig](p).requestLimits
+	})(r)
+	r.disp.TrackAny(v)
+	return v
+}
+
 func (r *Root) newJwtRequestValidator__2() validators.JwtRequestValidator {
 	if r.guard.Closed() {
 		panic(godi.ProviderClosedError())
@@ -4619,7 +4631,9 @@ func (r *Root) GetService(t reflect.Type) any {
 		return r.NewReturnUrlParser()
 	case 167: // *handlers.PushedAuthorizationRequestHandler
 		return r.NewPtr_PushedAuthorizationRequestHandler()
-	case 168: // *wechatverify.Config
+	case 168: // *hosting.RequestLimits
+		return r.NewPtr_RequestLimits()
+	case 169: // *wechatverify.Config
 		return r.get_Ptr_Config()
 	}
 	return nil
@@ -4961,7 +4975,9 @@ func (r *Root) IsService(t reflect.Type) bool {
 		return true
 	case 167: // *handlers.PushedAuthorizationRequestHandler
 		return true
-	case 168: // *wechatverify.Config
+	case 168: // *hosting.RequestLimits
+		return true
+	case 169: // *wechatverify.Config
 		return true
 	}
 	return false
@@ -4975,7 +4991,7 @@ func (r *Root) IsKeyedService(t reflect.Type, key any) bool {
 		return false
 	}
 	switch rootTypeIndex[t] {
-	case 169: // auth.Handler
+	case 170: // auth.Handler
 		switch key {
 		case wicket.DefaultCookieAuthenticationScheme:
 			return true
@@ -5003,7 +5019,7 @@ func (r *Root) GetKeyedService(t reflect.Type, key any) any {
 		panic(godi.AnyKeySingleResolveError(t))
 	}
 	switch rootTypeIndex[t] {
-	case 169: // auth.Handler
+	case 170: // auth.Handler
 		switch key {
 		case wicket.DefaultCookieAuthenticationScheme:
 			return r.NewHandler_wicket_DefaultCookieAuthenticationScheme()
@@ -5360,6 +5376,8 @@ func (r *Root) GetKeyedServices(t reflect.Type, key any) []any {
 			return []any{r.NewReturnUrlParser()}
 		case reflect.TypeFor[*handlers.PushedAuthorizationRequestHandler]():
 			return []any{r.NewPtr_PushedAuthorizationRequestHandler()}
+		case reflect.TypeFor[*hosting.RequestLimits]():
+			return []any{r.NewPtr_RequestLimits()}
 		case reflect.TypeFor[*wechatverify.Config]():
 			return []any{r.get_Ptr_Config()}
 		}
@@ -5373,7 +5391,7 @@ func (r *Root) GetKeyedServices(t reflect.Type, key any) []any {
 		return nil
 	}
 	switch rootTypeIndex[t] {
-	case 169: // auth.Handler
+	case 170: // auth.Handler
 		switch key {
 		case wicket.DefaultCookieAuthenticationScheme:
 			return []any{r.NewHandler_wicket_DefaultCookieAuthenticationScheme()}
@@ -5766,7 +5784,9 @@ func (s *RootScope) GetService(t reflect.Type) any {
 		return s.NewReturnUrlParser()
 	case 167: // *handlers.PushedAuthorizationRequestHandler
 		return s.NewPtr_PushedAuthorizationRequestHandler()
-	case 168: // *wechatverify.Config
+	case 168: // *hosting.RequestLimits
+		return s.NewPtr_RequestLimits()
+	case 169: // *wechatverify.Config
 		return s.root.get_Ptr_Config()
 	}
 	return nil
@@ -6108,7 +6128,9 @@ func (s *RootScope) IsService(t reflect.Type) bool {
 		return true
 	case 167: // *handlers.PushedAuthorizationRequestHandler
 		return true
-	case 168: // *wechatverify.Config
+	case 168: // *hosting.RequestLimits
+		return true
+	case 169: // *wechatverify.Config
 		return true
 	}
 	return false
@@ -6129,7 +6151,7 @@ func (s *RootScope) GetKeyedService(t reflect.Type, key any) any {
 		panic(godi.AnyKeySingleResolveError(t))
 	}
 	switch rootTypeIndex[t] {
-	case 169: // auth.Handler
+	case 170: // auth.Handler
 		switch key {
 		case wicket.DefaultCookieAuthenticationScheme:
 			return s.NewHandler_wicket_DefaultCookieAuthenticationScheme()
@@ -6486,6 +6508,8 @@ func (s *RootScope) GetKeyedServices(t reflect.Type, key any) []any {
 			return []any{s.NewReturnUrlParser()}
 		case reflect.TypeFor[*handlers.PushedAuthorizationRequestHandler]():
 			return []any{s.NewPtr_PushedAuthorizationRequestHandler()}
+		case reflect.TypeFor[*hosting.RequestLimits]():
+			return []any{s.NewPtr_RequestLimits()}
 		case reflect.TypeFor[*wechatverify.Config]():
 			return []any{s.root.get_Ptr_Config()}
 		}
@@ -6499,7 +6523,7 @@ func (s *RootScope) GetKeyedServices(t reflect.Type, key any) []any {
 		return nil
 	}
 	switch rootTypeIndex[t] {
-	case 169: // auth.Handler
+	case 170: // auth.Handler
 		switch key {
 		case wicket.DefaultCookieAuthenticationScheme:
 			return []any{s.NewHandler_wicket_DefaultCookieAuthenticationScheme()}
@@ -7894,6 +7918,17 @@ func (s *RootScope) newRefreshTokenService__2() services.RefreshTokenService {
 		panic(godi.ProviderClosedError())
 	}
 	v := (refreshTokenServiceFromProvider)(s)
+	s.disp.TrackAny(v)
+	return v
+}
+
+func (s *RootScope) NewPtr_RequestLimits() *hosting.RequestLimits {
+	if s.guard.Closed() || s.root.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
+	v := (func(p godi.Provider) *hosting.RequestLimits {
+		return &godi.GetRequired[*ServerConfig](p).requestLimits
+	})(s)
 	s.disp.TrackAny(v)
 	return v
 }
