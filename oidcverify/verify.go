@@ -225,7 +225,18 @@ func (v *verifier) refreshForMissingKid(ctx context.Context, kid string, justRef
 // coolingDownLocked reports whether the last forced refresh was too recent for
 // another one. Callers must hold refreshMu.
 func (v *verifier) coolingDownLocked(now time.Time) bool {
-	return !v.lastForcedRefresh.IsZero() && now.Before(v.lastForcedRefresh.Add(forcedRefreshCooldown))
+	return coolingDown(v.lastForcedRefresh, now)
+}
+
+// coolingDown reports whether less than forcedRefreshCooldown has passed from
+// last to now; a zero last means never. The monotonic clock decides, which
+// setting the clock does not affect, but it may stand still while the process is
+// suspended, so the cooldown ends by the wall clock too. Times of a host without
+// a monotonic reading that go back by a cooldown or more end it as well, or it
+// would last until the clock has caught up.
+func coolingDown(last, now time.Time) bool {
+	return !last.IsZero() && now.Sub(last).Abs() < forcedRefreshCooldown &&
+		now.Round(0).Sub(last.Round(0)) < forcedRefreshCooldown
 }
 
 // startSharedFetchLocked starts the forced refresh that callers share, detached
@@ -407,7 +418,7 @@ func (v *verifier) loadKeySet(ctx context.Context) (set jwk.Set, refreshed bool,
 	f := v.coldFetch
 	if f == nil {
 		now := v.clock.Now()
-		if !v.lastColdFailure.IsZero() && now.Before(v.lastColdFailure.Add(forcedRefreshCooldown)) {
+		if coolingDown(v.lastColdFailure, now) {
 			v.refreshMu.Unlock()
 			return nil, false, errors.New("initial JWKS fetch failed recently, cold-start fetch cooling down")
 		}
