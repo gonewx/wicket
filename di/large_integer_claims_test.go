@@ -150,18 +150,20 @@ func payloadOf(t *testing.T, token string) []byte {
 
 func TestLargeIntegerClaimStaysTheSameNumber(t *testing.T) {
 	for _, kind := range []wicket.AccessTokenType{wicket.AccessTokenTypeJwt, wicket.AccessTokenTypeReference} {
-		for _, update := range []bool{false, true} {
-			t.Run(fmt.Sprintf("%v/update claims %t", map[wicket.AccessTokenType]string{wicket.AccessTokenTypeJwt: "jwt", wicket.AccessTokenTypeReference: "reference"}[kind], update), func(t *testing.T) {
+		for _, variant := range []struct{ update, hostValidator bool }{{false, true}, {true, true}, {false, false}} {
+			t.Run(fmt.Sprintf("%v/update claims %t/host validator %t", map[wicket.AccessTokenType]string{wicket.AccessTokenTypeJwt: "jwt", wicket.AccessTokenTypeReference: "reference"}[kind], variant.update, variant.hostValidator), func(t *testing.T) {
 				recorder := &claimRecorder{}
 				h := tokenServer(t, func(s *setup) {
-					s.client.AccessTokenType, s.client.UpdateAccessTokenClaimsOnRefresh = kind, update
+					s.client.AccessTokenType, s.client.UpdateAccessTokenClaimsOnRefresh = kind, variant.update
 					s.resource.ApiSecrets = []*models.Secret{{Value: utils.Sha256("api"), Type: "SharedSecret"}}
 					for name := range largeNumbers {
 						s.resource.UserClaims = append(s.resource.UserClaims, name)
 					}
 					s.config.SetResourceOwnerValidator(largeClaimUsers{})
 					s.config.SetProfileProvider(func() services.ProfileService { return tokenClaimsProfile{} })
-					s.config.SetCustomTokenValidator(recorder)
+					if variant.hostValidator {
+						s.config.SetCustomTokenValidator(recorder)
+					}
 					s.config.SetHandleStorage(storage.HandleStorageHashedOnly)
 					s.config.SetRefreshTokenStore(jsonRefreshTokenStore{storage_impl.NewRefreshTokenStore()})
 					s.config.SetReferenceTokenStore(jsonReferenceTokenStore{storage_impl.NewReferenceTokenStore()})
@@ -214,6 +216,9 @@ func TestLargeIntegerClaimStaysTheSameNumber(t *testing.T) {
 					check(when, body)
 				}
 
+				if !variant.hostValidator {
+					return
+				}
 				if len(recorder.seen) != 9 {
 					t.Fatalf("the validator of the host was called %d times, want 9", len(recorder.seen))
 				}
