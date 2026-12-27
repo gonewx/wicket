@@ -1745,6 +1745,9 @@ grant_type=authorization_code
 | 原授权的一部分 | 本次的 access token 只含这些 scope、相应的受众与声明；不含 `openid` 时不返回 ID Token |
 | 含原授权之外的 scope | 400 `invalid_scope`，refresh token 不会被用掉 |
 | 同时带 `resource`，而该资源没有剩下任何 scope | 400 `invalid_target` |
+| 不带 `resource`，所要的 scope 都只属于隔离资源（`RequireResourceGap=true`） | 400 `invalid_target`，refresh token 不会被用掉。应带上 `resource`；原授权用 `resource` 指明了资源而不含这一个的，须重新授权 |
+
+最后一行只适用于带了 `scope` 的刷新。所要的还有其他 scope 时照常签发，去掉只属于隔离资源的；只剩 `offline_access` 也算。
 
 缩小只对本次有效。refresh token 保留完整授权，下一次不带 `scope` 又得到全部；各种消费处置下都一样。
 

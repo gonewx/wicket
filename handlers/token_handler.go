@@ -105,7 +105,7 @@ func (h *TokenHandler) Process(w http.ResponseWriter, r *http.Request) error {
 		return results.NewBadRequestResult(wicket.TokenErrorsInvalidRequest, "").Execute(w, r)
 	}
 	if description := repeatedParameter(r.PostForm, tokenParameters); description != "" {
-		return writeInvalidTokenRequest(w, r, description)
+		return writeTokenError(w, r, wicket.TokenErrorsInvalidRequest, description)
 	}
 
 	// Every stateless DPoP stage, the server nonce challenge included, runs
@@ -159,7 +159,7 @@ func (h *TokenHandler) Process(w http.ResponseWriter, r *http.Request) error {
 	}
 
 	if description := missingTokenParameter(r.Form); description != "" {
-		return writeInvalidTokenRequest(w, r, description)
+		return writeTokenError(w, r, wicket.TokenErrorsInvalidRequest, description)
 	}
 	validation, err := h.requestValidator.ValidateRequest(ctx, r.Form, clientResult)
 	if err != nil {
@@ -173,6 +173,11 @@ func (h *TokenHandler) Process(w http.ResponseWriter, r *http.Request) error {
 			response.Custom = validation.CustomResponse
 		}
 		return results.NewTokenErrorResult(response).Execute(w, r)
+	}
+
+	// The refresh token is redeemed only by the generator, so it stays valid.
+	if refreshNeedsResource(validation.ValidatedRequest) {
+		return writeTokenError(w, r, wicket.TokenErrorsInvalidTarget, "The requested scope needs the resource parameter")
 	}
 
 	response, err := h.generator.Handle(ctx, validation)
@@ -194,9 +199,9 @@ func (h *TokenHandler) Process(w http.ResponseWriter, r *http.Request) error {
 	return results.NewTokenResult(response).Execute(w, r)
 }
 
-func writeInvalidTokenRequest(w http.ResponseWriter, r *http.Request, description string) error {
+func writeTokenError(w http.ResponseWriter, r *http.Request, protocol error, description string) error {
 	response := responses_models.NewTokenErrorResponse()
-	response.Error = wicket.TokenErrorsInvalidRequest
+	response.Error = protocol
 	response.ErrorDescription = description
 	return results.NewTokenErrorResult(response).Execute(w, r)
 }

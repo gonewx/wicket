@@ -400,3 +400,69 @@ func TestConcurrentRefreshesKeepTheirOwnScope(t *testing.T) {
 		}
 	}
 }
+
+// Without a resource parameter a scope that belongs only to isolated API
+// resources makes no token. A refresh that asks for nothing else is refused, as
+// the authorization endpoint refuses it, and does not spend the refresh token.
+func TestRefreshForIsolatedScopesNeedsAResource(t *testing.T) {
+	const orders, billing = "https://orders.example", "https://billing.example"
+	for _, consumption := range []services.RefreshTokenConsumption{services.RefreshTokenKeptOnRedemption, services.RefreshTokenRemovedOnRedemption, services.RefreshTokenMarkedOnRedemption} {
+		for _, update := range []bool{false, true} {
+			t.Run(fmt.Sprintf("consumption=%d update=%v", consumption, update), func(t *testing.T) {
+				var root *di.Root
+				h, _ := refreshServer(t, func(s *setup) {
+					root = s.root
+					s.config.SetRefreshTokenConsumption(consumption)
+					_ = s.client.SetAllowedGrantTypes([]string{"authorization_code"})
+					s.client.RedirectUris = []string{"https://app.example/cb"}
+					s.client.RequirePkce = false
+					s.client.RefreshTokenUsage = wicket.TokenUsageOneTimeOnly
+					s.client.UpdateAccessTokenClaimsOnRefresh = update
+					s.resource.Name = orders
+					s.more[0].RequireResourceGap = true
+				})
+				issue := func(resources []string, scopes ...string) string {
+					t.Helper()
+					inScope(t, root, func(codes storage.AuthorizationCodeStore) error {
+						return codes.StoreAuthorizationCode(context.Background(), scopes[0], &models.AuthorizationCode{
+							CreationTime: time.Now(), Lifetime: 300, ClientId: "app", Subject: person(""),
+							RequestedScopes: scopes, RequestedResourceGaps: resources, RedirectUri: "https://app.example/cb",
+						})
+					})
+					code, body := post(h, "/connect/token", "grant_type", "authorization_code", "code", scopes[0], "redirect_uri", "https://app.example/cb")
+					if code != 200 {
+						t.Fatalf("issue: %d %v", code, body)
+					}
+					return fmt.Sprint(body["refresh_token"])
+				}
+				token := issue([]string{orders, billing}, "openid", "api.read", "billing.read", "offline_access")
+				check := func(want, audience string, more ...string) {
+					t.Helper()
+					code, body := refresh(h, token, more...)
+					access := jwtPart(t, body["access_token"], 1)
+					if code != 200 || scopesOf(body["scope"]) != want || scopesOf(access["scope"]) != want || scopesOf(access["aud"]) != audience {
+						t.Fatalf("%v: %d %v %v", more, code, body, access)
+					}
+					token = fmt.Sprint(body["refresh_token"])
+				}
+
+				code, body := refresh(h, token, "scope", "billing.read")
+				if code != 400 || body["error"] != "invalid_target" || body["error_description"] != "The requested scope needs the resource parameter" {
+					t.Fatalf("isolated scope alone: %d %v", code, body)
+				}
+				// The refresh token was not spent.
+				check("billing.read", billing, "scope", "billing.read", "resource", billing)
+
+				// Anything else that is left makes a token.
+				check("api.read", orders, "scope", "billing.read api.read")
+				check("openid", "", "scope", "billing.read openid")
+				check("offline_access", "", "scope", "billing.read offline_access")
+				check("api.read offline_access openid", orders)
+
+				// Nor is a request without the parameter refused.
+				token = issue([]string{billing}, "billing.read", "offline_access")
+				check("offline_access", "")
+			})
+		}
+	}
+}

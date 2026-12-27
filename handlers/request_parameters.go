@@ -5,6 +5,7 @@ package handlers
 
 import (
 	"net/url"
+	"strings"
 
 	"github.com/gonewx/wicket"
 	validators_models "github.com/gonewx/wicket/validators/models"
@@ -97,6 +98,17 @@ func repeatedParameter(values url.Values, names []string) string {
 		}
 	}
 	return ""
+}
+
+// refreshNeedsResource reports whether the scope parameter of a valid refresh
+// request names only scopes that belong to API resources a token reaches only
+// when the request names them, which it does not. The token would have no
+// scope at all.
+func refreshNeedsResource(request *validators_models.ValidatedTokenRequest) bool {
+	return request != nil && request.GrantType == wicket.GrantTypeRefreshToken &&
+		request.RequestedResourceGap == "" &&
+		request.ValidatedRequest != nil && strings.TrimSpace(request.Raw.Get(wicket.TokenRequestScope)) != "" &&
+		request.ValidatedResources != nil && len(request.ValidatedResources.RawScopeValues()) == 0
 }
 
 // missingTokenParameter returns the description of the error for the first
