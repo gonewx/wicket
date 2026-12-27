@@ -5,6 +5,7 @@ package impl
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -409,8 +410,9 @@ func copyStrings(values []string) []string {
 }
 
 // copyAuthorizationCode returns an independent copy of the record: value
-// fields are copied and slice fields get fresh backing arrays. The subject
-// principal is shared by convention (it is treated as immutable).
+// fields are copied, slice fields get fresh backing arrays and the properties
+// are cloned. The subject principal is shared by convention (it is treated as
+// immutable).
 func copyAuthorizationCode(code *models.AuthorizationCode) *models.AuthorizationCode {
 	if code == nil {
 		return nil
@@ -418,6 +420,7 @@ func copyAuthorizationCode(code *models.AuthorizationCode) *models.Authorization
 	out := *code
 	out.RequestedScopes = copyStrings(code.RequestedScopes)
 	out.RequestedResourceGaps = copyStrings(code.RequestedResourceGaps)
+	out.Properties = maps.Clone(code.Properties)
 	return &out
 }
 
