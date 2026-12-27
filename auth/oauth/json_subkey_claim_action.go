@@ -5,10 +5,6 @@
 package oauth
 
 import (
-	"fmt"
-
-	"github.com/tidwall/gjson"
-
 	"github.com/gonewx/wicket/claims"
 )
 
@@ -30,13 +26,7 @@ func NewJsonSubKeyClaimAction(claimType string, jsonKey string, subKey string) *
 }
 
 func (dca *JsonSubKeyClaimAction) Run(userData string, identity *claims.ClaimsIdentity, issuer string) {
-	result := gjson.Get(userData, fmt.Sprintf("%s.%s", dca.JsonKey, dca.SubKey))
-	if !result.Exists() {
-		return
-	}
-
-	value := result.Value()
-	switch value := value.(type) {
+	switch value := claimValue(dca.ClaimType, userData, dca.JsonKey, dca.SubKey).(type) {
 	case []any:
 		for _, v := range value {
 			dca.addClaim(v, identity, issuer)

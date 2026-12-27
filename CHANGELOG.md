@@ -9,15 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking**: `NewJsonKeyClaimAction` and `NewJsonSubKeyClaimAction` add claims for numbers and booleans, as text: a number keeps the digits it was written with. They used to be dropped, or kept as `float64` and `bool` inside a list. A null in a list no longer adds a claim, and neither does data that is not valid JSON. The claims `NameIdentifier` and `sub` are still read from text only.
 - **Breaking**, **Security**: the JWT bearer handler refuses tokens with a `crit` header (RFC 7515 section 4.1.11) with `ErrTokenCriticalHeader`. It supports no extension. It also refuses a token inside a token: it used to unwrap it and check the headers of the outer one only. The content of a token must be exactly one JSON object; anything after the object used to be ignored.
 
 ### Fixed
 
+- `NewJsonKeyClaimAction` and `NewJsonSubKeyClaimAction` find members whose name contains a dot or another special character, such as `https://example.com/role`. A name that matches no member is still read as a path.
 - When `Challenge`, `Forbid`, `SignIn` or `SignOut` follows another authentication call in the same request, it writes to the response writer it is given. It used to write to that of the first call. A handler of your own may have `Initialize` called more than once in a request.
 
 ### Upgrading
 
-1. If your issuer writes a `crit` header or puts a token inside a token, have it stop, or provide a `SecurityTokenValidator` that handles it.
+1. If you check only whether a claim of an external login exists, compare its value: `false` now yields a claim with the value `false`. Fields with numbers and paths that count, such as `roles.#`, yield new claims too.
+2. If you read numbers or booleans from claims made of a list, expect strings. Turn text back into a boolean before you put a claim such as `email_verified` into a token of your own.
+3. If your issuer writes a `crit` header or puts a token inside a token, have it stop, or provide a `SecurityTokenValidator` that handles it.
 
 ## [0.27.0] - 2026-12-26
 

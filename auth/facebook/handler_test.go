@@ -581,16 +581,24 @@ func TestFacebookCreateTicket(t *testing.T) {
 				}
 			},
 		},
-		"numeric sub-key values are skipped by claim actions": {
+		"numeric values become text": {
 			userinfoStatus: http.StatusOK,
 			userinfoPayload: map[string]any{
 				"id":        "fb-user-id",
 				"age_range": map[string]any{"min": 21, "max": 65},
+				"timezone":  -7,
 			},
 			checkTicket: func(t *testing.T, ticket *auth.Ticket) {
 				require.NotNil(t, ticket)
-				assert.Nil(t, ticket.Principal.FindFirst("urn:facebook:age_range_min"))
-				assert.Nil(t, ticket.Principal.FindFirst("urn:facebook:age_range_max"))
+				for claimType, want := range map[string]string{
+					"urn:facebook:age_range_min": "21",
+					"urn:facebook:age_range_max": "65",
+					"urn:facebook:timezone":      "-7",
+				} {
+					claim := ticket.Principal.FindFirst(claimType)
+					require.NotNil(t, claim, claimType)
+					assert.Equal(t, want, claim.Value, claimType)
+				}
 			},
 		},
 		"returns error on non-200 userinfo response": {
