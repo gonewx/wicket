@@ -204,7 +204,7 @@ o.CorrelationCookie().SetSecurePolicy(cookiespkg.CookieSecurePolicySameAsRequest
 o.CorrelationCookie().SetSameSite(http.SameSiteLaxMode)
 ```
 
-需要另写处理器时，继续使用 `SetAuthenticationHandlerProvider`。同一方案只能选一种办法。
+需要另写处理器时，继续使用 `SetAuthenticationHandlerProvider`。同一方案只能选一种办法。处理器只能由一个 goroutine 使用，请求作用域也不支持并发解析。同一请求里换了 `http.ResponseWriter` 再调用时，`Initialize` 会再运行一次，处理器须允许重复调用。
 
 ---
 

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"reflect"
 	"sync"
 	"sync/atomic"
 
@@ -220,18 +221,28 @@ func (p *SchemeProvider) GetRequestHandlerSchemes() ([]*auth.Scheme, error) {
 	return schemes, nil
 }
 
-// HandlerProvider is request-scoped, but a request may fan out to goroutines
-// that share its scope, so the handler cache is guarded by a mutex held across
-// resolution, initialization, and caching — a scheme initializes once per scope.
+// HandlerProvider is request-scoped. It keeps one handler for each scheme. The
+// mutex guards the cache only: a handler serves one goroutine at a time, and so
+// does the request scope it is resolved from, which refuses concurrent use.
 type HandlerProvider struct {
 	schemes  auth.SchemeProvider
 	provider godi.Provider
 	mu       sync.Mutex
-	handlers map[string]auth.Handler
+	handlers map[string]activeHandler
+}
+
+// activeHandler is a handler with what it was initialized with.
+type activeHandler struct {
+	auth.Handler
+	scheme   *auth.Scheme
+	request  *http.Request
+	response http.ResponseWriter
+	// failed is set when the last Initialize returned an error.
+	failed bool
 }
 
 func NewHandlerProvider(schemes auth.SchemeProvider, provider godi.Provider) *HandlerProvider {
-	return &HandlerProvider{schemes: schemes, provider: provider, handlers: map[string]auth.Handler{}}
+	return &HandlerProvider{schemes: schemes, provider: provider, handlers: map[string]activeHandler{}}
 }
 
 // ErrHandlerNotRegistered reports that a registered scheme has no handler: no
@@ -248,11 +259,29 @@ var ErrHandlerNotRegistered = errors.New("no authentication handler registered")
 // registered scheme with no resolvable handler yields an error naming it that
 // wraps ErrHandlerNotRegistered. A failing Initialize is returned as is and
 // does not match ErrHandlerNotRegistered.
+//
+// When a later call brings another response writer, such as one that a
+// middleware put around the first, the handler is initialized again with it. It
+// keeps the request of the first call and the result of an authentication.
+// Without a writer it keeps the writer of the last call that had one.
 func (p *HandlerProvider) GetHandler(request *http.Request, response http.ResponseWriter, schemeName string) (auth.Handler, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if cached, ok := p.handlers[schemeName]; ok {
-		return cached, nil
+	cached, ok := p.handlers[schemeName]
+	if ok && !cached.failed && (response == nil || sameWriter(cached.response, response)) {
+		return cached.Handler, nil
+	}
+	if ok {
+		if response == nil {
+			response = cached.response
+		}
+		err := cached.Initialize(cached.request, response, cached.scheme)
+		cached.response, cached.failed = response, err != nil
+		p.handlers[schemeName] = cached
+		if err != nil {
+			return nil, err
+		}
+		return cached.Handler, nil
 	}
 	scheme := p.schemes.GetScheme(schemeName)
 	if scheme == nil {
@@ -265,8 +294,14 @@ func (p *HandlerProvider) GetHandler(request *http.Request, response http.Respon
 	if err := handler.Initialize(request, response, scheme); err != nil {
 		return nil, err
 	}
-	p.handlers[schemeName] = handler
+	p.handlers[schemeName] = activeHandler{Handler: handler, scheme: scheme, request: request, response: response}
 	return handler, nil
+}
+
+// sameWriter reports whether a and b are one writer. Writers that cannot be
+// compared count as different.
+func sameWriter(a, b http.ResponseWriter) bool {
+	return reflect.TypeOf(a) == reflect.TypeOf(b) && reflect.ValueOf(a).Comparable() && reflect.ValueOf(b).Comparable() && a == b
 }
 
 // newHandler makes the handler registered under the scheme name, or the one of

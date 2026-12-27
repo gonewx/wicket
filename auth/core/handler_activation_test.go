@@ -289,8 +289,8 @@ func (h *countingHandler) Challenge(*auth.Properties) error    { return nil }
 func (h *countingHandler) Forbid(*auth.Properties) error       { return nil }
 
 // TestHandlerProviderConcurrentGetHandler verifies that concurrent GetHandler
-// calls for one scheme in a shared scope all receive the same instance and the
-// scheme initializes exactly once, with no data race on the handler cache.
+// calls for one scheme with the same writer all receive the same instance and
+// the scheme initializes exactly once, with no data race on the handler cache.
 func TestHandlerProviderConcurrentGetHandler(t *testing.T) {
 	t.Parallel()
 
@@ -304,6 +304,7 @@ func TestHandlerProviderConcurrentGetHandler(t *testing.T) {
 	handlers := NewHandlerProvider(schemes, provider)
 
 	const workers = 32
+	response := httptest.NewRecorder()
 	results := make([]auth.Handler, workers)
 	errs := make([]error, workers)
 	var start, done sync.WaitGroup
@@ -314,7 +315,7 @@ func TestHandlerProviderConcurrentGetHandler(t *testing.T) {
 			defer done.Done()
 			start.Wait()
 			request := httptest.NewRequest(http.MethodGet, "/", nil)
-			results[i], errs[i] = handlers.GetHandler(request, httptest.NewRecorder(), "k1")
+			results[i], errs[i] = handlers.GetHandler(request, response, "k1")
 		}()
 	}
 	start.Done()

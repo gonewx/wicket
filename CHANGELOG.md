@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Breaking**, **Security**: the JWT bearer handler refuses tokens with a `crit` header (RFC 7515 section 4.1.11) with `ErrTokenCriticalHeader`. It supports no extension. It also refuses a token inside a token: it used to unwrap it and check the headers of the outer one only. The content of a token must be exactly one JSON object; anything after the object used to be ignored.
 
+### Fixed
+
+- When `Challenge`, `Forbid`, `SignIn` or `SignOut` follows another authentication call in the same request, it writes to the response writer it is given. It used to write to that of the first call. A handler of your own may have `Initialize` called more than once in a request.
+
 ### Upgrading
 
 1. If your issuer writes a `crit` header or puts a token inside a token, have it stop, or provide a `SecurityTokenValidator` that handles it.
