@@ -133,6 +133,8 @@ type registration struct {
 	status    int
 	// withoutAssertions leaves private_key_jwt off.
 	withoutAssertions bool
+	// configure, when set, changes the server before it starts.
+	configure func(*integration_common.WicketPipeline)
 
 	algorithm jwa.SignatureAlgorithm
 	key       any
@@ -204,6 +206,9 @@ func newScene(t *testing.T, r registration, asymmetric bool) *scene {
 		if slices.Contains(clientassertion.SupportedSigningAlgorithms(), r.algorithm.String()) {
 			client.BackchannelAuthenticationRequestSigningAlgorithm = r.algorithm.String()
 		}
+	}
+	if r.configure != nil {
+		r.configure(s.pipeline)
 	}
 	s.pipeline.Initialize()
 	t.Cleanup(s.pipeline.TestServer.Close)

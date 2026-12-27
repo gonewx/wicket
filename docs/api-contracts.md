@@ -407,6 +407,17 @@ request object 经 `request`、`request_uri` 或推送（PAR）传来时，规�
 - `null` 与空数组只在 request object 是 JWS 时检查，内置的 `JwtRequestValidator` 只接受 JWS。**宿主自定义的 `validators.JwtRequestValidator` 若接受加密等其他格式，须自己处理**：成员的值为 `null` 或空数组时返回错误，否则外层的同名参数会被采用。`ServerConfig` 没有注入它的入口，只有自己构造授权请求校验器才能替换；这样做的宿主自己负责日志，它出错时 wicket 只记 INFO `request JWT validation failure`。
 - 对象是服务端按 `request_uri` 抓取的，凡本文写明答 `invalid_request_object` 的情形都改答 `invalid_request_uri`，不带描述，见「[按引用取 request object](#按引用取-request-objectrequest_uri)」。
 
+### 头部与内容
+
+授权、PAR 与 CIBA 端点拒绝以下 request object，验签之前就检查：
+
+- 头部有 `crit` 成员，不论取值，包括 `null` 和空数组。`crit` 列出接收方必须理解的扩展（RFC 7515 §4.1.11），wicket 不支持任何扩展。
+- 内容不是恰好一个 JSON 对象。内容是另一个令牌时也拒绝；对象前后可以有空白，不能有其他内容。
+
+回答与其他无效的 request object 相同。授权与 PAR 端点记 INFO `request JWT validation failure`，其中写明原因。CIBA 只在读取 `request` 时检查，拒绝时不记日志。
+
+这项检查由 `RegisteredKeysRequestObjectValidator` 完成，容器里的校验器已包含它。
+
 ### 验签密钥
 
 授权、PAR 与 CIBA 端点用同一套规则验证 request object 的签名（CIBA 只在开启 `RequireAsymmetricRequestObjects()` 或高安全档位时读取它）。按下列顺序逐把验签，前一步没有密钥验过才进入下一步，一次请求最多试 10 把，类型或算法不符的不计：
@@ -421,6 +432,23 @@ request object 经 `request`、`request_uri` 或推送（PAR）传来时，规�
 `Jwks` 与 `JwksUri` 沿用 private_key_jwt 的规则：只支持 RS、PS、ES 算法，RSA 密钥须为 2048 至 8192 位，request object 带 `kid` 时密钥也须带同一个 `kid`。与 private_key_jwt 不同，这里也使用 `ClientSecrets`。抓取 `JwksUri` 默认不过滤内网地址；允许外部注册 client 时，请打开内网地址过滤（`clientassertion.Options.RefusePrivateNetworkAddresses`）。
 
 **换钥与撤钥。** 从 `JwksUri` 撤下的密钥，在缓存期内（`JwksCacheLifetime`，默认 1 小时）仍可用于验签。没有 `kid` 的 request object 不会触发重新抓取，client 换钥后要等缓存过期才能通过。建议 client 总是带 `kid`，并在换钥时让新旧密钥并存一段时间。
+
+**自行构造校验器。** 直接使用 `NewJwtRequestValidator` 时，既没有「头部与内容」的检查，也不按本节选择密钥。请包上 `NewRegisteredKeysRequestObjectValidator`：
+
+```go
+clock := services_impl.NewSystemClock()
+// 整个进程共用一个：JwksUri 的缓存在里面。
+keys := clientassertion.NewKeySource(clientassertion.DefaultOptions, clock, logger)
+
+validator := validators_impl.NewRegisteredKeysRequestObjectValidator(
+	validators_impl.NewJwtRequestValidator(options, issuerNameService, logger),
+	keys,
+	clock,
+	false, // true 表示允许抓取 client 的 JwksUri
+)
+```
+
+包上之后，密钥的选择改按本节的规则：除 `ClientSecrets` 外也使用 `Jwks` 与证书，过期的 secret 不参与，最多试 10 把。允许抓取 `JwksUri` 而 client 可由外部注册时，请把第一个参数换成返回自己选项的函数，并在其中打开 `RefusePrivateNetworkAddresses`。只收非对称签名时，再包一层 `NewAsymmetricRequestObjectValidator`。
 
 ## 按引用取 request object（`request_uri`）
 

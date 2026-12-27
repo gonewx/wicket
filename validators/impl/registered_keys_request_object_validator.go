@@ -18,6 +18,7 @@ import (
 
 	"github.com/gonewx/wicket"
 	"github.com/gonewx/wicket/clientassertion"
+	"github.com/gonewx/wicket/internal/joseheader"
 	"github.com/gonewx/wicket/services"
 	storage_models "github.com/gonewx/wicket/storage/models"
 	"github.com/gonewx/wicket/validators"
@@ -72,8 +73,9 @@ func NewRegisteredKeysRequestObjectValidator(
 // Inner returns the wrapped validator.
 func (v *RegisteredKeysRequestObjectValidator) Inner() validators.JwtRequestValidator { return v.inner }
 
-// Validate refuses a request object no registered key verifies. The errors of
-// this type never quote the request object.
+// Validate refuses a request object with a crit header, one whose content is
+// not exactly one JSON object, and one no registered key verifies. The errors
+// of this type never quote the request object.
 func (v *RegisteredKeysRequestObjectValidator) Validate(ctx *validators_contexts.JwtRequestValidationContext) (*validators_models.JwtRequestValidationResult, error) {
 	if ctx == nil || ctx.Client == nil || strings.TrimSpace(ctx.JwtTokenString) == "" {
 		return v.inner.Validate(ctx)
@@ -81,6 +83,9 @@ func (v *RegisteredKeysRequestObjectValidator) Validate(ctx *validators_contexts
 	object, ok := readRequestObject(ctx.JwtTokenString)
 	if !ok {
 		return nil, errUnverifiedRequestObject
+	}
+	if err := joseheader.CheckForm(ctx.JwtTokenString); err != nil {
+		return nil, err
 	}
 	key := v.verifyingKey(object, ctx.Client)
 	if key == nil {
