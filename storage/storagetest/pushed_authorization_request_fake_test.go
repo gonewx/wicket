@@ -17,8 +17,9 @@ import (
 // authorization request adapter: it shares nothing with the in-repo store
 // and keeps each request as flat columns, the way a database row would.
 type fakePushedAuthorizationRequestStore struct {
-	mu   sync.Mutex
-	rows map[string]fakePushedAuthorizationRequestRow
+	medium fakeMedium
+	mu     sync.Mutex
+	rows   map[string]fakePushedAuthorizationRequestRow
 }
 
 type fakePushedAuthorizationRequestRow struct {
@@ -52,6 +53,7 @@ func (s *fakePushedAuthorizationRequestStore) StorePushedAuthorizationRequest(ct
 	if _, ok := s.rows[key]; ok {
 		return storage.ErrDuplicateHandle
 	}
+	request = through(&s.medium, opStore, request)
 	s.rows[key] = fakePushedAuthorizationRequestRow{
 		clientId:  request.ClientId,
 		created:   request.CreationTime,
@@ -72,7 +74,7 @@ func (s *fakePushedAuthorizationRequestStore) GetPushedAuthorizationRequest(ctx 
 	if !ok {
 		return nil, storage.ErrNotFound
 	}
-	return row.request(), nil
+	return through(&s.medium, opRead, row.request()), nil
 }
 
 func (s *fakePushedAuthorizationRequestStore) TakePushedAuthorizationRequest(ctx context.Context, key string) (*models.PushedAuthorizationRequest, error) {
@@ -86,7 +88,7 @@ func (s *fakePushedAuthorizationRequestStore) TakePushedAuthorizationRequest(ctx
 		return nil, storage.ErrNotFound
 	}
 	delete(s.rows, key)
-	return row.request(), nil
+	return through(&s.medium, opTake, row.request()), nil
 }
 
 func (s *fakePushedAuthorizationRequestStore) RemoveExpired(ctx context.Context, cutoff time.Time) (int, error) {

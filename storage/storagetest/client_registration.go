@@ -6,12 +6,12 @@ package storagetest
 import (
 	"context"
 	"errors"
-	"reflect"
 	"slices"
 	"sync"
 	"testing"
 
 	"github.com/gonewx/wicket"
+	"github.com/gonewx/wicket/internal/recordcheck"
 	"github.com/gonewx/wicket/storage"
 	"github.com/gonewx/wicket/storage/models"
 )
@@ -59,28 +59,6 @@ func RunClientRegistrationStoreSuite(t *testing.T, newStore func() storage.Clien
 		}
 		expectNotFound(t, err)
 	})
-	mustCase(t, "RegisterRoundTrip", func(t *testing.T) {
-		t.Parallel()
-		store := newStore()
-		registration := newClientRegistration("client-a")
-		// The store assigns revisions: the value passed in is ignored.
-		registration.Revision = 42
-		revision, err := store.RegisterClient(context.Background(), registration)
-		if err != nil {
-			t.Fatalf("RegisterClient: %v", err)
-		}
-		if revision != 1 {
-			t.Fatalf("RegisterClient revision = %d, want 1", revision)
-		}
-		want := newClientRegistration("client-a")
-		want.Revision = 1
-		assertRegistration(t, mustFindRegistration(t, store, "client-a"), want)
-		client, err := store.FindClientById(context.Background(), "client-a")
-		if err != nil {
-			t.Fatalf("FindClientById: %v", err)
-		}
-		assertClient(t, client, want.Client)
-	})
 	mustCase(t, "DuplicateRegistrationRejected", func(t *testing.T) {
 		t.Parallel()
 		store := newStore()
@@ -107,30 +85,6 @@ func RunClientRegistrationStoreSuite(t *testing.T, newStore func() storage.Clien
 		assertExactlyOneSuccess(t, errs, storage.ErrDuplicateHandle)
 		if got := mustFindRegistration(t, store, "client-a"); got.Revision != 1 {
 			t.Fatalf("revision after concurrent registration = %d, want 1", got.Revision)
-		}
-	})
-	mustCase(t, "UpdateWithExpectedRevision", func(t *testing.T) {
-		t.Parallel()
-		store := newStore()
-		mustRegister(t, store, newClientRegistration("client-a"))
-		for expected := 1; expected <= 2; expected++ {
-			updated := updatedClientRegistration("client-a", expected)
-			updated.Revision = 99
-			revision, err := store.UpdateClientRegistration(context.Background(), updated, expected)
-			if err != nil {
-				t.Fatalf("UpdateClientRegistration(expected %d): %v", expected, err)
-			}
-			if revision != expected+1 {
-				t.Fatalf("UpdateClientRegistration(expected %d) revision = %d, want %d", expected, revision, expected+1)
-			}
-			want := updatedClientRegistration("client-a", expected)
-			want.Revision = expected + 1
-			assertRegistration(t, mustFindRegistration(t, store, "client-a"), want)
-			client, err := store.FindClientById(context.Background(), "client-a")
-			if err != nil {
-				t.Fatalf("FindClientById after update: %v", err)
-			}
-			assertClient(t, client, want.Client)
 		}
 	})
 	mustCase(t, "VersionConflictKeepsRecord", func(t *testing.T) {
@@ -336,37 +290,88 @@ func RunClientRegistrationStoreSuite(t *testing.T, newStore func() storage.Clien
 			_ = store.RemoveClientRegistration(context.Background(), "client-a", 2)
 		})
 	})
+	runRoundTrips(t, cfg, newStore, clientRegistrationRoundTrips)
 	cfg.maybeAssertConformsTo(t, "ConformsToCredential", newStore())
 }
 
-// newClientRegistration builds a deterministic registration with the client
-// fields a round trip has to keep, the allowed grant types, RequireDPoP,
-// InitiateLoginUri and BackchannelAuthenticationRequestSigningAlgorithm
-// among them.
+// newClientRegistration builds a deterministic registration in which every
+// client field differs from the one of models.NewClient, so that a store that
+// loses a field and fills in the default is found. Losing a field can fail
+// open: a disabled client works again, or no consent, proof or certificate is
+// asked for any more.
 func newClientRegistration(clientId string) *models.ClientRegistration {
-	client := models.NewClient()
-	client.ClientId = clientId
-	client.ClientName = "Client " + clientId
-	client.ClientSecrets = []*models.Secret{{Description: "primary", Value: "hashed-secret", Expiration: fixedAlive, Type: wicket.SecretTypesSharedSecret}}
-	client.RedirectUris = []string{"https://" + clientId + ".example/cb"}
-	client.AllowedScopes = []string{"openid", "profile"}
-	client.AllowedCorsOrigins = []string{"https://" + clientId + ".example"}
-	client.Claims = []*models.ClientClaim{{Type: "role", Value: "reader", ValueType: "string"}}
-	client.Properties = map[string]string{"tier": "basic"}
-	lifetime := 600
-	client.ConsentLifetime = &lifetime
+	address := "https://" + clientId + ".example"
+	consentLifetime, backchannelLifetime, pollingInterval, coordinate := 600, 180, 7, true
+	client := &models.Client{
+		Enabled:                               false,
+		ClientId:                              clientId,
+		ProtocolType:                          "protocol-1",
+		ClientSecrets:                         []*models.Secret{{Description: "primary", Value: "hashed-secret", Expiration: fixedAlive, Type: wicket.SecretTypesSharedSecret}},
+		RequireClientSecret:                   false,
+		ClientName:                            "Client " + clientId,
+		Description:                           "Description of " + clientId,
+		ClientUri:                             address,
+		LogoUri:                               address + "/logo.png",
+		RequireConsent:                        true,
+		AllowRememberConsent:                  false,
+		RequirePkce:                           false,
+		AllowPlainTextPkce:                    true,
+		RequireRequestObject:                  true,
+		AllowAccessTokensViaBrowser:           true,
+		RedirectUris:                          []string{address + "/cb"},
+		PostLogoutRedirectUris:                []string{address + "/signed-out"},
+		FrontChannelLogoutUri:                 address + "/front-channel-logout",
+		FrontChannelLogoutSessionRequired:     false,
+		BackChannelLogoutUri:                  address + "/back-channel-logout",
+		BackChannelLogoutSessionRequired:      false,
+		AllowOfflineAccess:                    true,
+		AllowedScopes:                         []string{"openid", "profile"},
+		IdentityTokenLifetime:                 120,
+		AllowedIdentityTokenSigningAlgorithms: []string{"ES256", "PS256"},
+		AccessTokenLifetime:                   240,
+		AuthorizationCodeLifetime:             60,
+		AbsoluteRefreshTokenLifetime:          7200,
+		SlidingRefreshTokenLifetime:           3600,
+		ConsentLifetime:                       &consentLifetime,
+		RefreshTokenUsage:                     wicket.TokenUsageReUse,
+		UpdateAccessTokenClaimsOnRefresh:      true,
+		RefreshTokenExpiration:                wicket.TokenExpirationSliding,
+		AccessTokenType:                       wicket.AccessTokenTypeReference,
+		EnableLocalLogin:                      false,
+		IdentityProviderRestrictions:          []string{"provider-1"},
+		IncludeJwtId:                          false,
+		Claims:                                []*models.ClientClaim{{Type: "role", Value: "reader", ValueType: "string"}},
+		AlwaysSendClientClaims:                true,
+		ClientClaimsPrefix:                    "app_",
+		UserSsoLifetime:                       1800,
+		UserCodeType:                          "Numeric",
+		DeviceCodeLifetime:                    150,
+		BackchannelAuthenticationLifetime:     &backchannelLifetime,
+		PollingInterval:                       &pollingInterval,
+		BackchannelTokenDeliveryMode:          "ping",
+		ClientNotificationEndpoint:            address + "/notify",
+		BackchannelUserCodeParameter:          true,
+		AllowedCorsOrigins:                    []string{address},
+		Properties:                            map[string]string{"tier": "basic"},
+		AlwaysIncludeUserClaimsInIdToken:      true,
+		PairWiseSubjectSalt:                   "salt",
+		ClientNotificationToken:               "notification-token",
+		CoordinateLifetimeWithUserSession:     &coordinate,
+	}
 	client.TokenEndpointAuthMethod = "private_key_jwt"
-	client.JwksUri = "https://" + clientId + ".example/jwks"
+	client.Jwks = `{"keys":[]}`
+	client.JwksUri = address + "/jwks"
+	client.TlsClientAuthSubjectDn = "CN=" + clientId
+	client.TlsClientAuthSanDns = clientId + ".example"
+	client.TlsClientAuthSanUri = "urn:example:" + clientId
+	client.TlsClientAuthSanIp = "192.0.2.1"
+	client.TlsClientAuthSanEmail = clientId + "@example.com"
+	client.TlsClientCertificateBoundAccessTokens = true
 	client.TokenEndpointAuthSigningAlgorithms = []string{"RS256"}
 	client.RequirePushedAuthorizationRequests = true
 	client.RequestUriLifetime = 45
-	// Fields whose loss fails open: without RequireDPoP the token endpoint
-	// accepts the client's requests without a proof, and InitiateLoginUri
-	// is the endpoint third-party initiated login is sent to.
 	client.RequireDPoP = true
-	client.InitiateLoginUri = "https://" + clientId + ".example/login"
-	// Losing BackchannelAuthenticationRequestSigningAlgorithm fails closed
-	// instead: every signed CIBA request of the client is then refused.
+	client.InitiateLoginUri = address + "/login"
 	client.BackchannelAuthenticationRequestSigningAlgorithm = "ES256"
 	if err := client.SetAllowedGrantTypes([]string{wicket.GrantTypeAuthorizationCode, wicket.GrantTypeClientCredentials}); err != nil {
 		panic(err)
@@ -379,21 +384,33 @@ func newClientRegistration(clientId string) *models.ClientRegistration {
 }
 
 // updatedClientRegistration is the registration of clientId as changed by
-// update number n: its name, grant types and token digest differ from the
-// registered one and from every other update.
+// update number n: its name, scopes, grant types and token digest differ from
+// the registered one and from every other update. Its fields of two values that
+// are zero in newClientRegistration have the other value, so that no field is
+// zero and a store that loses one on the update is found.
 func updatedClientRegistration(clientId string, n int) *models.ClientRegistration {
 	registration := newClientRegistration(clientId)
+	client := registration.Client
 	suffix := string(rune('a' + n%26))
-	registration.Client.ClientName = "Updated " + clientId + " " + suffix
-	registration.Client.AllowedScopes = []string{"openid", "scope-" + suffix}
+	client.ClientName = "Updated " + clientId + " " + suffix
+	client.AllowedScopes = []string{"openid", "scope-" + suffix}
+	client.Enabled = true
+	client.RequireClientSecret = true
+	client.AllowRememberConsent = true
+	client.RequirePkce = true
+	client.FrontChannelLogoutSessionRequired = true
+	client.BackChannelLogoutSessionRequired = true
+	client.RefreshTokenExpiration = wicket.TokenExpirationAbsolute
+	client.EnableLocalLogin = true
+	client.IncludeJwtId = true
 	registration.RegistrationAccessTokenDigest = "digest-" + clientId + "-" + suffix
-	if err := registration.Client.SetAllowedGrantTypes([]string{wicket.GrantTypeClientCredentials}); err != nil {
+	if err := client.SetAllowedGrantTypes([]string{wicket.GrantTypeClientCredentials}); err != nil {
 		panic(err)
 	}
 	return registration
 }
 
-func mustRegister(t *testing.T, store storage.ClientRegistrationStore, registration *models.ClientRegistration) {
+func mustRegister(t testing.TB, store storage.ClientRegistrationStore, registration *models.ClientRegistration) {
 	t.Helper()
 	revision, err := store.RegisterClient(context.Background(), registration)
 	if err != nil {
@@ -404,7 +421,7 @@ func mustRegister(t *testing.T, store storage.ClientRegistrationStore, registrat
 	}
 }
 
-func mustFindRegistration(t *testing.T, store storage.ClientRegistrationStore, clientId string) *models.ClientRegistration {
+func mustFindRegistration(t testing.TB, store storage.ClientRegistrationStore, clientId string) *models.ClientRegistration {
 	t.Helper()
 	registration, err := store.FindClientRegistration(context.Background(), clientId)
 	if err != nil {
@@ -416,30 +433,18 @@ func mustFindRegistration(t *testing.T, store storage.ClientRegistrationStore, c
 	return registration
 }
 
-func assertRegistration(t *testing.T, got, want *models.ClientRegistration) {
+// assertRegistration compares every field of the registration and its client.
+func assertRegistration(t testing.TB, got, want *models.ClientRegistration) {
 	t.Helper()
-	if got.Revision != want.Revision {
-		t.Fatalf("Revision = %d, want %d", got.Revision, want.Revision)
+	for _, difference := range recordcheck.OrderedDifferences(want, got) {
+		t.Fatalf("registration of %s: %s", want.Client.ClientId, difference)
 	}
-	if got.RegistrationAccessTokenDigest != want.RegistrationAccessTokenDigest {
-		t.Fatalf("RegistrationAccessTokenDigest = %q, want %q", got.RegistrationAccessTokenDigest, want.RegistrationAccessTokenDigest)
-	}
-	if !got.RegistrationTime.Equal(want.RegistrationTime) {
-		t.Fatalf("RegistrationTime = %v, want %v", got.RegistrationTime, want.RegistrationTime)
-	}
-	assertClient(t, got.Client, want.Client)
 }
 
-func assertClient(t *testing.T, got, want *models.Client) {
+func assertClient(t testing.TB, got, want *models.Client) {
 	t.Helper()
-	if got == nil {
-		t.Fatal("client is nil")
-	}
-	if !slices.Equal(got.AllowedGrantTypes(), want.AllowedGrantTypes()) {
-		t.Fatalf("AllowedGrantTypes = %v, want %v", got.AllowedGrantTypes(), want.AllowedGrantTypes())
-	}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("client mismatch:\n got %#v\nwant %#v", got, want)
+	for _, difference := range recordcheck.OrderedDifferences(want, got) {
+		t.Fatalf("client %s: %s", want.ClientId, difference)
 	}
 }
 
@@ -475,5 +480,56 @@ func assertExactlyOneSuccess(t *testing.T, errs []error, loser error) {
 	}
 	if successes != 1 {
 		t.Fatalf("%d racing writes succeeded, want exactly 1", successes)
+	}
+}
+
+func checkClientRegister(t testing.TB, store storage.ClientRegistrationStore) {
+	registration := newClientRegistration("client-a")
+	// The store assigns revisions: the value passed in is ignored.
+	registration.Revision = 42
+	revision, err := store.RegisterClient(context.Background(), registration)
+	if err != nil {
+		t.Fatalf("RegisterClient: %v", err)
+	}
+	if revision != 1 {
+		t.Fatalf("RegisterClient revision = %d, want 1", revision)
+	}
+	want := newClientRegistration("client-a")
+	want.Revision = 1
+	assertRegistration(t, mustFindRegistration(t, store, "client-a"), want)
+	client, err := store.FindClientById(context.Background(), "client-a")
+	if err != nil {
+		t.Fatalf("FindClientById: %v", err)
+	}
+	assertClient(t, client, want.Client)
+
+	// The fields of two values have the other one here, so that a store that
+	// always inserts one of them is found.
+	mustRegister(t, store, updatedClientRegistration("client-b", 1))
+	other := updatedClientRegistration("client-b", 1)
+	other.Revision = 1
+	assertRegistration(t, mustFindRegistration(t, store, "client-b"), other)
+}
+
+func checkClientUpdate(t testing.TB, store storage.ClientRegistrationStore) {
+	mustRegister(t, store, newClientRegistration("client-a"))
+	for expected := 1; expected <= 2; expected++ {
+		updated := updatedClientRegistration("client-a", expected)
+		updated.Revision = 99
+		revision, err := store.UpdateClientRegistration(context.Background(), updated, expected)
+		if err != nil {
+			t.Fatalf("UpdateClientRegistration(expected %d): %v", expected, err)
+		}
+		if revision != expected+1 {
+			t.Fatalf("UpdateClientRegistration(expected %d) revision = %d, want %d", expected, revision, expected+1)
+		}
+		want := updatedClientRegistration("client-a", expected)
+		want.Revision = expected + 1
+		assertRegistration(t, mustFindRegistration(t, store, "client-a"), want)
+		client, err := store.FindClientById(context.Background(), "client-a")
+		if err != nil {
+			t.Fatalf("FindClientById after update: %v", err)
+		}
+		assertClient(t, client, want.Client)
 	}
 }

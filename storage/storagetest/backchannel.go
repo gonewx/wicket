@@ -468,6 +468,7 @@ func RunBackchannelAuthenticationRequestStoreSuite(t *testing.T, newStore func()
 			}
 		}
 	})
+	runRoundTrips(t, cfg, newStore, backchannelRoundTrips)
 	cfg.maybeAssertConformsTo(t, "ConformsToCredential", newStore())
 }
 

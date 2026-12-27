@@ -234,283 +234,19 @@ func RunRefreshTokenStoreSuite(t *testing.T, newStore func() storage.RefreshToke
 		}
 	})
 	// Derived from: https://www.rfc-editor.org/rfc/rfc9700#section-4.14.2
-	// A rotated refresh token is kept marked as consumed together with the
-	// handle issued in its place, so a later replay can be traced to the
-	// tokens issued after it. Both fields must survive the round trip: an
-	// adapter that drops ConsumedTime lets the consumed token be redeemed
-	// again, so the case is MUST-graded.
-	mustCase(t, "ConsumedMarkRoundTrips", func(t *testing.T) {
-		t.Parallel()
-		store := newStore()
-		if err := store.StoreRefreshToken(context.Background(), "handle-1", newRefreshToken("client-a")); err != nil {
-			t.Fatalf("store: %v", err)
-		}
-		consumed := newRefreshToken("client-a")
-		consumedAt := fixedNow.Add(90 * time.Second)
-		consumed.ConsumedTime = &consumedAt
-		consumed.RotatedTo = "handle-2"
-		if err := store.UpdateRefreshToken(context.Background(), "handle-1", consumed, 1); err != nil {
-			t.Fatalf("update: %v", err)
-		}
-		got, err := store.GetRefreshToken(context.Background(), "handle-1")
-		if err != nil {
-			t.Fatalf("Get after update: %v", err)
-		}
-		if got.ConsumedTime == nil || !got.ConsumedTime.Equal(consumedAt) {
-			t.Fatalf("ConsumedTime = %v, want %v", got.ConsumedTime, consumedAt)
-		}
-		if got.RotatedTo != "handle-2" {
-			t.Fatalf("RotatedTo = %q, want %q", got.RotatedTo, "handle-2")
-		}
-	})
-	// The core dates a refresh token stored without a creation time on its
-	// first successful redemption, and under sliding expiration rewrites its
-	// lifetime on every redemption; both reach the store through an update.
-	// The update must therefore write CreationTime and Lifetime back, and
-	// RemoveExpired must judge the record by the updated values.
-	cfg.mayCase(t, "LifetimeUpdateRoundTrips", func(t *testing.T) {
-		t.Parallel()
-		store := newStore()
-		if err := store.StoreRefreshToken(context.Background(), "handle-1", newRefreshToken("client-a")); err != nil {
-			t.Fatalf("store: %v", err)
-		}
-		stored, err := store.GetRefreshToken(context.Background(), "handle-1")
-		if err != nil {
-			t.Fatalf("Get after store: %v", err)
-		}
-		oldExpiry := stored.CreationTime.Add(time.Duration(stored.Lifetime) * time.Second)
-
-		created := fixedNow.Add(30 * time.Minute)
-		const lifetime = 7200
-		update := newRefreshToken("client-a")
-		update.CreationTime = created
-		update.Lifetime = lifetime
-		if err := store.UpdateRefreshToken(context.Background(), "handle-1", update, stored.Version); err != nil {
-			t.Fatalf("update: %v", err)
-		}
-		got, err := store.GetRefreshToken(context.Background(), "handle-1")
-		if err != nil {
-			t.Fatalf("Get after update: %v", err)
-		}
-		if !got.CreationTime.Equal(created) {
-			t.Fatalf("CreationTime = %v, want %v", got.CreationTime, created)
-		}
-		if got.Lifetime != lifetime {
-			t.Fatalf("Lifetime = %d, want %d", got.Lifetime, lifetime)
-		}
-
-		newExpiry := created.Add(lifetime * time.Second)
-		if !newExpiry.After(oldExpiry) {
-			t.Fatalf("fixture: updated expiry %v is not after the stored expiry %v", newExpiry, oldExpiry)
-		}
-		cutoff := oldExpiry.Add(newExpiry.Sub(oldExpiry) / 2)
-		removed, err := store.RemoveExpired(context.Background(), cutoff)
-		if err != nil {
-			t.Fatalf("RemoveExpired: %v", err)
-		}
-		if removed != 0 {
-			t.Fatalf("RemoveExpired between the old and the updated expiry removed %d records, want 0", removed)
-		}
-		if _, err := store.GetRefreshToken(context.Background(), "handle-1"); err != nil {
-			t.Fatalf("Get after RemoveExpired: %v", err)
-		}
-
-		removed, err = store.RemoveExpired(context.Background(), newExpiry.Add(time.Second))
-		if err != nil {
-			t.Fatalf("RemoveExpired past the updated expiry: %v", err)
-		}
-		if removed != 1 {
-			t.Fatalf("RemoveExpired past the updated expiry removed %d records, want 1", removed)
-		}
-		_, err = store.GetRefreshToken(context.Background(), "handle-1")
-		expectNotFound(t, err)
-	})
-	// Derived from: https://www.rfc-editor.org/rfc/rfc9700#section-4.14.2
 	// and the one-time rule that a single versioned write decides who
 	// redeems a token: concurrent updates under the same expected version
 	// succeed exactly once, every other one fails with ErrVersionConflict.
 	// An adapter that checks the version and writes in two steps lets two
 	// callers redeem the same token, so the case is MUST-graded.
+	// The rounds repeat the race on one store, each under a handle of its own.
 	mustCase(t, "ConcurrentUpdateSucceedsOnce", func(t *testing.T) {
 		t.Parallel()
-		const writers = 16
 		store := newStore()
-		if err := store.StoreRefreshToken(context.Background(), "handle-1", newRefreshToken("client-a")); err != nil {
-			t.Fatalf("store: %v", err)
+		started := time.Now()
+		for round := 0; moreUpdateRounds(round, time.Since(started)); round++ {
+			expectOneUpdate(t, store, fmt.Sprintf("handle-%d", round))
 		}
-		start := make(chan struct{})
-		results := make(chan error, writers)
-		var wg sync.WaitGroup
-		for i := range writers {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				update := newRefreshToken("client-a")
-				update.RotatedTo = fmt.Sprintf("handle-%d", i+2)
-				<-start
-				results <- store.UpdateRefreshToken(context.Background(), "handle-1", update, 1)
-			}()
-		}
-		close(start)
-		wg.Wait()
-		close(results)
-		succeeded := 0
-		for err := range results {
-			switch {
-			case err == nil:
-				succeeded++
-			case !errors.Is(err, storage.ErrVersionConflict):
-				t.Fatalf("losing update error = %v, want ErrVersionConflict", err)
-			}
-		}
-		if succeeded != 1 {
-			t.Fatalf("%d concurrent updates succeeded, want exactly 1", succeeded)
-		}
-		got, err := store.GetRefreshToken(context.Background(), "handle-1")
-		if err != nil {
-			t.Fatalf("Get after updates: %v", err)
-		}
-		if got.Version != 2 {
-			t.Fatalf("stored Version = %d, want 2", got.Version)
-		}
-	})
-	// The core reads the access token model a refresh token carries per
-	// resource (the AccessTokens map) to issue the next access token, and a
-	// DPoP-bound refresh token is redeemed only with a proof of the same key.
-	// Losing the model's ClientId or AccessTokenType, an entry of the map, or
-	// the thumbprint changes what the redemption issues or unbinds the token.
-	// The model's IncludeJwtId is part of the same record and is checked
-	// with them, although the redemption takes it from the client's current
-	// configuration. Each field must survive both the store and the update.
-	// The thumbprint is written at creation and never changed, so the update
-	// carries the same value; the access token models change on update.
-	mustCase(t, "AccessTokenAndProofBindingRoundTrip", func(t *testing.T) {
-		t.Parallel()
-		store := newStore()
-		stored := newRefreshToken("client-a")
-		stored.DPoPKeyThumbprint = "refresh-key-thumbprint"
-		stored.AccessTokens = map[string]*models.Token{
-			"":                    {ClientId: "access-default-stored", AccessTokenType: wicket.AccessTokenTypeReference, IncludeJwtId: true},
-			"https://api.example": {ClientId: "access-resource-stored", AccessTokenType: wicket.AccessTokenTypeReference, IncludeJwtId: true},
-		}
-		if err := store.StoreRefreshToken(context.Background(), "handle-1", stored); err != nil {
-			t.Fatalf("store: %v", err)
-		}
-		got, err := store.GetRefreshToken(context.Background(), "handle-1")
-		if err != nil {
-			t.Fatalf("Get after store: %v", err)
-		}
-		assertRefreshAccessToken(t, "after store", got, "", "access-default-stored", wicket.AccessTokenTypeReference, true)
-		assertRefreshAccessToken(t, "after store", got, "https://api.example", "access-resource-stored", wicket.AccessTokenTypeReference, true)
-		if got.DPoPKeyThumbprint != "refresh-key-thumbprint" {
-			t.Fatalf("DPoPKeyThumbprint after store = %q, want %q", got.DPoPKeyThumbprint, "refresh-key-thumbprint")
-		}
-
-		// AccessTokenType and IncludeJwtId have two values only: the default
-		// entry switches each to the other one, while the resource entry
-		// keeps the non-zero value so an update that zeroes the field is
-		// still caught.
-		updated := newRefreshToken("client-a")
-		updated.DPoPKeyThumbprint = "refresh-key-thumbprint"
-		updated.AccessTokens = map[string]*models.Token{
-			"":                    {ClientId: "access-default-updated", AccessTokenType: wicket.AccessTokenTypeJwt, IncludeJwtId: false},
-			"https://api.example": {ClientId: "access-resource-updated", AccessTokenType: wicket.AccessTokenTypeReference, IncludeJwtId: true},
-		}
-		if err := store.UpdateRefreshToken(context.Background(), "handle-1", updated, got.Version); err != nil {
-			t.Fatalf("update: %v", err)
-		}
-		got, err = store.GetRefreshToken(context.Background(), "handle-1")
-		if err != nil {
-			t.Fatalf("Get after update: %v", err)
-		}
-		assertRefreshAccessToken(t, "after update", got, "", "access-default-updated", wicket.AccessTokenTypeJwt, false)
-		assertRefreshAccessToken(t, "after update", got, "https://api.example", "access-resource-updated", wicket.AccessTokenTypeReference, true)
-		if got.DPoPKeyThumbprint != "refresh-key-thumbprint" {
-			t.Fatalf("DPoPKeyThumbprint after update = %q, want %q", got.DPoPKeyThumbprint, "refresh-key-thumbprint")
-		}
-	})
-	// An empty, non-nil AuthorizedResourceGaps says that the user authorized
-	// no resource, so a refresh may not name one; nil says that there was no
-	// authorization step and restricts nothing. An adapter that reads the
-	// empty list back as nil lifts the restriction. The case is MAY-graded
-	// because adapters that lose the difference have passed the suite so far.
-	cfg.mayCase(t, "EmptyResourceRestrictionRoundTrips", func(t *testing.T) {
-		t.Parallel()
-		store := newStore()
-		token := newRefreshToken("client-a")
-		token.AuthorizedResourceGaps = []string{}
-		if err := store.StoreRefreshToken(context.Background(), "handle-1", token); err != nil {
-			t.Fatalf("store: %v", err)
-		}
-		got, err := store.GetRefreshToken(context.Background(), "handle-1")
-		if err != nil {
-			t.Fatalf("Get after store: %v", err)
-		}
-		if got.AuthorizedResourceGaps == nil || len(got.AuthorizedResourceGaps) != 0 {
-			t.Fatalf("AuthorizedResourceGaps after store = %#v, want an empty non-nil slice", got.AuthorizedResourceGaps)
-		}
-		update := newRefreshToken("client-a")
-		update.AuthorizedResourceGaps = []string{}
-		if err := store.UpdateRefreshToken(context.Background(), "handle-1", update, got.Version); err != nil {
-			t.Fatalf("update: %v", err)
-		}
-		got, err = store.GetRefreshToken(context.Background(), "handle-1")
-		if err != nil {
-			t.Fatalf("Get after update: %v", err)
-		}
-		if got.AuthorizedResourceGaps == nil || len(got.AuthorizedResourceGaps) != 0 {
-			t.Fatalf("AuthorizedResourceGaps after update = %#v, want an empty non-nil slice", got.AuthorizedResourceGaps)
-		}
-	})
-	// Unless the client updates the claims on refresh, the next access token
-	// takes its audience from the saved one, and introspection relies on it as
-	// it does for a reference token. The case is MAY-graded because adapters
-	// that lose the field have passed the suite so far.
-	cfg.mayCase(t, "AccessTokenAudiencesRoundTrip", func(t *testing.T) {
-		t.Parallel()
-		store := newStore()
-		const resource = "https://api.example"
-		token := func(audiences map[string][]string) *models.RefreshToken {
-			refresh := newRefreshToken("client-a")
-			refresh.AccessTokens = map[string]*models.Token{}
-			for key, list := range audiences {
-				refresh.AccessTokens[key] = &models.Token{ClientId: "client-a", Audiences: slices.Clone(list)}
-			}
-			return refresh
-		}
-		read := func(when string, want map[string][]string) *models.RefreshToken {
-			t.Helper()
-			got, err := store.GetRefreshToken(context.Background(), "handle-1")
-			if err != nil {
-				t.Fatalf("Get %s: %v", when, err)
-			}
-			for key, audiences := range want {
-				access := got.AccessTokens[key]
-				if access == nil {
-					t.Fatalf("AccessTokens[%q] %s is missing; entries: %d", key, when, len(got.AccessTokens))
-				}
-				expectAudiences(t, fmt.Sprintf("AccessTokens[%q] %s", key, when), access.Audiences, audiences)
-			}
-			return got
-		}
-
-		stored := map[string][]string{
-			"":       {"https://api.example/a", "https://api.example/A", "urn:example:b"},
-			resource: {resource},
-		}
-		if err := store.StoreRefreshToken(context.Background(), "handle-1", token(stored)); err != nil {
-			t.Fatalf("store: %v", err)
-		}
-		got := read("after store", stored)
-
-		updated := map[string][]string{
-			"":       {"urn:example:c"},
-			resource: {resource, "https://API.example"},
-		}
-		if err := store.UpdateRefreshToken(context.Background(), "handle-1", token(updated), got.Version); err != nil {
-			t.Fatalf("update: %v", err)
-		}
-		read("after update", updated)
 	})
 	mustCase(t, "NoBackgroundGoroutines", func(t *testing.T) {
 		runNoBackgroundGoroutinesCase(t, newStore, func(store storage.RefreshTokenStore) {
@@ -744,12 +480,70 @@ func RunRefreshTokenStoreSuite(t *testing.T, newStore func() storage.RefreshToke
 			_, _ = store.RemoveRefreshTokensBySubjectAndClient(context.Background(), "subject-1", "client-a")
 		})
 	})
+	runRoundTrips(t, cfg, newStore, refreshTokenRoundTrips)
 	cfg.maybeAssertConformsTo(t, "ConformsToCredential", newStore())
+}
+
+// Repeating the concurrent update widens the chance that a store which compares
+// the version and writes in two steps interleaves at least once. A store gets
+// updateRoundsMin rounds however long they take, and a fast one more of them
+// until updateRoundsTime has passed or updateRoundsMax are done. The time only
+// decides whether another round starts; no verdict depends on it.
+const (
+	updateRoundsMin  = 200
+	updateRoundsMax  = 5000
+	updateRoundsTime = time.Second
+	updateWriters    = 16
+)
+
+func moreUpdateRounds(done int, elapsed time.Duration) bool {
+	return done < updateRoundsMin || done < updateRoundsMax && elapsed < updateRoundsTime
+}
+
+// expectOneUpdate stores a token and checks that of updateWriters updates
+// under its version one succeeds and the others fail with ErrVersionConflict.
+func expectOneUpdate(t testing.TB, store storage.RefreshTokenStore, handle string) {
+	t.Helper()
+	if err := store.StoreRefreshToken(context.Background(), handle, newRefreshToken("client-a")); err != nil {
+		t.Fatalf("store %s: %v", handle, err)
+	}
+	start := make(chan struct{})
+	errs := make([]error, updateWriters)
+	var wg sync.WaitGroup
+	for i := range updateWriters {
+		wg.Go(func() {
+			update := newRefreshToken("client-a")
+			update.RotatedTo = fmt.Sprintf("%s-%d", handle, i)
+			<-start
+			errs[i] = store.UpdateRefreshToken(context.Background(), handle, update, 1)
+		})
+	}
+	close(start)
+	wg.Wait()
+	succeeded := 0
+	for _, err := range errs {
+		switch {
+		case err == nil:
+			succeeded++
+		case !errors.Is(err, storage.ErrVersionConflict):
+			t.Fatalf("losing update of %s: error = %v, want ErrVersionConflict", handle, err)
+		}
+	}
+	if succeeded != 1 {
+		t.Fatalf("%d concurrent updates of %s succeeded, want exactly 1", succeeded, handle)
+	}
+	got, err := store.GetRefreshToken(context.Background(), handle)
+	if err != nil {
+		t.Fatalf("Get %s after updates: %v", handle, err)
+	}
+	if got.Version != 2 {
+		t.Fatalf("stored Version of %s = %d, want 2", handle, got.Version)
+	}
 }
 
 // assertRefreshAccessToken checks the access token model stored for
 // resource in a refresh token read back from the store.
-func assertRefreshAccessToken(t *testing.T, when string, got *models.RefreshToken, resource, clientId string, tokenType wicket.AccessTokenType, includeJwtId bool) {
+func assertRefreshAccessToken(t testing.TB, when string, got *models.RefreshToken, resource, clientId string, tokenType wicket.AccessTokenType, includeJwtId bool) {
 	t.Helper()
 	token := got.AccessTokens[resource]
 	if token == nil {
@@ -834,4 +628,229 @@ func newRefreshToken(clientId string) *models.RefreshToken {
 		ClientId:         clientId,
 		AuthorizedScopes: []string{"openid", "profile"},
 	}
+}
+
+// Derived from: https://www.rfc-editor.org/rfc/rfc9700#section-4.14.2
+// A rotated refresh token is kept marked as consumed together with the
+// handle issued in its place, so a later replay can be traced to the
+// tokens issued after it. Both fields must survive the round trip: an
+// adapter that drops ConsumedTime lets the consumed token be redeemed
+// again, so the case is MUST-graded.
+func checkConsumedMark(t testing.TB, store storage.RefreshTokenStore) {
+	if err := store.StoreRefreshToken(context.Background(), "handle-1", newRefreshToken("client-a")); err != nil {
+		t.Fatalf("store: %v", err)
+	}
+	consumed := newRefreshToken("client-a")
+	consumedAt := fixedNow.Add(90 * time.Second)
+	consumed.ConsumedTime = &consumedAt
+	consumed.RotatedTo = "handle-2"
+	if err := store.UpdateRefreshToken(context.Background(), "handle-1", consumed, 1); err != nil {
+		t.Fatalf("update: %v", err)
+	}
+	got, err := store.GetRefreshToken(context.Background(), "handle-1")
+	if err != nil {
+		t.Fatalf("Get after update: %v", err)
+	}
+	if got.ConsumedTime == nil || !got.ConsumedTime.Equal(consumedAt) {
+		t.Fatalf("ConsumedTime = %v, want %v", got.ConsumedTime, consumedAt)
+	}
+	if got.RotatedTo != "handle-2" {
+		t.Fatalf("RotatedTo = %q, want %q", got.RotatedTo, "handle-2")
+	}
+}
+
+// The core dates a refresh token stored without a creation time on its
+// first successful redemption, and under sliding expiration rewrites its
+// lifetime on every redemption; both reach the store through an update.
+// The update must therefore write CreationTime and Lifetime back, and
+// RemoveExpired must judge the record by the updated values. A token that
+// comes back from the first write without them would start a new lifetime.
+func checkLifetimeUpdate(t testing.TB, store storage.RefreshTokenStore) {
+	if err := store.StoreRefreshToken(context.Background(), "handle-1", newRefreshToken("client-a")); err != nil {
+		t.Fatalf("store: %v", err)
+	}
+	stored, err := store.GetRefreshToken(context.Background(), "handle-1")
+	if err != nil {
+		t.Fatalf("Get after store: %v", err)
+	}
+	expectFields(t, "after store", newRefreshToken("client-a"), stored, refreshTokenFields.of("LifetimeUpdateRoundTrips"))
+	oldExpiry := stored.CreationTime.Add(time.Duration(stored.Lifetime) * time.Second)
+
+	created := fixedNow.Add(30 * time.Minute)
+	const lifetime = 7200
+	update := newRefreshToken("client-a")
+	update.CreationTime = created
+	update.Lifetime = lifetime
+	if err := store.UpdateRefreshToken(context.Background(), "handle-1", update, stored.Version); err != nil {
+		t.Fatalf("update: %v", err)
+	}
+	got, err := store.GetRefreshToken(context.Background(), "handle-1")
+	if err != nil {
+		t.Fatalf("Get after update: %v", err)
+	}
+	if !got.CreationTime.Equal(created) {
+		t.Fatalf("CreationTime = %v, want %v", got.CreationTime, created)
+	}
+	if got.Lifetime != lifetime {
+		t.Fatalf("Lifetime = %d, want %d", got.Lifetime, lifetime)
+	}
+
+	newExpiry := created.Add(lifetime * time.Second)
+	if !newExpiry.After(oldExpiry) {
+		t.Fatalf("fixture: updated expiry %v is not after the stored expiry %v", newExpiry, oldExpiry)
+	}
+	cutoff := oldExpiry.Add(newExpiry.Sub(oldExpiry) / 2)
+	removed, err := store.RemoveExpired(context.Background(), cutoff)
+	if err != nil {
+		t.Fatalf("RemoveExpired: %v", err)
+	}
+	if removed != 0 {
+		t.Fatalf("RemoveExpired between the old and the updated expiry removed %d records, want 0", removed)
+	}
+	if _, err := store.GetRefreshToken(context.Background(), "handle-1"); err != nil {
+		t.Fatalf("Get after RemoveExpired: %v", err)
+	}
+
+	removed, err = store.RemoveExpired(context.Background(), newExpiry.Add(time.Second))
+	if err != nil {
+		t.Fatalf("RemoveExpired past the updated expiry: %v", err)
+	}
+	if removed != 1 {
+		t.Fatalf("RemoveExpired past the updated expiry removed %d records, want 1", removed)
+	}
+	_, err = store.GetRefreshToken(context.Background(), "handle-1")
+	expectNotFound(t, err)
+}
+
+// The core reads the access token model a refresh token carries per
+// resource (the AccessTokens map) to issue the next access token, and a
+// DPoP-bound refresh token is redeemed only with a proof of the same key.
+// Losing the model's ClientId or AccessTokenType, an entry of the map, or
+// the thumbprint changes what the redemption issues or unbinds the token.
+// The model's IncludeJwtId is part of the same record and is checked
+// with them, although the redemption takes it from the client's current
+// configuration. Each field must survive both the store and the update.
+// The thumbprint is written at creation and never changed, so the update
+// carries the same value; the access token models change on update.
+func checkAccessTokensAndProofBinding(t testing.TB, store storage.RefreshTokenStore) {
+	stored := newRefreshToken("client-a")
+	stored.DPoPKeyThumbprint = "refresh-key-thumbprint"
+	stored.AccessTokens = map[string]*models.Token{
+		"":                    {ClientId: "access-default-stored", AccessTokenType: wicket.AccessTokenTypeReference, IncludeJwtId: true},
+		"https://api.example": {ClientId: "access-resource-stored", AccessTokenType: wicket.AccessTokenTypeReference, IncludeJwtId: true},
+	}
+	if err := store.StoreRefreshToken(context.Background(), "handle-1", stored); err != nil {
+		t.Fatalf("store: %v", err)
+	}
+	got, err := store.GetRefreshToken(context.Background(), "handle-1")
+	if err != nil {
+		t.Fatalf("Get after store: %v", err)
+	}
+	assertRefreshAccessToken(t, "after store", got, "", "access-default-stored", wicket.AccessTokenTypeReference, true)
+	assertRefreshAccessToken(t, "after store", got, "https://api.example", "access-resource-stored", wicket.AccessTokenTypeReference, true)
+	if got.DPoPKeyThumbprint != "refresh-key-thumbprint" {
+		t.Fatalf("DPoPKeyThumbprint after store = %q, want %q", got.DPoPKeyThumbprint, "refresh-key-thumbprint")
+	}
+
+	// AccessTokenType and IncludeJwtId have two values only: the default
+	// entry switches each to the other one, while the resource entry
+	// keeps the non-zero value so an update that zeroes the field is
+	// still caught.
+	updated := newRefreshToken("client-a")
+	updated.DPoPKeyThumbprint = "refresh-key-thumbprint"
+	updated.AccessTokens = map[string]*models.Token{
+		"":                    {ClientId: "access-default-updated", AccessTokenType: wicket.AccessTokenTypeJwt, IncludeJwtId: false},
+		"https://api.example": {ClientId: "access-resource-updated", AccessTokenType: wicket.AccessTokenTypeReference, IncludeJwtId: true},
+	}
+	if err := store.UpdateRefreshToken(context.Background(), "handle-1", updated, got.Version); err != nil {
+		t.Fatalf("update: %v", err)
+	}
+	got, err = store.GetRefreshToken(context.Background(), "handle-1")
+	if err != nil {
+		t.Fatalf("Get after update: %v", err)
+	}
+	assertRefreshAccessToken(t, "after update", got, "", "access-default-updated", wicket.AccessTokenTypeJwt, false)
+	assertRefreshAccessToken(t, "after update", got, "https://api.example", "access-resource-updated", wicket.AccessTokenTypeReference, true)
+	if got.DPoPKeyThumbprint != "refresh-key-thumbprint" {
+		t.Fatalf("DPoPKeyThumbprint after update = %q, want %q", got.DPoPKeyThumbprint, "refresh-key-thumbprint")
+	}
+}
+
+// An empty, non-nil AuthorizedResourceGaps says that the user authorized
+// no resource, so a refresh may not name one; nil says that there was no
+// authorization step and restricts nothing. An adapter that reads the
+// empty list back as nil lifts the restriction.
+func checkEmptyResourceRestriction(t testing.TB, store storage.RefreshTokenStore) {
+	token := newRefreshToken("client-a")
+	token.AuthorizedResourceGaps = []string{}
+	if err := store.StoreRefreshToken(context.Background(), "handle-1", token); err != nil {
+		t.Fatalf("store: %v", err)
+	}
+	got, err := store.GetRefreshToken(context.Background(), "handle-1")
+	if err != nil {
+		t.Fatalf("Get after store: %v", err)
+	}
+	if got.AuthorizedResourceGaps == nil || len(got.AuthorizedResourceGaps) != 0 {
+		t.Fatalf("AuthorizedResourceGaps after store = %#v, want an empty non-nil slice", got.AuthorizedResourceGaps)
+	}
+	update := newRefreshToken("client-a")
+	update.AuthorizedResourceGaps = []string{}
+	if err := store.UpdateRefreshToken(context.Background(), "handle-1", update, got.Version); err != nil {
+		t.Fatalf("update: %v", err)
+	}
+	got, err = store.GetRefreshToken(context.Background(), "handle-1")
+	if err != nil {
+		t.Fatalf("Get after update: %v", err)
+	}
+	if got.AuthorizedResourceGaps == nil || len(got.AuthorizedResourceGaps) != 0 {
+		t.Fatalf("AuthorizedResourceGaps after update = %#v, want an empty non-nil slice", got.AuthorizedResourceGaps)
+	}
+}
+
+// Unless the client updates the claims on refresh, the next access token
+// takes its audience from the saved one, and introspection relies on it as
+// it does for a reference token.
+func checkAccessTokenAudiences(t testing.TB, store storage.RefreshTokenStore) {
+	const resource = "https://api.example"
+	token := func(audiences map[string][]string) *models.RefreshToken {
+		refresh := newRefreshToken("client-a")
+		refresh.AccessTokens = map[string]*models.Token{}
+		for key, list := range audiences {
+			refresh.AccessTokens[key] = &models.Token{ClientId: "client-a", Audiences: slices.Clone(list)}
+		}
+		return refresh
+	}
+	read := func(when string, want map[string][]string) *models.RefreshToken {
+		t.Helper()
+		got, err := store.GetRefreshToken(context.Background(), "handle-1")
+		if err != nil {
+			t.Fatalf("Get %s: %v", when, err)
+		}
+		for key, audiences := range want {
+			access := got.AccessTokens[key]
+			if access == nil {
+				t.Fatalf("AccessTokens[%q] %s is missing; entries: %d", key, when, len(got.AccessTokens))
+			}
+			expectAudiences(t, fmt.Sprintf("AccessTokens[%q] %s", key, when), access.Audiences, audiences)
+		}
+		return got
+	}
+
+	stored := map[string][]string{
+		"":       {"https://api.example/a", "https://api.example/A", "urn:example:b"},
+		resource: {resource},
+	}
+	if err := store.StoreRefreshToken(context.Background(), "handle-1", token(stored)); err != nil {
+		t.Fatalf("store: %v", err)
+	}
+	got := read("after store", stored)
+
+	updated := map[string][]string{
+		"":       {"urn:example:c"},
+		resource: {resource, "https://API.example"},
+	}
+	if err := store.UpdateRefreshToken(context.Background(), "handle-1", token(updated), got.Version); err != nil {
+		t.Fatalf("update: %v", err)
+	}
+	read("after update", updated)
 }

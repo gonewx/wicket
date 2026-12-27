@@ -6,6 +6,7 @@ package storagetest
 import (
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"testing"
 
@@ -353,6 +354,12 @@ func RunPersistedGrantStoreSuite(t *testing.T, newStore func() storage.Persisted
 			t.Fatalf("combined GetAll = %v, want only key-a", got)
 		}
 	})
+	// Every condition a filter sets has to hold: a store that ignores one in
+	// some combination returns or removes grants of another user or client.
+	cfg.mayCase(t, "EveryFilterCombinationMatchesExactly", func(t *testing.T) {
+		t.Parallel()
+		expectEveryFilterCombination(t, newStore())
+	})
 	mustCase(t, "NoBackgroundGoroutines", func(t *testing.T) {
 		runNoBackgroundGoroutinesCase(t, newStore, func(store storage.PersistedGrantStore) {
 			grant := newPersistedGrant("key-1", "subject-1")
@@ -378,7 +385,119 @@ func RunPersistedGrantStoreSuite(t *testing.T, newStore func() storage.Persisted
 			t.Fatalf("Remove(already removed) = %v, want nil", err)
 		}
 	})
+	runRoundTrips(t, cfg, newStore, persistedGrantRoundTrips)
 	cfg.maybeAssertConformsTo(t, "ConformsToCredential", newStore())
+}
+
+// The conditions of a persisted grant filter, as bits of a combination.
+const (
+	filterSubject = 1 << iota
+	filterSession
+	filterClient
+	filterClients
+	filterType
+	filterTypes
+	filterCombinations
+)
+
+// expectEveryFilterCombination queries and removes grants with every
+// combination of the conditions. One grant meets all of them, and each of the
+// others fails the conditions listed for it.
+func expectEveryFilterCombination(t testing.TB, store storage.PersistedGrantStore) {
+	t.Helper()
+	fails := map[string]int{
+		"all":               0,
+		"other-subject":     filterSubject,
+		"other-session":     filterSession,
+		"listed-client":     filterClient,
+		"unlisted-client":   filterClient | filterClients,
+		"listed-type":       filterType,
+		"unlisted-type":     filterType | filterTypes,
+		"nothing-in-common": filterCombinations - 1,
+	}
+	grant := func(key string) *models.PersistedGrant {
+		grant := newPersistedGrant(key, "subject-1")
+		grant.SessionId, grant.ClientId, grant.Type = "session-1", "client-a", "type-a"
+		failed := fails[key]
+		if failed&filterSubject != 0 {
+			grant.SubjectId = "subject-2"
+		}
+		if failed&filterSession != 0 {
+			grant.SessionId = "session-2"
+		}
+		switch {
+		case failed&filterClients != 0:
+			grant.ClientId = "client-c"
+		case failed&filterClient != 0:
+			grant.ClientId = "client-b"
+		}
+		switch {
+		case failed&filterTypes != 0:
+			grant.Type = "type-c"
+		case failed&filterType != 0:
+			grant.Type = "type-b"
+		}
+		return grant
+	}
+	keys := slices.Sorted(maps.Keys(fails))
+	for _, key := range keys {
+		expectNoError(t, "Store "+key, store.Store(context.Background(), grant(key)))
+	}
+	for combination := 1; combination < filterCombinations; combination++ {
+		var filter storage.PersistedGrantFilter
+		if combination&filterSubject != 0 {
+			filter.SubjectId = "subject-1"
+		}
+		if combination&filterSession != 0 {
+			filter.SessionId = "session-1"
+		}
+		if combination&filterClient != 0 {
+			filter.ClientId = "client-a"
+		}
+		if combination&filterClients != 0 {
+			filter.ClientIds = []string{"client-a", "client-b"}
+		}
+		if combination&filterType != 0 {
+			filter.Type = "type-a"
+		}
+		if combination&filterTypes != 0 {
+			filter.Types = []string{"type-a", "type-b"}
+		}
+		var want []string
+		for _, key := range keys {
+			if fails[key]&combination == 0 {
+				want = append(want, key)
+			}
+		}
+
+		listed, err := store.GetAll(context.Background(), &filter)
+		if err != nil {
+			t.Fatalf("GetAll(%+v): %v", filter, err)
+		}
+		got := make([]string, 0, len(listed))
+		for _, grant := range listed {
+			got = append(got, grant.Key)
+		}
+		slices.Sort(got)
+		if !slices.Equal(got, want) {
+			t.Fatalf("GetAll(%+v) = %v, want %v", filter, got, want)
+		}
+
+		if err := store.RemoveAll(context.Background(), &filter); err != nil {
+			t.Fatalf("RemoveAll(%+v): %v", filter, err)
+		}
+		for _, key := range keys {
+			_, err := store.Get(context.Background(), key)
+			switch removed := slices.Contains(want, key); {
+			case !removed && err != nil:
+				t.Fatalf("RemoveAll(%+v) removed the grant %s that does not match: %v", filter, key, err)
+			case removed && !errors.Is(err, storage.ErrNotFound):
+				t.Fatalf("RemoveAll(%+v) kept the matching grant %s: %v", filter, key, err)
+			case removed:
+				expectNoError(t, "Store "+key+" again", store.Store(context.Background(), grant(key)))
+			}
+		}
+	}
 }
 
 // assertRemoveAllExactly stores the removed and kept grants, calls RemoveAll

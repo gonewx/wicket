@@ -5,6 +5,7 @@ package storagetest
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
@@ -15,6 +16,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gonewx/wicket/claims"
+	"github.com/gonewx/wicket/keymgmt"
+	"github.com/gonewx/wicket/keymgmt/keymgmttest"
+	"github.com/gonewx/wicket/session"
+	"github.com/gonewx/wicket/session/sessiontest"
 	"github.com/gonewx/wicket/storage"
 	"github.com/gonewx/wicket/storage/models"
 )
@@ -59,6 +65,10 @@ var clientRoundTripCases = []string{
 	"VersionConflictKeepsRecord",
 	"ConflictRetryAfterReload",
 }
+
+type fixedClock struct{}
+
+func (fixedClock) Now() time.Time { return fixedNow }
 
 func flawedRefresh(flaw func(*models.RefreshToken), onStore bool) func(t *testing.T) {
 	return func(t *testing.T) {
@@ -153,6 +163,14 @@ var suiteDoubles = []suiteDouble{
 		RunUserConsentStoreSuite(t, func() storage.UserConsentStore { return newFakeUserConsentStore() }, WithMay(true))
 	}},
 
+	// The suites of the other packages, for the test of the storage guide.
+	{name: "reference-session-with-may", run: func(t *testing.T) {
+		sessiontest.RunSessionStoreSuite(t, func() session.Store { return session.NewMemoryStore(fixedClock{}) }, sessiontest.WithMay(true))
+	}},
+	{name: "reference-signing-key-with-may", run: func(t *testing.T) {
+		keymgmttest.RunRecordStoreSuite(t, func() keymgmt.RecordStore { return keymgmt.NewMemoryRecordStore() }, keymgmttest.WithMay(true))
+	}},
+
 	// Refresh token doubles that lose one field.
 	{name: "refresh-drops-consumed-time", run: flawedRefresh(func(token *models.RefreshToken) {
 		token.ConsumedTime = nil
@@ -176,7 +194,7 @@ var suiteDoubles = []suiteDouble{
 				delete(token.AccessTokens, resource)
 			}
 		}
-	}, true), rejectedBy: refreshRoundTripCases},
+	}, true), rejectedBy: []string{"AccessTokenAndProofBindingRoundTrip", "AccessTokenAudiencesRoundTrip", "AccessTokenClaimsRoundTrip"}},
 	{name: "refresh-drops-proof-binding", run: flawedRefresh(func(token *models.RefreshToken) {
 		token.DPoPKeyThumbprint = ""
 	}, true), rejectedBy: refreshRoundTripCases},
@@ -198,34 +216,34 @@ var suiteDoubles = []suiteDouble{
 		RunRefreshTokenStoreSuite(t, func() storage.RefreshTokenStore {
 			return &lossyRefreshTokenStore{fakeRefreshTokenStore: newFakeRefreshTokenStore(), flaw: dropEmptyResourceGaps, onStore: true}
 		}, WithMay(true))
-	}, rejectedByMay: []string{"EmptyResourceRestrictionRoundTrips"}},
+	}, rejectedBy: []string{"EmptyResourceRestrictionRoundTrips"}},
 	{name: "refresh-drops-empty-resource-restriction-on-update", run: func(t *testing.T) {
 		RunRefreshTokenStoreSuite(t, func() storage.RefreshTokenStore {
 			return &lossyRefreshTokenStore{fakeRefreshTokenStore: newFakeRefreshTokenStore(), flaw: dropEmptyResourceGaps}
 		}, WithMay(true))
-	}, rejectedByMay: []string{"EmptyResourceRestrictionRoundTrips"}},
-	// The case is optional: without the MAY cases such a double passes.
-	{name: "refresh-drops-empty-resource-restriction-without-may", run: flawedRefresh(dropEmptyResourceGaps, true)},
+	}, rejectedBy: []string{"EmptyResourceRestrictionRoundTrips"}},
+	// The case is not optional: such a double fails without the MAY cases too.
+	{name: "refresh-drops-empty-resource-restriction-without-may", run: flawedRefresh(dropEmptyResourceGaps, true), rejectedBy: []string{"EmptyResourceRestrictionRoundTrips"}},
 	// A refresh token double that loses the audiences of the saved access
 	// tokens, on both writes, only on the store or only on the update.
 	{name: "refresh-drops-access-token-audiences", run: func(t *testing.T) {
 		RunRefreshTokenStoreSuite(t, func() storage.RefreshTokenStore {
 			return &lossyRefreshTokenStore{fakeRefreshTokenStore: newFakeRefreshTokenStore(), flaw: dropAccessTokenAudiences, onStore: true}
 		}, WithMay(true))
-	}, rejectedByMay: []string{"AccessTokenAudiencesRoundTrip"}},
+	}, rejectedBy: []string{"AccessTokenAudiencesRoundTrip"}},
 	{name: "refresh-drops-access-token-audiences-on-store", run: func(t *testing.T) {
 		RunRefreshTokenStoreSuite(t, func() storage.RefreshTokenStore { return newStoreLossyRefreshTokenStore(dropAccessTokenAudiences) }, WithMay(true))
-	}, rejectedByMay: []string{"AccessTokenAudiencesRoundTrip"}},
+	}, rejectedBy: []string{"AccessTokenAudiencesRoundTrip"}},
 	{name: "refresh-drops-access-token-audiences-on-update", run: func(t *testing.T) {
 		RunRefreshTokenStoreSuite(t, func() storage.RefreshTokenStore {
 			return &lossyRefreshTokenStore{fakeRefreshTokenStore: newFakeRefreshTokenStore(), flaw: dropAccessTokenAudiences}
 		}, WithMay(true))
-	}, rejectedByMay: []string{"AccessTokenAudiencesRoundTrip"}},
-	{name: "refresh-drops-access-token-audiences-without-may", run: flawedRefresh(dropAccessTokenAudiences, true)},
+	}, rejectedBy: []string{"AccessTokenAudiencesRoundTrip"}},
+	{name: "refresh-drops-access-token-audiences-without-may", run: flawedRefresh(dropAccessTokenAudiences, true), rejectedBy: []string{"AccessTokenAudiencesRoundTrip"}},
 	{name: "refresh-drops-access-token-audiences-on-store-without-may", run: func(t *testing.T) {
 		RunRefreshTokenStoreSuite(t, func() storage.RefreshTokenStore { return newStoreLossyRefreshTokenStore(dropAccessTokenAudiences) })
-	}},
-	{name: "refresh-drops-access-token-audiences-on-update-without-may", run: flawedRefresh(dropAccessTokenAudiences, false)},
+	}, rejectedBy: []string{"AccessTokenAudiencesRoundTrip"}},
+	{name: "refresh-drops-access-token-audiences-on-update-without-may", run: flawedRefresh(dropAccessTokenAudiences, false), rejectedBy: []string{"AccessTokenAudiencesRoundTrip"}},
 	// Refresh token doubles whose update of a missing handle is wrong.
 	{name: "refresh-update-upserts-missing-handle", run: func(t *testing.T) {
 		RunRefreshTokenStoreSuite(t, func() storage.RefreshTokenStore {
@@ -428,12 +446,74 @@ var suiteDoubles = []suiteDouble{
 		RunReferenceTokenStoreSuite(t, func() storage.ReferenceTokenStore {
 			return &audienceLosingReferenceTokenStore{fakeReferenceTokenStore: newFakeReferenceTokenStore()}
 		}, WithMay(true))
-	}, rejectedByMay: []string{"AudiencesRoundTrip"}},
+	}, rejectedBy: []string{"AudiencesRoundTrip"}},
 	{name: "reference-drops-audiences-without-may", run: func(t *testing.T) {
 		RunReferenceTokenStoreSuite(t, func() storage.ReferenceTokenStore {
 			return &audienceLosingReferenceTokenStore{fakeReferenceTokenStore: newFakeReferenceTokenStore()}
 		})
-	}},
+	}, rejectedBy: []string{"AudiencesRoundTrip"}},
+
+	// A refresh token double that lets two updates through late in the run.
+	{name: "refresh-check-then-write-in-a-later-round", run: func(t *testing.T) {
+		RunRefreshTokenStoreSuite(t, func() storage.RefreshTokenStore {
+			store := newCheckThenWriteRefreshTokenStore()
+			store.only = "handle-190"
+			return store
+		})
+	}, rejectedBy: []string{"ConcurrentUpdateSucceedsOnce"}},
+	// Doubles that keep and return the pointer the caller gave them.
+	{name: "authorization-code-shares-records", run: func(t *testing.T) {
+		RunAuthorizationCodeStoreSuite(t, func() storage.AuthorizationCodeStore {
+			return &sharingAuthorizationCodeStore{newFakeAuthorizationCodeStore()}
+		}, WithMay(true))
+	}, rejectedByMay: []string{"ReturnedCopyIsolated"}},
+	{name: "refresh-shares-records", run: func(t *testing.T) {
+		RunRefreshTokenStoreSuite(t, func() storage.RefreshTokenStore {
+			return &sharingRefreshTokenStore{newFakeRefreshTokenStore()}
+		}, WithMay(true))
+	}, rejectedByMay: []string{"ReturnedCopyIsolated"}},
+	{name: "reference-shares-records", run: func(t *testing.T) {
+		RunReferenceTokenStoreSuite(t, func() storage.ReferenceTokenStore {
+			return &sharingReferenceTokenStore{newFakeReferenceTokenStore()}
+		}, WithMay(true))
+	}, rejectedByMay: []string{"ReturnedCopyIsolated"}},
+	// Doubles that read large integers back rounded.
+	{name: "refresh-rounds-large-integers", run: func(t *testing.T) {
+		RunRefreshTokenStoreSuite(t, func() storage.RefreshTokenStore {
+			store := newFakeRefreshTokenStore()
+			store.medium.flaw = func(op string, record any) {
+				if op == opRead {
+					for _, access := range record.(*models.RefreshToken).AccessTokens {
+						roundIntegers(access.Claims)
+					}
+				}
+			}
+			return store
+		}, WithMay(true))
+	}, rejectedByMay: []string{"LargeIntegerClaimsRoundTrip"}},
+	{name: "reference-rounds-large-integers", run: func(t *testing.T) {
+		RunReferenceTokenStoreSuite(t, func() storage.ReferenceTokenStore {
+			store := newFakeReferenceTokenStore()
+			store.medium.flaw = func(op string, record any) {
+				if op == opRead {
+					roundIntegers(record.(*models.Token).Claims)
+				}
+			}
+			return store
+		}, WithMay(true))
+	}, rejectedByMay: []string{"LargeIntegerClaimsRoundTrip"}},
+	// Persisted grant doubles that ignore the types of a filter that also
+	// names a session and a list of clients, on a query or on a removal.
+	{name: "persisted-grant-query-ignores-types-in-one-combination", run: func(t *testing.T) {
+		RunPersistedGrantStoreSuite(t, func() storage.PersistedGrantStore {
+			return &combinationPersistedGrantStore{fakePersistedGrantStore: newFakePersistedGrantStore(), onQuery: true}
+		}, WithMay(true))
+	}, rejectedByMay: []string{"EveryFilterCombinationMatchesExactly"}},
+	{name: "persisted-grant-removal-ignores-types-in-one-combination", run: func(t *testing.T) {
+		RunPersistedGrantStoreSuite(t, func() storage.PersistedGrantStore {
+			return &combinationPersistedGrantStore{fakePersistedGrantStore: newFakePersistedGrantStore()}
+		}, WithMay(true))
+	}, rejectedByMay: []string{"EveryFilterCombinationMatchesExactly"}},
 }
 
 // TestDoubleRunsSuite is the child entry. Run normally it does nothing; with
@@ -590,6 +670,7 @@ const checkThenWriteBarrier = 1 * time.Second
 // see it match and more than one succeeds.
 type checkThenWriteRefreshTokenStore struct {
 	*fakeRefreshTokenStore
+	only      string // the one handle the defect applies to, or empty for all
 	barrierMu sync.Mutex
 	readers   int
 	released  chan struct{}
@@ -600,6 +681,9 @@ func newCheckThenWriteRefreshTokenStore() *checkThenWriteRefreshTokenStore {
 }
 
 func (s *checkThenWriteRefreshTokenStore) UpdateRefreshToken(ctx context.Context, handle string, token *models.RefreshToken, expectedVersion int) error {
+	if s.only != "" && s.only != handle {
+		return s.fakeRefreshTokenStore.UpdateRefreshToken(ctx, handle, token, expectedVersion)
+	}
 	s.mu.Lock()
 	current, ok := s.items[handle]
 	version := 0
@@ -1638,4 +1722,138 @@ func (s *restoringBackchannelStore) UpdateBackchannelAuthenticationRequest(ctx c
 	data.Version = expectedVersion + 1
 	s.rows[requestID] = *data
 	return nil
+}
+
+// sharingAuthorizationCodeStore keeps the code it is given and returns it.
+type sharingAuthorizationCodeStore struct {
+	*fakeAuthorizationCodeStore
+}
+
+func (s *sharingAuthorizationCodeStore) StoreAuthorizationCode(ctx context.Context, handle string, code *models.AuthorizationCode) error {
+	if err := s.fakeAuthorizationCodeStore.StoreAuthorizationCode(ctx, handle, code); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.items[handle] = code
+	return nil
+}
+
+func (s *sharingAuthorizationCodeStore) GetAuthorizationCode(ctx context.Context, handle string) (*models.AuthorizationCode, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if code, ok := s.items[handle]; ok {
+		return code, nil
+	}
+	return nil, storage.ErrNotFound
+}
+
+// sharingRefreshTokenStore copies the token itself and shares what it holds.
+type sharingRefreshTokenStore struct {
+	*fakeRefreshTokenStore
+}
+
+func (s *sharingRefreshTokenStore) StoreRefreshToken(ctx context.Context, handle string, token *models.RefreshToken) error {
+	if err := s.fakeRefreshTokenStore.StoreRefreshToken(ctx, handle, token); err != nil {
+		return err
+	}
+	s.share(handle, token)
+	return nil
+}
+
+func (s *sharingRefreshTokenStore) UpdateRefreshToken(ctx context.Context, handle string, token *models.RefreshToken, expectedVersion int) error {
+	if err := s.fakeRefreshTokenStore.UpdateRefreshToken(ctx, handle, token, expectedVersion); err != nil {
+		return err
+	}
+	s.share(handle, token)
+	return nil
+}
+
+func (s *sharingRefreshTokenStore) share(handle string, token *models.RefreshToken) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	shared := *token
+	s.items[handle] = &shared
+}
+
+func (s *sharingRefreshTokenStore) GetRefreshToken(ctx context.Context, handle string) (*models.RefreshToken, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	token, ok := s.items[handle]
+	if !ok {
+		return nil, storage.ErrNotFound
+	}
+	shared := *token
+	return &shared, nil
+}
+
+// sharingReferenceTokenStore does the same for reference tokens.
+type sharingReferenceTokenStore struct {
+	*fakeReferenceTokenStore
+}
+
+func (s *sharingReferenceTokenStore) StoreReferenceToken(ctx context.Context, handle string, token *models.Token) error {
+	if err := s.fakeReferenceTokenStore.StoreReferenceToken(ctx, handle, token); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	row := s.rows[handle]
+	row.token = *token
+	s.rows[handle] = row
+	return nil
+}
+
+func (s *sharingReferenceTokenStore) GetReferenceToken(ctx context.Context, handle string) (*models.Token, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	row, ok := s.rows[handle]
+	if !ok {
+		return nil, storage.ErrNotFound
+	}
+	return &row.token, nil
+}
+
+// roundIntegers decodes the values of list into any, as an adapter that does
+// not use claims.Claim would.
+func roundIntegers(list []*claims.Claim) {
+	for _, claim := range list {
+		data, err := json.Marshal(claim.Value)
+		if err != nil {
+			panic(err)
+		}
+		claim.Value = nil
+		if err := json.Unmarshal(data, &claim.Value); err != nil {
+			panic(err)
+		}
+	}
+}
+
+// combinationPersistedGrantStore ignores the types of a filter that names a
+// session and a list of clients as well.
+type combinationPersistedGrantStore struct {
+	*fakePersistedGrantStore
+	onQuery bool // the defect is in GetAll, otherwise in RemoveAll
+}
+
+func withoutTypesInCombination(filter *storage.PersistedGrantFilter) *storage.PersistedGrantFilter {
+	narrowed := *filter
+	if filter.SessionId != "" && len(filter.ClientIds) > 0 {
+		narrowed.Types = nil
+	}
+	return &narrowed
+}
+
+func (s *combinationPersistedGrantStore) GetAll(ctx context.Context, filter *storage.PersistedGrantFilter) ([]*models.PersistedGrant, error) {
+	if s.onQuery {
+		filter = withoutTypesInCombination(filter)
+	}
+	return s.fakePersistedGrantStore.GetAll(ctx, filter)
+}
+
+func (s *combinationPersistedGrantStore) RemoveAll(ctx context.Context, filter *storage.PersistedGrantFilter) error {
+	if !s.onQuery {
+		filter = withoutTypesInCombination(filter)
+	}
+	return s.fakePersistedGrantStore.RemoveAll(ctx, filter)
 }

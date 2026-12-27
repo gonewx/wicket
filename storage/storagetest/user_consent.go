@@ -287,51 +287,7 @@ func RunUserConsentStoreSuite(t *testing.T, newStore func() storage.UserConsentS
 			_, _ = store.RemoveUserConsentsBySubject(context.Background(), "subject-1")
 		})
 	})
-	cfg.mayCase(t, "ScopesAndTimesRoundTrip", func(t *testing.T) {
-		t.Parallel()
-		store := newStore()
-		created := fixedNow.Add(-90 * time.Second)
-		expiration := fixedNow.Add(5 * time.Minute)
-		withExpiry := newConsent("subject-1", "client-a")
-		withExpiry.Scopes = []string{"openid", "api2", "profile"}
-		withExpiry.CreationTime = created
-		withExpiry.Expiration = &expiration
-		noExpiry := newConsent("subject-2", "client-a")
-		noExpiry.Scopes = []string{"profile", "openid"}
-		noExpiry.CreationTime = created
-		noExpiry.Expiration = nil
-		for _, c := range []*models.Consent{withExpiry, noExpiry} {
-			if err := store.StoreUserConsent(context.Background(), c); err != nil {
-				t.Fatalf("store: %v", err)
-			}
-		}
-		got, err := store.GetUserConsent(context.Background(), "subject-1", "client-a")
-		if err != nil {
-			t.Fatalf("Get: %v", err)
-		}
-		if !slices.Equal(got.Scopes, []string{"openid", "api2", "profile"}) {
-			t.Fatalf("Scopes = %v, want [openid api2 profile]", got.Scopes)
-		}
-		if !got.CreationTime.Equal(created) {
-			t.Fatalf("CreationTime = %v, want %v", got.CreationTime, created)
-		}
-		if got.Expiration == nil || !got.Expiration.Equal(expiration) {
-			t.Fatalf("Expiration = %v, want %v", got.Expiration, expiration)
-		}
-		got, err = store.GetUserConsent(context.Background(), "subject-2", "client-a")
-		if err != nil {
-			t.Fatalf("Get: %v", err)
-		}
-		if !slices.Equal(got.Scopes, []string{"profile", "openid"}) {
-			t.Fatalf("Scopes = %v, want [profile openid]", got.Scopes)
-		}
-		if !got.CreationTime.Equal(created) {
-			t.Fatalf("CreationTime = %v, want %v", got.CreationTime, created)
-		}
-		if got.Expiration != nil {
-			t.Fatalf("Expiration = %v, want nil", got.Expiration)
-		}
-	})
+	runRoundTrips(t, cfg, newStore, userConsentRoundTrips)
 	cfg.maybeAssertConformsTo(t, "ConformsToCredential", newStore())
 }
 
@@ -369,5 +325,54 @@ func newConsent(subjectId, clientId string) *models.Consent {
 		Scopes:       []string{"openid", "profile"},
 		CreationTime: fixedNow,
 		Expiration:   &fixedAlive,
+	}
+}
+
+// checkConsentScopesAndTimes also covers the user and the client of a consent,
+// which are its key.
+func checkConsentScopesAndTimes(t testing.TB, store storage.UserConsentStore) {
+	created := fixedNow.Add(-90 * time.Second)
+	expiration := fixedNow.Add(5 * time.Minute)
+	withExpiry := newConsent("subject-1", "client-a")
+	withExpiry.Scopes = []string{"openid", "api2", "profile"}
+	withExpiry.CreationTime = created
+	withExpiry.Expiration = &expiration
+	noExpiry := newConsent("subject-2", "client-a")
+	noExpiry.Scopes = []string{"profile", "openid"}
+	noExpiry.CreationTime = created
+	noExpiry.Expiration = nil
+	for _, c := range []*models.Consent{withExpiry, noExpiry} {
+		if err := store.StoreUserConsent(context.Background(), c); err != nil {
+			t.Fatalf("store: %v", err)
+		}
+	}
+	got, err := store.GetUserConsent(context.Background(), "subject-1", "client-a")
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	if !slices.Equal(got.Scopes, []string{"openid", "api2", "profile"}) {
+		t.Fatalf("Scopes = %v, want [openid api2 profile]", got.Scopes)
+	}
+	if !got.CreationTime.Equal(created) {
+		t.Fatalf("CreationTime = %v, want %v", got.CreationTime, created)
+	}
+	if got.Expiration == nil || !got.Expiration.Equal(expiration) {
+		t.Fatalf("Expiration = %v, want %v", got.Expiration, expiration)
+	}
+	got, err = store.GetUserConsent(context.Background(), "subject-2", "client-a")
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	if !slices.Equal(got.Scopes, []string{"profile", "openid"}) {
+		t.Fatalf("Scopes = %v, want [profile openid]", got.Scopes)
+	}
+	if !got.CreationTime.Equal(created) {
+		t.Fatalf("CreationTime = %v, want %v", got.CreationTime, created)
+	}
+	if got.Expiration != nil {
+		t.Fatalf("Expiration = %v, want nil", got.Expiration)
+	}
+	for _, consent := range []*models.Consent{withExpiry, noExpiry} {
+		expectConsentFields(t, store, "after store", consent, consentFields.of("ScopesAndTimesRoundTrip"))
 	}
 }

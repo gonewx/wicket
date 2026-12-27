@@ -34,12 +34,26 @@
 // compliance. MAY cases cover enhanced behavior; they are skipped by default
 // and enabled with WithMay(true).
 //
-// Two MAY cases check that the audiences of an access token are read back as
-// stored, in any order: AudiencesRoundTrip those of a reference token, and
-// AccessTokenAudiencesRoundTrip those of the access tokens saved with a
-// refresh token, after a store and after an update. Introspection relies on
-// them to tell the tokens of API resources with RequireResourceGap apart, so
-// an adapter should pass both, although it can claim compliance without them.
+// The round trip cases check that a store returns what it was given, after the
+// first write and after an update. A field is checked by a MUST case when its
+// loss loosens a decision or hides a token from a revocation: without the
+// challenge a code is redeemed without a verifier, without the audiences a
+// token is accepted by other API resources, without the claims a token bound
+// to a key becomes a bearer token. The MAY case RemainingFieldsRoundTrip checks
+// the fields whose loss only makes a request fail or changes what is displayed.
+// An adapter should pass it, although it can claim compliance without it.
+//
+// The cases compare what a record means. Times are whole seconds and compared
+// as instants, so precision and zone do not matter. Scopes, resources,
+// audiences and claims have no order; the lists of a registered client and, in
+// the MAY case ScopesAndTimesRoundTrip, the scopes of a consent keep theirs. A
+// claim is its type and its value as JSON. An empty list is the same as nil
+// with one exception: an empty AuthorizedResourceGaps of a refresh token says
+// that no resource is authorized, and nil that nothing is restricted.
+//
+// The case ConcurrentUpdateSucceedsOnce repeats a race for at least 200 rounds.
+// It finds only the races it provokes, more of them under the race detector: a
+// pass does not prove that a store is free of one.
 //
 // # Removal and take semantics
 //

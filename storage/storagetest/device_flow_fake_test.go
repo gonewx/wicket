@@ -17,8 +17,9 @@ import (
 // per authorization, reachable by its device code and by its user code, the
 // way a table with two unique columns would hold it.
 type fakeDeviceFlowStore struct {
-	mu   sync.Mutex
-	rows map[string]*fakeDeviceFlowRow // by device code
+	medium fakeMedium
+	mu     sync.Mutex
+	rows   map[string]*fakeDeviceFlowRow // by device code
 }
 
 type fakeDeviceFlowRow struct {
@@ -51,7 +52,7 @@ func (s *fakeDeviceFlowStore) StoreDeviceAuthorization(ctx context.Context, devi
 		return storage.ErrDuplicateHandle
 	}
 	data.Version = 1
-	s.rows[deviceCode] = &fakeDeviceFlowRow{userCode: userCode, data: *data}
+	s.rows[deviceCode] = &fakeDeviceFlowRow{userCode: userCode, data: *through(&s.medium, opStore, data)}
 	return nil
 }
 
@@ -62,8 +63,7 @@ func (s *fakeDeviceFlowStore) FindByUserCode(ctx context.Context, userCode strin
 	if row == nil {
 		return nil, storage.ErrNotFound
 	}
-	data := row.data
-	return &data, nil
+	return through(&s.medium, opRead, &row.data), nil
 }
 
 func (s *fakeDeviceFlowStore) FindByDeviceCode(ctx context.Context, deviceCode string) (*models.DeviceCode, error) {
@@ -73,8 +73,7 @@ func (s *fakeDeviceFlowStore) FindByDeviceCode(ctx context.Context, deviceCode s
 	if !ok {
 		return nil, storage.ErrNotFound
 	}
-	data := row.data
-	return &data, nil
+	return through(&s.medium, opRead, &row.data), nil
 }
 
 func (s *fakeDeviceFlowStore) UpdateByUserCode(ctx context.Context, userCode string, data *models.DeviceCode, expectedVersion int) error {
@@ -88,7 +87,7 @@ func (s *fakeDeviceFlowStore) UpdateByUserCode(ctx context.Context, userCode str
 		return storage.ErrVersionConflict
 	}
 	data.Version = expectedVersion + 1
-	row.data = *data
+	row.data = *through(&s.medium, opUpdate, data)
 	return nil
 }
 
@@ -100,8 +99,7 @@ func (s *fakeDeviceFlowStore) TakeByDeviceCode(ctx context.Context, deviceCode s
 		return nil, storage.ErrNotFound
 	}
 	delete(s.rows, deviceCode)
-	data := row.data
-	return &data, nil
+	return through(&s.medium, opTake, &row.data), nil
 }
 
 func (s *fakeDeviceFlowStore) RemoveByDeviceCode(ctx context.Context, deviceCode string) error {

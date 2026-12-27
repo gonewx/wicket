@@ -21,8 +21,9 @@ import (
 // reject an adapter that loses a field or compares versions non-atomically.
 
 type fakeAuthorizationCodeStore struct {
-	mu    sync.Mutex
-	items map[string]*models.AuthorizationCode
+	medium fakeMedium
+	mu     sync.Mutex
+	items  map[string]*models.AuthorizationCode
 }
 
 func newFakeAuthorizationCodeStore() *fakeAuthorizationCodeStore {
@@ -35,7 +36,7 @@ func (s *fakeAuthorizationCodeStore) StoreAuthorizationCode(ctx context.Context,
 	if _, ok := s.items[handle]; ok {
 		return storage.ErrDuplicateHandle
 	}
-	s.items[handle] = code
+	s.items[handle] = through(&s.medium, opStore, code)
 	return nil
 }
 
@@ -46,7 +47,7 @@ func (s *fakeAuthorizationCodeStore) GetAuthorizationCode(ctx context.Context, h
 	if !ok {
 		return nil, storage.ErrNotFound
 	}
-	return code, nil
+	return through(&s.medium, opRead, code), nil
 }
 
 // TakeAuthorizationCode finds and deletes under the same lock hold, which is
@@ -59,8 +60,7 @@ func (s *fakeAuthorizationCodeStore) TakeAuthorizationCode(ctx context.Context, 
 		return nil, storage.ErrNotFound
 	}
 	delete(s.items, handle)
-	taken := *code
-	return &taken, nil
+	return through(&s.medium, opTake, code), nil
 }
 
 func (s *fakeAuthorizationCodeStore) RemoveAuthorizationCode(ctx context.Context, handle string) error {
@@ -147,8 +147,9 @@ func (s *fakeAuthorizationCodeStore) RemoveExpired(ctx context.Context, cutoff t
 }
 
 type fakeRefreshTokenStore struct {
-	mu    sync.Mutex
-	items map[string]*models.RefreshToken
+	medium fakeMedium
+	mu     sync.Mutex
+	items  map[string]*models.RefreshToken
 }
 
 func newFakeRefreshTokenStore() *fakeRefreshTokenStore {
@@ -161,9 +162,9 @@ func (s *fakeRefreshTokenStore) StoreRefreshToken(ctx context.Context, handle st
 	if _, ok := s.items[handle]; ok {
 		return storage.ErrDuplicateHandle
 	}
-	stored := *token
+	stored := through(&s.medium, opStore, token)
 	stored.Version = 1
-	s.items[handle] = &stored
+	s.items[handle] = stored
 	token.Version = 1
 	return nil
 }
@@ -175,8 +176,7 @@ func (s *fakeRefreshTokenStore) GetRefreshToken(ctx context.Context, handle stri
 	if !ok {
 		return nil, storage.ErrNotFound
 	}
-	stored := *token
-	return &stored, nil
+	return through(&s.medium, opRead, token), nil
 }
 
 func (s *fakeRefreshTokenStore) UpdateRefreshToken(ctx context.Context, handle string, token *models.RefreshToken, expectedVersion int) error {
@@ -189,9 +189,9 @@ func (s *fakeRefreshTokenStore) UpdateRefreshToken(ctx context.Context, handle s
 	if current.Version != expectedVersion {
 		return storage.ErrVersionConflict
 	}
-	stored := *token
+	stored := through(&s.medium, opUpdate, token)
 	stored.Version = current.Version + 1
-	s.items[handle] = &stored
+	s.items[handle] = stored
 	token.Version = stored.Version
 	return nil
 }
@@ -304,8 +304,9 @@ func (s *fakeRefreshTokenStore) ConformsTo() string {
 // fakeReferenceTokenStore keeps one row per handle with the subject, client
 // and session in columns of their own, the way a table would.
 type fakeReferenceTokenStore struct {
-	mu   sync.Mutex
-	rows map[string]fakeReferenceTokenRow
+	medium fakeMedium
+	mu     sync.Mutex
+	rows   map[string]fakeReferenceTokenRow
 }
 
 type fakeReferenceTokenRow struct {
@@ -327,7 +328,7 @@ func (s *fakeReferenceTokenStore) StoreReferenceToken(ctx context.Context, handl
 		subjectId: token.GrantSubjectId(),
 		clientId:  token.ClientId,
 		sessionId: token.SessionId(),
-		token:     *token,
+		token:     *through(&s.medium, opStore, token),
 	}
 	return nil
 }
@@ -339,7 +340,7 @@ func (s *fakeReferenceTokenStore) GetReferenceToken(ctx context.Context, handle 
 	if !ok {
 		return nil, storage.ErrNotFound
 	}
-	return &row.token, nil
+	return through(&s.medium, opRead, &row.token), nil
 }
 
 func (s *fakeReferenceTokenStore) RemoveReferenceToken(ctx context.Context, handle string) error {
@@ -402,8 +403,9 @@ func (s *fakeReferenceTokenStore) ConformsTo() string {
 
 // fakeUserConsentStore keeps one row per subject and client pair.
 type fakeUserConsentStore struct {
-	mu   sync.Mutex
-	rows map[fakeConsentKey]models.Consent
+	medium fakeMedium
+	mu     sync.Mutex
+	rows   map[fakeConsentKey]models.Consent
 }
 
 type fakeConsentKey struct{ subjectId, clientId string }
@@ -415,7 +417,7 @@ func newFakeUserConsentStore() *fakeUserConsentStore {
 func (s *fakeUserConsentStore) StoreUserConsent(ctx context.Context, consent *models.Consent) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.rows[fakeConsentKey{consent.SubjectId, consent.ClientId}] = *consent
+	s.rows[fakeConsentKey{consent.SubjectId, consent.ClientId}] = *through(&s.medium, opStore, consent)
 	return nil
 }
 
@@ -426,7 +428,7 @@ func (s *fakeUserConsentStore) GetUserConsent(ctx context.Context, subjectId, cl
 	if !ok {
 		return nil, storage.ErrNotFound
 	}
-	return &row, nil
+	return through(&s.medium, opRead, &row), nil
 }
 
 func (s *fakeUserConsentStore) GetAllUserConsents(ctx context.Context, subjectId string) ([]*models.Consent, error) {
@@ -435,7 +437,7 @@ func (s *fakeUserConsentStore) GetAllUserConsents(ctx context.Context, subjectId
 	out := make([]*models.Consent, 0)
 	for key, row := range s.rows {
 		if key.subjectId == subjectId {
-			out = append(out, &row)
+			out = append(out, through(&s.medium, opList, &row))
 		}
 	}
 	return out, nil

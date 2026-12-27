@@ -17,8 +17,9 @@ import (
 // per auth_req_id holding a value copy, the way a table keyed by the request
 // id would hold it.
 type fakeBackchannelStore struct {
-	mu   sync.Mutex
-	rows map[string]models.BackchannelAuthenticationRequest
+	medium fakeMedium
+	mu     sync.Mutex
+	rows   map[string]models.BackchannelAuthenticationRequest
 }
 
 func newFakeBackchannelStore() *fakeBackchannelStore {
@@ -32,7 +33,7 @@ func (s *fakeBackchannelStore) StoreBackchannelAuthenticationRequest(ctx context
 		return storage.ErrDuplicateHandle
 	}
 	data.Version = 1
-	s.rows[requestID] = *data
+	s.rows[requestID] = *through(&s.medium, opStore, data)
 	return nil
 }
 
@@ -43,7 +44,7 @@ func (s *fakeBackchannelStore) FindBackchannelAuthenticationRequest(ctx context.
 	if !ok {
 		return nil, storage.ErrNotFound
 	}
-	return &row, nil
+	return through(&s.medium, opRead, &row), nil
 }
 
 func (s *fakeBackchannelStore) UpdateBackchannelAuthenticationRequest(ctx context.Context, requestID string, data *models.BackchannelAuthenticationRequest, expectedVersion int) error {
@@ -57,7 +58,7 @@ func (s *fakeBackchannelStore) UpdateBackchannelAuthenticationRequest(ctx contex
 		return storage.ErrVersionConflict
 	}
 	data.Version = expectedVersion + 1
-	s.rows[requestID] = *data
+	s.rows[requestID] = *through(&s.medium, opUpdate, data)
 	return nil
 }
 

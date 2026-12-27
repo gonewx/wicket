@@ -4,7 +4,6 @@
 package storagetest
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"regexp"
@@ -12,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gonewx/wicket/internal/recordcheck"
 	"github.com/gonewx/wicket/storage"
 	"github.com/gonewx/wicket/storage/models"
 )
@@ -98,20 +98,6 @@ func RunPushedAuthorizationRequestStoreSuite(t *testing.T, newStore func() stora
 			t.Fatalf("Take(absent) = %v, want nil record with sentinel", got)
 		}
 		expectNotFound(t, err)
-	})
-	mustCase(t, "WriteRoundTrip", func(t *testing.T) {
-		t.Parallel()
-		store := newStore()
-		key := pushedAuthorizationKey(t, "handle-1")
-		want := newPushedAuthorizationRequest("client-a")
-		if err := store.StorePushedAuthorizationRequest(context.Background(), key, want); err != nil {
-			t.Fatalf("store: %v", err)
-		}
-		got, err := store.GetPushedAuthorizationRequest(context.Background(), key)
-		if err != nil {
-			t.Fatalf("get: %v", err)
-		}
-		expectPushedAuthorizationRequest(t, got, want)
 	})
 	mustCase(t, "DuplicateHandleRejected", func(t *testing.T) {
 		t.Parallel()
@@ -351,12 +337,13 @@ func RunPushedAuthorizationRequestStoreSuite(t *testing.T, newStore func() stora
 		}
 		expectPushedAuthorizationRequest(t, got, want)
 	})
+	runRoundTrips(t, cfg, newStore, pushedAuthorizationRequestRoundTrips)
 	cfg.maybeAssertConformsTo(t, "ConformsToCredential", newStore())
 }
 
 // pushedAuthorizationKey derives the store key of the request_uri with the
 // given suffix through the one key function the core uses.
-func pushedAuthorizationKey(t *testing.T, suffix string) string {
+func pushedAuthorizationKey(t testing.TB, suffix string) string {
 	t.Helper()
 	key, err := storage.PushedAuthorizationRequestKey(storage.PushedAuthorizationRequestURIPrefix + suffix)
 	if err != nil {
@@ -375,24 +362,22 @@ func newPushedAuthorizationRequest(clientId string) *models.PushedAuthorizationR
 	}
 }
 
-func expectPushedAuthorizationRequest(t *testing.T, got, want *models.PushedAuthorizationRequest) {
+func expectPushedAuthorizationRequest(t testing.TB, got, want *models.PushedAuthorizationRequest) {
 	t.Helper()
-	if got == nil {
-		t.Fatal("request is nil")
+	for _, difference := range recordcheck.Differences(want, got) {
+		t.Fatal(difference)
 	}
-	if got.ClientId != want.ClientId {
-		t.Fatalf("ClientId = %q, want %q", got.ClientId, want.ClientId)
+}
+
+func checkPushedAuthorizationRequestWrite(t testing.TB, store storage.PushedAuthorizationRequestStore) {
+	key := pushedAuthorizationKey(t, "handle-1")
+	want := newPushedAuthorizationRequest("client-a")
+	if err := store.StorePushedAuthorizationRequest(context.Background(), key, want); err != nil {
+		t.Fatalf("store: %v", err)
 	}
-	if !got.CreationTime.Equal(want.CreationTime) {
-		t.Fatalf("CreationTime = %v, want %v", got.CreationTime, want.CreationTime)
+	got, err := store.GetPushedAuthorizationRequest(context.Background(), key)
+	if err != nil {
+		t.Fatalf("get: %v", err)
 	}
-	if !got.EntryExpiration.Equal(want.EntryExpiration) {
-		t.Fatalf("EntryExpiration = %v, want %v", got.EntryExpiration, want.EntryExpiration)
-	}
-	if !got.RetentionExpiration.Equal(want.RetentionExpiration) {
-		t.Fatalf("RetentionExpiration = %v, want %v", got.RetentionExpiration, want.RetentionExpiration)
-	}
-	if !bytes.Equal(got.Payload, want.Payload) {
-		t.Fatalf("Payload = %q, want %q", got.Payload, want.Payload)
-	}
+	expectPushedAuthorizationRequest(t, got, want)
 }

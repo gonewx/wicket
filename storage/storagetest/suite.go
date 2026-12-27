@@ -77,7 +77,7 @@ func cancelledContext() context.Context {
 	return ctx
 }
 
-func expectNotFound(t *testing.T, err error) {
+func expectNotFound(t testing.TB, err error) {
 	t.Helper()
 	if !errors.Is(err, storage.ErrNotFound) {
 		t.Fatalf("error = %v, want storage.ErrNotFound", err)

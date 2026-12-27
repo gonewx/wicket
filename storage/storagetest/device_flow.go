@@ -654,6 +654,7 @@ func RunDeviceFlowStoreSuite(t *testing.T, newStore func() storage.DeviceFlowSto
 				return store.RemoveDeviceCodesBySubjectAndClient(context.Background(), "subject-1", "client-a")
 			})
 	})
+	runRoundTrips(t, cfg, newStore, deviceFlowRoundTrips)
 	cfg.maybeAssertConformsTo(t, "ConformsToCredential", newStore())
 }
 

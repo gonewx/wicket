@@ -17,6 +17,7 @@ import (
 // adapter: it shares nothing with the in-repo store and keeps each client as
 // the opaque codec bytes, the way a database adapter would.
 type fakeClientRegistrationStore struct {
+	medium  fakeMedium
 	mu      sync.Mutex
 	rows    map[string]fakeClientRegistrationRow
 	removed map[string]bool
@@ -33,7 +34,11 @@ func newFakeClientRegistrationStore() *fakeClientRegistrationStore {
 	return &fakeClientRegistrationStore{rows: map[string]fakeClientRegistrationRow{}, removed: map[string]bool{}}
 }
 
-func (s *fakeClientRegistrationStore) row(registration *models.ClientRegistration, revision int) (fakeClientRegistrationRow, error) {
+func (s *fakeClientRegistrationStore) row(op string, registration *models.ClientRegistration, revision int) (fakeClientRegistrationRow, error) {
+	registration, err := throughClient(&s.medium, op, registration)
+	if err != nil {
+		return fakeClientRegistrationRow{}, err
+	}
 	data, err := storage.EncodeClient(registration.Client)
 	if err != nil {
 		return fakeClientRegistrationRow{}, err
@@ -42,7 +47,7 @@ func (s *fakeClientRegistrationStore) row(registration *models.ClientRegistratio
 }
 
 func (s *fakeClientRegistrationStore) RegisterClient(ctx context.Context, registration *models.ClientRegistration) (int, error) {
-	row, err := s.row(registration, 1)
+	row, err := s.row(opStore, registration, 1)
 	if err != nil {
 		return 0, err
 	}
@@ -67,7 +72,7 @@ func (s *fakeClientRegistrationStore) FindClientRegistration(ctx context.Context
 	if err != nil {
 		return nil, err
 	}
-	return &models.ClientRegistration{Client: client, Revision: row.revision, RegistrationAccessTokenDigest: row.digest, RegistrationTime: row.at}, nil
+	return throughClient(&s.medium, opRead, &models.ClientRegistration{Client: client, Revision: row.revision, RegistrationAccessTokenDigest: row.digest, RegistrationTime: row.at})
 }
 
 func (s *fakeClientRegistrationStore) FindClientById(ctx context.Context, clientId string) (*models.Client, error) {
@@ -79,7 +84,7 @@ func (s *fakeClientRegistrationStore) FindClientById(ctx context.Context, client
 }
 
 func (s *fakeClientRegistrationStore) UpdateClientRegistration(ctx context.Context, registration *models.ClientRegistration, expectedRevision int) (int, error) {
-	row, err := s.row(registration, expectedRevision+1)
+	row, err := s.row(opUpdate, registration, expectedRevision+1)
 	if err != nil {
 		return 0, err
 	}

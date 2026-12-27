@@ -19,8 +19,9 @@ import (
 // PersistedGrantFilter.Validate rejects, the way an adapter that guards
 // against an unbounded query would.
 type fakePersistedGrantStore struct {
-	mu   sync.Mutex
-	rows map[string]models.PersistedGrant // by key
+	medium fakeMedium
+	mu     sync.Mutex
+	rows   map[string]models.PersistedGrant // by key
 }
 
 func newFakePersistedGrantStore() *fakePersistedGrantStore {
@@ -49,7 +50,7 @@ func fakeGrantMatches(filter *storage.PersistedGrantFilter, grant *models.Persis
 func (s *fakePersistedGrantStore) Store(ctx context.Context, grant *models.PersistedGrant) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.rows[grant.Key] = *grant
+	s.rows[grant.Key] = *through(&s.medium, opStore, grant)
 	return nil
 }
 
@@ -60,7 +61,7 @@ func (s *fakePersistedGrantStore) Get(ctx context.Context, key string) (*models.
 	if !ok {
 		return nil, storage.ErrNotFound
 	}
-	return &row, nil
+	return through(&s.medium, opRead, &row), nil
 }
 
 func (s *fakePersistedGrantStore) GetAll(ctx context.Context, filter *storage.PersistedGrantFilter) ([]*models.PersistedGrant, error) {
@@ -72,8 +73,7 @@ func (s *fakePersistedGrantStore) GetAll(ctx context.Context, filter *storage.Pe
 	out := make([]*models.PersistedGrant, 0)
 	for _, row := range s.rows {
 		if fakeGrantMatches(filter, &row) {
-			grant := row
-			out = append(out, &grant)
+			out = append(out, through(&s.medium, opList, &row))
 		}
 	}
 	return out, nil
