@@ -5,6 +5,7 @@ package impl
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"math"
 	"slices"
@@ -94,7 +95,10 @@ func (g *AuthorizeInteractionResponseGenerator) withLoginReceipt(ctx context.Con
 	if err != nil {
 		g.logger.Log(ctx, storeerr.Level(ctx, err), "Login receipt cannot be issued, the user is not sent to the login page",
 			slog.String("clientId", req.ClientId), storeerr.ErrorAttr(err), storeerr.Elapsed(ctx))
-		return &responses_models.InteractionResponse{Error: responses_models.ErrInteractionUnavailable}
+		// The cause stays reachable, so that whoever answers the request can tell
+		// a fault from a caller that left; its text is not passed on.
+		return &responses_models.InteractionResponse{Error: storeerr.Fixed(responses_models.ErrInteractionUnavailable.Error(),
+			errors.Join(responses_models.ErrInteractionUnavailable, err))}
 	}
 	req.Raw.Set(loginreceipt.Parameter, receipt)
 	return interaction

@@ -54,6 +54,8 @@ func (c *ServerConfig) SetCustomTokenRequestValidator(validator validators.Custo
 //
 // An error refuses the request: as one of the wicket.AuthorizeErrors values
 // when it is or wraps one, otherwise as invalid_request, and its type is logged.
+// wicket.AuthorizeErrorsServerError stands for a failure of the validator: the
+// endpoints answer 500, and the type of the error is logged at ERROR as well.
 // The validator is used by concurrent requests and is never closed by the
 // server. It panics after Freeze.
 func (c *ServerConfig) SetCustomAuthorizeRequestValidator(validator validators.CustomAuthorizeRequestValidator) {
@@ -214,8 +216,13 @@ func protocolError(err error, known []error, other error, validator string, logg
 			return candidate
 		}
 	}
-	logger.Error(validator+" failed", slog.String("errorType", fmt.Sprintf("%T", err)))
+	logFailure(validator, err, logger)
 	return other
+}
+
+// logFailure records that validator could not decide, by the type of err alone.
+func logFailure(validator string, err error, logger *slog.Logger) {
+	logger.Error(validator+" failed", slog.String("errorType", fmt.Sprintf("%T", err)))
 }
 
 // logNoResult records that validator neither returned an error nor left a
@@ -264,11 +271,19 @@ type hostAuthorizeRequestValidator struct {
 	logger *slog.Logger
 }
 
+// Validate returns the protocol error the host refuses the request with. For
+// server_error the endpoints answer 500 and rely on the validator to have
+// recorded the reason, so it is logged as a failure of the host.
 func (v hostAuthorizeRequestValidator) Validate(validation *validators_contexts.CustomAuthorizeRequestValidationContext) error {
-	if err := v.host.Validate(validation); err != nil {
-		return protocolError(err, authorizeErrors, wicket.AuthorizeErrorsInvalidRequest, customRequestValidator, v.logger)
+	err := v.host.Validate(validation)
+	if err == nil {
+		return nil
 	}
-	return nil
+	refusal := protocolError(err, authorizeErrors, wicket.AuthorizeErrorsInvalidRequest, customRequestValidator, v.logger)
+	if errors.Is(refusal, wicket.AuthorizeErrorsServerError) {
+		logFailure(customRequestValidator, err, v.logger)
+	}
+	return refusal
 }
 
 type hostExtensionGrantValidator struct {

@@ -13,6 +13,7 @@ import (
 
 	"github.com/gonewx/wicket"
 	"github.com/gonewx/wicket/handlers/results"
+	"github.com/gonewx/wicket/internal/storeerr"
 	"github.com/gonewx/wicket/models/messages"
 	"github.com/gonewx/wicket/responses"
 	responses_models "github.com/gonewx/wicket/responses/models"
@@ -99,8 +100,8 @@ func (h *authorizeBaseHandler) dispatch(ctx context.Context, validation *validat
 		// middleware as an internal server error. Neither tells the host the
 		// reason, so it is logged here.
 		if h.logger != nil {
-			h.logger.Error("the authorization response could not be created",
-				slog.String("clientId", request.ClientId), slog.Any("error", err))
+			h.logger.Log(ctx, storeerr.Level(ctx, err), "the authorization response could not be created",
+				slog.String("clientId", request.ClientId), slog.Any("error", err), storeerr.Elapsed(ctx))
 		}
 		return h.pushedErrorResult(ctx, request, err, "")
 	}

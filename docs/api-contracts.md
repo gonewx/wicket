@@ -396,7 +396,7 @@ request object 经 `request`、`request_uri` 或推送（PAR）传来时，规�
 - 除 `resource` 外，参数须写成单个字符串或数字，不要写成数组。
 - 数字按十进制展开读取：`max_age` 可写 `2592000`，也可写 `3000.0`。非整数、负数、布尔值和超出 64 位整数范围的值答 `invalid_request`（`Invalid max_age`）。
 - 因 `null` 或空数组被拒时，回答与其他无效的 request object 相同。服务端记一条 WARN，含 `clientId` 与参数名 `parameter`，不含参数值。只有签名有效的 request object 才会走到这项检查，所以是 WARN；签名无效的记 INFO `request JWT validation failure`。
-- `null` 与空数组只在 request object 是 JWS 时检查，内置的 `JwtRequestValidator` 只接受 JWS。**宿主自定义的 `validators.JwtRequestValidator` 若接受加密等其他格式，须自己处理**：成员的值为 `null` 或空数组时返回错误，否则外层的同名参数会被采用。
+- `null` 与空数组只在 request object 是 JWS 时检查，内置的 `JwtRequestValidator` 只接受 JWS。**宿主自定义的 `validators.JwtRequestValidator` 若接受加密等其他格式，须自己处理**：成员的值为 `null` 或空数组时返回错误，否则外层的同名参数会被采用。`ServerConfig` 没有注入它的入口，只有自己构造授权请求校验器才能替换；这样做的宿主自己负责日志，它出错时 wicket 只记 INFO `request JWT validation failure`。
 - 对象是服务端按 `request_uri` 抓取的，凡本文写明答 `invalid_request_object` 的情形都改答 `invalid_request_uri`，不带描述，见「[按引用取 request object](#按引用取-request-objectrequest_uri)」。
 
 ### 验签密钥
@@ -779,6 +779,16 @@ refresh token 签发时记下创建时刻（`RefreshToken.CreationTime`）与按
 
 日志不含令牌、授权码、secret 与口令。会话标识只记前 6 个字符（`sessionIdPrefix`）。日志原文不属于兼容性承诺，今后可能改变。
 
+以下几种拒绝不是服务器出错，但仍记 ERROR，告警时请排除：
+
+- `Expected scope {scopes} is missing in token`：API 资源内省一个不含自己 scope 的令牌，答 `active: false`。
+- `Token is missing`：内省请求没有带 `token`。
+- `User is not active`：用户已停用，userinfo 拒绝其令牌。
+- `Token contains no sub claim`：用没有 `sub` 的令牌访问 userinfo。
+- `Error unprotecting message cookie`：授权回调收到的同意 cookie 解不开。不需要任何凭据就能触发。
+
+客户端离开时按等待时长定级（`elapsedMs`）。时长从收到请求头算起，包括客户端上传正文的时间，所以上传慢也会使它变长。
+
 ### 从 v0.27.0 升级
 
 1. 日志器只收 WARN 以上的宿主，今后看不到请求被拒的原因。需要时改为收 INFO。
@@ -789,7 +799,9 @@ refresh token 签发时记下创建时刻（`RefreshToken.CreationTime`）与按
 6. `request_uri fetch failure` 现在是 INFO。宿主自己的出站网络或代理出故障时也只有这一条，启用了 `request_uri` 的宿主请统计它的数量。
 7. 验证密钥少了一把时没有 ERROR，只有 INFO `JWT token validation error`。ERROR `No validate keys` 只表示读取密钥失败。
 8. 请监视内省与令牌端点的延迟，或统计带 `elapsedMs` 的 INFO。调用方的超时短于 1 秒时，存储变慢也只记 INFO。
-9. `SetCustomTokenValidator` 的校验器用自己的错误正常拒绝令牌时，每次都会记一条 ERROR。请改设 `wicket.ProtectedResourceErrors` 开头的错误值，或包装它。包装时 userinfo 按那个错误回答，状态码可能是 403 或 400。
+9. 仍有几种拒绝记 ERROR，见上文清单，告警时请排除。
+10. 读取已记住的同意失败（`evaluating remembered consent failed`）由 WARN 改为 ERROR，因为授权请求以错误页结束。
+11. `SetCustomTokenValidator` 的校验器用自己的错误正常拒绝令牌时，每次都会记一条 ERROR。请改设 `wicket.ProtectedResourceErrors` 开头的错误值，或包装它。包装时 userinfo 按那个错误回答，状态码可能是 403 或 400。
 
 ## 存储错误脱敏（DW-614）
 
@@ -1036,7 +1048,8 @@ if err := grants.RemoveAllGrantsAsync(ctx, subjectId, "", ""); err != nil {
 | `SetUserCodeGenerators` | 按类型提供设备流的 user code，见「[设备授权](#设备授权device-authorization-endpointrfc-8628)」。含 nil 时 panic |
 
 - 拒绝时用协议错误（`wicket.TokenErrors…`、`wicket.AuthorizeErrors…`，可包装），client 收到对应的错误码。其他错误，两个请求校验器答 `invalid_request`，扩展授权与密码授权答 `invalid_grant`。有些授权错误由错误页显示，不发给 client。
-- 错误的文字既不发给 client，也不写入日志；日志只记协议错误之外的错误的 Go 类型，并写明是哪种校验器（`custom request validator failed`、`extension grant validator failed`、`resource owner password validator failed`）。没有返回错误而把 `Result` 置空时，日志以 `left no result` 代替 `failed`。排错需要的原因请在校验器里自己记录。`Result.Description` 则原样作为 `error_description` 发给 client，密码授权还会把它写入日志，不要放内部信息；密码授权没有给出时为 `invalid_username_or_password`。
+- 错误的文字既不发给 client，也不写入日志；日志只记协议错误之外的错误的 Go 类型，级别为 ERROR，并写明是哪种校验器（`custom request validator failed`、`extension grant validator failed`、`resource owner password validator failed`）。没有返回错误而把 `Result` 置空时，日志以 `left no result` 代替 `failed`。排错需要的原因请在校验器里自己记录。`Result.Description` 则原样作为 `error_description` 发给 client，密码授权还会把它写入日志，不要放内部信息；密码授权没有给出时为 `invalid_username_or_password`。
+- 授权请求校验器返回 `wicket.AuthorizeErrorsServerError`（可包装）表示校验器自己出错，例如数据库故障：授权端点与 PAR 答 500，并同样记 ERROR `custom request validator failed` 与错误的 Go 类型。
 - `SetCustomTokenValidator` 的校验器用 `wicket.ProtectedResourceErrors…` 拒绝（可包装），userinfo 按那个错误回答。其他 `Error` 或返回 nil 算校验器自己出错，记 ERROR `custom token validator failed` 或 `custom token validator left no result`，前者只含错误的 Go 类型，错误文本不进日志。校验器出错时（例如数据库故障），client 得到的也是“令牌无效”：userinfo 答 401 `invalid_token`，内省答 `active: false`。
 - 令牌请求校验器、扩展授权与密码授权都可以返回错误，也可以设 `Result.Error`，两种方式都拒绝请求，规则相同；把 `Result` 置空也算拒绝。两者都用时，令牌请求校验器以 `Result.Error` 为准，扩展授权与密码授权以返回的错误为准。
 - 推送授权请求时还没有登录用户；校验器这时返回错误，推送就被拒绝。依赖用户的检查（例如用户所属的租户）须在没有用户时放行，等用户登录后授权端点再次调用时再作判断。
@@ -1359,7 +1372,7 @@ RP 从授权响应（成功或错误）取得 `session_state`，其页面的 ori
 
 任一开关撤下的端点键若在 `mtls_endpoint_aliases` 中有别名（`token_endpoint`、`revocation_endpoint`、`introspection_endpoint`、`device_authorization_endpoint`），该别名随主端点一并去掉，删空后整个键移除。
 
-宣告撤销端点时，文档另含 `revocation_endpoint_auth_methods_supported`，有签名算法清单时还含 `revocation_endpoint_auth_signing_alg_values_supported`，值与 token 端点的对应键相同（两个端点用同一个 client 校验器）；宿主以自定义条目写的同名键被替换，没有可写的值时被去掉。
+宣告撤销端点时，文档另含 `revocation_endpoint_auth_methods_supported`，有签名算法清单时还含 `revocation_endpoint_auth_signing_alg_values_supported`，值与 token 端点的对应键相同（两个端点用同一个 client 校验器）；宿主以自定义条目写的同名键被替换，没有可写的值时被去掉；与输出的值不同时记一条 WARN。
 
 值为空数组的顶层键一律不输出（RFC 8414 §3.2），宿主的自定义条目也算。JWKS 不受影响：没有密钥时仍输出 `"keys": []`。
 

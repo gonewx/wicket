@@ -141,7 +141,7 @@ func (h *DiscoveryHandler) settledDocument(r *http.Request) (map[string]any, err
 	if h.servesHighSecurityProfile {
 		settleHighSecurityProfileAdvertisement(&discoveryFilter{document: document, baseUrl: utils.RemoveTrailingSlash(baseUrl), options: h.options})
 	}
-	settleRevocationAuthenticationAdvertisement(document)
+	settleRevocationAuthenticationAdvertisement(document, h.logger)
 	removeEmptyLists(document)
 	return document, nil
 }

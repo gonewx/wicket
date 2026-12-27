@@ -5,6 +5,9 @@ package di_test
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -24,7 +27,9 @@ import (
 	"github.com/gonewx/wicket/pushedauth"
 	"github.com/gonewx/wicket/session"
 	"github.com/gonewx/wicket/storage"
+	storage_memory "github.com/gonewx/wicket/storage/memory"
 	"github.com/gonewx/wicket/storage/models"
+	"github.com/gonewx/wicket/tokens"
 )
 
 // recordedLog keeps the records of INFO and above.
@@ -141,6 +146,20 @@ func (s departingPushedRequests) StorePushedAuthorizationRequest(ctx context.Con
 	return s.fail(ctx)
 }
 
+// departingSigningKeys fails for requests only: the server reads the
+// credentials when it starts as well, within a limited time.
+type departingSigningKeys struct {
+	storage.SigningCredentialStore
+	fail func(context.Context) error
+}
+
+func (s departingSigningKeys) GetSigningCredentials(ctx context.Context) (*tokens.SigningCredentials, error) {
+	if _, limited := ctx.Deadline(); limited || ctx.Done() == nil {
+		return s.SigningCredentialStore.GetSigningCredentials(ctx)
+	}
+	return nil, s.fail(ctx)
+}
+
 type departingReferenceTokens struct {
 	storage.ReferenceTokenStore
 	fail func(context.Context) error
@@ -157,13 +176,14 @@ func TestCanceledRequestLogLevel(t *testing.T) {
 		token  = "/connect/token"
 		secret = "client_id=app&client_secret=secret&"
 	)
-	endpoints := map[string]struct {
+	type endpoint struct {
 		method, path, form string
 		configure          func(*setup, func(context.Context) error)
 		// message is the record that names the failed store.
 		message string
 		status  int
-	}{
+	}
+	endpoints := map[string]endpoint{
 		"token": {"POST", token, secret + "grant_type=client_credentials&scope=api.read", func(s *setup, fail func(context.Context) error) {
 			s.config.SetClientStore(&departingClients{changingClient{s.client}, fail})
 		}, "Client store failed while loading client", 500},
@@ -185,6 +205,15 @@ func TestCanceledRequestLogLevel(t *testing.T) {
 			s.config.SetReferenceTokenStore(departingReferenceTokens{fail: fail})
 		}, "Reference token store failed while loading reference token", 500},
 	}
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signing := storage_memory.NewMemorySigningCredentialStore(&tokens.SigningCredentials{Key: key, Algorithm: "ES256", Kid: "key"})
+	endpoints["login receipt"] = endpoint{"GET", strings.TrimPrefix(authorizeUrl, "https://issuer.example") + "&prompt=login", "", func(s *setup, fail func(context.Context) error) {
+		s.options.KeyManagement.Enabled = false
+		s.config.SetSigningCredentialStores([]storage.SigningCredentialStore{departingSigningKeys{signing, fail}})
+	}, "Login receipt cannot be issued, the user is not sent to the login page", 500}
 	for name, endpoint := range endpoints {
 		for how, d := range departures {
 			t.Run(name+"/"+how, func(t *testing.T) {

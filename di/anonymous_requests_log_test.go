@@ -171,6 +171,9 @@ func anonymousRequests() []anonymousRequest {
 
 // Whoever has no credential must not be able to fill the log with records an
 // operator is alerted by.
+//
+// One exception is not covered here: a consent cookie with a made up value is
+// logged at ERROR as "Error unprotecting message cookie".
 func TestAnonymousRequestsLogNoFault(t *testing.T) {
 	log := &recordedLog{}
 	var root *di.Root

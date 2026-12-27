@@ -213,6 +213,59 @@ func TestCustomAuthorizeRequestValidatorOfAPushedRequest(t *testing.T) {
 	}
 }
 
+// A validator that names a failure of its own server_error is no less broken:
+// the endpoints answer 500, and nothing else tells the operator why. That the
+// caller has left meanwhile does not change it.
+func TestCustomAuthorizeRequestValidatorReportsAServerError(t *testing.T) {
+	for name, failure := range map[string]error{
+		"alone":   wicket.AuthorizeErrorsServerError,
+		"wrapped": fmt.Errorf("%w: %w", wicket.AuthorizeErrorsServerError, errDisk),
+	} {
+		for _, endpoint := range []string{"/connect/authorize", "/connect/pushedauthorization"} {
+			for _, leaves := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s, %s, caller leaves %v", name, endpoint, leaves), func(t *testing.T) {
+					log := &recordedLog{}
+					ctx, leave := context.WithCancel(context.Background())
+					defer leave()
+					h := tokenServer(t, func(s *setup) {
+						s.config.SetLogger(slog.New(log))
+						_ = s.client.SetAllowedGrantTypes([]string{"authorization_code"})
+						s.client.RedirectUris = []string{"https://app.example/cb"}
+						s.config.SetPushedAuthorizationRequestStore(storage_memory.NewMemoryPushedAuthorizationRequestStore())
+						s.config.SetPushedAuthorizationDataProtectionProvider(reversible{})
+						s.config.EnablePushedAuthorizationRequests(pushedauth.Options{})
+						s.config.SetCustomAuthorizeRequestValidator(authorizeRequests(func() error {
+							if leaves {
+								leave()
+							}
+							return failure
+						}))
+					})
+					r := httptest.NewRequestWithContext(ctx, "GET", authorizeUrl, nil)
+					if endpoint != "/connect/authorize" {
+						r = httptest.NewRequestWithContext(ctx, "POST", "https://issuer.example"+endpoint, strings.NewReader(r.URL.RawQuery+"&client_secret=secret"))
+						r.Header.Set("Content-Type", formContentType)
+					}
+					log.take()
+					w := httptest.NewRecorder()
+					h.ServeHTTP(w, r)
+					if w.Code != 500 {
+						t.Errorf("status %d, want 500", w.Code)
+					}
+					records := log.take()
+					failed := slices.DeleteFunc(slices.Clone(records), func(e recordedEntry) bool { return e.message != "custom request validator failed" })
+					if len(failed) != 1 || failed[0].level != slog.LevelError || failed[0].attrs["errorType"].String() != fmt.Sprintf("%T", failure) {
+						t.Errorf("%v, want one ERROR that names the type of the error", records)
+					}
+					if strings.Contains(fmt.Sprint(records), errDisk.Error()) {
+						t.Errorf("the log holds the text of the error: %v", records)
+					}
+				})
+			}
+		}
+	}
+}
+
 type pushedRequests func(*validators_contexts.CustomAuthorizeRequestValidationContext) error
 
 func (f pushedRequests) Validate(c *validators_contexts.CustomAuthorizeRequestValidationContext) error {

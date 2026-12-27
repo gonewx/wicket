@@ -81,7 +81,9 @@ func (a *ClientAuthenticator) Validate(request *http.Request) *validators_models
 	client, err := extensions.FindEnabledClientById(request.Context(), a.clients, clientId)
 	if err != nil && !extensions.IsClientRejected(err) {
 		if a.logger != nil {
-			a.logger.Error("client store failed while loading client", slog.String("client_id", clientId), storeerr.ErrorAttr(err))
+			ctx := request.Context()
+			a.logger.Log(ctx, storeerr.Level(ctx, err), "client store failed while loading client",
+				slog.String("client_id", clientId), storeerr.ErrorAttr(err), storeerr.Elapsed(ctx))
 		}
 		return unavailable(err)
 	}

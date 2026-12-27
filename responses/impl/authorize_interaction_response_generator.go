@@ -12,6 +12,7 @@ import (
 	"github.com/gonewx/wicket/extensions"
 	"github.com/gonewx/wicket/internal/authtime"
 	"github.com/gonewx/wicket/internal/loginreceipt"
+	"github.com/gonewx/wicket/internal/storeerr"
 	"github.com/gonewx/wicket/models/contexts"
 	"github.com/gonewx/wicket/models/messages"
 	responses_models "github.com/gonewx/wicket/responses/models"
@@ -232,7 +233,7 @@ func (g *AuthorizeInteractionResponseGenerator) HandleConsent(ctx context.Contex
 		if err != nil {
 			// the consent store's error text must not reach the error page or
 			// the client; log it and answer with a generic server_error.
-			g.logger.Warn("evaluating remembered consent failed", "err", err)
+			g.logger.Log(ctx, storeerr.Level(ctx, err), "evaluating remembered consent failed", "err", err, storeerr.Elapsed(ctx))
 			return &responses_models.InteractionResponse{Error: wicket.AuthorizeErrorsServerError}
 		}
 		consentRequired = required
