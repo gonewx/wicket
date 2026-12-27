@@ -1379,6 +1379,8 @@ CORS 只决定浏览器脚本能否读取响应，不代替客户端认证，也
 
 `Authorization` 头的方案名不区分大小写（RFC 9110 §11.1）：`basic`、`BASIC` 与 `Basic` 同样按 `client_secret_basic` 解析，令牌、CIBA、撤销、设备授权、PAR 与内省端点都适用。
 
+**保存的 secret 逐条校验。** client 与 API 资源的每条 secret 各自判断，第一条通过即认证成功。格式不对的记录不影响其他 secret，仍会记日志，请清理；nil 记录跳过。因此宿主自己的 `validators.SecretValidator` 每次收到至多一条 secret，一次认证可能调用多次，有副作用的要留意；没有任何记录时以空列表调用一次。
+
 ## 收紧选项（默认全关）
 
 三项收紧选项可单独开启、任意组合，均默认关闭；关闭时行为与以往完全相同。前两项在 `ServerConfig` 上声明，须在 `Freeze()` 之前调用，之后调用会 panic；重复调用幂等。

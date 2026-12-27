@@ -44,6 +44,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - When the client store fails while tokens are issued, the log names the type of the error instead of saying that the client does not exist.
 - `wechatverify` keeps `context.Canceled` and `context.DeadlineExceeded` when the context ends while the response is read, and at any time when the context was given a cause. A cancelled call used to be reported as retryable.
 - An access token is accepted by an instance whose clock is up to 60 seconds behind the one that issued it. Expiration is still checked without tolerance.
+- A stored secret that is malformed or nil no longer keeps the other secrets of a client or an API resource from working.
 
 ### Upgrading
 
@@ -127,6 +128,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 13. If you verify access tokens with `oidcverify`, use the JWT bearer handler instead.
 14. Construct every verifier once before you roll out: a configuration that never worked now fails in `NewVerifier`, which may stop your process at startup.
 15. To answer an outage differently from an invalid token, check `ErrVerifierClosed` first, then `ErrKeysUnavailable`, then the context errors, and only then `ErrKeyNotFound` and the rest. Code that checks `ErrKeyNotFound` first keeps working but never sees `ErrKeysUnavailable`.
+16. If you replaced the secret validator, note that it is now called once for each stored secret.
 
 ## [0.27.0] - 2026-12-26
 

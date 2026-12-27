@@ -2982,7 +2982,7 @@ func (r *Root) NewSecretsListParser() validators.SecretsListParser {
 	return v
 }
 
-func (r *Root) NewSecretsListValidator() validators.SecretsListValidator {
+func (r *Root) newSecretsListValidator() validators.SecretsListValidator {
 	if r.guard.Closed() {
 		panic(godi.ProviderClosedError())
 	}
@@ -3717,14 +3717,14 @@ func (r *Root) NewClientSecretValidator() validators.ClientSecretValidator {
 	if r.guard.Closed() {
 		panic(godi.ProviderClosedError())
 	}
-	return impl2.NewClientSecretValidator(r.get_Ptr_Logger(), r.NewClientStore(), r.NewSecretsListValidator(), r.NewSecretsListParser())
+	return impl2.NewClientSecretValidator(r.get_Ptr_Logger(), r.NewClientStore(), r.newSecretsListValidator__2(), r.NewSecretsListParser())
 }
 
 func (r *Root) NewApiSecretValidator() validators.ApiSecretValidator {
 	if r.guard.Closed() {
 		panic(godi.ProviderClosedError())
 	}
-	return impl2.NewApiSecretValidator(r.NewResourceStore(), r.NewSecretsListParser(), r.NewSecretsListValidator(), r.get_Ptr_Logger())
+	return impl2.NewApiSecretValidator(r.NewResourceStore(), r.NewSecretsListParser(), r.newSecretsListValidator__2(), r.get_Ptr_Logger())
 }
 
 func (r *Root) NewReturnUrlParser() services.ReturnUrlParser {
@@ -3806,6 +3806,21 @@ func (r *Root) newJwtRequestValidator__2() validators.JwtRequestValidator {
 		panic(godi.ProviderClosedError())
 	}
 	v := (jwtRequestValidatorFromProvider)(r)
+	r.disp.TrackAny(v)
+	return v
+}
+
+func (r *Root) newSecretsListValidator__2() validators.SecretsListValidator {
+	if r.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
+	v := (func(p godi.Provider) validators.SecretsListValidator {
+		return impl2.NewSeparateSecretsValidator(impl2.NewSecretValidator(
+			godi.GetRequired[services.SystemClock](p),
+			godi.GetServices[validators.SecretValidator](p),
+			godi.GetRequired[*slog.Logger](p),
+		))
+	})(r)
 	r.disp.TrackAny(v)
 	return v
 }
@@ -4442,7 +4457,7 @@ func (r *Root) GetService(t reflect.Type) any {
 	case 72: // validators.SecretsListParser
 		return r.NewSecretsListParser()
 	case 73: // validators.SecretsListValidator
-		return r.NewSecretsListValidator()
+		return r.newSecretsListValidator__2()
 	case 74: // responses.TokenResponseGenerator
 		return r.NewTokenResponseGenerator()
 	case 75: // responses.UserInfoResponseGenerator
@@ -5187,7 +5202,7 @@ func (r *Root) GetKeyedServices(t reflect.Type, key any) []any {
 		case reflect.TypeFor[validators.SecretsListParser]():
 			return []any{r.NewSecretsListParser()}
 		case reflect.TypeFor[validators.SecretsListValidator]():
-			return []any{r.NewSecretsListValidator()}
+			return []any{r.newSecretsListValidator(), r.newSecretsListValidator__2()}
 		case reflect.TypeFor[responses.TokenResponseGenerator]():
 			return []any{r.NewTokenResponseGenerator()}
 		case reflect.TypeFor[responses.UserInfoResponseGenerator]():
@@ -5595,7 +5610,7 @@ func (s *RootScope) GetService(t reflect.Type) any {
 	case 72: // validators.SecretsListParser
 		return s.NewSecretsListParser()
 	case 73: // validators.SecretsListValidator
-		return s.NewSecretsListValidator()
+		return s.newSecretsListValidator__2()
 	case 74: // responses.TokenResponseGenerator
 		return s.NewTokenResponseGenerator()
 	case 75: // responses.UserInfoResponseGenerator
@@ -6319,7 +6334,7 @@ func (s *RootScope) GetKeyedServices(t reflect.Type, key any) []any {
 		case reflect.TypeFor[validators.SecretsListParser]():
 			return []any{s.NewSecretsListParser()}
 		case reflect.TypeFor[validators.SecretsListValidator]():
-			return []any{s.NewSecretsListValidator()}
+			return []any{s.newSecretsListValidator(), s.newSecretsListValidator__2()}
 		case reflect.TypeFor[responses.TokenResponseGenerator]():
 			return []any{s.NewTokenResponseGenerator()}
 		case reflect.TypeFor[responses.UserInfoResponseGenerator]():
@@ -7114,7 +7129,7 @@ func (s *RootScope) NewSecretsListParser() validators.SecretsListParser {
 	return v
 }
 
-func (s *RootScope) NewSecretsListValidator() validators.SecretsListValidator {
+func (s *RootScope) newSecretsListValidator() validators.SecretsListValidator {
 	if s.guard.Closed() || s.root.guard.Closed() {
 		panic(godi.ProviderClosedError())
 	}
@@ -7849,14 +7864,14 @@ func (s *RootScope) NewClientSecretValidator() validators.ClientSecretValidator 
 	if s.guard.Closed() || s.root.guard.Closed() {
 		panic(godi.ProviderClosedError())
 	}
-	return impl2.NewClientSecretValidator(s.root.get_Ptr_Logger(), s.NewClientStore(), s.NewSecretsListValidator(), s.NewSecretsListParser())
+	return impl2.NewClientSecretValidator(s.root.get_Ptr_Logger(), s.NewClientStore(), s.newSecretsListValidator__2(), s.NewSecretsListParser())
 }
 
 func (s *RootScope) NewApiSecretValidator() validators.ApiSecretValidator {
 	if s.guard.Closed() || s.root.guard.Closed() {
 		panic(godi.ProviderClosedError())
 	}
-	return impl2.NewApiSecretValidator(s.NewResourceStore(), s.NewSecretsListParser(), s.NewSecretsListValidator(), s.root.get_Ptr_Logger())
+	return impl2.NewApiSecretValidator(s.NewResourceStore(), s.NewSecretsListParser(), s.newSecretsListValidator__2(), s.root.get_Ptr_Logger())
 }
 
 func (s *RootScope) NewReturnUrlParser() services.ReturnUrlParser {
@@ -7938,6 +7953,21 @@ func (s *RootScope) newJwtRequestValidator__2() validators.JwtRequestValidator {
 		panic(godi.ProviderClosedError())
 	}
 	v := (jwtRequestValidatorFromProvider)(s)
+	s.disp.TrackAny(v)
+	return v
+}
+
+func (s *RootScope) newSecretsListValidator__2() validators.SecretsListValidator {
+	if s.guard.Closed() || s.root.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
+	v := (func(p godi.Provider) validators.SecretsListValidator {
+		return impl2.NewSeparateSecretsValidator(impl2.NewSecretValidator(
+			godi.GetRequired[services.SystemClock](p),
+			godi.GetServices[validators.SecretValidator](p),
+			godi.GetRequired[*slog.Logger](p),
+		))
+	})(s)
 	s.disp.TrackAny(v)
 	return v
 }

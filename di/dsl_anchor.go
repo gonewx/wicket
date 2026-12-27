@@ -20,4 +20,5 @@ var (
 	_ = registerCrossOriginAccess
 	_ = registerExternalLogins
 	_ = registerRequestLimits
+	_ = registerSecretValidation
 )
