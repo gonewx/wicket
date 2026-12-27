@@ -83,6 +83,10 @@ func (h *TokenRevocationHandler) Process(w http.ResponseWriter, r *http.Request)
 	if err := r.ParseForm(); err != nil {
 		return results.NewTokenRevocationErrorResult(wicket.TokenErrorsInvalidRequest).Execute(w, r)
 	}
+	// A revocation request has the parameters of an introspection request.
+	if repeatedParameter(r.PostForm, introspectionParameters) != "" {
+		return results.NewTokenRevocationErrorResult(wicket.TokenErrorsInvalidRequest).Execute(w, r)
+	}
 
 	clientResult := h.clientValidator.Validate(r)
 	if clientResult != nil && errors.Is(clientResult.Error, clientassertion.ErrAuthenticationUnavailable) {

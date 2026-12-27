@@ -123,6 +123,9 @@ func (h *IntrospectionHandler) Process(w http.ResponseWriter, r *http.Request) e
 	if description := parameterInUrl(r, introspectionParameters); description != "" {
 		return results.NewBadRequestResult(wicket.TokenErrorsInvalidRequest, description).Execute(w, r)
 	}
+	if description := repeatedParameter(r.PostForm, introspectionParameters); description != "" {
+		return results.NewBadRequestResult(wicket.TokenErrorsInvalidRequest, description).Execute(w, r)
+	}
 
 	apiResult := h.apiValidator.Validate(r)
 	if apiResult != nil && errors.Is(apiResult.Error, clientassertion.ErrAuthenticationUnavailable) {

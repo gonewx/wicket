@@ -69,6 +69,9 @@ func (h *DeviceAuthorizationHandler) Process(w http.ResponseWriter, r *http.Requ
 	if err := r.ParseForm(); err != nil {
 		return results.NewDeviceAuthorizationErrorResult(wicket.AuthorizeErrorsInvalidRequest).Execute(w, r)
 	}
+	if repeatedParameter(r.PostForm, deviceAuthorizationParameters) != "" {
+		return results.NewDeviceAuthorizationErrorResult(wicket.AuthorizeErrorsInvalidRequest).Execute(w, r)
+	}
 
 	// RFC 8628 §3.1: clients with credentials authenticate as at the token
 	// endpoint; a public client identifies itself with client_id alone.

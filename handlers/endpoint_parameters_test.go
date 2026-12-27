@@ -6,6 +6,7 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -147,6 +148,108 @@ func TestUnknownParametersInTheUrlReachTheValidator(t *testing.T) {
 			require.Equal(t, []string{"body", "url"}, probe.values["tenant"])
 			require.Equal(t, "body", probe.values.Get("tenant"))
 			require.Equal(t, []string{"eu"}, probe.values["region"])
+		})
+	}
+}
+
+type probeRevocationRequests struct{ *endpointProbe }
+
+func (p probeRevocationRequests) ValidateRequest(_ context.Context, values url.Values, _ *storage_models.Client) (*validators_models.TokenRevocationRequestValidationResult, error) {
+	result := validators_models.NewTokenRevocationRequestValidationResult()
+	result.Error = p.record(values)
+	return result, nil
+}
+
+type probeDeviceRequests struct{ *endpointProbe }
+
+func (p probeDeviceRequests) ValidateRequest(_ context.Context, values url.Values, _ *validators_models.ClientSecretValidationResult) *validators_models.DeviceAuthorizationRequestValidationResult {
+	return deviceValidation(p.record(values))
+}
+
+// repeatCheckedEndpoints are the endpoints other than the token endpoint whose
+// known parameters may come once.
+func repeatCheckedEndpoints() []parameterEndpoint {
+	return append(urlCheckedEndpoints()[1:],
+		parameterEndpoint{"revocation", func(p *endpointProbe) hosting.EndpointHandler {
+			return NewTokenRevocationHandler(probeClients{p}, probeRevocationRequests{p}, &fakeRevocationResponseGenerator{}, nil, config_options.NewWicketOptions(), nil)
+		}, "client_id=c&token=t", []string{"token", "token_type_hint"}},
+		parameterEndpoint{"device authorization", func(p *endpointProbe) hosting.EndpointHandler {
+			return NewDeviceAuthorizationHandler(probeClients{p}, probeDeviceRequests{p}, &fakeDeviceAuthorizationResponseGenerator{}, &fakeServerUrls{}, config_options.NewWicketOptions(), nil)
+		}, "client_id=c&scope=openid", []string{"scope"}},
+	)
+}
+
+func TestRepeatedParametersAreRefused(t *testing.T) {
+	for _, endpoint := range repeatCheckedEndpoints() {
+		valid, err := url.ParseQuery(endpoint.body)
+		require.NoError(t, err)
+		for _, name := range slices.Concat(credentialNames, endpoint.known) {
+			if name == "resource" {
+				continue
+			}
+			for form, list := range map[string][]string{
+				"same":        {"private-7f3a", "private-7f3a"},
+				"different":   {"private-7f3a", "private-9b1c"},
+				"empty last":  {"private-7f3a", ""},
+				"empty first": {"", "private-7f3a"},
+				"both empty":  {"", ""},
+			} {
+				t.Run(endpoint.name+"/"+name+"/"+form, func(t *testing.T) {
+					values := maps.Clone(valid)
+					values[name] = list
+					probe, recorder, answer := endpoint.send(t, "", values.Encode())
+					require.Equal(t, http.StatusBadRequest, recorder.Code)
+					require.Equal(t, "invalid_request", answer["error"])
+					if endpoint.name == "introspection" || endpoint.name == "backchannel authentication" {
+						require.Equal(t, name+" must not be repeated", answer["error_description"])
+					} else {
+						require.NotContains(t, answer, "error_description")
+					}
+					require.NotContains(t, recorder.Body.String(), "private-")
+					require.False(t, probe.authenticated, "authenticated before the check")
+					require.False(t, probe.validated)
+				})
+			}
+		}
+	}
+}
+
+func TestParametersThatMayBeRepeated(t *testing.T) {
+	for _, endpoint := range repeatCheckedEndpoints() {
+		for _, name := range []string{"resource", "vendor_hint"} {
+			t.Run(endpoint.name+"/"+name, func(t *testing.T) {
+				probe, _, answer := endpoint.send(t, "", endpoint.body+"&"+name+"=a&"+name+"=b")
+				require.Equal(t, "invalid_scope", answer["error"])
+				require.True(t, probe.authenticated)
+				require.Equal(t, []string{"a", "b"}, probe.values[name])
+			})
+		}
+	}
+}
+
+// TestRepeatedParametersNextToARequestObject leaves the outer parameters to
+// the validator: they do not count when the object gives them.
+func TestRepeatedParametersNextToARequestObject(t *testing.T) {
+	endpoint := urlCheckedEndpoints()[2]
+	for body, description := range map[string]string{
+		"client_id=c&request=x&scope=a&scope=b":                       "",
+		"client_id=c&request=x&login_hint=a&login_hint=":              "",
+		"client_id=c&client_id=c&request=x":                           "client_id must not be repeated",
+		"client_id=c&client_secret=&client_secret=&request=x":         "client_secret must not be repeated",
+		"client_id=c&request=x&request=x":                             "request must not be repeated",
+		"client_id=c&request=x&request=":                              "request must not be repeated",
+		"client_id=c&request=&request=x":                              "request must not be repeated",
+		"client_id=c&request=&scope=a&scope=b":                        "scope must not be repeated",
+		"client_id=c&request=x&client_assertion=a&client_assertion=b": "client_assertion must not be repeated",
+	} {
+		t.Run(body, func(t *testing.T) {
+			probe, _, answer := endpoint.send(t, "", body)
+			require.Equal(t, description == "", probe.validated)
+			if description != "" {
+				require.Equal(t, "invalid_request", answer["error"])
+				require.Equal(t, description, answer["error_description"])
+				require.False(t, probe.authenticated)
+			}
 		})
 	}
 }

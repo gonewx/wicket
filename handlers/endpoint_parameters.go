@@ -5,6 +5,7 @@ package handlers
 
 import (
 	"net/http"
+	"net/url"
 	"slices"
 
 	"github.com/gonewx/wicket"
@@ -38,7 +39,21 @@ var (
 		wicket.BackchannelAuthenticationRequestRequestedExpiry,
 		wicket.BackchannelAuthenticationRequestUserCode,
 	})
+	deviceAuthorizationParameters = slices.Concat(clientAuthenticationParameters, []string{
+		wicket.AuthorizeRequestScope,
+	})
 )
+
+// repeatedBackchannelParameter returns the description of the error for a
+// parameter that a backchannel authentication request repeats, or "". The
+// parameters next to a request object are left to the validator, which knows
+// whether the object replaces them.
+func repeatedBackchannelParameter(values url.Values) string {
+	if values.Get(wicket.BackchannelAuthenticationRequestRequest) == "" {
+		return repeatedParameter(values, backchannelAuthenticationParameters)
+	}
+	return repeatedParameter(values, append([]string{wicket.BackchannelAuthenticationRequestRequest}, clientAuthenticationParameters...))
+}
 
 // parameterInUrl returns the description of the error for the first of names,
 // or of others, in the query of the request, or "". These parameters belong in

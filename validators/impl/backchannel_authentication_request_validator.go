@@ -59,6 +59,22 @@ func logBackchannelAuthenticationRequestFailure(logger *slog.Logger, message, cl
 	logger.Error(message, slog.String("clientId", clientId), cause)
 }
 
+// singleBackchannelParameters are the authentication request parameters that
+// may be given once at most (CIBA Core section 13). resource may be repeated
+// (RFC 8707 section 2).
+var singleBackchannelParameters = []string{
+	wicket.BackchannelAuthenticationRequestScope,
+	wicket.BackchannelAuthenticationRequestRequest,
+	wicket.BackchannelAuthenticationRequestAcrValues,
+	wicket.BackchannelAuthenticationRequestBindingMessage,
+	wicket.BackchannelAuthenticationRequestClientNotificationToken,
+	wicket.BackchannelAuthenticationRequestIdTokenHint,
+	wicket.BackchannelAuthenticationRequestLoginHint,
+	wicket.BackchannelAuthenticationRequestLoginHintToken,
+	wicket.BackchannelAuthenticationRequestRequestedExpiry,
+	wicket.BackchannelAuthenticationRequestUserCode,
+}
+
 type BackchannelAuthenticationRequestValidator struct {
 	options   *config_options.WicketOptions
 	store     storage.BackchannelAuthenticationRequestStore
@@ -92,6 +108,13 @@ func (v *BackchannelAuthenticationRequestValidator) Validate(ctx context.Context
 	}
 	if !utils.Contains(client.AllowedGrantTypes(), wicket.GrantTypeBackchannelAuthentication) {
 		return validators_models.NewBackchannelAuthenticationRequestValidationError(wicket.TokenErrorsUnauthorizedClient, "")
+	}
+	// The endpoint leaves the parameters next to a request object to this
+	// check, which sees the parameters that are actually used.
+	for _, name := range singleBackchannelParameters {
+		if len(values[name]) > 1 {
+			return validators_models.NewBackchannelAuthenticationRequestValidationError(wicket.TokenErrorsInvalidRequest, name+" must not be repeated")
+		}
 	}
 	mode := client.BackchannelTokenDeliveryMode
 	if mode == "" {

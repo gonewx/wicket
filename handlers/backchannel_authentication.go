@@ -81,6 +81,9 @@ func (h *BackchannelAuthenticationHandler) Process(w http.ResponseWriter, r *htt
 	if description := parameterInUrl(r, backchannelAuthenticationParameters, wicket.BackchannelAuthenticationRequestResource); description != "" {
 		return results.NewBadRequestResult(wicket.TokenErrorsInvalidRequest, description).Execute(w, r)
 	}
+	if description := repeatedBackchannelParameter(r.PostForm); description != "" {
+		return results.NewBadRequestResult(wicket.TokenErrorsInvalidRequest, description).Execute(w, r)
+	}
 	clientResult := h.clientValidator.Validate(r)
 	if clientResult != nil && errors.Is(clientResult.Error, clientassertion.ErrAuthenticationUnavailable) {
 		writeClientAuthenticationUnavailable(w)

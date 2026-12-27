@@ -259,12 +259,17 @@ func (f *hintFixture) start(parameters url.Values) hintAnswer {
 // request is stored.
 func (f *hintFixture) refused(code string, parameters url.Values) {
 	f.t.Helper()
+	f.refusedWith(code, "", parameters)
+}
+
+func (f *hintFixture) refusedWith(code, description string, parameters url.Values) {
+	f.t.Helper()
 	before := f.requests.stored.Load()
 	got := f.start(parameters)
 	require.Equal(f.t, http.StatusBadRequest, got.status, got.body)
 	require.Equal(f.t, code, got.get("error"), got.body)
 	require.Empty(f.t, got.get("auth_req_id"), got.body)
-	require.Empty(f.t, got.get("error_description"), got.body)
+	require.Equal(f.t, description, got.get("error_description"), got.body)
 	require.Contains(f.t, got.header.Get("Cache-Control"), "no-store")
 	require.Equal(f.t, before, f.requests.stored.Load(), "a refused request was stored")
 }
@@ -740,7 +745,13 @@ func TestARequestCarriesExactlyOneHint(t *testing.T) {
 		} {
 			t.Run(name+"/"+hints, func(t *testing.T) {
 				f.t = t
-				f.refused("invalid_request", parameters)
+				description := ""
+				for hint, list := range parameters {
+					if len(list) > 1 {
+						description = hint + " must not be repeated"
+					}
+				}
+				f.refusedWith("invalid_request", description, parameters)
 				require.Zero(t, users.takeCalls(), "the user validator was asked")
 				require.Empty(t, f.users.takeAsked())
 			})
