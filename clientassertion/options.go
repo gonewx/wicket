@@ -73,7 +73,8 @@ type Options struct {
 	RequireStringAudience bool
 	// ClockSkew is the tolerated clock difference when time claims are judged.
 	ClockSkew time.Duration
-	// MaxAssertionLifetime bounds how far in the future exp may lie.
+	// MaxAssertionLifetime bounds how far in the future exp may lie; ClockSkew
+	// is added for a client whose clock runs ahead.
 	MaxAssertionLifetime time.Duration
 	// SigningAlgorithms lists the accepted signature algorithms, a subset of
 	// SupportedSigningAlgorithms.

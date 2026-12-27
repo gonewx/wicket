@@ -202,7 +202,7 @@ func checkClaims(payload []byte, id string, audience string, now time.Time, opti
 	if !now.Before(expiresAt.Add(skew)) {
 		return time.Time{}, "", reject(reasonExpired)
 	}
-	if expiresAt.Sub(now) > options.MaxAssertionLifetime {
+	if expiresAt.Sub(now) > options.MaxAssertionLifetime+skew {
 		return time.Time{}, "", reject(reasonLifetime)
 	}
 

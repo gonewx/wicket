@@ -38,6 +38,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The user information endpoint answers 500 when the profile service adds several `sub` claims and one is not the subject of the token. The response used to carry all of them.
 - **Breaking**, **Security**: a request object is no longer verified with an expired `JsonWebKey` secret of the client, nor with a symmetric key when its header names an RS, PS or ES algorithm. One whose header names `alg` twice, or in another case, is refused.
 - **Breaking**, **Security**: a client with a `TlsClientAuth*` field but another authentication method than `tls_client_auth` is invalid. It used to be accepted with its secret, or without any authentication when `RequireClientSecret` is false. Client registration refuses it with `invalid_client_metadata`.
+- A client assertion may expire up to `MaxAssertionLifetime` plus `ClockSkew` from now, so a client whose clock runs slightly ahead can use the full lifetime.
 
 ### Fixed
 

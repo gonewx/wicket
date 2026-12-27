@@ -103,7 +103,7 @@ introspection 认证的主体是 API 资源而不是 client。API 资源以其�
 | 头部其他成员 | `typ` 不参与判定；带 `crit` 拒绝；`jwk`、`jku`、`x5u`、`x5c` 一律忽略，绝不作为密钥来源 |
 | `iss`、`sub` | 都必须逐字节等于 client id（introspection 为 API 资源名） |
 | `aud` | 见下节 |
-| `exp` | 必需；`exp + ClockSkew` 不晚于当前时刻即过期；`exp` 距当前时刻不得超过 `MaxAssertionLifetime` |
+| `exp` | 必需；`exp + ClockSkew` 不晚于当前时刻即过期；`exp` 距当前时刻不得超过 `MaxAssertionLifetime + ClockSkew` |
 | `nbf`、`iat` | 可缺失；`nbf`、`iat` 不得晚于当前时刻加 `ClockSkew`；`iat` 距今不得超过 `MaxAssertionLifetime + ClockSkew` |
 | `jti` | 必需，非空，不超过 256 字节；在有效期内只接受一次 |
 
@@ -142,7 +142,7 @@ introspection 认证的主体是 API 资源而不是 client。API 资源以其�
 | `Issuers` | 空 | 服务器可能使用的全部 issuer，见“固定 issuer”。每项为带主机的 http 或 https URL，不含用户信息、query、fragment，不以 `/` 结尾；http 仅用于本地开发 |
 | `RequireStringAudience` | false | 为 true 时拒绝数组形式的 `aud`，包括只含 issuer 的数组。高安全档位下总是 true |
 | `ClockSkew` | 60s | 时间 claim 的时钟偏差容忍；上限 10min。高安全档位下为 10 到 60 秒，范围外的值取最近的边界，`Freeze()` 记一条 WARN |
-| `MaxAssertionLifetime` | 5min | `exp` 距当前时刻的上限；上限 1h |
+| `MaxAssertionLifetime` | 5min | `exp` 距当前时刻的上限，另加 `ClockSkew`；上限 1h |
 | `SigningAlgorithms` | 全部九种 | 接受的签名算法，须为上表九种的子集且不重复；同时是 discovery 宣告的值 |
 | `MaxAssertionBytes` | 16384 | 断言长度上限 |
 | `JwksFetchTimeout` | 5s | 拉取 `jwks_uri` 的超时 |
