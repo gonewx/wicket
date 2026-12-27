@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `oidcverify.ErrKeysUnavailable` tells a provider whose keys cannot be fetched apart from an invalid token. Such errors still match `ErrKeyNotFound`.
+- `oidcverify.ErrTokenNotYetValid` reports an `nbf` or `iat` in the future. Such errors still match `ErrTokenExpired`.
+
 ### Changed
 
 - **Breaking**: `NewJsonKeyClaimAction` and `NewJsonSubKeyClaimAction` add claims for numbers and booleans, as text: a number keeps the digits it was written with. They used to be dropped, or kept as `float64` and `bool` inside a list. A null in a list no longer adds a claim, and neither does data that is not valid JSON. By default the claims `NameIdentifier` and `sub` still take text only; a conversion you write into the path, such as `id.@tostr`, keeps working.
@@ -20,6 +25,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking**: `ProfileService.IsActive` is called with the caller `AuthorizationCodeValidation` when an authorization code is redeemed. It used to be `AccessTokenValidation`.
 - **Breaking**: scopes that belong to no enabled API resource are listed in `ValidatedResources.Resources.ApiScopes()`, without their user claims, so that consent pages show them. They were granted without being shown. `response_type=id_token` refuses such a scope like any other API scope, and `response_type=token` accepts it alone.
 - **Breaking**: when the authorization parameters store fails, the authorize callback answers with a server error, and the same address works once the store is back. A handle that is not found is named on the error page and logged at INFO, because anyone can cause it; a failing store is logged at ERROR. Both used to be reported as an invalid `client_id`.
+- `oidcverify` reports claims of the wrong type, a payload that is not a JSON object and a token that is not in compact form as `ErrMalformedToken` instead of `ErrInvalidSignature`. Tokens whose payload is another token, or has anything after the JSON object, are now refused.
+- **Security**: the errors of `oidcverify` leave out the user information and the query of `JWKSURI` and of the addresses it redirects to. Errors taken out of them with `errors.As`, such as `*url.Error`, still have them.
 
 ### Fixed
 
@@ -108,6 +115,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 9. If a client uses `response_type=id_token` and asks for a scope that belongs to no API resource, remove that scope from the request, or use a `response_type` that returns an access token. Adding the scope to an API resource does not help: `id_token` alone never allows API scopes.
 10. If you implement `AuthorizationParametersMessageStore`, return `storage.ErrNotFound` or a nil message from `Read` for a handle that is unknown, expired or cannot be decoded. Any other error is answered with 500. `ProtectedDataMessageStore` returns other errors for a handle it cannot decode; translate them if you wrap it or follow its example.
 11. If you have your own `RefreshTokenService`, expect `RefreshTokenUpdateRequest.AccessToken` to be nil in `UpdateRefreshToken`. It is nil when no access token has been saved for the requested resource yet and the new one lacks an authorized scope, because the request narrowed the scope or a scope is withdrawn. Do not read it or save it then; save `RefreshToken` as it is, and return the handle as usual. When it is set, it is the token to save, which may differ from the one issued. In v0.27.0 it was always set.
+12. To answer an outage differently from an invalid token, check `ErrVerifierClosed` first, then `ErrKeysUnavailable`, then the context errors, and only then `ErrKeyNotFound` and the rest. Code that checks `ErrKeyNotFound` first keeps working but never sees `ErrKeysUnavailable`.
 
 ## [0.27.0] - 2026-12-26
 

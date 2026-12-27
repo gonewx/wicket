@@ -8,8 +8,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
+	"regexp"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -35,7 +38,7 @@ func (v *verifier) verify(ctx context.Context, idToken, nonce string) (*Verified
 		return nil, ErrVerifierClosed
 	}
 
-	msg, err := jws.Parse([]byte(idToken))
+	msg, err := jws.Parse([]byte(idToken), jws.WithCompact())
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrMalformedToken, err)
 	}
@@ -66,14 +69,22 @@ func (v *verifier) verify(ctx context.Context, idToken, nonce string) (*Verified
 		return nil, err
 	}
 
-	token, err := jwt.Parse([]byte(idToken),
-		jwt.WithKeySet(set, jws.WithInferAlgorithmFromKey(true), jws.WithRequireKid(kid != "")),
+	payload, err := jws.Verify([]byte(idToken), jws.WithCompact(),
+		jws.WithKeySet(set, jws.WithInferAlgorithmFromKey(true), jws.WithRequireKid(kid != "")))
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrInvalidSignature, err)
+	}
+
+	token := jwt.New()
+	if err := json.Unmarshal(payload, token); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrMalformedToken, err)
+	}
+	if err := jwt.Validate(token,
 		jwt.WithClock(v.clock),
 		jwt.WithAcceptableSkew(v.config.ClockSkew),
 		jwt.WithTruncation(time.Second),
-	)
-	if err != nil {
-		return nil, mapParseError(err)
+	); err != nil {
+		return nil, mapValidationError(err)
 	}
 
 	// jwx validates exp and iat only when they are present.
@@ -141,13 +152,25 @@ func onlyUsableKey(set jwk.Set) (jwk.Set, error) {
 		only = key
 	}
 	if only == nil {
-		return nil, fmt.Errorf("%w: no kid in token and JWKS has no usable key", ErrKeyNotFound)
+		return nil, fmt.Errorf("%w: %w: no kid in token and JWKS has no usable key", ErrKeyNotFound, ErrKeysUnavailable)
 	}
 	single := jwk.NewSet()
 	if err := single.AddKey(only); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrKeyNotFound, err)
 	}
 	return single, nil
+}
+
+// keyMissing is the error for a kid that is not in the current key set. If the
+// set has no usable key at all, the fault is the provider's and not the token's.
+func (v *verifier) keyMissing(kid, detail string) error {
+	set := v.resource.Resource()
+	for i := range set.Len() {
+		if key, ok := set.Key(i); ok && verifiesRS256(key) {
+			return fmt.Errorf("%w: kid %q%s", ErrKeyNotFound, kid, detail)
+		}
+	}
+	return fmt.Errorf("%w: %w: JWKS has no usable key: kid %q%s", ErrKeyNotFound, ErrKeysUnavailable, kid, detail)
 }
 
 // verifiesRS256 reports whether key is an RSA public key whose use, key_ops and
@@ -185,25 +208,29 @@ func (v *verifier) refreshForMissingKid(ctx context.Context, kid string, justRef
 		v.lastForcedRefresh = now
 		v.recordMissingKidLocked(kid, now)
 		v.refreshMu.Unlock()
-		return nil, fmt.Errorf("%w: kid %q", ErrKeyNotFound, kid)
+		return nil, v.keyMissing(kid, "")
 	}
 	if seen, ok := v.missingKids[kid]; ok {
 		if now.Before(seen.Add(missingKidTTL)) {
 			v.refreshMu.Unlock()
-			return nil, fmt.Errorf("%w: kid %q (recently confirmed absent)", ErrKeyNotFound, kid)
+			return nil, v.keyMissing(kid, " (recently confirmed absent)")
 		}
 		delete(v.missingKids, kid)
 	}
 	f := v.sharedFetch
 	if f == nil {
 		if v.coolingDownLocked(now) {
+			failed := v.forcedRefreshFailed
 			v.refreshMu.Unlock()
 			// A refresh may have ended since the caller read the set.
 			set := v.resource.Resource()
 			if _, found := set.LookupKeyID(kid); found {
 				return set, nil
 			}
-			return nil, fmt.Errorf("%w: kid %q (JWKS refresh cooling down)", ErrKeyNotFound, kid)
+			if failed {
+				return nil, fmt.Errorf("%w: %w: kid %q (JWKS refresh failed recently, cooling down)", ErrKeyNotFound, ErrKeysUnavailable, kid)
+			}
+			return nil, v.keyMissing(kid, " (JWKS refresh cooling down)")
 		}
 		f = v.startSharedFetchLocked(ctx, kid, now)
 	}
@@ -217,7 +244,7 @@ func (v *verifier) refreshForMissingKid(ctx context.Context, kid string, justRef
 		return nil, fmt.Errorf("%w: %w", ErrKeyNotFound, err)
 	}
 	if _, found := set.LookupKeyID(kid); !found {
-		return nil, fmt.Errorf("%w: kid %q", ErrKeyNotFound, kid)
+		return nil, v.keyMissing(kid, "")
 	}
 	return set, nil
 }
@@ -261,6 +288,7 @@ func (v *verifier) startSharedFetchLocked(ctx context.Context, missing string, n
 				v.recordMissingKidLocked(missing, now)
 			}
 		}
+		v.forcedRefreshFailed = f.err != nil
 		v.sharedFetch = nil
 		v.refreshMu.Unlock()
 		close(f.done)
@@ -273,7 +301,83 @@ func (v *verifier) startSharedFetchLocked(ctx context.Context, missing string, n
 // ends the process.
 func (v *verifier) refresh(ctx context.Context) (set jwk.Set, err error) {
 	defer v.recoverFromClosedCache(&set, &err)
-	return v.cache.Refresh(ctx, v.config.JWKSURI)
+	set, err = v.cache.Refresh(ctx, v.config.JWKSURI)
+	if err != nil {
+		return nil, newJWKSError(err, v.config.JWKSURI)
+	}
+	return set, nil
+}
+
+// jwksError is an error about the JWKS whose text leaves out the user information
+// and the query of every address in it, which may be secret. The errors it wraps
+// still have them.
+type jwksError struct {
+	err  error
+	text string
+}
+
+func (e *jwksError) Error() string { return e.text }
+
+func (e *jwksError) Unwrap() error { return e.err }
+
+// newJWKSError wraps err, which concerns the JWKS at uri.
+func newJWKSError(err error, uri string) error {
+	if urlErr := (*url.Error)(nil); errors.As(err, &urlErr) {
+		// This one names the address after redirects.
+		text := fmt.Sprintf("%s %q: %s", urlErr.Op, bareAddress(urlErr.URL), bareAddresses(fmt.Sprint(urlErr.Err), uri, urlErr.URL))
+		return &jwksError{err: err, text: text}
+	}
+	return &jwksError{err: err, text: bareAddresses(err.Error(), uri)}
+}
+
+var (
+	quotedText      = regexp.MustCompile(`"(?:[^"\\]|\\.)*"`)
+	unquotedAddress = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://[^\s"]*`)
+)
+
+// bareAddresses replaces the addresses in text by their bareAddress: those of
+// known, however they are written, and any other that is quoted or has no space.
+func bareAddresses(text string, known ...string) string {
+	for _, address := range known {
+		// The query on its own finds an address whose user information was
+		// changed, as net/http does to a password.
+		if parsed, err := url.Parse(address); err == nil && parsed.RawQuery != "" {
+			known = append(known, parsed.String(), "?"+parsed.RawQuery)
+		}
+	}
+	for _, address := range known {
+		bare := bareAddress(address)
+		quoted := strconv.Quote(address)
+		text = strings.ReplaceAll(text, quoted, strconv.Quote(bare))
+		text = strings.ReplaceAll(text, quoted[1:len(quoted)-1], bare)
+		text = strings.ReplaceAll(text, address, bare)
+	}
+	text = quotedText.ReplaceAllStringFunc(text, func(quoted string) string {
+		address, err := strconv.Unquote(quoted)
+		if err != nil {
+			return `"..."`
+		}
+		return strconv.Quote(bareAddress(address))
+	})
+	return unquotedAddress.ReplaceAllStringFunc(text, bareAddress)
+}
+
+// bareAddress returns address without user information, query and fragment. It
+// does not parse it, since the address may be one that cannot be parsed or that
+// lacks its scheme.
+func bareAddress(address string) string {
+	if i := strings.IndexAny(address, "?#"); i >= 0 {
+		address = address[:i]
+	}
+	prefix, rest := "", address
+	if i := strings.Index(address, "//"); i >= 0 && !strings.ContainsAny(address[:i], "/@") {
+		prefix, rest = address[:i+2], address[i+2:]
+	}
+	authority, path := rest, ""
+	if i := strings.IndexByte(rest, '/'); i >= 0 {
+		authority, path = rest[:i], rest[i:]
+	}
+	return prefix + authority[strings.LastIndexByte(authority, '@')+1:] + path
 }
 
 // recoverFromClosedCache, when deferred, turns the panic of a cache that is
@@ -296,7 +400,7 @@ func (v *verifier) recoverFromClosedCache(set *jwk.Set, err *error) {
 }
 
 // wait returns the result of f, or an error as soon as the caller's context ends
-// or the verifier is closed.
+// or the verifier is closed. Only a failure of f itself is ErrKeysUnavailable.
 func (v *verifier) wait(ctx context.Context, f *inflight) (jwk.Set, error) {
 	select {
 	case <-ctx.Done():
@@ -307,7 +411,10 @@ func (v *verifier) wait(ctx context.Context, f *inflight) (jwk.Set, error) {
 		if f.err != nil && v.lifetime.Err() != nil {
 			return nil, ErrVerifierClosed
 		}
-		return f.set, f.err
+		if f.err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrKeysUnavailable, f.err)
+		}
+		return f.set, nil
 	}
 }
 
@@ -420,7 +527,7 @@ func (v *verifier) loadKeySet(ctx context.Context) (set jwk.Set, refreshed bool,
 		now := v.clock.Now()
 		if coolingDown(v.lastColdFailure, now) {
 			v.refreshMu.Unlock()
-			return nil, false, errors.New("initial JWKS fetch failed recently, cold-start fetch cooling down")
+			return nil, false, fmt.Errorf("%w: initial JWKS fetch failed recently, cold-start fetch cooling down", ErrKeysUnavailable)
 		}
 		f = &inflight{done: make(chan struct{})}
 		v.coldFetch = f
@@ -455,17 +562,16 @@ func (v *verifier) runColdFetch(ctx context.Context, f *inflight) {
 	close(f.done)
 }
 
-func mapParseError(err error) error {
-	msg := err.Error()
+// mapValidationError classifies an error of jwt.Validate, which checks only the
+// time claims here.
+func mapValidationError(err error) error {
 	switch {
-	case strings.Contains(msg, `"exp"`), strings.Contains(msg, `"nbf"`), strings.Contains(msg, `"iat"`):
+	case errors.Is(err, jwt.TokenExpiredError()):
 		return fmt.Errorf("%w: %v", ErrTokenExpired, err)
-	case strings.Contains(msg, `"iss"`):
-		return fmt.Errorf("%w: %v", ErrInvalidIssuer, err)
-	case strings.Contains(msg, `"aud"`):
-		return fmt.Errorf("%w: %v", ErrInvalidAudience, err)
+	case errors.Is(err, jwt.TokenNotYetValidError()), errors.Is(err, jwt.InvalidIssuedAtError()):
+		return fmt.Errorf("%w: %w: %v", ErrTokenNotYetValid, ErrTokenExpired, err)
 	default:
-		return fmt.Errorf("%w: %v", ErrInvalidSignature, err)
+		return fmt.Errorf("%w: %v", ErrMalformedToken, err)
 	}
 }
 

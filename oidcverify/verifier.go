@@ -146,11 +146,15 @@ type verifier struct {
 	closeOnce sync.Once
 	closeErr  error
 
-	// refreshMu guards lastForcedRefresh, missingKids, sharedFetch, coldFetch
-	// and lastColdFailure. It is never held across network I/O.
+	// refreshMu guards lastForcedRefresh, forcedRefreshFailed, missingKids,
+	// sharedFetch, coldFetch and lastColdFailure. It is never held across
+	// network I/O.
 	refreshMu         sync.Mutex
 	lastForcedRefresh time.Time
-	missingKids       map[string]time.Time
+	// forcedRefreshFailed is whether the refresh lastForcedRefresh stands for
+	// has ended in an error.
+	forcedRefreshFailed bool
+	missingKids         map[string]time.Time
 	// sharedFetch is the forced refresh in flight, nil if there is none.
 	// Tokens whose kid is not in the cached key set wait for it instead of
 	// being rejected by the cooldown; for others see awaitOverdueRefresh.
@@ -261,13 +265,13 @@ func newVerifier(ctx context.Context, cfg ProviderConfig, clock services.SystemC
 		jwk.WithStrictKeySetParsing(false),
 	); err != nil {
 		_ = shutdown(cache)
-		return nil, err
+		return nil, newJWKSError(err, cfg.JWKSURI)
 	}
 
 	resource, err := cache.LookupResource(ctx, cfg.JWKSURI)
 	if err != nil {
 		_ = shutdown(cache)
-		return nil, err
+		return nil, newJWKSError(err, cfg.JWKSURI)
 	}
 
 	lifetime, end := context.WithCancel(context.Background())

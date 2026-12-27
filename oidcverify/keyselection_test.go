@@ -75,8 +75,17 @@ func newVerifierForKeys(t *testing.T, env *testEnv, keys ...map[string]any) (Ver
 // signTokenWithHeader signs a valid token with exactly this header.
 func (e *testEnv) signTokenWithHeader(t *testing.T, header string) string {
 	t.Helper()
-	claims := strings.Split(e.signToken(t, nil), ".")[1]
-	signed := base64.RawURLEncoding.EncodeToString([]byte(header)) + "." + claims
+	claims, err := base64.RawURLEncoding.DecodeString(strings.Split(e.signToken(t, nil), ".")[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return e.signRaw(t, header, string(claims))
+}
+
+// signRaw signs payload, which need not be a claims set, with exactly this header.
+func (e *testEnv) signRaw(t *testing.T, header, payload string) string {
+	t.Helper()
+	signed := base64.RawURLEncoding.EncodeToString([]byte(header)) + "." + base64.RawURLEncoding.EncodeToString([]byte(payload))
 	digest := sha256.Sum256([]byte(signed))
 	signature, err := rsa.SignPKCS1v15(rand.Reader, e.privKey, crypto.SHA256, digest[:])
 	if err != nil {
