@@ -222,6 +222,9 @@ var suiteDoubles = []suiteDouble{
 			return &lossyRefreshTokenStore{fakeRefreshTokenStore: newFakeRefreshTokenStore(), flaw: dropEmptyResourceGaps}
 		}, WithMay(true))
 	}, rejectedBy: []string{"EmptyResourceRestrictionRoundTrips"}},
+	{name: "refresh-drops-empty-resource-restriction-on-store", run: func(t *testing.T) {
+		RunRefreshTokenStoreSuite(t, func() storage.RefreshTokenStore { return newStoreLossyRefreshTokenStore(dropEmptyResourceGaps) }, WithMay(true))
+	}, rejectedBy: []string{"EmptyResourceRestrictionRoundTrips"}},
 	// The case is not optional: such a double fails without the MAY cases too.
 	{name: "refresh-drops-empty-resource-restriction-without-may", run: flawedRefresh(dropEmptyResourceGaps, true), rejectedBy: []string{"EmptyResourceRestrictionRoundTrips"}},
 	// A refresh token double that loses the audiences of the saved access
