@@ -43,6 +43,7 @@ const (
 // once, on the first use of the store by the enabled feature.
 func (c *ServerConfig) SetPushedAuthorizationRequestStoreProvider(provider func() storage.PushedAuthorizationRequestStore) {
 	c.mustBeMutable("SetPushedAuthorizationRequestStoreProvider")
+	c.forgetHostValue("SetPushedAuthorizationRequestStore")
 	c.pushedAuthorizationRequestStoreProvider = provider
 }
 
@@ -51,6 +52,7 @@ func (c *ServerConfig) SetPushedAuthorizationRequestStoreProvider(provider func(
 func (c *ServerConfig) SetPushedAuthorizationRequestStore(store storage.PushedAuthorizationRequestStore) {
 	c.mustBeMutable("SetPushedAuthorizationRequestStore")
 	c.SetPushedAuthorizationRequestStoreProvider(func() storage.PushedAuthorizationRequestStore { return store })
+	c.setHostValue("SetPushedAuthorizationRequestStore", store)
 }
 
 // SetPushedAuthorizationDataProtectionProvider installs the data protection

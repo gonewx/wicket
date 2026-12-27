@@ -28,6 +28,7 @@ const replayRegistrySeamName = "replay registry"
 // registry. The provider is not called before the registry is first used.
 func (c *ServerConfig) SetReplayRegistryProvider(provider func() replay.Registry) {
 	c.mustBeMutable("SetReplayRegistryProvider")
+	c.forgetHostValue("SetReplayRegistry")
 	c.replayRegistryProvider = provider
 }
 
@@ -35,6 +36,7 @@ func (c *ServerConfig) SetReplayRegistryProvider(provider func() replay.Registry
 func (c *ServerConfig) SetReplayRegistry(registry replay.Registry) {
 	c.mustBeMutable("SetReplayRegistry")
 	c.SetReplayRegistryProvider(func() replay.Registry { return registry })
+	c.setHostValue("SetReplayRegistry", registry)
 }
 
 // ReplayRegistry returns the replay registry the host provided, or nil when

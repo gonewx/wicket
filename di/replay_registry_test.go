@@ -14,7 +14,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gonewx/wicket/keymgmt"
 	"github.com/gonewx/wicket/replay"
+	"github.com/gonewx/wicket/services"
+	sessionpkg "github.com/gonewx/wicket/session"
 	"github.com/gonewx/wicket/storage"
 	storage_models "github.com/gonewx/wicket/storage/models"
 )
@@ -33,16 +36,36 @@ var replayOtherSeams = []struct {
 	inject   func(*ServerConfig)
 }{
 	{"authorization parameters message store", storeSeamOptional, func(c *ServerConfig) { c.SetAuthorizationParametersMessageStore(nil) }},
-	{"persisted grant store", storeSeamRequired, func(c *ServerConfig) { c.SetPersistedGrantStore(nil) }},
-	{"device flow store", storeSeamRequired, func(c *ServerConfig) { c.SetDeviceFlowStore(nil) }},
-	{"backchannel authentication request store", storeSeamRequired, func(c *ServerConfig) { c.SetBackchannelAuthenticationRequestStore(nil) }},
-	{"authorization code store", storeSeamRequired, func(c *ServerConfig) { c.SetAuthorizationCodeStore(nil) }},
-	{"refresh token store", storeSeamRequired, func(c *ServerConfig) { c.SetRefreshTokenStore(nil) }},
-	{"reference token store", storeSeamRequired, func(c *ServerConfig) { c.SetReferenceTokenStore(nil) }},
-	{"user consent store", storeSeamRequired, func(c *ServerConfig) { c.SetUserConsentStore(nil) }},
-	{"session store", storeSeamRequired, func(c *ServerConfig) { c.SetSessionStore(nil) }},
-	{"distributed cache", storeSeamRequired, func(c *ServerConfig) { c.SetDistributedCache(nil) }},
-	{"key record store", storeSeamRequired, func(c *ServerConfig) { c.SetRecordStore(nil) }},
+	{"persisted grant store", storeSeamRequired, func(c *ServerConfig) {
+		c.SetPersistedGrantStoreProvider(func() storage.PersistedGrantStore { return nil })
+	}},
+	{"device flow store", storeSeamRequired, func(c *ServerConfig) {
+		c.SetDeviceFlowStoreProvider(func() storage.DeviceFlowStore { return nil })
+	}},
+	{"backchannel authentication request store", storeSeamRequired, func(c *ServerConfig) {
+		c.SetBackchannelAuthenticationRequestStoreProvider(func() storage.BackchannelAuthenticationRequestStore { return nil })
+	}},
+	{"authorization code store", storeSeamRequired, func(c *ServerConfig) {
+		c.SetAuthorizationCodeStoreProvider(func() storage.AuthorizationCodeStore { return nil })
+	}},
+	{"refresh token store", storeSeamRequired, func(c *ServerConfig) {
+		c.SetRefreshTokenStoreProvider(func() storage.RefreshTokenStore { return nil })
+	}},
+	{"reference token store", storeSeamRequired, func(c *ServerConfig) {
+		c.SetReferenceTokenStoreProvider(func() storage.ReferenceTokenStore { return nil })
+	}},
+	{"user consent store", storeSeamRequired, func(c *ServerConfig) {
+		c.SetUserConsentStoreProvider(func() storage.UserConsentStore { return nil })
+	}},
+	{"session store", storeSeamRequired, func(c *ServerConfig) {
+		c.SetSessionStoreProvider(func() sessionpkg.Store { return nil })
+	}},
+	{"distributed cache", storeSeamRequired, func(c *ServerConfig) {
+		c.SetDistributedCacheProvider(func() services.DistributedCache { return nil })
+	}},
+	{"key record store", storeSeamRequired, func(c *ServerConfig) {
+		c.SetRecordStoreProvider(func() keymgmt.RecordStore { return nil })
+	}},
 	{"client store", storeSeamOptional, func(c *ServerConfig) { c.SetClientStore(replayOriginClientStore{}) }},
 	// No dependent feature is enabled here, so the seam is not demanded;
 	// injecting a store would collide with the client store injected above.
@@ -487,9 +510,9 @@ func TestReplayRegistryFreezeNeverCallsProvider(t *testing.T) {
 func TestReplayRegistryProviderYieldingNil(t *testing.T) {
 	ctx := context.Background()
 
-	t.Run("set to nil without fallback declaration", func(t *testing.T) {
+	t.Run("without fallback declaration", func(t *testing.T) {
 		cfg := replayConfig([]string{"private_key_jwt"})
-		cfg.SetReplayRegistry(nil)
+		cfg.SetReplayRegistryProvider(func() replay.Registry { return nil })
 		cfg.Freeze()
 
 		wrapper := NewlazyReplayRegistry(cfg, nil)

@@ -108,6 +108,9 @@ type ServerConfig struct {
 	sessionStoreProvider           func() sessionpkg.Store
 	distributedCacheProvider       func() services.DistributedCache
 	recordStoreProvider            func() keymgmt.RecordStore
+	// hostValues holds the values the setters without a provider were called
+	// with, by the name of the setter, see nil_stores.go.
+	hostValues map[string]any
 
 	authenticationHandlerProviders map[string]func(godi.Provider) auth.Handler
 
@@ -430,6 +433,10 @@ func (c *ServerConfig) mustBeMutable(name string) {
 // credential cannot sign with its algorithm or a store in the list is nil. A
 // store that cannot be read or has not answered after five seconds is a warning
 // only; with the high security profile Freeze waits 30 seconds and then panics.
+//
+// Freeze also panics with the name of every setter that was given a nil store a
+// request would panic on. A nil pointer in an interface counts as nil and is not
+// replaced by a fallback.
 func (c *ServerConfig) Freeze() {
 	c.frozen = true
 	c.requireUserInteractionUrls()
@@ -448,6 +455,8 @@ func (c *ServerConfig) Freeze() {
 	c.requireDPoPOptions()
 	c.requireDPoPNonceKeySeam()
 	c.enableCIBARequestObjectReplay()
+	// The features that need a store are known now.
+	c.requireNoNilStores(keyManagement.config)
 	c.requireReplayRegistrySeam()
 	c.requireClientStoreSeam()
 	c.requireClientInitiateLoginUris()
@@ -522,12 +531,14 @@ func (c *ServerConfig) SigningCredentialStores() []storage.SigningCredentialStor
 
 func (c *ServerConfig) SetValidationKeysStoresProvider(provider func() []storage.ValidationKeysStore) {
 	c.mustBeMutable("SetValidationKeysStoresProvider")
+	c.forgetHostValue("SetValidationKeysStores")
 	c.validationKeysStoresProvider = provider
 }
 
 func (c *ServerConfig) SetValidationKeysStores(stores []storage.ValidationKeysStore) {
 	c.mustBeMutable("SetValidationKeysStores")
 	c.SetValidationKeysStoresProvider(func() []storage.ValidationKeysStore { return stores })
+	c.setHostValue("SetValidationKeysStores", stores)
 }
 
 func (c *ServerConfig) ValidationKeysStores() []storage.ValidationKeysStore {
@@ -649,12 +660,14 @@ func (c *ServerConfig) ApiScopes() []*storage_models.ApiScope {
 // nor in Root.Close.
 func (c *ServerConfig) SetAuthorizationParametersMessageStoreProvider(provider func() storage.AuthorizationParametersMessageStore) {
 	c.mustBeMutable("SetAuthorizationParametersMessageStoreProvider")
+	c.forgetHostValue("SetAuthorizationParametersMessageStore")
 	c.authorizationParametersMessageStoreProvider = provider
 }
 
 func (c *ServerConfig) SetAuthorizationParametersMessageStore(store storage.AuthorizationParametersMessageStore) {
 	c.mustBeMutable("SetAuthorizationParametersMessageStore")
 	c.SetAuthorizationParametersMessageStoreProvider(func() storage.AuthorizationParametersMessageStore { return store })
+	c.setHostValue("SetAuthorizationParametersMessageStore", store)
 }
 
 func (c *ServerConfig) AuthorizationParametersMessageStore() storage.AuthorizationParametersMessageStore {
@@ -670,12 +683,14 @@ func (c *ServerConfig) AuthorizationParametersMessageStore() storage.Authorizati
 
 func (c *ServerConfig) SetPersistedGrantStoreProvider(provider func() storage.PersistedGrantStore) {
 	c.mustBeMutable("SetPersistedGrantStoreProvider")
+	c.forgetHostValue("SetPersistedGrantStore")
 	c.persistedGrantStoreProvider = provider
 }
 
 func (c *ServerConfig) SetPersistedGrantStore(store storage.PersistedGrantStore) {
 	c.mustBeMutable("SetPersistedGrantStore")
 	c.SetPersistedGrantStoreProvider(func() storage.PersistedGrantStore { return store })
+	c.setHostValue("SetPersistedGrantStore", store)
 }
 
 func (c *ServerConfig) PersistedGrantStore() storage.PersistedGrantStore {
@@ -687,12 +702,14 @@ func (c *ServerConfig) PersistedGrantStore() storage.PersistedGrantStore {
 
 func (c *ServerConfig) SetDeviceFlowStoreProvider(provider func() storage.DeviceFlowStore) {
 	c.mustBeMutable("SetDeviceFlowStoreProvider")
+	c.forgetHostValue("SetDeviceFlowStore")
 	c.deviceFlowStoreProvider = provider
 }
 
 func (c *ServerConfig) SetDeviceFlowStore(store storage.DeviceFlowStore) {
 	c.mustBeMutable("SetDeviceFlowStore")
 	c.SetDeviceFlowStoreProvider(func() storage.DeviceFlowStore { return store })
+	c.setHostValue("SetDeviceFlowStore", store)
 }
 
 func (c *ServerConfig) DeviceFlowStore() storage.DeviceFlowStore {
@@ -704,12 +721,14 @@ func (c *ServerConfig) DeviceFlowStore() storage.DeviceFlowStore {
 
 func (c *ServerConfig) SetBackchannelAuthenticationRequestStoreProvider(provider func() storage.BackchannelAuthenticationRequestStore) {
 	c.mustBeMutable("SetBackchannelAuthenticationRequestStoreProvider")
+	c.forgetHostValue("SetBackchannelAuthenticationRequestStore")
 	c.backchannelAuthenticationRequestStoreProvider = provider
 }
 
 func (c *ServerConfig) SetBackchannelAuthenticationRequestStore(store storage.BackchannelAuthenticationRequestStore) {
 	c.mustBeMutable("SetBackchannelAuthenticationRequestStore")
 	c.SetBackchannelAuthenticationRequestStoreProvider(func() storage.BackchannelAuthenticationRequestStore { return store })
+	c.setHostValue("SetBackchannelAuthenticationRequestStore", store)
 }
 
 func (c *ServerConfig) BackchannelAuthenticationRequestStore() storage.BackchannelAuthenticationRequestStore {
@@ -721,12 +740,14 @@ func (c *ServerConfig) BackchannelAuthenticationRequestStore() storage.Backchann
 
 func (c *ServerConfig) SetAuthorizationCodeStoreProvider(provider func() storage.AuthorizationCodeStore) {
 	c.mustBeMutable("SetAuthorizationCodeStoreProvider")
+	c.forgetHostValue("SetAuthorizationCodeStore")
 	c.authorizationCodeStoreProvider = provider
 }
 
 func (c *ServerConfig) SetAuthorizationCodeStore(store storage.AuthorizationCodeStore) {
 	c.mustBeMutable("SetAuthorizationCodeStore")
 	c.SetAuthorizationCodeStoreProvider(func() storage.AuthorizationCodeStore { return store })
+	c.setHostValue("SetAuthorizationCodeStore", store)
 }
 
 func (c *ServerConfig) AuthorizationCodeStore() storage.AuthorizationCodeStore {
@@ -738,12 +759,14 @@ func (c *ServerConfig) AuthorizationCodeStore() storage.AuthorizationCodeStore {
 
 func (c *ServerConfig) SetRefreshTokenStoreProvider(provider func() storage.RefreshTokenStore) {
 	c.mustBeMutable("SetRefreshTokenStoreProvider")
+	c.forgetHostValue("SetRefreshTokenStore")
 	c.refreshTokenStoreProvider = provider
 }
 
 func (c *ServerConfig) SetRefreshTokenStore(store storage.RefreshTokenStore) {
 	c.mustBeMutable("SetRefreshTokenStore")
 	c.SetRefreshTokenStoreProvider(func() storage.RefreshTokenStore { return store })
+	c.setHostValue("SetRefreshTokenStore", store)
 }
 
 func (c *ServerConfig) RefreshTokenStore() storage.RefreshTokenStore {
@@ -755,12 +778,14 @@ func (c *ServerConfig) RefreshTokenStore() storage.RefreshTokenStore {
 
 func (c *ServerConfig) SetReferenceTokenStoreProvider(provider func() storage.ReferenceTokenStore) {
 	c.mustBeMutable("SetReferenceTokenStoreProvider")
+	c.forgetHostValue("SetReferenceTokenStore")
 	c.referenceTokenStoreProvider = provider
 }
 
 func (c *ServerConfig) SetReferenceTokenStore(store storage.ReferenceTokenStore) {
 	c.mustBeMutable("SetReferenceTokenStore")
 	c.SetReferenceTokenStoreProvider(func() storage.ReferenceTokenStore { return store })
+	c.setHostValue("SetReferenceTokenStore", store)
 }
 
 func (c *ServerConfig) ReferenceTokenStore() storage.ReferenceTokenStore {
@@ -772,12 +797,14 @@ func (c *ServerConfig) ReferenceTokenStore() storage.ReferenceTokenStore {
 
 func (c *ServerConfig) SetUserConsentStoreProvider(provider func() storage.UserConsentStore) {
 	c.mustBeMutable("SetUserConsentStoreProvider")
+	c.forgetHostValue("SetUserConsentStore")
 	c.userConsentStoreProvider = provider
 }
 
 func (c *ServerConfig) SetUserConsentStore(store storage.UserConsentStore) {
 	c.mustBeMutable("SetUserConsentStore")
 	c.SetUserConsentStoreProvider(func() storage.UserConsentStore { return store })
+	c.setHostValue("SetUserConsentStore", store)
 }
 
 func (c *ServerConfig) UserConsentStore() storage.UserConsentStore {
@@ -789,12 +816,14 @@ func (c *ServerConfig) UserConsentStore() storage.UserConsentStore {
 
 func (c *ServerConfig) SetSessionStoreProvider(provider func() sessionpkg.Store) {
 	c.mustBeMutable("SetSessionStoreProvider")
+	c.forgetHostValue("SetSessionStore")
 	c.sessionStoreProvider = provider
 }
 
 func (c *ServerConfig) SetSessionStore(store sessionpkg.Store) {
 	c.mustBeMutable("SetSessionStore")
 	c.SetSessionStoreProvider(func() sessionpkg.Store { return store })
+	c.setHostValue("SetSessionStore", store)
 }
 
 func (c *ServerConfig) SessionStore() sessionpkg.Store {
@@ -806,12 +835,14 @@ func (c *ServerConfig) SessionStore() sessionpkg.Store {
 
 func (c *ServerConfig) SetDistributedCacheProvider(provider func() services.DistributedCache) {
 	c.mustBeMutable("SetDistributedCacheProvider")
+	c.forgetHostValue("SetDistributedCache")
 	c.distributedCacheProvider = provider
 }
 
 func (c *ServerConfig) SetDistributedCache(cache services.DistributedCache) {
 	c.mustBeMutable("SetDistributedCache")
 	c.SetDistributedCacheProvider(func() services.DistributedCache { return cache })
+	c.setHostValue("SetDistributedCache", cache)
 }
 
 func (c *ServerConfig) DistributedCache() services.DistributedCache {
@@ -823,12 +854,14 @@ func (c *ServerConfig) DistributedCache() services.DistributedCache {
 
 func (c *ServerConfig) SetRecordStoreProvider(provider func() keymgmt.RecordStore) {
 	c.mustBeMutable("SetRecordStoreProvider")
+	c.forgetHostValue("SetRecordStore")
 	c.recordStoreProvider = provider
 }
 
 func (c *ServerConfig) SetRecordStore(store keymgmt.RecordStore) {
 	c.mustBeMutable("SetRecordStore")
 	c.SetRecordStoreProvider(func() keymgmt.RecordStore { return store })
+	c.setHostValue("SetRecordStore", store)
 }
 
 func (c *ServerConfig) RecordStore() keymgmt.RecordStore {

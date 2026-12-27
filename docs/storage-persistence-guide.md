@@ -78,6 +78,15 @@ cfg.SetHandleStorage(storage.HandleStorageHashedOnly) // 全新部署；已有�
 
 `SetDistributedCache` 也是必需缝：设备授权流用它记录每个设备码的上次轮询时刻，以判定 `slow_down`。它接受实现 `services.DistributedCache`（`Get` / `Set` / `Remove`）的共享缓存，如 Redis 的薄封装；PostgreSQL 适配器不提供它，由宿主注入。漏掉它时，即使其余 store 都已注入，`Freeze()` 也会以 `store seam "distributed cache" not injected by host …` panic。单实例部署可显式注入 `services/memory.NewMemoryDistributedCache()`。
 
+传入 nil 的 store 时，`Freeze()` 会列出全部有问题的设置并失败：
+
+- 声明了 `AllowInMemoryFallback` 时，直接传 nil 等于没有设置，使用内存后备。没有声明时失败。
+- 装着 nil 指针的接口值一律失败，内存后备也不生效。常见原因是构造函数出错后没有检查。
+- 没有启用自动密钥管理时的 `SetRecordStore`，没有启用服务端会话与登出撤销时的 `SetSessionStore`，以及没有启用相应功能时的 PAR store 与重放登记，不检查。
+- `SetClientStore(nil)` 表示使用 `SetClients` 的列表。
+
+经 `SetXxxStoreProvider` 给出的函数不会在 `Freeze()` 调用，它返回 nil 时要到首次使用才失败；签名凭据的 provider 例外，`Freeze()` 会调用它。
+
 ### 签名密钥存储
 
 本节适用于启用了[自动签名密钥管理](./api-contracts.md#自动签名密钥管理默认关闭)的宿主、直接用 `keymgmt.NewManager` 构造密钥管理器的宿主，以及 `keymgmt.RecordStore` 的适配器。`SetRecordStore` 注入的存储只在启用自动密钥管理时用于签名，未启用时只供导出旧公钥；它仍是必需缝，未注入时 `Freeze()` 照常失败。
