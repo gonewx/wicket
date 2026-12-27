@@ -4,13 +4,10 @@
 package tokenclaims
 
 import (
-	"bytes"
-	"encoding/json"
 	"reflect"
-	"strconv"
-	"strings"
 
 	"github.com/gonewx/wicket/claims"
+	"github.com/gonewx/wicket/internal/exactjson"
 )
 
 // Copies returns a copy of every claim of list. Maps and slices in a value are
@@ -70,103 +67,5 @@ func sameClaim(a, b *claims.Claim) bool {
 	if claims.NewClaimComparer().Equal(a, b) {
 		return true
 	}
-	left, ok := jsonValue(a.Value)
-	if !ok {
-		return false
-	}
-	right, ok := jsonValue(b.Value)
-	return ok && sameJSON(left, right)
-}
-
-// jsonValue returns value as JSON decodes it, with the digits of its numbers
-// kept, and false when it cannot be written as JSON.
-func jsonValue(value any) (any, bool) {
-	raw, err := json.Marshal(value)
-	if err != nil {
-		return nil, false
-	}
-	decoder := json.NewDecoder(bytes.NewReader(raw))
-	decoder.UseNumber()
-	var out any
-	if err := decoder.Decode(&out); err != nil {
-		return nil, false
-	}
-	return out, true
-}
-
-func sameJSON(a, b any) bool {
-	switch a := a.(type) {
-	case json.Number:
-		b, ok := b.(json.Number)
-		return ok && sameNumber(a.String(), b.String())
-	case []any:
-		b, ok := b.([]any)
-		if !ok || len(a) != len(b) {
-			return false
-		}
-		for i := range a {
-			if !sameJSON(a[i], b[i]) {
-				return false
-			}
-		}
-		return true
-	case map[string]any:
-		b, ok := b.(map[string]any)
-		if !ok || len(a) != len(b) {
-			return false
-		}
-		for key, value := range a {
-			other, ok := b[key]
-			if !ok || !sameJSON(value, other) {
-				return false
-			}
-		}
-		return true
-	}
-	return a == b
-}
-
-// sameNumber compares two JSON numbers by their decimal digits. Converting
-// them to float64 would make neighbouring large integers equal.
-func sameNumber(a, b string) bool {
-	if a == b {
-		return true
-	}
-	left, ok := parseDecimal(a)
-	if !ok {
-		return false
-	}
-	right, ok := parseDecimal(b)
-	return ok && left == right
-}
-
-// decimal is the number 0.digits * 10^exponent, with no zero at either end of
-// digits. Zero is the zero value.
-type decimal struct {
-	negative bool
-	digits   string
-	exponent int64
-}
-
-// parseDecimal reads a JSON number, and reports false when its exponent is out
-// of range.
-func parseDecimal(number string) (decimal, bool) {
-	unsigned, negative := strings.CutPrefix(number, "-")
-	mantissa, power, exponential := strings.Cut(strings.ToLower(unsigned), "e")
-	exponent := int64(0)
-	if exponential {
-		parsed, err := strconv.ParseInt(power, 10, 32)
-		if err != nil {
-			return decimal{}, false
-		}
-		exponent = parsed
-	}
-	whole, fraction, _ := strings.Cut(mantissa, ".")
-	digits := whole + fraction
-	significant := strings.TrimLeft(digits, "0")
-	if significant == "" {
-		return decimal{}, true
-	}
-	exponent += int64(len(whole) - (len(digits) - len(significant)))
-	return decimal{negative: negative, digits: strings.TrimRight(significant, "0"), exponent: exponent}, true
+	return exactjson.Same(a.Value, b.Value)
 }

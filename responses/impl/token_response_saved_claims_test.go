@@ -375,8 +375,9 @@ func TestHostClaimsSurviveSerializationOfTheSavedToken(t *testing.T) {
 		"changed strings":      {saved: []string{"a", "b"}, released: []string{"b", "a"}, dropped: true},
 		"changed map":          {saved: map[string]any{"id": 5}, released: map[string]any{"id": 6}, dropped: true},
 		"number became string": {saved: 5, released: "5", dropped: true},
-		// The float the store reads back is 1<<53, which is another number.
-		"rounded int": {saved: int64(1<<53 + 1), released: int64(1<<53 + 1), dropped: true},
+		"beyond 2^53":          {saved: int64(1<<53 + 1), released: int64(1<<53 + 1)},
+		// An earlier version read the number back as 1<<53 and wrote that.
+		"rounded int": {saved: float64(1 << 53), released: int64(1<<53 + 1), dropped: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

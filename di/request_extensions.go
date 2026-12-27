@@ -11,6 +11,7 @@ import (
 
 	"github.com/gonewx/godi"
 	"github.com/gonewx/wicket"
+	"github.com/gonewx/wicket/internal/tokenclaims"
 	"github.com/gonewx/wicket/services"
 	services_impl "github.com/gonewx/wicket/services/impl"
 	"github.com/gonewx/wicket/validators"
@@ -134,7 +135,7 @@ func customAuthorizeRequestValidatorFromProvider(p godi.Provider) validators.Cus
 func customTokenValidatorFromProvider(p godi.Provider) validators.CustomTokenValidator {
 	host := godi.GetRequired[*ServerConfig](p).extensions.token
 	if host == nil {
-		return validators_impl.NewCustomTokenValidator()
+		host = validators_impl.NewCustomTokenValidator()
 	}
 	return hostTokenValidator{host}
 }
@@ -292,15 +293,20 @@ func checkedGrant(result *validators_models.GrantValidationResult, err error, va
 	return result
 }
 
+// hostTokenValidator hands an accepted token to host. It is the one place that
+// every accepted token passes before its claims are used, so the integers that
+// decoding a JWT has rounded are restored here, before host sees them.
 type hostTokenValidator struct {
 	host validators.CustomTokenValidator
 }
 
 func (v hostTokenValidator) ValidateAccessToken(result *validators_models.TokenValidationResult) *validators_models.TokenValidationResult {
+	result.Claims = tokenclaims.RestoreIntegers(result.Claims, result.Jwt)
 	return orRefused(v.host.ValidateAccessToken(result))
 }
 
 func (v hostTokenValidator) ValidateIdentityToken(result *validators_models.TokenValidationResult) *validators_models.TokenValidationResult {
+	result.Claims = tokenclaims.RestoreIntegers(result.Claims, result.Jwt)
 	return orRefused(v.host.ValidateIdentityToken(result))
 }
 

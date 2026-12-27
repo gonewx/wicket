@@ -1846,7 +1846,7 @@ orders.UserClaims = []string{"role"} // 授权了 orders 的 access token 带 ro
 **自定义选择**：容器里的 `services.ClaimsService` 决定带哪些声明。上表中由服务端写入的名称与 `sid` 不归它决定，返回了也会去掉。它返回错误则不签发令牌。刷新且未开启 `UpdateAccessTokenClaimsOnRefresh` 时，会再调用一次 `GetAccessTokenClaims`，结果与保存的声明取交集：
 
 - 这次的主体已认证，但只含随 access token 保存的声明，不含 `sid` 与由服务端写入的声明。首次签发时没有放行的声明不在其中，由它推导出的声明（例如由 `employee_id` 推出 `department`）这时推不出来，会从令牌里消失。需要完整主体的，对该 client 开启 `UpdateAccessTokenClaimsOnRefresh`。
-- 值按 JSON 语义比较，输出保存的那一份：store 以 JSON 存取后，`int64` 读回为 `float64`、`[]string` 读回为 `[]any`，不影响保留。绝对值超过 2^53 的整数经 JSON 存取可能被舍入，舍入后与原值不等，刷新时会去掉；这类标识应以字符串作为声明的值。
+- 值按 JSON 语义比较，输出保存的那一份：store 以 JSON 存取后，`int64` 读回为 `float64`、`[]string` 读回为 `[]any`，不影响保留。绝对值超过 2^53 的整数读回为 `int64`、`uint64` 或 `json.Number`，数值不变；不超过的仍为 `float64`。宿主不要只按 `float64` 断言。会被 JavaScript 读取的标识仍应写成字符串，那里的数字会舍入。
 
 包装 `services.TokenService` 的宿主须转发可选接口 `services.SavedTokenClaimsFilter`；未转发时，刷新按上表的默认规则收窄，自定义的 `ClaimsService` 与下面的过渡开关在刷新时不起作用。
 

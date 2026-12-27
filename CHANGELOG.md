@@ -29,6 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking**: `Freeze` fails when the host sets a nil store that a request would panic on, and names every such call: an interface that holds a nil pointer, or nil without `AllowInMemoryFallback`. Nil keeps its meaning where it works today: with the fallback declared, for `SetClientStore` and `SetAuthorizationParametersMessageStore`, and where the feature that needs the store is off. The grant stores and the distributed cache count as needed even if their endpoints are off.
 - **Breaking**, **Security**: the endpoints read forms of at most 1 MiB and answer 413 to larger ones, before the client is authenticated.
 - **Breaking**, **Security**: client registration refuses a `jwks` without keys, with private or symmetric keys or with a member given twice, a `backchannel_logout_uri` that is not an absolute http or https URI or has a fragment or user information, an http one for a client without authentication, and more than 100 `redirect_uris`. Registered clients keep working; an update has to meet the new rules.
+- **Breaking**: a claim whose value is an integer beyond 2^53 is read back from JSON as `int64`, `uint64` or `json.Number` instead of `float64`. Smaller integers and fractions stay `float64`, also for a store that decodes with `UseNumber`. A struct that embeds `claims.Claim` without a field name inherits its `UnmarshalJSON`.
 
 ### Fixed
 
@@ -44,6 +45,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `oidcverify`: after the process was suspended, the first verification fetches the keys again if the refresh is overdue. It waits for the new keys for at most two seconds, then goes on with the ones it has.
 - `oidcverify`: an ID token without a `kid` is verified when the provider publishes exactly one key usable for RS256. It used to fail always.
 - `oidcverify`: closing a verifier while `Verify` runs no longer panics. When the first keys were being fetched at that moment, the panic ended the process. `Verify` fails with `ErrVerifierClosed` instead.
+- Integer claims beyond 2^53 keep their value when a token is refreshed from a store that uses JSON, and in the introspection of JWT access tokens. They used to become another number, and a claim of a host's `ClaimsService` was dropped on refresh. The validator set with `SetCustomTokenValidator` is given the exact values too.
 - The in-memory authorization code store no longer shares `Properties` with its callers.
 
 ### Upgrading
@@ -61,6 +63,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 8. Pass a store, or declare `AllowInMemoryFallback`, where `Freeze` reports nil.
 9. If you raised `InputLengthRestrictions.Jwt`, check that `SetMaxFormBodySize` leaves room for it.
 10. If clients register more than 100 redirect URIs, set `MaxRedirectUris`.
+11. If your code asserts claim values to `float64`, handle `int64`, `uint64` and `json.Number` too.
 
 ## [0.26.0] - 2026-12-26
 

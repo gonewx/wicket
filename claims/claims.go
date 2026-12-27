@@ -8,6 +8,7 @@ import (
 	"reflect"
 
 	"github.com/gonewx/wicket"
+	"github.com/gonewx/wicket/internal/exactjson"
 )
 
 const DefaultIssuer = "LOCAL AUTHORITY"
@@ -30,6 +31,31 @@ type Claim struct {
 	ValueType      string
 	Issuer         string
 	OriginalIssuer string
+}
+
+// UnmarshalJSON decodes a claim as encoding/json would, except that Value keeps
+// an integer beyond 2^53, also inside lists and objects: such an integer is an
+// int64, a uint64 when only that holds it, and otherwise a json.Number. All
+// other numbers are float64. A struct that embeds Claim without a field name
+// inherits this method, which leaves the other fields of the struct alone.
+func (c *Claim) UnmarshalJSON(data []byte) error {
+	type plain Claim
+	wire := struct {
+		*plain
+		Value json.RawMessage
+	}{plain: (*plain)(c)}
+	if err := json.Unmarshal(data, &wire); err != nil {
+		return err
+	}
+	if wire.Value == nil {
+		return nil
+	}
+	value, err := exactjson.Decode(wire.Value)
+	if err != nil {
+		return err
+	}
+	c.Value = value
+	return nil
 }
 
 type ClaimOption func(*Claim)
