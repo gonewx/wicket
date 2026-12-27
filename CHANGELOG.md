@@ -21,7 +21,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking**: `NewJsonKeyClaimAction` and `NewJsonSubKeyClaimAction` add claims for numbers and booleans, as text: a number keeps the digits it was written with. They used to be dropped, or kept as `float64` and `bool` inside a list. A null in a list no longer adds a claim, and neither does data that is not valid JSON. By default the claims `NameIdentifier` and `sub` still take text only; a conversion you write into the path, such as `id.@tostr`, keeps working.
 - **Breaking**: `ClearClaimActions` removes the claim actions. It did nothing. If you call it for a Google or Facebook login and map `NameIdentifier` yourself, **the identifier of your users changes, or their logins fail,** unless you map the same field as the default. See Upgrading.
 - **Breaking**, **Security**: the JWT bearer handler refuses tokens with a `crit` header (RFC 7515 section 4.1.11) with `ErrTokenCriticalHeader`. It supports no extension. It also refuses a token inside a token: it used to unwrap it and check the headers of the outer one only. The content of a token must be exactly one JSON object; anything after the object used to be ignored.
-- The README, the project overview and the storage persistence guide state the current PostgreSQL adapter: `github.com/gonewx/wicket-pg` v0.6.0 targets wicket v0.27.0 (suite `7.1.0`), and v0.5.0 serves wicket v0.15.0 through v0.17.0. Upgrading from v0.5.0 needs downtime: stop every v0.5.0 instance before migration `000008`. The guide also says that the SQL statements for `RotatedTo` find nothing in wicket-pg, whose records SQL cannot read: a count of 0 does not mean that no plain-text links are left.
 - **Breaking**: a refresh request may narrow the scope with the `scope` parameter (RFC 6749 section 6). The access token, its audience and its claims are narrowed for that request only; the refresh token keeps the whole grant. Without `openid` no identity token is returned. A scope outside the grant is refused with `invalid_scope` and does not spend the refresh token. A request without `resource` whose scopes all belong only to API resources with `RequireResourceGap` is refused with `invalid_target`, which does not spend it either. The parameter used to be ignored.
 - **Breaking**: a refresh leaves out scopes the client can no longer be granted and returns the remaining ones in `scope`. It used to fail with `invalid_scope` until the scope was restored. When nothing but `offline_access` is left, or the client may no longer use `offline_access`, the answer is `invalid_grant`.
 - **Breaking**: the authorization, pushed authorization request and token endpoints refuse a request that repeats a known parameter with `invalid_request`, even when one of the values is empty. The first value used to be taken. Repetitions are counted in the request body, or in the query of an authorization request sent with GET. `resource` may still be repeated where RFC 8707 allows it, unknown parameters are ignored, and a parameter given by a request object still prevails over any number of outer ones. A known parameter in the URL of a token request is refused even when it comes once; see the entry on parameters in the URL.
@@ -51,6 +50,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `evaluating remembered consent failed` is logged at ERROR, no longer at WARN: the authorization request ends with an error page.
 - An error of the validator set with `SetCustomAuthorizeRequestValidator` that is or wraps `wicket.AuthorizeErrorsServerError` is logged at ERROR by its type. A pushed authorization request used to be answered with 500 without any record.
 - Discovery leaves out keys whose list is empty, such as `claims_supported`. The key set still has `keys` when it is empty.
+- The README, the project overview and the storage persistence guide state the current PostgreSQL adapter: `github.com/gonewx/wicket-pg` v0.6.0 targets wicket v0.27.0 (suite `7.1.0`), and v0.5.0 serves wicket v0.15.0 through v0.17.0. Upgrading from v0.5.0 needs downtime: stop every v0.5.0 instance before migration `000008`. The guide also says that the SQL statements for `RotatedTo` find nothing in wicket-pg, whose records SQL cannot read: a count of 0 does not mean that no plain-text links are left.
 
 ### Fixed
 
@@ -72,6 +72,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `TokenValidationResult.Claims` lost the first value of a claim type given more than once.
 
 ### Upgrading
+
+#### Before you upgrade
 
 1. If you call `ClearClaimActions` on the options of a Google or Facebook login, check the identifier of your users **before** you upgrade. The call did nothing, so the default `NameIdentifier`, read from `id`, still came first and is the one your accounts are linked to. After the upgrade only your own action is left. Then the identifier of every user may change, or every login may fail.
 
@@ -106,10 +108,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
    - Your action reads a name with a dot or another special character, such as `https://example.com/id`: the version you use now may find nothing, so the second value is empty, but the new version finds the member. The identifier may then change instead of the login failing. Replacing your action by the one that reads `id` is safe here too.
    - Your action reads `a.b`, and the data has a member named `a.b` as well as a member `b` inside `a`: the check shows the nested value, but the new version takes the member named `a.b`. When that member is null, a number or a boolean, logins fail after the upgrade. All this applies also if you do not call `ClearClaimActions`, for example with `AddOAuthLogin`.
    - You add no `NameIdentifier` at all: logins fail after the upgrade. Add one that reads `id`.
-2. If you check only whether a claim of an external login exists, compare its value: `false` now yields a claim with the value `false`. Fields with numbers and paths that count, such as `roles.#`, yield new claims too.
-3. If you read numbers or booleans from claims made of a list, expect strings. Turn text back into a boolean before you put a claim such as `email_verified` into a token of your own.
-4. If your issuer writes a `crit` header or puts a token inside a token, have it stop, or provide a `SecurityTokenValidator` that handles it.
-5. **Before** you upgrade, find the clients that a refresh will treat differently. On v0.27.0, register the validator below with `SetCustomTokenRequestValidator` and let it run for as long as your clients take to refresh once. It changes no answer and logs no token. If you already have such a validator, call this one from it. The validator also sees a `scope` in the URL, which this release refuses whatever it names: send it in the request body. `validators_contexts` is an alias for the import `github.com/gonewx/wicket/validators/contexts`.
+
+2. Before you upgrade, find out on your current version what your provider puts into its ID tokens. Otherwise every login may fail after the upgrade. After each successful `Verify`, record the values of `VerifiedToken.Audience` that are not in your `Audiences`, the `typ` of the header, and whether the header has `crit`. "升级前检查 ID Token" in the external providers guide has a function for this. Record only these, never the token or its other claims. Go on until you have seen every client and way to sign in.
+   - Another audience: check that you trust it, then list it in `TrustedAudiences` in the same release that brings the upgrade. Do not add it to `Audiences`: tokens issued only to it would then be accepted too. Keycloak adds such audiences when an audience mapper of the client, or of one of its client scopes, also writes to the ID token; you may turn that off instead.
+   - A payload that is not a single JSON object, for example another token, which a `cty` header of `JWT` announces: such tokens are refused after the upgrade, and the function does not show them. No provider we checked issues such ID tokens. `cty` alone changes nothing.
+   - A `typ` that ends in `+jwt` and is not `id_token+jwt`, or a `crit` header: have the provider leave it out. There is no switch.
+3. **Before** you upgrade, search your client store, clients from dynamic registration included, for clients that have a `TlsClientAuth*` field but not `TokenEndpointAuthMethod` `tls_client_auth`. They stop working at every endpoint, even if they authenticate with a correct secret today. Set the method, or clear the field. The query below is for PostgreSQL and records written by `storage.EncodeClient` into a `bytea` column; adjust the names of the table and the columns. For a `jsonb` column write `data` instead of `convert_from(data, 'UTF8')::jsonb`, and leave out `->'client'` if the column holds the client itself. If each field has its own column, compare the columns.
+
+   ```sql
+   SELECT client_id, client->>'TokenEndpointAuthMethod' AS method
+   FROM (SELECT client_id, convert_from(data, 'UTF8')::jsonb->'client' AS client
+         FROM client_registrations) AS records
+   WHERE COALESCE(client->>'TokenEndpointAuthMethod', '') <> 'tls_client_auth'
+     AND COALESCE(client->>'TlsClientAuthSubjectDn', '') || COALESCE(client->>'TlsClientAuthSanDns', '')
+      || COALESCE(client->>'TlsClientAuthSanUri', '') || COALESCE(client->>'TlsClientAuthSanIp', '')
+      || COALESCE(client->>'TlsClientAuthSanEmail', '') <> '';
+   ```
+
+   If the records are encrypted or SQL cannot read them, load the clients with your store and check each with this function:
+
+   ```go
+   func hasUnusedCertificateSubject(c *models.Client) bool {
+   	return c.TokenEndpointAuthMethod != "tls_client_auth" &&
+   		c.TlsClientAuthSubjectDn+c.TlsClientAuthSanDns+c.TlsClientAuthSanUri+c.TlsClientAuthSanIp+c.TlsClientAuthSanEmail != ""
+   }
+   ```
+
+4. **Before** you upgrade, find the clients that a refresh will treat differently. On v0.27.0, register the validator below with `SetCustomTokenRequestValidator` and let it run for as long as your clients take to refresh once. It changes no answer and logs no token. If you already have such a validator, call this one from it. The validator also sees a `scope` in the URL, which this release refuses whatever it names: send it in the request body. `validators_contexts` is an alias for the import `github.com/gonewx/wicket/validators/contexts`.
    - `scopes_outside_grant`: these requests will be refused with `invalid_scope`. Clients should not name more than the `scope` of the response to the original grant. That can be less than the client asked for although the user refused nothing: a token request with `resource` may be granted only the scopes of that resource, and a client that then repeats its fixed list is refused. Leave `scope` out to get the whole grant.
    - `no_id_token`: these requests will get no identity token. Add `openid`, or leave `scope` out.
 
@@ -140,53 +165,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
    // cfg.SetCustomTokenRequestValidator(refreshScopeReport{logger: logger})
    ```
 
-6. **Together with** the upgrade, check whether your `ProfileService` looks at `Caller` in `IsActive`. One that only accepts the callers it knows must accept `AuthorizationCodeValidation`, or every redemption of an authorization code fails. One that compares with `AccessTokenValidation` must handle `AuthorizationCodeValidation` as well.
-7. If a client of yours depends on the error code for a missing parameter, expect `invalid_request`. This includes `password`: a `ResourceOwnerPasswordValidator` that accepts an empty password is no longer asked when the parameter is missing or empty.
-8. If your consent page lists `ApiScopes()`, it may show more scopes. Users whose remembered consent lacks them are asked once more.
-9. If a client uses `response_type=id_token` and asks for a scope that belongs to no API resource, remove that scope from the request, or use a `response_type` that returns an access token. Adding the scope to an API resource does not help: `id_token` alone never allows API scopes.
-10. If you implement `AuthorizationParametersMessageStore`, return `storage.ErrNotFound` or a nil message from `Read` for a handle that is unknown, expired or cannot be decoded. Any other error is answered with 500. `ProtectedDataMessageStore` returns other errors for a handle it cannot decode; translate them if you wrap it or follow its example.
-11. If you have your own `RefreshTokenService`, expect `RefreshTokenUpdateRequest.AccessToken` to be nil in `UpdateRefreshToken`. It is nil when no access token has been saved for the requested resource yet and the new one lacks an authorized scope, because the request narrowed the scope or a scope is withdrawn. Do not read it or save it then; save `RefreshToken` as it is, and return the handle as usual. When it is set, it is the token to save, which may differ from the one issued. In v0.27.0 it was always set.
-12. Before you upgrade, find out on your current version what your provider puts into its ID tokens. Otherwise every login may fail after the upgrade. After each successful `Verify`, record the values of `VerifiedToken.Audience` that are not in your `Audiences`, the `typ` of the header, and whether the header has `crit`. "升级前检查 ID Token" in the external providers guide has a function for this. Record only these, never the token or its other claims. Go on until you have seen every client and way to sign in.
-   - Another audience: check that you trust it, then list it in `TrustedAudiences` in the same release that brings the upgrade. Do not add it to `Audiences`: tokens issued only to it would then be accepted too. Keycloak adds such audiences when an audience mapper of the client, or of one of its client scopes, also writes to the ID token; you may turn that off instead.
-   - A payload that is not a single JSON object, for example another token, which a `cty` header of `JWT` announces: such tokens are refused after the upgrade, and the function does not show them. No provider we checked issues such ID tokens. `cty` alone changes nothing.
-   - A `typ` that ends in `+jwt` and is not `id_token+jwt`, or a `crit` header: have the provider leave it out. There is no switch.
-13. If you verify access tokens with `oidcverify`, use the JWT bearer handler instead.
-14. Construct every verifier once before you roll out: a configuration that never worked now fails in `NewVerifier`, which may stop your process at startup.
-15. To answer an outage differently from an invalid token, check `ErrVerifierClosed` first, then `ErrKeysUnavailable`, then the context errors, and only then `ErrKeyNotFound` and the rest. Code that checks `ErrKeyNotFound` first keeps working but never sees `ErrKeysUnavailable`.
-16. If you replaced the secret validator, note that it is now called once for each stored secret.
-17. Search your access logs for requests to the token, introspection and backchannel authentication endpoints with parameters in the URL, and move them to the request body. A proxy that does not log query strings shows none of them; check the code of the callers then. A credential or token found in a log this way should be replaced.
-18. Check the code of your clients and resource servers for requests to the introspection, revocation, device authorization and backchannel authentication endpoints that send a known parameter more than once, even without a value. Access logs do not show request bodies, so look at the code or try the upgrade in a test environment first.
+5. Look for `JsonWebKey` secrets with an expiration in the past. If the client still signs request objects with that key, register its current key. If several keys share a `kid`, remove or expire the ones you no longer trust: a request object signed with any of them is accepted now.
+6. Search your access logs for requests to the token, introspection and backchannel authentication endpoints with parameters in the URL, and move them to the request body. A proxy that does not log query strings shows none of them; check the code of the callers then. A credential or token found in a log this way should be replaced.
+7. Check the code of your clients and resource servers for requests to the introspection, revocation, device authorization and backchannel authentication endpoints that send a known parameter more than once, even without a value. Access logs do not show request bodies, so look at the code or try the upgrade in a test environment first.
+8. Construct every verifier once before you roll out: a configuration that never worked now fails in `NewVerifier`, which may stop your process at startup.
+
+#### Code and configuration to change with the upgrade
+
+9. **Together with** the upgrade, check whether your `ProfileService` looks at `Caller` in `IsActive`. One that only accepts the callers it knows must accept `AuthorizationCodeValidation`, or every redemption of an authorization code fails. One that compares with `AccessTokenValidation` must handle `AuthorizationCodeValidation` as well.
+10. If your issuer writes a `crit` header or puts a token inside a token, have it stop, or provide a `SecurityTokenValidator` that handles it.
+11. If you verify access tokens with `oidcverify`, use the JWT bearer handler instead.
+12. If you implement `AuthorizationParametersMessageStore`, return `storage.ErrNotFound` or a nil message from `Read` for a handle that is unknown, expired or cannot be decoded. Any other error is answered with 500. `ProtectedDataMessageStore` returns other errors for a handle it cannot decode; translate them if you wrap it or follow its example.
+13. If you have your own `RefreshTokenService`, expect `RefreshTokenUpdateRequest.AccessToken` to be nil in `UpdateRefreshToken`. It is nil when no access token has been saved for the requested resource yet and the new one lacks an authorized scope, because the request narrowed the scope or a scope is withdrawn. Do not read it or save it then; save `RefreshToken` as it is, and return the handle as usual. When it is set, it is the token to save, which may differ from the one issued. In v0.27.0 it was always set.
+14. If you replaced the secret validator, note that it is now called once for each stored secret.
+15. If your profile service adds a `sub` claim, make sure it is the subject it was asked about.
+16. If the validator you set with `SetCustomTokenValidator` refuses tokens with errors of its own, each refusal is logged at ERROR. Set a `wicket.ProtectedResourceErrors…` value, or an error that wraps one. The userinfo endpoint answers a wrapped error with its own status, which may be 403 or 400.
+17. If you check only whether a claim of an external login exists, compare its value: `false` now yields a claim with the value `false`. Fields with numbers and paths that count, such as `roles.#`, yield new claims too.
+18. If you read numbers or booleans from claims made of a list, expect strings. Turn text back into a boolean before you put a claim such as `email_verified` into a token of your own.
 19. If a client sends `client_id` together with `id_token_hint` at logout, make sure both name the same client.
-20. If your profile service adds a `sub` claim, make sure it is the subject it was asked about.
-21. Look for `JsonWebKey` secrets with an expiration in the past. If the client still signs request objects with that key, register its current key. If several keys share a `kid`, remove or expire the ones you no longer trust: a request object signed with any of them is accepted now.
-22. **Before** you upgrade, search your client store, clients from dynamic registration included, for clients that have a `TlsClientAuth*` field but not `TokenEndpointAuthMethod` `tls_client_auth`. They stop working at every endpoint, even if they authenticate with a correct secret today. Set the method, or clear the field. The query below is for PostgreSQL and records written by `storage.EncodeClient` into a `bytea` column; adjust the names of the table and the columns. For a `jsonb` column write `data` instead of `convert_from(data, 'UTF8')::jsonb`, and leave out `->'client'` if the column holds the client itself. If each field has its own column, compare the columns.
+20. If a client of yours depends on the error code for a missing parameter, expect `invalid_request`. This includes `password`: a `ResourceOwnerPasswordValidator` that accepts an empty password is no longer asked when the parameter is missing or empty.
+21. If your consent page lists `ApiScopes()`, it may show more scopes. Users whose remembered consent lacks them are asked once more.
+22. If a client uses `response_type=id_token` and asks for a scope that belongs to no API resource, remove that scope from the request, or use a `response_type` that returns an access token. Adding the scope to an API resource does not help: `id_token` alone never allows API scopes.
+23. To answer an outage differently from an invalid token, check `ErrVerifierClosed` first, then `ErrKeysUnavailable`, then the context errors, and only then `ErrKeyNotFound` and the rest. Code that checks `ErrKeyNotFound` first keeps working but never sees `ErrKeysUnavailable`.
 
-   ```sql
-   SELECT client_id, client->>'TokenEndpointAuthMethod' AS method
-   FROM (SELECT client_id, convert_from(data, 'UTF8')::jsonb->'client' AS client
-         FROM client_registrations) AS records
-   WHERE COALESCE(client->>'TokenEndpointAuthMethod', '') <> 'tls_client_auth'
-     AND COALESCE(client->>'TlsClientAuthSubjectDn', '') || COALESCE(client->>'TlsClientAuthSanDns', '')
-      || COALESCE(client->>'TlsClientAuthSanUri', '') || COALESCE(client->>'TlsClientAuthSanIp', '')
-      || COALESCE(client->>'TlsClientAuthSanEmail', '') <> '';
-   ```
+#### Logs and monitoring
 
-   If the records are encrypted or SQL cannot read them, load the clients with your store and check each with this function:
-
-   ```go
-   func hasUnusedCertificateSubject(c *models.Client) bool {
-   	return c.TokenEndpointAuthMethod != "tls_client_auth" &&
-   		c.TlsClientAuthSubjectDn+c.TlsClientAuthSanDns+c.TlsClientAuthSanUri+c.TlsClientAuthSanIp+c.TlsClientAuthSanEmail != ""
-   }
-   ```
-23. If your logger keeps only WARN and above, it no longer shows why a request was refused. Keep INFO where you need the reasons.
-24. Lower the thresholds of alerts that count ERROR records. There are far fewer now. Leave out the refusals that are still logged at ERROR: `Expected scope {scopes} is missing in token`, `Token is missing`, `User is not active` and `Token contains no sub claim`.
-25. Watch the number of 400 and 401 answers of the token endpoint, and of 500 answers of every endpoint. Guessed secrets, data protection keys that differ between instances and wrong validation keys now show mainly as more 4xx answers; the reasons are at INFO. If users are asked for consent again and again, look for `Error unprotecting message cookie` at INFO: a lost or wrong data protection key leaves no other record.
-26. In rules that match a level and a message, change the level to INFO or leave it out. Rules that read the attribute `sessionId` must read `sessionIdPrefix`.
-27. If you enabled `request_uri`, count the INFO records `request_uri fetch failure`. A failure of your own outbound network or proxy leaves no other record.
-28. A missing validation key leaves no ERROR, only `JWT token validation error` at INFO. The ERROR `No validate keys` only means that the keys could not be read.
-29. Watch the latency of the introspection and token endpoints, or count INFO records with `elapsedMs`. When callers give up in less than a second, a slow store is logged at INFO only.
-30. If the validator you set with `SetCustomTokenValidator` refuses tokens with errors of its own, each refusal is logged at ERROR. Set a `wicket.ProtectedResourceErrors…` value, or an error that wraps one. The userinfo endpoint answers a wrapped error with its own status, which may be 403 or 400.
+24. If your logger keeps only WARN and above, it no longer shows why a request was refused. Keep INFO where you need the reasons.
+25. Lower the thresholds of alerts that count ERROR records. There are far fewer now. Leave out the refusals that are still logged at ERROR: `Expected scope {scopes} is missing in token`, `Token is missing`, `User is not active` and `Token contains no sub claim`.
+26. Watch the number of 400 and 401 answers of the token endpoint, and of 500 answers of every endpoint. Guessed secrets, data protection keys that differ between instances and wrong validation keys now show mainly as more 4xx answers; the reasons are at INFO. If users are asked for consent again and again, look for `Error unprotecting message cookie` at INFO: a lost or wrong data protection key leaves no other record.
+27. In rules that match a level and a message, change the level to INFO or leave it out. Rules that read the attribute `sessionId` must read `sessionIdPrefix`.
+28. If you enabled `request_uri`, count the INFO records `request_uri fetch failure`. A failure of your own outbound network or proxy leaves no other record.
+29. A missing validation key leaves no ERROR, only `JWT token validation error` at INFO. The ERROR `No validate keys` only means that the keys could not be read.
+30. Watch the latency of the introspection and token endpoints, or count INFO records with `elapsedMs`. When callers give up in less than a second, a slow store is logged at INFO only.
 
 ## [0.27.0] - 2026-12-26
 
