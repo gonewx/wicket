@@ -640,14 +640,14 @@ WHERE expires_at IS NULL OR expires_at > now();
 4. **旧记录。** 适配器以前丢过下表字段的，修正后须删除受影响的授权记录，或等其过期；密钥记录须停用并轮换，client 注册由宿主补回。
 5. **`ConformsTo()` 改返回 `7.1.0`**，session 与 keymgmt 的 store 也一样。`replaytest` 不变。
 
-比较规则：时间为整秒，以 `Equal` 比较；scope、资源、受众与声明不计次序；除第 2 项外不区分空与 nil；声明比较类型、JSON 值与 `Issuer`，不比较 `ValueType` 与 `OriginalIssuer`。按次序比较的只有 client 的各个列表，以及可选用例 `ScopesAndTimesRoundTrip` 中同意记录的 scope，两者以前就是如此。
+比较规则：时间为整秒，以 `Equal` 比较；scope、资源、受众与声明不计次序；除第 2 项外不区分空与 nil；声明比较类型、JSON 值与 `Issuer`，不比较 `ValueType` 与 `OriginalIssuer`。声明的 `Issuer` 须与其他字段一起保存并原样读回；读回时用默认值重建声明，会把外部登录方给的声明变成本地声明，可能放宽宿主的权限判断。按次序比较的只有 client 的各个列表，以及可选用例 `ScopesAndTimesRoundTrip` 中同意记录的 scope，两者以前就是如此。
 
 新增与由可选改为必跑的用例：
 
 | 用例 | 检查什么 | 不通过意味着 | 常见原因 |
 |---|---|---|---|
 | 授权码 `AuthorizationRestrictionsRoundTrip` | PKCE challenge 与方法、请求的资源、会话 | 不带 verifier 也能兑换；令牌对多余的资源有效；按会话撤销漏掉令牌 | 按字段映射列时漏列 |
-| 授权码、设备码、CIBA `ClaimIssuersRoundTrip` | 主体中每个声明的 `Issuer`，写入与更新之后，读取与取出 | 宿主按声明来源做的判断出错 | 只存类型与值，读回时重建声明 |
+| 授权码、设备码、CIBA `ClaimIssuersRoundTrip` | 主体中每个声明的 `Issuer`，写入与更新之后，读取与取出 | 宿主按声明来源做的判断出错，权限可能放宽 | 只存类型与值，读回时重建声明 |
 | refresh token `GrantRoundTrips` | 主体、会话、client、已授权的 scope 与资源，写入与更新之后 | 停用的用户仍能刷新；已撤回的 scope 仍能换出；按会话撤销漏掉令牌 | `UPDATE` 语句漏写列 |
 | refresh token `EmptyResourceRestrictionRoundTrips` | 空资源列表读回仍为空，nil 读回仍为 nil，写入与更新之后 | 空变成 nil：刷新时可以指明用户没有授权的资源；nil 变成空：带 `resource` 的刷新被误拒 | 空数组存成 `NULL`；JSON 用了 `omitempty`；列设为 `NOT NULL` |
 | refresh token `LifetimeUpdateRoundTrips` | 创建时间与寿命，写入与更新之后；按更新后的值回收 | 过期的 refresh token 又能使用；有效的记录被回收 | 派生的过期列只在插入时计算 |
