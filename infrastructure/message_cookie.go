@@ -130,7 +130,7 @@ func (m *MessageCookie[T]) readByCookieName(name string) *models_messages.Messag
 	data, err := m.unprotect([]byte(cookie.Value))
 
 	if err != nil {
-		m.logger.Error("Error unprotecting message cookie", "err", err)
+		m.logger.Info("Error unprotecting message cookie", "err", err)
 		m.clearByCookieName(name)
 	}
 	return data

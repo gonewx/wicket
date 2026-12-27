@@ -785,9 +785,10 @@ refresh token 签发时记下创建时刻（`RefreshToken.CreationTime`）与按
 - `Token is missing`：内省请求没有带 `token`。
 - `User is not active`：用户已停用，userinfo 拒绝其令牌。
 - `Token contains no sub claim`：用没有 `sub` 的令牌访问 userinfo。
-- `Error unprotecting message cookie`：授权回调收到的同意 cookie 解不开。不需要任何凭据就能触发。
 
 客户端离开时按等待时长定级（`elapsedMs`）。时长从收到请求头算起，包括客户端上传正文的时间，所以上传慢也会使它变长。
+
+授权回调收到的同意 cookie 解不开时，只记 INFO `Error unprotecting message cookie`，因为任何人都能发来这样的 cookie。数据保护密钥丢失、配错或各实例不一致时也只有这一条，用户会反复看到同意页。遇到同意页反复出现，请查这条日志。
 
 ### 从 v0.27.0 升级
 
@@ -800,8 +801,9 @@ refresh token 签发时记下创建时刻（`RefreshToken.CreationTime`）与按
 7. 验证密钥少了一把时没有 ERROR，只有 INFO `JWT token validation error`。ERROR `No validate keys` 只表示读取密钥失败。
 8. 请监视内省与令牌端点的延迟，或统计带 `elapsedMs` 的 INFO。调用方的超时短于 1 秒时，存储变慢也只记 INFO。
 9. 仍有几种拒绝记 ERROR，见上文清单，告警时请排除。
-10. 读取已记住的同意失败（`evaluating remembered consent failed`）由 WARN 改为 ERROR，因为授权请求以错误页结束。
-11. `SetCustomTokenValidator` 的校验器用自己的错误正常拒绝令牌时，每次都会记一条 ERROR。请改设 `wicket.ProtectedResourceErrors` 开头的错误值，或包装它。包装时 userinfo 按那个错误回答，状态码可能是 403 或 400。
+10. `Error unprotecting message cookie` 由 ERROR 改为 INFO，数据保护密钥丢失或配错时也是如此。排查同意页反复出现时请看这条日志。
+11. 读取已记住的同意失败（`evaluating remembered consent failed`）由 WARN 改为 ERROR，因为授权请求以错误页结束。
+12. `SetCustomTokenValidator` 的校验器用自己的错误正常拒绝令牌时，每次都会记一条 ERROR。请改设 `wicket.ProtectedResourceErrors` 开头的错误值，或包装它。包装时 userinfo 按那个错误回答，状态码可能是 403 或 400。
 
 ## 存储错误脱敏（DW-614）
 

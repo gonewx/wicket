@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -18,6 +19,7 @@ import (
 	"github.com/gonewx/wicket/dpop"
 	"github.com/gonewx/wicket/pushedauth"
 	"github.com/gonewx/wicket/services"
+	"github.com/gonewx/wicket/storage"
 	storage_memory "github.com/gonewx/wicket/storage/memory"
 	"github.com/gonewx/wicket/storage/models"
 )
@@ -150,6 +152,12 @@ func anonymousRequests() []anonymousRequest {
 	add("logout: malformed hint", "GET", "/connect/endsession?id_token_hint=x", nil, "")
 	add("logout: foreign hint", "GET", "/connect/endsession?id_token_hint="+foreign, nil, "")
 	add("logout: long ui_locales", "GET", "/connect/endsession?ui_locales="+strings.Repeat("a", 200), nil, "")
+	parameters, _ := url.ParseQuery(authorize)
+	for name, value := range map[string]string{"not base64": "garbage", "not a message": base64.StdEncoding.EncodeToString([]byte("made up"))} {
+		cookie := "*messages.ConsentResponse." + storage.ConsentMessageKey("", parameters) + "=" + value
+		add("authorize callback: consent cookie, "+name, "GET", "/connect/authorize/callback?"+authorize, http.Header{"Cookie": {cookie}}, "")
+	}
+
 	add("logout callback: no id", "GET", "/connect/endsession/callback", nil, "")
 	add("logout callback: made up id", "GET", "/connect/endsession/callback?endSessionId=guess", nil, "")
 	add("logout callback: made up message", "GET", "/connect/endsession/callback?endSessionId="+encode([]byte("guess")), nil, "")
@@ -171,9 +179,6 @@ func anonymousRequests() []anonymousRequest {
 
 // Whoever has no credential must not be able to fill the log with records an
 // operator is alerted by.
-//
-// One exception is not covered here: a consent cookie with a made up value is
-// logged at ERROR as "Error unprotecting message cookie".
 func TestAnonymousRequestsLogNoFault(t *testing.T) {
 	log := &recordedLog{}
 	var root *di.Root
@@ -221,8 +226,8 @@ func TestAnonymousRequestsLogNoFault(t *testing.T) {
 		s.config.SetClients([]*models.Client{app, little, named("web", "client_credentials"), signer})
 	})
 	requests := anonymousRequests()
-	if len(requests) < 101 {
-		t.Errorf("%d requests, want at least 101", len(requests))
+	if len(requests) < 103 {
+		t.Errorf("%d requests, want at least 103", len(requests))
 	}
 	send := func(request anonymousRequest) int {
 		r := httptest.NewRequest(request.method, "https://issuer.example"+request.path, strings.NewReader(request.form))

@@ -489,18 +489,22 @@ func TestMessageCookie_WritePurgeCountsRepeatedNameOnce(t *testing.T) {
 	}
 }
 
-// errorCounter is a slog.Handler counting the Error records it receives.
-type errorCounter struct{ count int }
+// unreadableCounter is a slog.Handler counting the Info records about a cookie
+// that cannot be decrypted, and the records above Info.
+type unreadableCounter struct{ count, loud int }
 
-func (*errorCounter) Enabled(context.Context, slog.Level) bool { return true }
-func (h *errorCounter) Handle(_ context.Context, record slog.Record) error {
-	if record.Level == slog.LevelError {
+func (*unreadableCounter) Enabled(context.Context, slog.Level) bool { return true }
+func (h *unreadableCounter) Handle(_ context.Context, record slog.Record) error {
+	switch {
+	case record.Level > slog.LevelInfo:
+		h.loud++
+	case record.Level == slog.LevelInfo && record.Message == "Error unprotecting message cookie":
 		h.count++
 	}
 	return nil
 }
-func (h *errorCounter) WithAttrs([]slog.Attr) slog.Handler { return h }
-func (h *errorCounter) WithGroup(string) slog.Handler      { return h }
+func (h *unreadableCounter) WithAttrs([]slog.Attr) slog.Handler { return h }
+func (h *unreadableCounter) WithGroup(string) slog.Handler      { return h }
 
 // readCounter is an encodingProtector counting its Unprotect calls.
 type readCounter struct {
@@ -649,7 +653,7 @@ func TestMessageCookie_WriteReadsEachNameOnce(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			m, recorder := newTestMessageCookie(t, c.threshold, nil)
-			logged := &errorCounter{}
+			logged := &unreadableCounter{}
 			m.logger = slog.New(logged)
 			protector := &readCounter{}
 			m.protector = protector
@@ -670,6 +674,7 @@ func TestMessageCookie_WriteReadsEachNameOnce(t *testing.T) {
 			require.Equal(t, fullNames(m, c.cleared...), expiredCookieNames(recorder))
 			require.Equal(t, fullNames(m, c.surviving...), survivingCookieNames(requestNames, recorder))
 			require.Equal(t, c.errors, logged.count)
+			require.Zero(t, logged.loud)
 			require.Equal(t, c.reads, protector.count)
 		})
 	}
