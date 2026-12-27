@@ -1746,7 +1746,7 @@ grant_type=authorization_code
 | 原授权的一部分 | 本次的 access token 只含这些 scope、相应的受众与声明；不含 `openid` 时不返回 ID Token |
 | 含原授权之外的 scope | 400 `invalid_scope`，refresh token 不会被用掉 |
 | 同时带 `resource`，而该资源没有剩下任何 scope | 400 `invalid_target` |
-| 不带 `resource`，所要的 scope 都只属于隔离资源（`RequireResourceGap=true`） | 400 `invalid_target`，refresh token 不会被用掉。应带上 `resource`；原授权用 `resource` 指明了资源而不含这一个的，须重新授权 |
+| 不带 `resource`，所要的 scope 都只属于隔离资源（`RequireResourceGap=true`） | 400 `invalid_target`，refresh token 不会被用掉，`error_description` 为 `The requested scope belongs only to isolated resources`。只有原授权用 `resource` 指明过该资源的，才在刷新时带上它；其余带上也答 `invalid_target`，须带 `resource` 重新授权 |
 
 最后一行只适用于带了 `scope` 的刷新。所要的还有其他 scope 时照常签发，去掉只属于隔离资源的；只剩 `offline_access` 也算。
 
@@ -1802,7 +1802,7 @@ client 用 `resource` 参数指明令牌要面向的 API 资源（其 `Name`，�
 
 **`RequireResourceGap` 目前的限制**：
 
-- 开启隔离不改变已保存的受众：未开启 `UpdateAccessTokenClaimsOnRefresh` 时，刷新沿用随 refresh token 保存的 `aud`，只去掉不再授予的 scope（宿主的 `TokenService` 自行加入的 scope 保留）；请求自己[缩小 scope](#刷新时缩小-scope) 时才去掉该资源。开启隔离后应[撤销旧授权](#按用户撤销授权)，或为 client 打开 `UpdateAccessTokenClaimsOnRefresh`。
+- 开启隔离不改变已保存的受众：未开启 `UpdateAccessTokenClaimsOnRefresh` 时，刷新沿用随 refresh token 保存的 `aud`，只去掉不再授予的 scope（宿主的 `TokenService` 自行加入的 scope 保留）；请求自己[缩小 scope](#刷新时缩小-scope) 时才去掉该资源。缩小到的 scope 若由后来隔离的资源与别的资源共用，受众仍保留该资源；它本来就在保存的受众里，没有扩大权限。开启隔离后应[撤销旧授权](#按用户撤销授权)，或为 client 打开 `UpdateAccessTokenClaimsOnRefresh`。
 - 已签发的 JWT access token 有效到过期。
 - 在本地验证 JWT 的资源服务器不经过内省，须自己检查 `aud`。
 - 两个非隔离资源之间不检查受众：共用 scope 时，发给其中一个的令牌，另一个内省也得 `active=true`。

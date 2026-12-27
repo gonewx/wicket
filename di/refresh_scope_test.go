@@ -447,7 +447,7 @@ func TestRefreshForIsolatedScopesNeedsAResource(t *testing.T) {
 				}
 
 				code, body := refresh(h, token, "scope", "billing.read")
-				if code != 400 || body["error"] != "invalid_target" || body["error_description"] != "The requested scope needs the resource parameter" {
+				if code != 400 || body["error"] != "invalid_target" || body["error_description"] != "The requested scope belongs only to isolated resources" {
 					t.Fatalf("isolated scope alone: %d %v", code, body)
 				}
 				// The refresh token was not spent.

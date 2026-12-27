@@ -177,7 +177,7 @@ func (h *TokenHandler) Process(w http.ResponseWriter, r *http.Request) error {
 
 	// The refresh token is redeemed only by the generator, so it stays valid.
 	if refreshNeedsResource(validation.ValidatedRequest) {
-		return writeTokenError(w, r, wicket.TokenErrorsInvalidTarget, "The requested scope needs the resource parameter")
+		return writeTokenError(w, r, wicket.TokenErrorsInvalidTarget, "The requested scope belongs only to isolated resources")
 	}
 
 	response, err := h.generator.Handle(ctx, validation)
