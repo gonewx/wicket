@@ -225,6 +225,7 @@ func TestCheckValidationKey(t *testing.T) {
 		{"ES256", &rsa2048.PublicKey, false},
 		{"HS256", &rsa2048.PublicKey, false},
 		{"EdDSA", x25519.PublicKey(), false},
+		{"EdDSA", *x25519.PublicKey(), false}, // the library publishes it, although it cannot verify
 		{"EdDSA", edPublic[:5], false},
 		{"RS256", nil, false},
 		{"RS256", (*rsa.PublicKey)(nil), false},

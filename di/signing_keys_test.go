@@ -26,6 +26,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/gonewx/godi"
@@ -539,6 +540,40 @@ func TestUnusableCredentialIsWithheldAtRunTime(t *testing.T) {
 			t.Errorf("%d notices that no more are logged, want 1", n)
 		}
 	})
+}
+
+// The bubble has a clock of its own and fails the test when one of its
+// goroutines never ends.
+func TestAStoreThatWasGivenUpLeavesNoGoroutine(t *testing.T) {
+	t.Parallel()
+
+	for name, answer := range map[string]func() (*tokens.SigningCredentials, error){
+		"credential": func() (*tokens.SigningCredentials, error) { return signingCredentialOf("ES256"), nil },
+		"error":      func() (*tokens.SigningCredentials, error) { return nil, errors.New("late") },
+		"panic":      func() (*tokens.SigningCredentials, error) { panic("late") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				release := make(chan struct{})
+				var returned atomic.Bool
+				store := signingStoreFunc(func(context.Context) (*tokens.SigningCredentials, error) {
+					<-release
+					returned.Store(true)
+					return answer()
+				})
+				reads := readSigningCredentials([]storage.SigningCredentialStore{store}, time.Second)
+				if reads[0].err == nil || returned.Load() {
+					t.Errorf("read %+v, want the store given up before it returns", reads[0])
+				}
+				close(release)
+				synctest.Wait()
+				if !returned.Load() {
+					t.Error("the store did not return")
+				}
+			})
+		})
+	}
 }
 
 // Not parallel: it shortens the time limits.
