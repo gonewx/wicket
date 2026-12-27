@@ -139,10 +139,11 @@ func roundUpToSecond(t time.Time) int64 {
 // correlationCookieOptions are the attributes of the correlation cookie. It is
 // sent to the callback path only, unless the host set a Path, and always
 // hidden from scripts. A name with the __Host- prefix requires the Path "/"
-// (RFC 6265bis, section 4.1.3.2).
+// (RFC 6265bis, section 4.1.3.2). The options may be shared by requests that
+// run at the same time, so the builder is not changed.
 func (h *RemoteHandler[T]) correlationCookieOptions() *cookiespkg.Options {
 	builder := h.Options.CorrelationCookie()
-	options := builder.Build(h.Request())
+	options := builder.BuildWithExpires(h.Request(), h.Clock.Now())
 	options.HttpOnly = true
 	if builder.Path() != "" {
 		return options

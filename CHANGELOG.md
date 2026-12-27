@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `NewJsonKeyClaimAction` and `NewJsonSubKeyClaimAction` find members whose name contains a dot or another special character, such as `https://example.com/role`. A name that matches no member is still read as a path.
 - When `Challenge`, `Forbid`, `SignIn` or `SignOut` follows another authentication call in the same request, it writes to the response writer it is given. It used to write to that of the first call. A handler of your own may have `Initialize` called more than once in a request.
+- Handlers of external logins that share their options between requests no longer cause a data race.
 
 ### Upgrading
 

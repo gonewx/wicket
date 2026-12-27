@@ -54,7 +54,7 @@ func correlationCookie(t *testing.T, rec *httptest.ResponseRecorder) *http.Cooki
 
 // TestGenerateCorrelationIdWiresInjectedClock drives the production use site and
 // proves the handler stamps the correlation cookie through the injected clock
-// (handler.Clock -> builder.SetClock -> Build), not the wall clock. The observable
+// (handler.Clock -> BuildWithExpires), not the wall clock. The observable
 // signal is that the fixed clock is consulted; production correlation cookies set
 // no Expiration, so Expires stays nil (AC#4 zero drift) regardless of the clock.
 func TestGenerateCorrelationIdWiresInjectedClock(t *testing.T) {
@@ -186,10 +186,10 @@ func TestValidateCorrelationIdRoundTrip(t *testing.T) {
 
 // TestGenerateCorrelationIdStampsExpiryThroughHandlerClock gives the correlation
 // builder an explicit Expiration and drives the production use site, proving the
-// handler's clock wiring (SetClock(h.Clock)) reaches the emitted Set-Cookie: the
+// handler's clock (BuildWithExpires with h.Clock.Now()) reaches the emitted Set-Cookie: the
 // cookie's Expires equals the injected fixed instant plus the Expiration. This is
-// the discriminating assertion — remove the handler's SetClock call and it turns
-// red because Build falls back to the wall clock. Production never sets an
+// the discriminating assertion — call Build instead and it turns red because
+// Build falls back to the wall clock. Production never sets an
 // Expiration (AC#4), so this exercises the wiring without changing production
 // behavior.
 func TestGenerateCorrelationIdStampsExpiryThroughHandlerClock(t *testing.T) {

@@ -290,11 +290,10 @@ func (ccb *correlationCookieBuilder) AdditionalPath() string {
 }
 
 func (ccb *correlationCookieBuilder) Build(req *http.Request) *cookiespkg.Options {
-	ccb.RequestPathBaseBuilder.AdditionalPath = ccb.AdditionalPath()
-	return ccb.RequestPathBaseBuilder.BuildWithExpires(req, ccb.Now())
+	return ccb.BuildWithExpires(req, ccb.Now())
 }
 
 func (ccb *correlationCookieBuilder) BuildWithExpires(req *http.Request, expiresFrom time.Time) *cookiespkg.Options {
-	ccb.RequestPathBaseBuilder.AdditionalPath = ccb.AdditionalPath()
-	return ccb.RequestPathBaseBuilder.BuildWithExpires(req, expiresFrom)
+	builder := RequestPathBaseBuilder{BaseBuilder: ccb.BaseBuilder, AdditionalPath: ccb.AdditionalPath()}
+	return builder.BuildWithExpires(req, expiresFrom)
 }
