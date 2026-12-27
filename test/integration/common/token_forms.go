@@ -105,6 +105,12 @@ func decodeSegment(segment string) string {
 	return string(raw)
 }
 
+// SignAgain writes token once more, unchanged but for its signature.
+func (k TokenKey) SignAgain(token string) string {
+	segments := strings.Split(token, ".")
+	return k.Sign(decodeSegment(segments[0]), decodeSegment(segments[1]))
+}
+
 // Sign returns the JWS of header and content as they are.
 func (k TokenKey) Sign(header, content string) string {
 	input := encodeSegment(header) + "." + encodeSegment(content)
