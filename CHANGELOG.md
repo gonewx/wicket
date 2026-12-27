@@ -48,9 +48,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
    The first value is the identifier now, the second the one after the upgrade. Store them in the table that links accounts, not in a log: they identify people. To learn only whether you are affected, record whether they are equal and whether the second is empty.
 
-   - Both are equal: nothing changes.
+   - Both are equal: nothing changes, except for names with a dot, see below.
    - They differ: the identifier changes. To keep it, **replace** your action by one that reads the default field, `oauth.NewJsonKeyClaimAction(claims.NameIdentifier, "id")`. Do not add it next to yours: the first one added is the identifier. To change to the other field, move the links of your accounts with the stored values, then upgrade.
    - The second is empty or blank, because the field is missing or is a number: every such login fails after the upgrade. Replace your action in the same way before you upgrade.
+   - Your action reads a name with a dot or another special character, such as `https://example.com/id`: the version you use now may find nothing, so the second value is empty, but the new version finds the member. The identifier may then change instead of the login failing. Replacing your action by the one that reads `id` is safe here too.
+   - Your action reads `a.b`, and the data has a member named `a.b` as well as a member `b` inside `a`: the check shows the nested value, but the new version takes the member named `a.b`. This changes the identifier also if you do not call `ClearClaimActions`, for example with `AddOAuthLogin`.
    - You add no `NameIdentifier` at all: logins fail after the upgrade. Add one that reads `id`.
 2. If you check only whether a claim of an external login exists, compare its value: `false` now yields a claim with the value `false`. Fields with numbers and paths that count, such as `roles.#`, yield new claims too.
 3. If you read numbers or booleans from claims made of a list, expect strings. Turn text back into a boolean before you put a claim such as `email_verified` into a token of your own.
