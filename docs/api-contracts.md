@@ -598,11 +598,11 @@ PAR 请求答协议错误后即被消费，client 须重新推送。
 - 知道 client 标识的人都能让授权端点签一次名。应在授权端点前按来源限流，并用 ES256 或 RSA-2048；用远程签名服务时，注意它与签发令牌共用配额。
 - returnUrl 因回执变长：RSA-2048 签名时，普通请求约 900 个字符，带 request object 的约 1500 个。对长度敏感的部署可用 `AuthorizationParametersMessageStore`。
 
+自行构造 `AuthorizeInteractionResponseGenerator` 的宿主，须调用 `RecordLoginEntry`，并用 `NewAuthorizeLoginEvidenceValidator` 包装请求校验器，否则没有上述保证。没有任何密钥来源的，另须对该校验器调用 `ServeWithoutValidationKeySource`，否则带 hint 的请求答 500。
+
 ### 表单大小
 
 端点最多读取 1 MiB 的表单，超出答 413，响应体为空，发生在客户端认证之前，已关闭的端点也一样。用 `ServerConfig.SetMaxFormBodySize` 可设为 128 KiB 至 10 MiB。调大 `InputLengthRestrictions.Jwt` 时请确认表单上限仍够用。动态注册使用 JSON，另有自己的 1 MiB 上限。前置中间件用 `http.MaxBytesReader` 设更小的上限时同样答 413；它若先解析了表单，须自己限制大小。
-
-自行构造 `AuthorizeInteractionResponseGenerator` 的宿主，须调用 `RecordLoginEntry`，并用 `NewAuthorizeLoginEvidenceValidator` 包装请求校验器，否则没有上述保证。没有任何密钥来源的，另须对该校验器调用 `ServeWithoutValidationKeySource`，否则带 hint 的请求答 500。
 
 ## 登录票据的声明
 
@@ -1117,7 +1117,7 @@ cfg.Freeze()
 | `dpop_bound_access_tokens` | `RequireDPoP` | 布尔，缺省 false |
 | `require_pushed_authorization_requests` | `RequirePushedAuthorizationRequests` | 布尔，缺省 false |
 | `initiate_login_uri` | `InitiateLoginUri` | 字符串 |
-| `backchannel_logout_uri`、`backchannel_logout_session_required` | `BackChannelLogoutUri`、`BackChannelLogoutSessionRequired` | 前者非空时与 `client_uri`、`logo_uri` 一样按生效前缀表拒绝（400 `invalid_client_metadata`，任何装配下均生效，不论开关与档位）；非空时须为带主机的绝对 http 或 https 地址，不含 fragment 与用户信息；`token_endpoint_auth_method` 为 `none` 时须为 https；后者缺省 false（OIDC Back-Channel Logout §2.2），不取 `NewClient()` 的 true |
+| `backchannel_logout_uri`、`backchannel_logout_session_required` | `BackChannelLogoutUri`、`BackChannelLogoutSessionRequired` | 前者非空时与 `client_uri`、`logo_uri` 一样按生效前缀表拒绝（400 `invalid_client_metadata`，任何装配下均生效，不论开关与档位）；非空时须为带主机的绝对 http 或 https 地址，不含 fragment 与用户信息，须百分号编码的字符也与 `redirect_uris` 一样拒绝（非 ASCII 字符暂不拒绝）；`token_endpoint_auth_method` 为 `none` 时须为 https；后者缺省 false（OIDC Back-Channel Logout §2.2），不取 `NewClient()` 的 true |
 | `backchannel_authentication_request_signing_alg` | `BackchannelAuthenticationRequestSigningAlgorithm` | 字符串（CIBA Core 1.0 §4），非字符串 → `invalid_client_metadata`（`… is not a string`）；注册与 PUT 相同，PUT 省略即清空；值非空时回显，空时省略。取值由 client 配置校验器检查（DCR 不另写规则）：只在启用非对称 request object（`RequireAsymmetricRequestObjects()` 或高安全档位）时可登记，且须属于服务器接受的集合（档位下只有 PS256、ES256），否则 400 `invalid_client_metadata`，描述为校验器消息；宿主替换配置校验器时该检查随之替换。DCR 不开放 CIBA grant（`grant_types` 仍只收上表三项），该成员只是登记算法 |
 
 其余字段取 `models.NewClient()` 的默认值，`Enabled=true`、`RequireConsent=true`（注册的 client 一律需用户同意，该字段不是协议元数据，不接受、不回显）。默认装配的 `ConsentService`（`services/impl.ConsentService`）经容器的 `storage.UserConsentStore` 记住用户的同意决定：client 的 `AllowRememberConsent`（`NewClient()` 默认 `true`）为真且用户在同意页勾选“记住同意”（`ConsentResponse.RememberConsent`）时，按 subject+client 存下所同意的 scope，`ConsentLifetime`（秒）非空时记录在 `CreationTime`+寿命后过期（恰在过期时刻仍有效，过期记录在下次判定时尽力删除）；未勾选时删除已记住的同意。此后同一用户对该 client 的授权请求只要所请求的 scope 都在记住的集合内，就不进同意页，带 `prompt=none` 时也直接成功；请求超出记住的集合、含 `offline_access` 或参数化 scope、记录缺失或过期时仍进同意页，`prompt=none` 下得 `consent_required`。读取同意存储失败（非 `storage.ErrNotFound`）时授权请求不回调 client，而是以错误 `server_error` 重定向到错误页，存储错误只在服务端以 Warn 级别记录日志，日志中的错误文本为 `read user consent: <存储错误的 Go 类型>`，不含存储错误原文（DW-614）。客户端 PUT 更新不清除已记住的同意，只有 DELETE 经 `ClientGrantRevoker` 级联删除。宿主在库内把该 client 的 `RequireConsent` 改为 `false` 可完全跳过同意页，但下一次 PUT 更新会恢复为 `true`。高安全档位开启时 `AuthorizationCodeLifetime` 取档位上限 60 秒，其余默认值本已满足档位。
@@ -1557,7 +1557,7 @@ v0.23.0 及更早版本默认使用 `kid` 最小的凭据。`Freeze` 发现第�
 - **密钥须与算法相符**：RSA 至少 2048 位；ES256、ES384、ES512 分别用 P-256、P-384、P-521；EdDSA 用 Ed25519；HMAC 密钥不短于散列长度；签名凭据须能签名，不能只有公钥。`Freeze` 同时读取全部签名凭据 store，不相符即失败，并写明是第几个 store（从 0 计）；列表中的 nil 同样使它失败。每个 store 最多等 5 秒，读取失败或超时只记 WARN；高安全档位最多等 30 秒，读不到即启动失败。启用自动密钥管理时不检查宿主的签名凭据。
 - **运行中换入不相符的凭据**：它不会被使用，改由后面第一把合格的凭据签名。默认算法可能因此改变，那把凭据的公钥也要事先发布，否则 client 验证不了。一把合格的都没有时，签发令牌答 500。
 - **不相符的验证公钥**不发布，也不用于校验，其余公钥不受影响。公钥可以是 Go 的原始公钥或 `jwk.Key`；证书与 PEM 须先解析成公钥。
-- 以上每把密钥记一条带 `kid` 的 WARN，合计最多 100 条。
+- 以上每把密钥记一条带 `kid` 的 WARN。进程内同一 `kid` 与原因只记一次，恢复后再次出现也不再记；满 100 条后只再记一条总说明，此后不再逐把记录。
 - 用 KMS 或 HSM 时，`crypto.Signer` 的 `Public()` 每次签名前都会调用，应返回缓存的公钥，不要访问网络，类型须为 `*rsa.PublicKey`、`*ecdsa.PublicKey` 或 `ed25519.PublicKey`。
 - **启动时的提醒**：`Freeze` 对现有凭据都满足不了的静态 client 与 API 资源各记一条 WARN，写出所要求的算法与现有的算法，不阻止启动。为此使用启动时读到的签名凭据；任一 store 读取失败或超时就不作比对，只记一条 WARN 说明没有检查，其中只写错误类型，不写错误原文；启动照常。这时默认凭据是否已改变也没有检查。存储在数据库里的 client 不在检查之列，静态资源的列表互相冲突也不告警。
 - **一次请求只选一次**：wicket 端点处理一个请求时，对同一组允许的算法始终用同一把凭据，中途轮换从下一个请求起生效。容器装配的服务共用这一选择；宿主自行构造多个 `services/impl.KeyMaterialService` 时各选各的，凭据来源相同的，须对每个调用 `ShareSelections` 并传入同一个指针，它应指向宿主自己的非空对象，例如配置对象；传 nil 或不可比较的值等于不共用。宿主自己的 handler 每次都取当前凭据；在哈希与签名之间算法若已改变，返回错误，不签出令牌。

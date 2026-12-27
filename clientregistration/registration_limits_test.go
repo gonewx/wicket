@@ -193,7 +193,7 @@ func TestRegistrationLogoutUri(t *testing.T) {
 				}
 			})
 		}
-		for _, uri := range []string{"https://app.example/logout", "https://app.example:8443/logout?tenant=1", "HTTPS://app.example/logout", ""} {
+		for _, uri := range []string{"https://app.example/logout", "https://app.example:8443/logout?tenant=1", "HTTPS://app.example/logout", "https://app.example/é", ""} {
 			t.Run("accepted "+uri, func(t *testing.T) { send(t, withUri("private_key_jwt", uri), "") })
 		}
 		// The specification lets only a confidential client use http.
