@@ -533,6 +533,8 @@ func TestVerifyMultiAudience(t *testing.T) {
 	v := env.newVerifier(t, ProviderConfig{
 		Issuers:   []string{testIssuer},
 		Audiences: []string{"client-a", "client-b"},
+
+		TrustedAudiences: []string{"service"},
 	})
 
 	tests := map[string]struct {
@@ -545,8 +547,34 @@ func TestVerifyMultiAudience(t *testing.T) {
 		"matching second audience": {
 			aud: []string{"client-b"},
 		},
-		"matching one of multiple token audiences": {
-			aud: []string{"client-c", "client-b"},
+		"all accepted": {
+			aud: []string{"client-a", "client-b"},
+		},
+		"accepted twice": {
+			aud: []string{"client-a", "client-a"},
+		},
+		"accepted and trusted": {
+			aud: []string{"service", "client-b"},
+		},
+		"trusted only": {
+			aud:     []string{"service"},
+			wantErr: ErrInvalidAudience,
+		},
+		"accepted and unknown": {
+			aud:     []string{"client-c", "client-b"},
+			wantErr: ErrInvalidAudience,
+		},
+		"accepted, trusted and unknown": {
+			aud:     []string{"client-a", "service", "client-c"},
+			wantErr: ErrInvalidAudience,
+		},
+		"accepted and empty": {
+			aud:     []string{"client-a", ""},
+			wantErr: ErrInvalidAudience,
+		},
+		"none": {
+			aud:     []string{},
+			wantErr: ErrInvalidAudience,
 		},
 		"no intersection rejected": {
 			aud:     []string{"client-c"},
@@ -749,6 +777,8 @@ func TestNewVerifierRejectsDegenerateConfig(t *testing.T) {
 			wantErr: "issuer entries must not have leading or trailing whitespace (index 1)",
 		},
 		{name: "apple padded audience", cfg: AppleConfig("web\n"), wantErr: "leading or trailing whitespace (index 0)"},
+		{name: "blank trusted audience", cfg: with(func(c *ProviderConfig) { c.TrustedAudiences = []string{"a", ""} }), wantErr: "trusted audience entries must not be empty"},
+		{name: "padded trusted audience", cfg: with(func(c *ProviderConfig) { c.TrustedAudiences = []string{" a"} }), wantErr: "leading or trailing whitespace (index 0)"},
 		{name: "no JWKS URI", cfg: withURI(""), wantErr: "must be an absolute URL"},
 		{name: "relative JWKS URI", cfg: withURI("/jwks"), wantErr: "must be an absolute URL"},
 		{name: "JWKS URI without a scheme", cfg: withURI("//idp.example.com/jwks"), wantErr: "must be an absolute URL"},

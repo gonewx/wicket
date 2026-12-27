@@ -20,6 +20,8 @@ import (
 	"github.com/lestrrat-go/jwx/v3/jwk"
 	"github.com/lestrrat-go/jwx/v3/jws"
 	"github.com/lestrrat-go/jwx/v3/jwt"
+
+	"github.com/gonewx/wicket/internal/joseheader"
 )
 
 func (v *verifier) Verify(ctx context.Context, idToken string) (*VerifiedToken, error) {
@@ -57,6 +59,19 @@ func (v *verifier) verify(ctx context.Context, idToken, nonce string) (*Verified
 		return nil, fmt.Errorf("%w: got %s", ErrInvalidAlgorithm, algStr)
 	}
 
+	// RFC 7515 section 4.1.11: crit names extensions the recipient has to
+	// support, and none is supported here.
+	critical, err := joseheader.HasCrit(idToken)
+	if err != nil {
+		return nil, fmt.Errorf("%w: header: %v", ErrMalformedToken, err)
+	}
+	if critical {
+		return nil, fmt.Errorf("%w: crit header parameter not supported", ErrMalformedToken)
+	}
+	if typ, _ := sigs[0].ProtectedHeaders().Type(); isOtherTokenType(typ) {
+		return nil, fmt.Errorf("%w: a token of type %q is not an ID token", ErrMalformedToken, typ)
+	}
+
 	kid, _ := sigs[0].ProtectedHeaders().KeyID()
 
 	set, err := v.resolveKeySet(ctx, kid)
@@ -86,6 +101,9 @@ func (v *verifier) verify(ctx context.Context, idToken, nonce string) (*Verified
 	); err != nil {
 		return nil, mapValidationError(err)
 	}
+	if isLogoutToken(token) {
+		return nil, fmt.Errorf("%w: a logout token is not an ID token", ErrMalformedToken)
+	}
 
 	// jwx validates exp and iat only when they are present.
 	if _, ok := token.Expiration(); !ok {
@@ -101,8 +119,15 @@ func (v *verifier) verify(ctx context.Context, idToken, nonce string) (*Verified
 	}
 
 	aud, _ := token.Audience()
-	if !hasIntersection(aud, v.config.effectiveAudiences()) {
+	accepted := v.config.effectiveAudiences()
+	if !hasIntersection(aud, accepted) {
 		return nil, fmt.Errorf("%w: got %v", ErrInvalidAudience, aud)
+	}
+	// OpenID Connect Core section 3.1.3.7: additional audiences must be trusted.
+	for _, a := range aud {
+		if !containsStr(accepted, a) && !containsStr(v.config.TrustedAudiences, a) {
+			return nil, fmt.Errorf("%w: %q is not a trusted audience", ErrInvalidAudience, a)
+		}
 	}
 
 	if v.config.NonceRequired || nonce != "" {
@@ -116,6 +141,28 @@ func (v *verifier) verify(ctx context.Context, idToken, nonce string) (*Verified
 	}
 
 	return projectToken(token)
+}
+
+// isOtherTokenType reports whether typ names a kind of JWT other than an ID
+// token. A "+jwt" type stands for one particular kind (RFC 8725 section 3.11);
+// some providers mark their ID tokens id_token+jwt. Other values say nothing
+// about the kind.
+func isOtherTokenType(typ string) bool {
+	typ = strings.TrimPrefix(strings.ToLower(typ), "application/")
+	return strings.HasSuffix(typ, "+jwt") && typ != "id_token+jwt"
+}
+
+const backchannelLogoutEvent = "http://schemas.openid.net/event/backchannel-logout"
+
+// isLogoutToken recognizes a logout token that does not state its type, which
+// OpenID Connect Back-Channel Logout only recommends.
+func isLogoutToken(token jwt.Token) bool {
+	var events map[string]any
+	if err := token.Get("events", &events); err != nil {
+		return false
+	}
+	_, ok := events[backchannelLogoutEvent]
+	return ok
 }
 
 func (v *verifier) resolveKeySet(ctx context.Context, kid string) (jwk.Set, error) {

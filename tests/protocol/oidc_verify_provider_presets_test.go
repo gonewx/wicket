@@ -115,8 +115,12 @@ func TestOIDCVerifyMultiAudienceE2E(t *testing.T) {
 		"ios client id matches": {
 			aud: []string{iosClientID},
 		},
-		"one of multiple token audiences matches": {
-			aud: []string{"unknown-client", iosClientID},
+		"both client ids match": {
+			aud: []string{webClientID, iosClientID},
+		},
+		"unknown audience beside a client id rejected": {
+			aud:     []string{"unknown-client", iosClientID},
+			wantErr: oidcverify.ErrInvalidAudience,
 		},
 		"no intersection rejected": {
 			aud:     []string{"com.attacker.app"},

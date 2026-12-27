@@ -50,10 +50,14 @@ type ProviderConfig struct {
 	// Audience is the single accepted audience. It is ignored, and not
 	// validated, when Audiences is non-empty; set only one of the two.
 	Audience string
-	// Audiences lists the accepted audiences; a token matching any of
-	// them passes. When non-empty it takes precedence and Audience is
+	// Audiences lists the accepted audiences; a token must name at least one
+	// of them. When non-empty it takes precedence and Audience is
 	// ignored and not validated; set only one of the two.
 	Audiences []string
+	// TrustedAudiences lists audiences a token may name besides an accepted
+	// one. Naming only these is not enough. A token that names any audience in
+	// neither list is refused.
+	TrustedAudiences []string
 	// ClockSkew is the tolerance for exp, nbf and iat; zero means 5 minutes.
 	ClockSkew     time.Duration
 	NonceRequired bool
@@ -187,9 +191,10 @@ type inflight struct {
 }
 
 // NewVerifier builds a Verifier for cfg. It fails at construction when no
-// issuer or no audience is configured, when any issuer/audience entry is blank
-// after strings.TrimSpace, or when an entry has leading or trailing whitespace
-// (which Verify's exact comparison could never match). Degenerate configs such
+// issuer or no audience is configured, when any issuer/audience entry, trusted
+// ones included, is blank after strings.TrimSpace, or when an entry has leading
+// or trailing whitespace (which Verify's exact comparison could never match).
+// Degenerate configs such
 // as AppleConfig(""), AppleConfig(" web ") and GoogleConfig() are therefore
 // rejected here rather than on every Verify. So are a JWKSURI that no request can
 // be made to, a nil clock and a negative ClockSkew.
@@ -238,6 +243,11 @@ func newVerifier(ctx context.Context, cfg ProviderConfig, clock services.SystemC
 		}
 	}
 
+	for i, aud := range cfg.TrustedAudiences {
+		if aud == "" || strings.TrimSpace(aud) != aud {
+			return nil, fmt.Errorf("oidcverify: trusted audience entries must not be empty or have leading or trailing whitespace (index %d)", i)
+		}
+	}
 	if err := validateJWKSURI(cfg.JWKSURI); err != nil {
 		return nil, err
 	}

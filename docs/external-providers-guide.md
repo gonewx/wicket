@@ -650,7 +650,8 @@ verifier, err := oidcverify.NewVerifier(ctx, cfg, clock)
 | `Issuers` | `[]string` | 多发行者（任一匹配即通过）；非空时优先，`Issuer` 被忽略且不校验，二者只设其一 |
 | `JWKSURI` | `string` | JWKS 端点 URL |
 | `Audience` | `string` | 单一受众；`Audiences` 非空时被忽略且不校验，二者只设其一 |
-| `Audiences` | `[]string` | 多受众（任一匹配即通过）；非空时优先，`Audience` 被忽略且不校验，二者只设其一 |
+| `Audiences` | `[]string` | 接受的受众，令牌至少要有其中一个；非空时优先，`Audience` 被忽略且不校验，二者只设其一 |
+| `TrustedAudiences` | `[]string` | 令牌除上述受众外还可以带的受众；只有它们不够。令牌带有两处都没列的受众时以 `ErrInvalidAudience` 失败 |
 | `ClockSkew` | `time.Duration` | 时钟偏差容忍（默认 5 分钟） |
 | `NonceRequired` | `bool` | 是否强制 Nonce 验证 |
 
@@ -662,7 +663,8 @@ verifier, err := oidcverify.NewVerifier(ctx, cfg, clock)
 - 每个条目不得带首尾空白（否则 `issuer entries must not have leading or trailing whitespace (index N)` / `audience entries must not have leading or trailing whitespace (index N)`）；
 - `JWKSURI` 须能解析且带方案，`http`/`https` 地址须带主机或端口；
 - 时钟不得为 nil；
-- `ClockSkew` 不得为负。
+- `ClockSkew` 不得为负；
+- `TrustedAudiences` 的条目不得为空或带首尾空白。
 
 上述规则只校验、不改写：带首尾空白的值不会被自动裁剪，须由调用方传入规范值。
 
@@ -705,6 +707,42 @@ if closer, ok := verifier.(io.Closer); ok {
 - 不要见到一次 `ErrKeysUnavailable` 就告警：提供者答错一次之后，带假 `kid` 的令牌能让它持续到一分钟的冷却期结束，已有密钥的登录不受影响。
 - 提供者刚换钥的一分钟内，新令牌可能得到只有 `ErrKeyNotFound` 的错误。
 - 错误文本不含 `JWKSURI` 及其重定向地址的用户信息与查询串，但仍有主机与路径，所以不要把秘密写在路径里。用 `errors.As` 取出的底层错误（如 `*url.Error`）可能带有这些内容，不要直接打印。
+
+### 令牌类型
+
+提供者往往用同一组密钥签发多种令牌。验证器拒绝 `typ` 以 `+jwt` 结尾的令牌（如注销令牌 `logout+jwt`、访问令牌 `at+jwt`），`id_token+jwt` 除外；比较时不分大小写，`application/` 前缀可有可无。没标类型但带注销事件的令牌同样拒绝。头里有 `crit` 时一律拒绝，不论它的值，因为验证器不支持任何扩展。以上均以 `ErrMalformedToken` 失败。
+
+没有标明类型的访问令牌无法识别。例如 Microsoft Entra 的 v2.0 访问令牌，`typ` 是 `JWT`，`aud` 是 API 的客户端标识；前后端共用一个应用登记时，它可能通过验证。请使用 `VerifyWithNonce`。验证器不检查 `azp`。
+
+### 升级前检查 ID Token
+
+新版本会拒绝带有陌生受众、`+jwt` 类型或 `crit` 的令牌。请先在**现有版本**上调用下面的函数，只记录它的返回值，**不要记录令牌本身或其他声明**，直到覆盖每个客户端和每种登录方式：
+
+```go
+// 只在 Verify 成功之后调用。返回未列出的受众、头部里 typ 的原文和有没有 crit。
+func reviewIDToken(idToken string, token *oidcverify.VerifiedToken, audiences []string) (extra []string, typ string, crit bool) {
+	for _, aud := range token.Audience {
+		if !slices.Contains(audiences, aud) {
+			extra = append(extra, aud)
+		}
+	}
+	segment, _, _ := strings.Cut(idToken, ".")
+	raw, err := base64.RawURLEncoding.DecodeString(segment)
+	if err != nil {
+		return extra, "", false
+	}
+	var header map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &header); err != nil {
+		return extra, "", false
+	}
+	_, crit = header["crit"]
+	return extra, string(header["typ"]), crit
+}
+```
+
+`extra` 不为空时，确认可信后填入 `TrustedAudiences`，与升级同时上线；不要填进 `Audiences`，否则只发给它们的令牌也会被接受。自建 Keycloak 最容易遇到：客户端或其 client scope 配了受众映射器，并且写入 ID Token；也可以在 Keycloak 里关掉写入。`typ` 以 `+jwt` 结尾且不是 `id_token+jwt`，或 `crit` 为 true 时，须请提供者去掉。
+
+内容不是一个 JSON 对象的令牌升级后也会被拒绝，例如内容是另一个令牌，头里通常有 `cty: JWT`。函数看不出这一种；查过的提供者都不这样签发 ID Token。
 
 ### 时间声明与 Nonce
 

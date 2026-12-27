@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `oidcverify.ErrKeysUnavailable` tells a provider whose keys cannot be fetched apart from an invalid token. Such errors still match `ErrKeyNotFound`.
 - `oidcverify.ErrTokenNotYetValid` reports an `nbf` or `iat` in the future. Such errors still match `ErrTokenExpired`.
+- `oidcverify.ProviderConfig.TrustedAudiences` lists audiences an ID token may name besides your own.
 
 ### Changed
 
@@ -25,6 +26,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking**: `ProfileService.IsActive` is called with the caller `AuthorizationCodeValidation` when an authorization code is redeemed. It used to be `AccessTokenValidation`.
 - **Breaking**: scopes that belong to no enabled API resource are listed in `ValidatedResources.Resources.ApiScopes()`, without their user claims, so that consent pages show them. They were granted without being shown. `response_type=id_token` refuses such a scope like any other API scope, and `response_type=token` accepts it alone.
 - **Breaking**: when the authorization parameters store fails, the authorize callback answers with a server error, and the same address works once the store is back. A handle that is not found is named on the error page and logged at INFO, because anyone can cause it; a failing store is logged at ERROR. Both used to be reported as an invalid `client_id`.
+- **Breaking**, **Security**: `oidcverify` refuses an ID token that names an audience in neither `Audiences` nor `TrustedAudiences`, as OpenID Connect Core requires. One accepted audience used to be enough.
+- **Breaking**, **Security**: `oidcverify` refuses tokens whose `typ` ends in `+jwt`, such as logout tokens and access tokens, except `id_token+jwt`. It also refuses logout tokens without such a type, and every token with a `crit` header (RFC 7515 section 4.1.11), whatever its value. It supports no extension.
 - `oidcverify.NewVerifier` fails for a `JWKSURI` that cannot be parsed, has no scheme, or is an http or https URL without a host, for a nil clock and for a negative `ClockSkew`. No token could be verified with these before.
 - `oidcverify` reports claims of the wrong type, a payload that is not a JSON object and a token that is not in compact form as `ErrMalformedToken` instead of `ErrInvalidSignature`. Tokens whose payload is another token, or has anything after the JSON object, are now refused.
 - **Security**: the errors of `oidcverify` leave out the user information and the query of `JWKSURI` and of the addresses it redirects to. Errors taken out of them with `errors.As`, such as `*url.Error`, still have them.
@@ -116,8 +119,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 9. If a client uses `response_type=id_token` and asks for a scope that belongs to no API resource, remove that scope from the request, or use a `response_type` that returns an access token. Adding the scope to an API resource does not help: `id_token` alone never allows API scopes.
 10. If you implement `AuthorizationParametersMessageStore`, return `storage.ErrNotFound` or a nil message from `Read` for a handle that is unknown, expired or cannot be decoded. Any other error is answered with 500. `ProtectedDataMessageStore` returns other errors for a handle it cannot decode; translate them if you wrap it or follow its example.
 11. If you have your own `RefreshTokenService`, expect `RefreshTokenUpdateRequest.AccessToken` to be nil in `UpdateRefreshToken`. It is nil when no access token has been saved for the requested resource yet and the new one lacks an authorized scope, because the request narrowed the scope or a scope is withdrawn. Do not read it or save it then; save `RefreshToken` as it is, and return the handle as usual. When it is set, it is the token to save, which may differ from the one issued. In v0.27.0 it was always set.
-12. Construct every verifier once before you roll out: a configuration that never worked now fails in `NewVerifier`, which may stop your process at startup.
-13. To answer an outage differently from an invalid token, check `ErrVerifierClosed` first, then `ErrKeysUnavailable`, then the context errors, and only then `ErrKeyNotFound` and the rest. Code that checks `ErrKeyNotFound` first keeps working but never sees `ErrKeysUnavailable`.
+12. Before you upgrade, find out on your current version what your provider puts into its ID tokens. Otherwise every login may fail after the upgrade. After each successful `Verify`, record the values of `VerifiedToken.Audience` that are not in your `Audiences`, the `typ` of the header, and whether the header has `crit`. "升级前检查 ID Token" in the external providers guide has a function for this. Record only these, never the token or its other claims. Go on until you have seen every client and way to sign in.
+   - Another audience: check that you trust it, then list it in `TrustedAudiences` in the same release that brings the upgrade. Do not add it to `Audiences`: tokens issued only to it would then be accepted too. Keycloak adds such audiences when an audience mapper of the client, or of one of its client scopes, also writes to the ID token; you may turn that off instead.
+   - A payload that is not a single JSON object, for example another token, which a `cty` header of `JWT` announces: such tokens are refused after the upgrade, and the function does not show them. No provider we checked issues such ID tokens. `cty` alone changes nothing.
+   - A `typ` that ends in `+jwt` and is not `id_token+jwt`, or a `crit` header: have the provider leave it out. There is no switch.
+13. If you verify access tokens with `oidcverify`, use the JWT bearer handler instead.
+14. Construct every verifier once before you roll out: a configuration that never worked now fails in `NewVerifier`, which may stop your process at startup.
+15. To answer an outage differently from an invalid token, check `ErrVerifierClosed` first, then `ErrKeysUnavailable`, then the context errors, and only then `ErrKeyNotFound` and the rest. Code that checks `ErrKeyNotFound` first keeps working but never sees `ErrKeysUnavailable`.
 
 ## [0.27.0] - 2026-12-26
 

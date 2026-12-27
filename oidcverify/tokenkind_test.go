@@ -8,12 +8,115 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/lestrrat-go/jwx/v3/jwa"
 	"github.com/lestrrat-go/jwx/v3/jwe"
+	"github.com/lestrrat-go/jwx/v3/jwt"
 )
+
+// The header alone can rule out that a token is an ID token this package can judge.
+func TestVerifyChecksTheHeader(t *testing.T) {
+	t.Parallel()
+
+	env := newTestEnv(t)
+	v := env.newVerifier(t, ProviderConfig{})
+	for name, tc := range map[string]struct {
+		members string
+		want    error
+	}{
+		"no typ":                  {``, nil},
+		"JWT":                     {`,"typ":"JWT"`, nil},
+		"lower case jwt":          {`,"typ":"jwt"`, nil},
+		"application/jwt":         {`,"typ":"application/jwt"`, nil},
+		"empty typ":               {`,"typ":""`, nil},
+		"a value of the provider": {`,"typ":"ID"`, nil},
+		"ID token":                {`,"typ":"id_token+jwt"`, nil},
+		"ID token, full type":     {`,"typ":"application/id_token+jwt"`, nil},
+		"ID token, mixed case":    {`,"typ":"Application/ID_Token+JWT"`, nil},
+		"nearly an ID token":      {`,"typ":"x-id_token+jwt"`, ErrMalformedToken},
+		"logout token":            {`,"typ":"logout+jwt"`, ErrMalformedToken},
+		"access token":            {`,"typ":"at+jwt"`, ErrMalformedToken},
+		"access token, full type": {`,"typ":"application/at+jwt"`, ErrMalformedToken},
+		"access token, mixed":     {`,"typ":"AT+JWT"`, ErrMalformedToken},
+		"security event":          {`,"typ":"secevent+jwt"`, ErrMalformedToken},
+		"unknown extension":       {`,"crit":["example"],"example":true`, ErrMalformedToken},
+		"registered extension":    {`,"crit":["b64"],"b64":true`, ErrMalformedToken},
+		"registered parameter":    {`,"crit":["alg"]`, ErrMalformedToken},
+		"absent extension":        {`,"crit":["example"]`, ErrMalformedToken},
+		"empty crit":              {`,"crit":[]`, ErrMalformedToken},
+		"null crit":               {`,"crit":null`, ErrMalformedToken},
+		"crit that is no array":   {`,"crit":"example"`, ErrMalformedToken},
+		"null after a list":       {`,"crit":["example"],"crit":null`, ErrMalformedToken},
+		"list after null":         {`,"crit":null,"crit":["example"]`, ErrMalformedToken},
+		"escaped name":            {`,"\u0063rit":null`, ErrMalformedToken},
+		"another case of crit":    {`,"CRIT":["example"]`, nil},
+		"unknown parameter":       {`,"example":true`, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			token := env.signTokenWithHeader(t, fmt.Sprintf(`{"alg":"RS256","kid":%q%s}`, env.kid, tc.members))
+			if _, err := v.Verify(context.Background(), token); !errors.Is(err, tc.want) {
+				t.Errorf("Verify = %v, want %v", err, tc.want)
+			}
+		})
+	}
+}
+
+// A token refused for its header fetches no keys and says nothing about the
+// provider, even while the keys cannot be had.
+func TestVerifyChecksTheHeaderBeforeTheKeys(t *testing.T) {
+	inBubble(t, func(t *testing.T, env *testEnv) {
+		jwks := newScriptedJWKS(t, publicSetFor(t, env.privKey, env.kid))
+		jwks.answer(http.StatusServiceUnavailable)
+		v := env.newVerifierTo(t, jwks.srv, "", jwksHTTPTimeout)
+		synctest.Sleep(time.Second)
+		all := append([]error{ErrMalformedToken}, availabilityErrors...)
+		refuse := func() {
+			t.Helper()
+			before := jwks.requests()
+			for _, members := range []string{`"crit":null`, `"crit":["example"]`, `"typ":"logout+jwt"`, `"typ":"at+jwt"`} {
+				token := env.signTokenWithHeader(t, `{"alg":"RS256","kid":"unknown",`+members+`}`)
+				expectExactly(t, verifyError(v, token), all, ErrMalformedToken)
+			}
+			jwks.expectRequests(t, before)
+		}
+		refuse()
+
+		jwks.answer(http.StatusOK)
+		expectVerified(t, v, env.signToken(t, nil))
+		refuse()
+	})
+}
+
+// Logout tokens need not state their type; their event gives them away.
+func TestVerifyRefusesAnUntypedLogoutToken(t *testing.T) {
+	t.Parallel()
+
+	env := newTestEnv(t)
+	v := env.newVerifier(t, ProviderConfig{})
+	for name, tc := range map[string]struct {
+		events any
+		want   error
+	}{
+		"logout event":         {map[string]any{backchannelLogoutEvent: map[string]any{}}, ErrMalformedToken},
+		"logout event is null": {map[string]any{backchannelLogoutEvent: nil}, ErrMalformedToken},
+		"another event":        {map[string]any{"https://example.com/event": map[string]any{}}, nil},
+		"not an object":        {"party", nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			token := env.signToken(t, func(tok jwt.Token) { _ = tok.Set("events", tc.events) })
+			if _, err := v.Verify(context.Background(), token); !errors.Is(err, tc.want) {
+				t.Errorf("Verify = %v, want %v", err, tc.want)
+			}
+		})
+	}
+}
 
 // Each way in which a token itself is at fault has its own error.
 func TestVerifyClassifiesTokenErrors(t *testing.T) {
