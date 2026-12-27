@@ -117,6 +117,12 @@ func (h *IntrospectionHandler) Process(w http.ResponseWriter, r *http.Request) e
 	if err := r.ParseForm(); err != nil {
 		return results.NewBadRequestResult(wicket.TokenErrorsInvalidRequest, "").Execute(w, r)
 	}
+	// Checked before the caller is authenticated, so that a caller whose
+	// credentials are in the URL learns the reason. The answer says nothing
+	// about the token.
+	if description := parameterInUrl(r, introspectionParameters); description != "" {
+		return results.NewBadRequestResult(wicket.TokenErrorsInvalidRequest, description).Execute(w, r)
+	}
 
 	apiResult := h.apiValidator.Validate(r)
 	if apiResult != nil && errors.Is(apiResult.Error, clientassertion.ErrAuthenticationUnavailable) {

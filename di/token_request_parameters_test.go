@@ -20,6 +20,7 @@ import (
 	"github.com/gonewx/wicket/services"
 	"github.com/gonewx/wicket/storage"
 	"github.com/gonewx/wicket/storage/models"
+	validators_contexts "github.com/gonewx/wicket/validators/contexts"
 )
 
 // postForm posts form as it is, repeated parameters included.
@@ -144,5 +145,36 @@ func TestCodeRedemptionNamesItsCaller(t *testing.T) {
 	}
 	if !slices.Contains(profile.seen, wicket.ProfileIsActiveCallersAuthorizationCodeValidation) || slices.Contains(profile.seen, wicket.ProfileIsActiveCallersAccessTokenValidation) {
 		t.Errorf("callers: %v", profile.seen)
+	}
+}
+
+// TestTokenRequestParametersInTheUrl keeps the parameters of a host readable
+// and refuses those the endpoint knows.
+func TestTokenRequestParametersInTheUrl(t *testing.T) {
+	var raw url.Values
+	h, _ := codeServer(t, func(s *setup) {
+		s.config.SetCustomTokenRequestValidator(tokenRequests(func(c *validators_contexts.CustomTokenRequestValidationContext) error {
+			raw = c.Result.ValidatedRequest.Raw
+			return nil
+		}))
+	})
+	valid := url.Values{"client_id": {"app"}, "client_secret": {"secret"}, "grant_type": {"client_credentials"}, "scope": {"api.read"}}
+	if code, body := postForm(h, "/connect/token?tenant=acme", valid); code != 200 || !slices.Equal(raw["tenant"], []string{"acme"}) {
+		t.Errorf("unknown parameter: %d %v, validator read %v", code, body, raw["tenant"])
+	}
+	valid.Set("tenant", "body")
+	if code, body := postForm(h, "/connect/token?tenant=url", valid); code != 200 || !slices.Equal(raw["tenant"], []string{"body", "url"}) || raw.Get("tenant") != "body" {
+		t.Errorf("unknown parameter in both: %d %v, validator read %v", code, body, raw["tenant"])
+	}
+	raw = nil
+	for _, name := range []string{"scope", "resource"} {
+		if code, body := postForm(h, "/connect/token?"+name+"=api.read", valid); code != 400 || body["error"] != "invalid_request" || raw != nil {
+			t.Errorf("%s: %d %v, validator read %v", name, code, body, raw)
+		}
+	}
+	// The URL is looked at before repetitions are counted.
+	valid["scope"] = []string{"api.read", "api.read"}
+	if code, body := postForm(h, "/connect/token?scope=api.read", valid); code != 400 || body["error_description"] != "scope must be sent in the request body" {
+		t.Errorf("scope in both, repeated: %d %v", code, body)
 	}
 }

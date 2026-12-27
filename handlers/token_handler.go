@@ -104,6 +104,9 @@ func (h *TokenHandler) Process(w http.ResponseWriter, r *http.Request) error {
 	if formHasControlBytes(r.Form) {
 		return results.NewBadRequestResult(wicket.TokenErrorsInvalidRequest, "").Execute(w, r)
 	}
+	if description := parameterInUrl(r, tokenParameters, wicket.TokenRequestResource); description != "" {
+		return writeTokenError(w, r, wicket.TokenErrorsInvalidRequest, description)
+	}
 	if description := repeatedParameter(r.PostForm, tokenParameters); description != "" {
 		return writeTokenError(w, r, wicket.TokenErrorsInvalidRequest, description)
 	}

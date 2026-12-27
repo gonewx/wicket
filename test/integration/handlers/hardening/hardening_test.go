@@ -199,10 +199,13 @@ func checkClientCredentialsOn(t *testing.T, s *scene) {
 	s.mustBeInvalidClient("public client", s.token(request{form: clientCredentials(url.Values{"client_id": {publicClientId}})}))
 	s.mustBeInvalidClient("public client with a secret", s.token(request{form: clientCredentials(url.Values{"client_id": {publicClientId}, "client_secret": {"anything"}})}))
 	s.mustBeUnauthorizedClient("public client through Basic", s.token(request{form: clientCredentials(nil), basic: publicClientId}))
-	s.mustBeInvalidClient("grant type in the query string", s.token(request{
+	inQuery := s.token(request{
 		form:  url.Values{"client_id": {publicClientId}, "scope": {scopeName}},
 		query: "grant_type=client_credentials",
-	}))
+	})
+	if inQuery.status != http.StatusBadRequest || inQuery.field("error") != "invalid_request" || inQuery.field("access_token") != "" {
+		t.Fatalf("grant type in the query string: status %d body %s; want 400 invalid_request", inQuery.status, inQuery.body)
+	}
 	checkConfidentialClientsIssue(t, s)
 	checkOtherGrantsUnaffected(t, s)
 }
