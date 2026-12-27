@@ -66,10 +66,19 @@ type TokenValidationParameters struct {
 	ValidAudience string
 
 	// Keys holds the verification key set. It is required when
-	// RequireSignedTokens is true.
+	// RequireSignedTokens is true. It is read again for every token, so it may
+	// be a set that refreshes itself, such as jwk.CachedSet.
+	//
+	// A key verifies the algorithms that fit its type and curve; one with an
+	// alg verifies only that algorithm. A symmetric key is used only with an
+	// alg of HS256, HS384 or HS512: whoever can read it can also issue tokens,
+	// so it must never be published. A token with a kid is verified only with
+	// keys of that kid. A token without one is tried with every key that fits,
+	// and refused when more than 10 do.
 	Keys jwk.Set
 
-	// RequireSignedTokens toggles signature verification.
+	// RequireSignedTokens toggles signature verification. While it is false
+	// neither Keys nor ValidAlgorithms has an effect.
 	RequireSignedTokens bool
 
 	// ValidateLifetime toggles the exp/nbf/iat temporal checks.
@@ -109,6 +118,15 @@ type TokenValidationParameters struct {
 	// audience checked with ValidateOptions does not count. A custom
 	// SecurityTokenValidator has to check the type itself.
 	ValidTypes []string
+
+	// ValidAlgorithms narrows the signing algorithms a token may use, such as
+	// []string{"RS256"}. When it is empty, every supported algorithm is
+	// accepted: RS256, RS384, RS512, PS256, PS384, PS512, ES256, ES384, ES512,
+	// EdDSA, Ed25519, HS256, HS384 and HS512. It never adds one: while it holds
+	// any other name every signed token fails with ErrInvalidValidAlgorithms.
+	// List the asymmetric algorithms of the issuer when the keys come from a
+	// remote key set.
+	ValidAlgorithms []string
 
 	// loaded is the Options the parameters were copied for, nil when they are
 	// not a copy.

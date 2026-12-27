@@ -4,6 +4,7 @@
 package jwt
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -11,6 +12,8 @@ import (
 	"strings"
 	"sync/atomic"
 
+	"github.com/lestrrat-go/jwx/v3/jwa"
+	"github.com/lestrrat-go/jwx/v3/jwk"
 	"github.com/lestrrat-go/jwx/v3/jws"
 
 	"github.com/gonewx/wicket"
@@ -21,6 +24,22 @@ import (
 // see TokenValidationParameters.ValidTypes. The text of the error the handler
 // reports names the type, the reason and what to change.
 var ErrTokenTypeNotAccepted = errors.New("jwt: the token type is not accepted")
+
+var (
+	// ErrTokenAlgorithmNotAccepted reports a token whose alg header is missing,
+	// not supported or not listed in TokenValidationParameters.ValidAlgorithms.
+	ErrTokenAlgorithmNotAccepted = errors.New("jwt: the signing algorithm of the token is not accepted")
+	// ErrNoVerificationKey reports a token no key of
+	// TokenValidationParameters.Keys can verify, because none has its kid or
+	// fits its algorithm.
+	ErrNoVerificationKey = errors.New("jwt: no key fits the token")
+	// ErrTooManyVerificationKeys reports a token that more than 10 keys fit.
+	// None of them is tried. An issuer avoids this by writing the kid.
+	ErrTooManyVerificationKeys = errors.New("jwt: too many keys fit the token")
+	// ErrInvalidValidAlgorithms reports a name in
+	// TokenValidationParameters.ValidAlgorithms that is not supported.
+	ErrInvalidValidAlgorithms = errors.New("jwt: ValidAlgorithms holds an unsupported algorithm")
+)
 
 // plainTokenType is the typ of a JWT that does not say what it is for.
 const plainTokenType = "JWT"
@@ -129,4 +148,136 @@ func (h *Handler) loadedOptions() *Options {
 		return h.Options.TokenValidationParameters.loaded
 	}
 	return h.Options
+}
+
+// maxVerificationKeys bounds how many signature checks one token can cause.
+const maxVerificationKeys = 10
+
+var (
+	rsaAlgorithms     = []string{"RS256", "RS384", "RS512", "PS256", "PS384", "PS512"}
+	ed25519Algorithms = []string{"EdDSA", "Ed25519"}
+	hmacAlgorithms    = []string{"HS256", "HS384", "HS512"}
+	// curveAlgorithms is a table of its own because jws.AlgorithmsForKey
+	// returns ES256, ES384 and ES512 for every EC key.
+	curveAlgorithms = map[jwa.EllipticCurveAlgorithm][]string{
+		jwa.P256():    {"ES256"},
+		jwa.P384():    {"ES384"},
+		jwa.P521():    {"ES512"},
+		jwa.Ed25519(): ed25519Algorithms,
+	}
+	supportedAlgorithms = slices.Concat(rsaAlgorithms, []string{"ES256", "ES384", "ES512"}, ed25519Algorithms, hmacAlgorithms)
+)
+
+// checkValidAlgorithms refuses a list that names an unsupported algorithm.
+func checkValidAlgorithms(algorithms []string) error {
+	for _, algorithm := range algorithms {
+		if !slices.Contains(supportedAlgorithms, algorithm) {
+			return fmt.Errorf("%w: %q", ErrInvalidValidAlgorithms, algorithm)
+		}
+	}
+	return nil
+}
+
+// verificationKeys provides the keys a signature is checked with. The header
+// of the token only selects among what the keys and the host allow.
+func verificationKeys(parameters *TokenValidationParameters) jws.KeyProvider {
+	return jws.KeyProviderFunc(func(_ context.Context, sink jws.KeySink, signature *jws.Signature, _ *jws.Message) error {
+		header := signature.ProtectedHeaders()
+		algorithm, present := header.Algorithm()
+		if !present {
+			return fmt.Errorf("%w: alg is missing", ErrTokenAlgorithmNotAccepted)
+		}
+		name := algorithm.String()
+		if !slices.Contains(supportedAlgorithms, name) ||
+			len(parameters.ValidAlgorithms) > 0 && !slices.Contains(parameters.ValidAlgorithms, name) {
+			return fmt.Errorf("%w: alg is %q", ErrTokenAlgorithmNotAccepted, name)
+		}
+		kid, hasKid := header.KeyID()
+		keys, err := candidateKeys(parameters.Keys, name, kid, hasKid)
+		if err != nil {
+			return err
+		}
+		for _, key := range keys {
+			sink.Key(algorithm, key)
+		}
+		return nil
+	})
+}
+
+// candidateKeys returns the keys of set that fit a token of the algorithm,
+// only those of its kid when it has one.
+func candidateKeys(set jwk.Set, algorithm, kid string, hasKid bool) ([]jwk.Key, error) {
+	var candidates []jwk.Key
+	if set != nil {
+		for i := range set.Len() {
+			// A set that refreshes itself may have become shorter.
+			key, ok := set.Key(i)
+			if !ok {
+				continue
+			}
+			if keyID, present := key.KeyID(); hasKid && (!present || keyID != kid) {
+				continue
+			}
+			if !keyFits(key, algorithm) {
+				continue
+			}
+			if len(candidates) == maxVerificationKeys {
+				return nil, fmt.Errorf("%w: more than %d for alg %q", ErrTooManyVerificationKeys, maxVerificationKeys, algorithm)
+			}
+			candidates = append(candidates, key)
+		}
+	}
+	if len(candidates) == 0 {
+		if hasKid {
+			return nil, fmt.Errorf("%w: alg is %q and kid is %q", ErrNoVerificationKey, algorithm, kid)
+		}
+		return nil, fmt.Errorf("%w: alg is %q and kid is missing", ErrNoVerificationKey, algorithm)
+	}
+	return candidates, nil
+}
+
+// keyFits reports whether key may verify signatures of the algorithm.
+func keyFits(key jwk.Key, algorithm string) bool {
+	if jwk.IsUnsupportedKey(key) {
+		return false
+	}
+	// An empty use says nothing.
+	if use, ok := key.KeyUsage(); ok && use != "" && use != jwk.ForSignature.String() {
+		return false
+	}
+	if stated, ok := key.Algorithm(); ok {
+		return stated.String() == algorithm && slices.Contains(keyAlgorithms(key), algorithm)
+	}
+	// Without an alg a symmetric key would also accept what was never meant
+	// to be a secret, such as the text of a public key.
+	if key.KeyType() == jwa.OctetSeq() {
+		return false
+	}
+	if operations, ok := key.KeyOps(); ok && !slices.Contains(operations, jwk.KeyOpVerify) {
+		return false
+	}
+	return slices.Contains(keyAlgorithms(key), algorithm)
+}
+
+// keyAlgorithms returns the algorithms the type and the curve of key allow. The
+// key decides the family, so a public key is never used for an HMAC.
+func keyAlgorithms(key jwk.Key) []string {
+	switch key.KeyType() {
+	case jwa.RSA():
+		return rsaAlgorithms
+	case jwa.EC(), jwa.OKP():
+		if curved, ok := key.(interface {
+			Crv() (jwa.EllipticCurveAlgorithm, bool)
+		}); ok {
+			curve, _ := curved.Crv()
+			return curveAlgorithms[curve]
+		}
+	case jwa.OctetSeq():
+		if symmetric, ok := key.(jwk.SymmetricKey); ok {
+			if octets, _ := symmetric.Octets(); len(octets) > 0 {
+				return hmacAlgorithms
+			}
+		}
+	}
+	return nil
 }

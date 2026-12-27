@@ -310,6 +310,8 @@ opts.SetAppSecret("your-facebook-app-secret")
 
 只在 `ValidateOptions` 里用 `WithAudience` 检查受众，不算设了受众。请把受众写到 `Audience`；做不到时，把签发者使用的全部类型列入 `ValidTypes`，此时 ID token 也可能被接受。因此拒绝令牌时，处理器会记一条警告，说明原因与改法；每份 `Options` 一次，同一方案最多 16 份。自定义 `SecurityTokenValidator` 须自行检查类型。
 
+**密钥与算法**：接受 RSA、EC（P-256、P-384、P-521）、Ed25519 密钥与对称密钥，`none` 一律拒绝。算法须与密钥类型相配，密钥写了 `alg` 时还须与之相同。非对称密钥没写 `alg` 时按类型推定；对称密钥必须写明 `HS256`、`HS384` 或 `HS512`，否则不使用。写了 `alg` 的对称密钥一旦公开（例如出现在公开的 JWKS 里），任何人都能伪造令牌。`ValidAlgorithms` 可以进一步收窄，从远程 JWKS 取密钥时建议只列签发者使用的非对称算法。令牌带 `kid` 时只用同名密钥；没写时逐把尝试相容的密钥，超过 10 把则拒绝。
+
 **用户标识**：principal 的 `claims.NameIdentifier` 只来自令牌的 `sub`；同名的私有声明会被丢弃，没有 `sub` 时也不例外。
 
 ### 集成示例

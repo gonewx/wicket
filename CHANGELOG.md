@@ -9,11 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `TokenValidationParameters.ValidTypes` chooses the token types the JWT bearer handler accepts.
+- `TokenValidationParameters.ValidTypes` and `ValidAlgorithms` choose the token types and signing algorithms the JWT bearer handler accepts.
 
 ### Changed
 
 - **Breaking**, **Security**: the JWT bearer handler checks the `typ` header. It accepts `at+jwt`, and `JWT` or no type only when an audience is configured. Introspection responses, logout tokens and DPoP proofs are refused, as are identity tokens when no audience is configured. Introspection responses used to be accepted as access tokens unless `RequireExpirationTime` was set.
+- **Breaking**, **Security**: the signing algorithm of a token has to fit the type of the key and the `alg` of the key, if it has one. Symmetric keys verify only the HS256, HS384 or HS512 named by their `alg`, and public keys never verify these. Hosts that use HS256 keep their key configuration. ES256K, which needs a build tag of jwx, is no longer supported.
 - The JWT bearer handler logs a warning, once per options, when it refuses a token because no audience is configured. The warning says what to set.
 - **Breaking**, **Security**: the `claims.NameIdentifier` claim of a principal comes only from `sub`. A private claim of that name used to take precedence.
 
@@ -22,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Refresh tokens that keep their handle, which is the default, can be redeemed by several requests at once. All but one of them used to be refused with `invalid_grant` although the token was still valid, and clients then had their users sign in again. A token that is revoked or removed in the meantime is still refused. With `RefreshTokenRemovedOnRedemption` and `RefreshTokenMarkedOnRedemption`, exactly one redemption succeeds, as before.
 - **Security**: with `RefreshTokenMarkedOnRedemption`, presenting a redeemed refresh token again revokes the tokens issued after it even when the client disconnects or the request times out. Nothing was revoked in that case, and with a long chain of redemptions every further attempt could fail in the same way. The revocation now runs for up to 10 seconds. If that is not enough, the request is answered with a server error and the next attempt continues where this one stopped. Refreshes that keep updating the newest token no longer make the revocation give up. Allow for more than 12 seconds when you shut a server down gracefully. `http.Server.Shutdown` does not wait for a revocation whose request `http.TimeoutHandler` has already answered.
 - The warning about a redeemed refresh token presented again no longer says that none was revoked when no valid one is left or a later one was not found; in the latter case it says that this attempt revoked none. An earlier attempt may have revoked it although the store reported an error.
+- The JWT bearer handler accepts tokens without a `kid` and asymmetric keys without an `alg`, unless their `key_ops` lack `verify`. A symmetric key still needs an `alg`. At most 10 keys that fit the token are tried; with more, the token is refused.
 
 ### Upgrading
 

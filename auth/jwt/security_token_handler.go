@@ -67,9 +67,10 @@ func (h *SecurityTokenHandler) ValidateToken(
 
 	parseOpts := make([]jwxjwt.ParseOption, 0, 4)
 	if parameters.RequireSignedTokens {
-		if parameters.Keys != nil {
-			parseOpts = append(parseOpts, jwxjwt.WithKeySet(parameters.Keys))
+		if err := checkValidAlgorithms(parameters.ValidAlgorithms); err != nil {
+			return nil, nil, err
 		}
+		parseOpts = append(parseOpts, jwxjwt.WithKeyProvider(verificationKeys(parameters)))
 	} else {
 		parseOpts = append(parseOpts, jwxjwt.WithVerify(false))
 	}
