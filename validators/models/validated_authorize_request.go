@@ -115,8 +115,8 @@ func (r *ValidatedAuthorizeRequest) GetIdP() string {
 }
 
 func (r *ValidatedAuthorizeRequest) RemovePrefixedAcrValue(prefix string) {
-	r.AuthenticationContextReferenceClasses = utils.SkipWhile(r.AuthenticationContextReferenceClasses, func(x string) bool {
-		return strings.HasPrefix(x, prefix)
+	r.AuthenticationContextReferenceClasses = utils.Where(r.AuthenticationContextReferenceClasses, func(x string) bool {
+		return !strings.HasPrefix(x, prefix)
 	})
 
 	acrValues := utils.ToSpaceSeparatedString(r.AuthenticationContextReferenceClasses)

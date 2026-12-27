@@ -37,6 +37,19 @@ func scopesOfSelectedResources(
 	return kept
 }
 
+// withoutUserClaims returns a copy of scope that registers no claims. A scope
+// of no enabled API resource is granted like any other, so a consent page has
+// to find it, but its claims count only once an API resource lists it.
+func withoutUserClaims(scope *storage_models.ApiScope) *storage_models.ApiScope {
+	listed := *scope
+	if scope.Resource != nil {
+		resource := *scope.Resource
+		resource.UserClaims = nil
+		listed.Resource = &resource
+	}
+	return &listed
+}
+
 func anyResourceHasScope(resources []*storage_models.ApiResource, scopes []string) bool {
 	for _, resource := range resources {
 		if apiResourceHasScope(resource, scopes) {

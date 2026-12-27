@@ -350,6 +350,8 @@ DPoP 启用时 discovery 文档写入 `dpop_signing_alg_values_supported`（配�
 
 同意页经 `InteractionService.GrantConsent`（或拒绝时 `DenyAuthorization`）记录用户对一次授权请求的答案，答案以消息形式存进 `storage.ConsentMessageStore`（默认实现为消息 cookie），由授权回调（`/connect/authorize/callback`）读取、应用后删除。
 
+同意页应列出 `ValidatedResources.Resources` 的 `IdentityResources()` 与 `ApiScopes()`，并在 `OfflineAccess` 为真时说明离线访问。不属于任何启用中 API 资源的 scope 也在 `ApiScopes()` 里，但不带 `UserClaims`：它登记的声明要到有 API 资源列出它时才生效。
+
 ### 答案有效期（`UserInteraction.ConsentAnswerLifetime`）
 
 `config/options.UserInteractionOptions.ConsentAnswerLifetime`（`time.Duration`，默认 0）限定答案自记录起可被回调使用的时长：

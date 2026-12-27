@@ -32,7 +32,8 @@ func (v *ResourceValidator) ValidateRequestedResources(ctx context.Context, requ
 		return result, nil
 	}
 
-	requestedScopes := request.Scopes
+	// Two spaces in a scope parameter make no scope of their own.
+	requestedScopes := utils.Where(request.Scopes, func(scope string) bool { return strings.TrimSpace(scope) != "" })
 	if v.parser != nil {
 		parsed := v.parser.ParseScopeValues(requestedScopes)
 		if parsed != nil {
@@ -164,6 +165,8 @@ func (v *ResourceValidator) ValidateRequestedResources(ctx context.Context, requ
 	for _, scope := range apiScopes {
 		if _, ok := apiScopeNamesToKeep[scope.Name]; ok {
 			apiScopesToKeep = append(apiScopesToKeep, scope)
+		} else if contains(validScopeNames, scope.Name) && !anyResourceHasScope(apiResources, []string{scope.Name}) {
+			apiScopesToKeep = append(apiScopesToKeep, withoutUserClaims(scope))
 		}
 	}
 	identityResourcesToKeep := make([]*storage_models.IdentityResource, 0)
