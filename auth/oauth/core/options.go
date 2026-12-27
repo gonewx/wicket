@@ -156,6 +156,7 @@ func (o *Options) AddClaimAction(ca oauth.ClaimAction) {
 }
 
 func (o *Options) ClearClaimActions() {
+	o.claimActions = nil
 }
 
 func (o *Options) RemoveClaimAction(claimType string) {

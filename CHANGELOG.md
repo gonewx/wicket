@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **Breaking**: `NewJsonKeyClaimAction` and `NewJsonSubKeyClaimAction` add claims for numbers and booleans, as text: a number keeps the digits it was written with. They used to be dropped, or kept as `float64` and `bool` inside a list. A null in a list no longer adds a claim, and neither does data that is not valid JSON. The claims `NameIdentifier` and `sub` are still read from text only.
+- **Breaking**: `ClearClaimActions` removes the claim actions. It did nothing. If you call it for a Google or Facebook login and map `NameIdentifier` yourself, **the identifier of your users changes, or their logins fail,** unless you map the same field as the default. See Upgrading.
 - **Breaking**, **Security**: the JWT bearer handler refuses tokens with a `crit` header (RFC 7515 section 4.1.11) with `ErrTokenCriticalHeader`. It supports no extension. It also refuses a token inside a token: it used to unwrap it and check the headers of the outer one only. The content of a token must be exactly one JSON object; anything after the object used to be ignored.
 
 ### Fixed
@@ -19,9 +20,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Upgrading
 
-1. If you check only whether a claim of an external login exists, compare its value: `false` now yields a claim with the value `false`. Fields with numbers and paths that count, such as `roles.#`, yield new claims too.
-2. If you read numbers or booleans from claims made of a list, expect strings. Turn text back into a boolean before you put a claim such as `email_verified` into a token of your own.
-3. If your issuer writes a `crit` header or puts a token inside a token, have it stop, or provide a `SecurityTokenValidator` that handles it.
+1. If you call `ClearClaimActions` on the options of a Google or Facebook login, check the identifier of your users **before** you upgrade. The call did nothing, so the default `NameIdentifier`, read from `id`, still came first and is the one your accounts are linked to. After the upgrade only your own action is left. Then the identifier of every user may change, or every login may fail.
+
+   To find out, run your own action once more, alone, in `OnCreatingTicket` with the version you use now, before anything else there. For Facebook write `facebook.Options`:
+
+   ```go
+   ownIdentifier := oauth.NewJsonKeyClaimAction(claims.NameIdentifier, "sub") // the action you add today
+
+   events.OnCreatingTicket = func(ctx *oauthcore.CreatingTicketContext[*google.Options]) error {
+   	next := claims.NewClaimsIdentity()
+   	ownIdentifier.Run(ctx.User, next, ctx.Scheme.Name)
+   	// saveIdentifiers is yours: it stores both values with the account.
+   	return saveIdentifiers(ctx.Request.Context(), identifier(ctx.Identity()), identifier(next))
+   }
+
+   // identifier returns "" when there is none or it is not text.
+   func identifier(identity *claims.ClaimsIdentity) string {
+   	claim := identity.FindFirst(claims.NameIdentifier)
+   	if claim == nil {
+   		return ""
+   	}
+   	text, _ := claim.Value.(string)
+   	return text
+   }
+   ```
+
+   The first value is the identifier now, the second the one after the upgrade. Store them in the table that links accounts, not in a log: they identify people. To learn only whether you are affected, record whether they are equal and whether the second is empty.
+
+   - Both are equal: nothing changes.
+   - They differ: the identifier changes. To keep it, **replace** your action by one that reads the default field, `oauth.NewJsonKeyClaimAction(claims.NameIdentifier, "id")`. Do not add it next to yours: the first one added is the identifier. To change to the other field, move the links of your accounts with the stored values, then upgrade.
+   - The second is empty or blank, because the field is missing or is a number: every such login fails after the upgrade. Replace your action in the same way before you upgrade.
+   - You add no `NameIdentifier` at all: logins fail after the upgrade. Add one that reads `id`.
+2. If you check only whether a claim of an external login exists, compare its value: `false` now yields a claim with the value `false`. Fields with numbers and paths that count, such as `roles.#`, yield new claims too.
+3. If you read numbers or booleans from claims made of a list, expect strings. Turn text back into a boolean before you put a claim such as `email_verified` into a token of your own.
+4. If your issuer writes a `crit` header or puts a token inside a token, have it stop, or provide a `SecurityTokenValidator` that handles it.
 
 ## [0.27.0] - 2026-12-26
 

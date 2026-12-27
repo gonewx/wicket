@@ -190,6 +190,8 @@ if user.Id != "" {
 
 **其他声明**：`NewJsonKeyClaimAction` 与 `NewJsonSubKeyClaimAction` 把数字和布尔值写成字符串，数字保留原来的写法；列表的每个值各成一条声明；单个对象与 `null` 不产生声明。键名先按原样查找，例如 `https://example.com/role`；没有同名成员时按路径解析，例如 `picture.data.url`。布尔值为 `false` 时也有声明，请比较值，不要只看有没有。把 `email_verified` 一类的声明写进自己签发的令牌前，须还原成布尔值。提供者若允许用户自定义顶层字段名，标识与角色不要用带点的键名。
 
+不要默认的映射时，先调用 `o.ClearClaimActions()`，再加自己的，其中必须有 `NameIdentifier`。换用另一个字段作标识，会使已有用户对不上原来的账号；该字段缺失或不是字符串时登录失败。v0.27.0 及更早的版本里这个调用不起作用，升级前请看 CHANGELOG 的升级步骤。
+
 **只在有凭据的环境里提供登录**：把登记放在条件里。
 
 ```go
