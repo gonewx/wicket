@@ -17,7 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- What is wrong with the configuration of the discovery document is logged once per `Root` instead of at every request for the discovery document or the authorization server metadata, for example an entry of `Discovery.CustomEntries` that is ignored or that the server writes itself. Something else that is wrong is still logged, and failures at run time are logged every time. A discovery response generator of your own keeps its logger.
+- What is wrong with the configuration of the discovery document is logged once per `Root` instead of at every request for the discovery document or the authorization server metadata, for example an entry of `Discovery.CustomEntries` that is ignored or that the server writes itself. Something else that is wrong is still logged, and failures at run time are logged every time. A handler you build yourself with `handlers.NewDiscoveryHandler` still logs them at every request.
 
 ### Upgrading
 

@@ -1452,7 +1452,7 @@ RP 从授权响应（成功或错误）取得 `session_state`，其页面的 ori
 
 `MutualTls.Enabled=true` 且有任何 mTLS 相关值（上表最后两行）被移除时，记一条 `slog` Warn。
 
-有关发现文档配置的 Warn 与 Error，例如自定义条目被忽略，或键与服务器自己写的相同，同一内容每个 `Root` 只记一次，之后的请求不再重复；内容变化时再记。读取存储失败等运行时故障每次都记。宿主替换了 `responses.DiscoveryResponseGenerator` 时，它自己记的日志不受此限。
+有关发现文档配置的 Warn 与 Error，例如自定义条目被忽略，或键与服务器自己写的相同，同一内容每个 `Root` 只记一次，之后的请求不再重复；内容变化时再记。读取存储失败等运行时故障每次都记。宿主自己用 `handlers.NewDiscoveryHandler` 构造的 handler 不去重。
 
 ### 授权服务器元数据（RFC 8414）
 
