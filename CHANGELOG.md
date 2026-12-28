@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The minimum version of the indirect dependency `golang.org/x/crypto` is v0.59.0, and that of `golang.org/x/sys` is v0.50.0. Vulnerability scanners reported four issues in the SSH and OpenPGP packages of the earlier version; wicket uses neither package.
+
 ## [0.29.0] - 2026-12-27
 
 ### Added
