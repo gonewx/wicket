@@ -11,6 +11,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The minimum version of the indirect dependency `golang.org/x/crypto` is v0.59.0, and that of `golang.org/x/sys` is v0.50.0. Vulnerability scanners reported four issues in the SSH and OpenPGP packages of the earlier version; wicket uses neither package.
 
+### Fixed
+
+- What is wrong with the configuration of the discovery document is logged once per `Root` instead of at every request for the discovery document or the authorization server metadata, for example an entry of `Discovery.CustomEntries` that is ignored or that the server writes itself. Something else that is wrong is still logged, and failures at run time are logged every time. A discovery response generator of your own keeps its logger.
+
+### Upgrading
+
+1. If an alert counts the warnings or errors about the discovery document, let it fire on the first one: they are no longer repeated.
+
 ## [0.29.0] - 2026-12-27
 
 ### Added

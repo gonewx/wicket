@@ -18,6 +18,7 @@ import (
 	models_contexts "github.com/gonewx/wicket/models/contexts"
 	"github.com/gonewx/wicket/replay"
 	"github.com/gonewx/wicket/responses"
+	responses_impl "github.com/gonewx/wicket/responses/impl"
 	"github.com/gonewx/wicket/services"
 	services_impl "github.com/gonewx/wicket/services/impl"
 	sessionpkg "github.com/gonewx/wicket/session"
@@ -232,15 +233,19 @@ func newDiscoveryHandlerFromProvider(p godi.Provider) *handlers.DiscoveryHandler
 	for _, endpoint := range endpoints {
 		endpointPaths = append(endpointPaths, endpoint.Path)
 	}
+	logger := godi.GetRequired[*slog.Logger](p)
+	if cfg, ok := godi.Get[*ServerConfig](p); ok {
+		logger = cfg.discoveryWarnings.once(logger)
+	}
 	handler := handlers.NewDiscoveryHandler(
-		godi.GetRequired[responses.DiscoveryResponseGenerator](p),
+		discoveryGeneratorWithLogger(p, logger),
 		godi.GetRequired[services.ServerUrls](p),
 		godi.GetRequired[services.IssuerNameService](p),
 		godi.GetRequired[*config_options.WicketOptions](p),
 		endpointPaths,
 		godi.GetRequired[services.BackchannelLogoutService](p),
 		godi.GetRequired[validators.SecretsListParser](p),
-		godi.GetRequired[*slog.Logger](p),
+		logger,
 	)
 	if algorithms, ok := clientAssertionSigningAlgorithms(p); ok {
 		handler.SetClientAssertionSigningAlgorithms(algorithms)
@@ -268,6 +273,24 @@ func newDiscoveryHandlerFromProvider(p godi.Provider) *handlers.DiscoveryHandler
 	}
 	handler.ServeSignedIntrospection(godi.GetRequired[services.KeyMaterialService](p))
 	return handler
+}
+
+// discoveryGeneratorWithLogger returns the generator of p, built again with
+// logger if it is the one of this module. Another generator is left as it is.
+func discoveryGeneratorWithLogger(p godi.Provider, logger *slog.Logger) responses.DiscoveryResponseGenerator {
+	generator := godi.GetRequired[responses.DiscoveryResponseGenerator](p)
+	if _, ok := generator.(*responses_impl.DiscoveryResponseGenerator); !ok {
+		return generator
+	}
+	return responses_impl.NewDiscoveryResponseGenerator(
+		godi.GetRequired[*config_options.WicketOptions](p),
+		godi.GetRequired[*validators_impl.ExtensionGrantValidator](p),
+		godi.GetRequired[services.KeyMaterialService](p),
+		godi.GetRequired[validators.ResourceOwnerPasswordValidator](p),
+		godi.GetRequired[storage.ResourceStore](p),
+		godi.GetRequired[validators.SecretsListParser](p),
+		logger,
+	)
 }
 
 func newDiscoveryKeyHandlerFromProvider(p godi.Provider) *handlers.DiscoveryKeyHandler {

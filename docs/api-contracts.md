@@ -1448,7 +1448,9 @@ RP 从授权响应（成功或错误）取得 `session_state`，其页面的 ori
 
 所有协议路由无论开关都会注册，开关关闭的端点返回 404（UserInfo、End Session、Check Session 先检查请求方法，见上文"端点列表"之后关于检查顺序的说明）；因此开关关闭时，上表的键一律不宣告（`request_uri_parameter_supported` 例外，`EnableJwtRequestUri` 或 `EnableAuthorizeEndpoint` 关闭时宣告为 `false`）：既包括指回本服务路由的同名自定义值（`~/` 相对路径或本服务绝对 URL），也包括指向外部主机的绝对 URL，以及依附该端点的能力键的同名自定义值。开关关闭表示本服务不提供该能力，宿主若要宣告外部服务，请用 generator 从不写入的键名。`grant_types_supported` 中的 `device_code` 与 `urn:openid:params:grant-type:ciba` 按上表规则随对应端点键消失，宿主以 `ShowGrantTypes=false` 并在同名自定义条目中写入的列表同样逐项判定，其余值保留。令牌撤销端点与设备授权端点已注册，`revocation_endpoint`、`device_authorization_endpoint` 以及 `grant_types_supported` 中的 `device_code` 在默认装配下照常输出。authorize 或 token 端点关闭后，`response_types_supported`、`response_modes_supported`、`grant_types_supported`（除上述两个值）、`token_endpoint_auth_methods_supported` 等仍照常输出。`frontchannel_logout_supported` / `frontchannel_logout_session_supported` 只在 end-session 端点开启且 server-side sessions 开启时宣告；front-channel 通知地址只按经会话存储核对后的登出上下文生成（见下文"Back-Channel Logout 发送"中的 front-channel 一段）。宿主通过 `Discovery.CustomEntries` 添加的条目不参与过滤，但键名与生成键相同的除外。生成键指 generator 会写入文档的键，其中多数按开关写入：开关打开时 generator 丢弃同名自定义值；开关关闭时 generator 不写该键，同名自定义值会进入生成结果，随即被开关规则撤下。这些键下的值一律按上表过滤（列表值无论是 `[]string` 还是从配置解码出的 `[]any` 都逐项判定）。被过滤撤下的能力，宿主无法借生成键名重新宣告：就端点而言，路径未注册为端点路由时，同名自定义值若指向本服务 base URL 下的该路径（包括宿主在 wicket 端点路由之外自行提供的路径），或不是绝对 URL，照样被撤下，即使自定义值与生成值相同。宿主自有的能力请用 generator 从不写入的键名宣告（例如未启用动态客户端注册时的 `registration_endpoint`），这类键只可能来自宿主，原样保留。
 
-`MutualTls.Enabled=true` 且有任何 mTLS 相关值（上表最后两行）被移除时，每生成一次文档记一条 `slog` Warn。
+`MutualTls.Enabled=true` 且有任何 mTLS 相关值（上表最后两行）被移除时，记一条 `slog` Warn。
+
+有关发现文档配置的 Warn 与 Error，例如自定义条目被忽略，或键与服务器自己写的相同，同一内容每个 `Root` 只记一次，之后的请求不再重复；内容变化时再记。读取存储失败等运行时故障每次都记。宿主替换了 `responses.DiscoveryResponseGenerator` 时，它自己记的日志不受此限。
 
 ### 授权服务器元数据（RFC 8414）
 

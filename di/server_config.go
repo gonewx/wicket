@@ -223,6 +223,9 @@ type ServerConfig struct {
 	// withheldKeys holds the keys that were found unusable and logged, see
 	// signing_keys.go.
 	withheldKeys withheldKeys
+	// discoveryWarnings holds what was logged about the discovery document,
+	// which is made for every request.
+	discoveryWarnings repeatedWarnings
 
 	// Data protection of the container's dp.DataProtectionProvider binding,
 	// see data_protection.go. Freeze resolves the declaration and the key
