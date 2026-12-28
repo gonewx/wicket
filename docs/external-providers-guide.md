@@ -1220,6 +1220,10 @@ cfg.SetExternalFailurePath("/account/external-failure")
 
 该路径通过 `auth.Options.ExternalFailurePath` 传递到核心认证中间件。
 
+跳到这个地址时，参数总是 `error=external_login_failed`（常量 `auth.ExternalLoginFailedError`），原因只写在日志里：WARN `request-handler processing failed`。没有配置失败路径时答 500，正文为 `External login failed.`。
+
+两种情形不跳到这里：用户在提供者处拒绝授权，而该登录设了 `AccessDeniedPath`，这时跳到 `AccessDeniedPath`；事件自己写了响应，这时以它写的为准。
+
 ### 远程认证与 OAuth 事件的错误语义
 
 远程 handler（`auth/core.RemoteHandler` 及其上的 `auth/oauth/core` handler）的事件回调返回 error 时，按"该外部登录腿失败"处理：
