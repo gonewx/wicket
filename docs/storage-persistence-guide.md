@@ -565,6 +565,7 @@ PAR 存储的契约套件入口为 `storagetest.RunPushedAuthorizationRequestSto
 | end-session 加登出页 | client 2、验证密钥 1 | 3 | 会话 2：读 2 |
 | 登出回调（只在开启服务端会话时有） | 每个经 back-channel 通知的 client：client 3、签名凭据 1 | 每个 4 | 会话 2：读 2 |
 
+- **v0.29.0 起会话的写入更少**：会话记录里已有该 client 时不再登记，上表的“登记 client 1”只在首次登录到该 client 时发生；userinfo 与内省的“更新活动时间 1”在 `Renewed` 不满一分钟时省去。其余次数不变。
 - **改用 reference token**（`AccessTokenType=Reference`）：每次签发多写一次 `ReferenceTokenStore`；`client_credentials` 因为不再签名，合计不变。userinfo 与内省改为读 `ReferenceTokenStore`，不读验证密钥，合计不变。
 - **其他句柄存储方式**：命中散列键的读取次数不变。未命中时，`HandleStorageHashedOnly` 查 1 次，`HandleStorageRaw` 查 2 次，`HandleStorageHashed` 查 3 次；后两种方式按句柄删除时都删 2 次。因此撤销一个不存在的令牌合计为 3、5、7 次；发起设备授权时要确认 user code 未被占用，合计为 3、4、5 次。
 - **读得最多的是 client store。** wicket 每次都重新读取，不跨请求缓存。需要时可在自己的 store 里缓存，缓存的 store 仍须实现 `storage.ClientOriginLookup`。代价是停用或删除 client、更换 secret、移除回调地址，都要等各实例的缓存过期或被清除才生效，过期时间应取短。注册存储的 `FindClientRegistration` 不要缓存。
