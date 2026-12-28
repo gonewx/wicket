@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `Freeze` logs a warning for every static client whose configuration is invalid: `the configuration of a client is invalid: every request that names it is refused`, with the client id and the reason. Such a client used to be noticed only when a request named it. The server still starts, and the requests are refused as before. Clients of your own `ClientStore` are not checked at the start, and neither are clients that are switched off.
+
 ### Changed
 
 - The minimum version of the indirect dependency `golang.org/x/crypto` is v0.59.0, and that of `golang.org/x/sys` is v0.50.0. Vulnerability scanners reported four issues in the SSH and OpenPGP packages of the earlier version; wicket uses neither package.
@@ -17,7 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Upgrading
 
-1. If an alert counts the warnings or errors about the discovery document, let it fire on the first one: they are no longer repeated.
+1. If `Freeze` logs `the configuration of a client is invalid` after the upgrade, that client did not work before either. Correct it, or remove it.
+2. If an alert counts the warnings or errors about the discovery document, let it fire on the first one: they are no longer repeated.
 
 ## [0.29.0] - 2026-12-27
 

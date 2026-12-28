@@ -1148,6 +1148,8 @@ if err := grants.RemoveAllGrantsAsync(ctx, subjectId, "", ""); err != nil {
 
 标有"启动告警"的字段，设了之后 `Freeze` 各记一条 WARN `a security setting that has no effect is set`，属性 `option` 为字段名，`instead` 为替代做法，涉及 client 时带 `clientId`，不含字段的值。注入的 store 中的 client 在启动时看不到，不检查。
 
+静态 client 的配置无效时，`Freeze` 对每个这样的 client 记一条 WARN `the configuration of a client is invalid: every request that names it is refused`，属性为 `clientId` 与 `reason`。服务器照常启动，点名该 client 的请求都会被拒绝。一次只报第一处错误，改好后重启再看。已停用的 client 与注入的 store 中的 client 不检查。
+
 ## 认证方案
 
 | Scheme | 说明 |

@@ -480,6 +480,7 @@ func (c *ServerConfig) Freeze() {
 	c.warnKeyManagement(keyManagement, logger)
 	c.warnSigningAlgorithms(logger, keyManagement.config, credentials)
 	c.warnClientAuthentication(logger)
+	c.warnInvalidClients(logger)
 	c.warnUnscopedTokenClaims(logger)
 	c.warnCheckSessionState(logger)
 	c.warnCorsOrigins(logger)
