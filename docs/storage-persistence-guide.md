@@ -393,12 +393,12 @@ defer root.Close()
 
 `github.com/gonewx/wicket-pg` 是官方 PostgreSQL 适配器：十一个 store（基础的九个，加上 PAR 与动态 client 注册各一个）已全部实现并随发布版本分发，宿主无需阅读适配器源码即可按本节装配。
 
-> **版本注意：** wicket-pg 各版本与 wicket、契约套件的对应：`v0.6.0` 要求 wicket v0.27.0 及以后，每个 store 的 `ConformsTo()` 返回 `7.1.0`；`v0.5.0` 要求 wicket v0.15.0（套件 `6.0.0`，用于 wicket v0.15.0 至 v0.17.0）；`v0.4.0` 要求 wicket v0.10.0（套件 `4.0.0`，用于 wicket v0.10.0 至 v0.12.0）；`v0.2.x`、`v0.3.0` 要求 wicket v0.8.0（套件 `3.0.0`）；`v0.1.x` 只能与 wicket v0.1.x 组合，仍在 wicket v0.1.x 的宿主停留在 wicket-pg `v0.1.3`。契约套件为 `5.0.0` 的 wicket v0.13.0、v0.14.0 没有对应的适配器版本，从 v0.12.0 及以前升级的宿主直接升到 wicket v0.15.0 + wicket-pg v0.5.0。**`v0.5.0` 对应契约套件 `6.0.0`，不能用于契约套件为 `7.0.0` 的 wicket**（`v0.18.0` 起）：它没有该套件要求的新方法，编译即失败。wicket v0.18.0 至 v0.26.0 没有对应的适配器版本，使用 wicket-pg 的宿主从 v0.17.0 及以前直接升到 wicket v0.27.0 + wicket-pg v0.6.0。在 wicket v0.15.0 至 v0.17.0 上新安装用 `v0.5.0`。**从 wicket-pg v0.5.0 升级不能滚动发布**：须先停掉所有 v0.5.0 实例，再以 `migrations.Up` 应用迁移 `000008`，之后才启动 v0.6.0；此后若仍有 v0.5.0 写入，那些行没有用户列，按用户撤销会漏掉它们，而且不报错。宿主还须调用 `ServerConfig.SetHandleStorage`，已有部署用 `storage.HandleStorageHashed`。回退到 v0.5.0 之前，先删除授权码、refresh token、reference token、设备码四张表中 `handle` 以 `wicketh1_` 开头的记录，持有者须重新授权；详见 [wicket-pg v0.6.0 发布说明](https://github.com/gonewx/wicket-pg/releases/tag/v0.6.0)。**从 wicket-pg v0.4.x 升级不能滚动发布**：须先停掉所有 v0.4.x 写入方，再以 `migrations.Up` 应用迁移 `000007`，之后才启动 v0.5.0（v0.4.x 只在 payload 中读写会话时间，v0.5.0 以新增的列为准，混跑会丢续期，设备流与 CIBA 的版本守卫也会被削弱），详见适配器仓 README「Upgrading from v0.4.x」。从 wicket-pg v0.1.x 升级须先停旧写入方并执行迁移 `000004`；wicket v0.1.x 签发的 refresh token 记录 `CreationTime` 为零值（见上文「既有 refresh token 记录的迁移」），回填前不要对其调用 `RefreshTokenStore.RemoveExpired`。步骤与回填配方见适配器仓 `docs/deployment-guide.md` 第六节。
+> **版本注意：** wicket-pg 各版本与 wicket、契约套件的对应：`v0.7.0` 要求 wicket v0.30.0，`v0.6.0` 要求 wicket v0.27.0（用于 wicket v0.27.0 至 v0.29.0），两者每个 store 的 `ConformsTo()` 都返回 `7.1.0`，适配器代码与数据库结构相同，从 `v0.6.0` 升级没有新迁移；`v0.5.0` 要求 wicket v0.15.0（套件 `6.0.0`，用于 wicket v0.15.0 至 v0.17.0）；`v0.4.0` 要求 wicket v0.10.0（套件 `4.0.0`，用于 wicket v0.10.0 至 v0.12.0）；`v0.2.x`、`v0.3.0` 要求 wicket v0.8.0（套件 `3.0.0`）；`v0.1.x` 只能与 wicket v0.1.x 组合，仍在 wicket v0.1.x 的宿主停留在 wicket-pg `v0.1.3`。契约套件为 `5.0.0` 的 wicket v0.13.0、v0.14.0 没有对应的适配器版本，从 v0.12.0 及以前升级的宿主直接升到 wicket v0.15.0 + wicket-pg v0.5.0。**`v0.5.0` 对应契约套件 `6.0.0`，不能用于契约套件为 `7.0.0` 的 wicket**（`v0.18.0` 起）：它没有该套件要求的新方法，编译即失败。wicket v0.18.0 至 v0.26.0 没有对应的适配器版本，使用 wicket-pg 的宿主从 v0.17.0 及以前直接升到 wicket v0.27.0 + wicket-pg v0.6.0，或 wicket v0.30.0 + wicket-pg v0.7.0。在 wicket v0.15.0 至 v0.17.0 上新安装用 `v0.5.0`。**从 wicket-pg v0.5.0 升级不能滚动发布**：须先停掉所有 v0.5.0 实例，再以 `migrations.Up` 应用迁移 `000008`，之后才启动 v0.6.0 或 v0.7.0；此后若仍有 v0.5.0 写入，那些行没有用户列，按用户撤销会漏掉它们，而且不报错。宿主还须调用 `ServerConfig.SetHandleStorage`，已有部署用 `storage.HandleStorageHashed`。回退到 v0.5.0 之前，先删除授权码、refresh token、reference token、设备码四张表中 `handle` 以 `wicketh1_` 开头的记录，持有者须重新授权；详见 [wicket-pg v0.6.0 发布说明](https://github.com/gonewx/wicket-pg/releases/tag/v0.6.0)。**从 wicket-pg v0.4.x 升级不能滚动发布**：须先停掉所有 v0.4.x 写入方，再以 `migrations.Up` 应用迁移 `000007`，之后才启动 v0.5.0（v0.4.x 只在 payload 中读写会话时间，v0.5.0 以新增的列为准，混跑会丢续期，设备流与 CIBA 的版本守卫也会被削弱），详见适配器仓 README「Upgrading from v0.4.x」。从 wicket-pg v0.1.x 升级须先停旧写入方并执行迁移 `000004`；wicket v0.1.x 签发的 refresh token 记录 `CreationTime` 为零值（见上文「既有 refresh token 记录的迁移」），回填前不要对其调用 `RefreshTokenStore.RemoveExpired`。步骤与回填配方见适配器仓 `docs/deployment-guide.md` 第六节。
 
 ### 安装
 
 ```bash
-GOWORK=off go get github.com/gonewx/wicket-pg@v0.6.0
+GOWORK=off go get github.com/gonewx/wicket-pg@v0.7.0
 ```
 
 版本号以该仓 release 页的最新已发布版本为准。宿主需 Go 1.27 工具链（见「当前状态与前置条件」）。
@@ -460,7 +460,7 @@ cfg.SetHandleStorage(storage.HandleStorageHashedOnly) // 全新部署；已有�
 
 另须注入 `SetDistributedCache`（适配器不提供，见上文[注入 store](#注入-store)），否则 `Freeze()` panic。
 
-每个 store 均暴露 `ConformsTo()` 版本凭证，可按下节方式校验；`v0.6.0` 的凭证等于 wicket v0.27.0 的 `storagetest.SuiteVersion`（`7.1.0`），其余版本的对应关系见本节开头的版本注意。过期数据的回收由宿主驱动（store 暴露显式回收入口，如 `RemoveExpired` / `DeleteExpired`），wicket 不自起后台任务（AD-12）。
+每个 store 均暴露 `ConformsTo()` 版本凭证，可按下节方式校验；`v0.7.0` 的凭证等于 wicket v0.30.0 的 `storagetest.SuiteVersion`（`7.1.0`），其余版本的对应关系见本节开头的版本注意。过期数据的回收由宿主驱动（store 暴露显式回收入口，如 `RemoveExpired` / `DeleteExpired`），wicket 不自起后台任务（AD-12）。
 
 更完整的快速开始见适配器仓 README（`github.com/gonewx/wicket-pg`），表结构与索引设计见该仓的 schema 设计记录（`docs/schema-design-record.md`）。
 
@@ -861,7 +861,7 @@ FR33 的单 issuer 裁决维持不变；本批新端口按以下约束设计，�
 
 ## 当前状态与前置条件
 
-本文所述形态的落地依赖一条不可颠倒的顺序链；wicket 首版 `v0.1.0` 已发布，链上其余前置环节均已解除；适配器仓 `github.com/gonewx/wicket-pg` 已发布 `v0.6.0`（面向 wicket v0.27.0，契约套件 `7.1.0`）并完成 `require wicket` 接入（见上文「PostgreSQL 适配器」节）。
+本文所述形态的落地依赖一条不可颠倒的顺序链；wicket 首版 `v0.1.0` 已发布，链上其余前置环节均已解除；适配器仓 `github.com/gonewx/wicket-pg` 已发布 `v0.7.0`（面向 wicket v0.30.0，契约套件 `7.1.0`）并完成 `require wicket` 接入（见上文「PostgreSQL 适配器」节）。
 
 ```
 godi 建远端托管 → godi 发版 → 进 wicket go.mod → 清 go.work 遗留
@@ -876,7 +876,7 @@ godi 建远端托管 → godi 发版 → 进 wicket go.mod → 清 go.work 遗�
 - `go.mod` 已切 `go 1.27` 无 rc directive；首个 tag 不携带 rc。
 - Go 1.27 正式版已发布，`mise.toml` 工具链 pin 已由 release candidate 切至正式版 `1.27.0`。
 
-**PostgreSQL 适配器已实现并发布。** `github.com/gonewx/wicket-pg`（module `github.com/gonewx/wicket-pg`）为 PostgreSQL 适配器仓，十一个 store 实现、schema 与迁移（`000001` 至 `000008`）均已落地，表所有权归该仓。当前版本 `v0.6.0` 面向 wicket v0.27.0，`ConformsTo()` 返回契约套件 `7.1.0`；停留在较早 wicket 版本的宿主按「PostgreSQL 适配器」节的版本注意选用对应的适配器版本（wicket v0.15.0 至 v0.17.0 用 `v0.5.0`，wicket v0.10.0 至 v0.12.0 用 `v0.4.0`，wicket v0.8.0 用 `v0.3.0`，wicket v0.1.x 用 `v0.1.3`）。从 wicket-pg v0.5.0 或 v0.4.x 升级都须停机迁移，见同一处说明与「[升级到契约套件 6.0.0（v0.15.0）](#升级到契约套件-600v0150)」。快速开始见上文「PostgreSQL 适配器」节与适配器仓 README。
+**PostgreSQL 适配器已实现并发布。** `github.com/gonewx/wicket-pg`（module `github.com/gonewx/wicket-pg`）为 PostgreSQL 适配器仓，十一个 store 实现、schema 与迁移（`000001` 至 `000008`）均已落地，表所有权归该仓。当前版本 `v0.7.0` 面向 wicket v0.30.0，`ConformsTo()` 返回契约套件 `7.1.0`；停留在较早 wicket 版本的宿主按「PostgreSQL 适配器」节的版本注意选用对应的适配器版本（wicket v0.27.0 至 v0.29.0 用 `v0.6.0`，wicket v0.15.0 至 v0.17.0 用 `v0.5.0`，wicket v0.10.0 至 v0.12.0 用 `v0.4.0`，wicket v0.8.0 用 `v0.3.0`，wicket v0.1.x 用 `v0.1.3`）。从 wicket-pg v0.5.0 或 v0.4.x 升级都须停机迁移，见同一处说明与「[升级到契约套件 6.0.0（v0.15.0）](#升级到契约套件-600v0150)」。快速开始见上文「PostgreSQL 适配器」节与适配器仓 README。
 
 ## 重放登记适配器
 
